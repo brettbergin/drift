@@ -1,0 +1,18 @@
+name = "python"
+title = "Python"
+
+[detect]
+extensions = ["py", "pyi", "pyw"]
+filenames = ["SConstruct", "SConscript", "wscript"]
+interpreters = ["python", "python2", "python3", "pypy", "pypy3"]
+
+[comment]
+line = "#"
+
+[indent]
+after = [":"]
+
+[grammar]
+source = "https://github.com/tree-sitter/tree-sitter-python"
+# v0.25.0
+rev = "293fdc02038ee2bf0e2e206711b69c90ac0d413f"

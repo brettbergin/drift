@@ -1,0 +1,153 @@
+//! Builds the tree-sitter grammar of every language pack.
+//!
+//!     drift-grammars <packs folder> <output folder>
+//!
+//! For each pack whose `language.toml` has a `[grammar]`, fetches exactly
+//! the commit it pins, compiles `src/parser.c` (and `src/scanner.c` when
+//! there is one) into `<output>/<pack>.dylib` (`.so` on Linux), and notes
+//! beside it what it was built from. A grammar already built from the
+//! same commit is left alone, so a second run does nothing.
+//!
+//! The sources stay under `<output>/src`, one checkout per commit.
+//! Needs `git` and a C compiler (`cc`, or `$CC`).
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use drift_syntax::{Grammar, Pack, Packs};
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let [packs, out] = arguments.as_slice() else {
+        eprintln!("usage: drift-grammars <packs folder> <output folder>");
+        return ExitCode::from(64);
+    };
+    let out = PathBuf::from(out);
+    let (packs, problems) = Packs::load(Path::new(packs), &out);
+    for problem in &problems {
+        eprintln!("drift-grammars: {problem}");
+    }
+    let mut failed = !problems.is_empty();
+    for pack in packs.all() {
+        let Some(grammar) = &pack.grammar else {
+            continue;
+        };
+        match build(&packs, pack, grammar, &out) {
+            Ok(true) => println!("built the {} grammar", pack.name),
+            Ok(false) => {}
+            Err(why) => {
+                eprintln!("drift-grammars: {}: {why}", pack.name);
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Runs a program and says why if it fails.
+fn run(command: &mut Command) -> Result<String, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let output = command
+        .output()
+        .map_err(|error| format!("cannot run {program}: {error}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        let said = String::from_utf8_lossy(&output.stderr);
+        Err(format!(
+            "{program} failed: {}",
+            said.lines().last().unwrap_or("no reason given")
+        ))
+    }
+}
+
+/// The source of `grammar` at its pinned commit, fetched if it is not
+/// here yet.
+fn checkout(grammar: &Grammar, out: &Path) -> Result<PathBuf, String> {
+    if grammar.rev.len() != 40 || !grammar.rev.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "rev must be a whole commit id (40 hex digits), not \"{}\"",
+            grammar.rev
+        ));
+    }
+    let repository = grammar
+        .source
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("grammar");
+    let folder = out
+        .join("src")
+        .join(format!("{repository}-{}", &grammar.rev[..12]));
+    let fetched = folder.join(".fetched");
+    if fetched.exists() {
+        return Ok(folder);
+    }
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder)
+        .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    let git = |arguments: &[&str]| run(Command::new("git").arg("-C").arg(&folder).args(arguments));
+    git(&["init", "--quiet"])?;
+    git(&[
+        "fetch",
+        "--quiet",
+        "--depth",
+        "1",
+        &grammar.source,
+        &grammar.rev,
+    ])?;
+    git(&["checkout", "--quiet", "FETCH_HEAD"])?;
+    // What was asked for is what is here, or nothing is built from it.
+    let head = git(&["rev-parse", "HEAD"])?;
+    if head != grammar.rev {
+        return Err(format!("asked for {} and got {head}", grammar.rev));
+    }
+    fs::write(&fetched, "").map_err(|error| error.to_string())?;
+    Ok(folder)
+}
+
+/// Builds `pack`'s grammar unless it is built already. Ok(true) if it
+/// built something.
+fn build(packs: &Packs, pack: &Pack, grammar: &Grammar, out: &Path) -> Result<bool, String> {
+    let library = packs.grammar_file(pack);
+    let stamp_file = out.join(format!("{}.built", pack.name));
+    let stamp = format!(
+        "{} {} {} {} v1\n",
+        grammar.source, grammar.rev, grammar.path, grammar.symbol
+    );
+    if library.exists() && fs::read_to_string(&stamp_file).is_ok_and(|built| built == stamp) {
+        return Ok(false);
+    }
+
+    let source = checkout(grammar, out)?.join(&grammar.path).join("src");
+    let parser = source.join("parser.c");
+    if !parser.exists() {
+        return Err(format!("there is no {}", parser.display()));
+    }
+    if source.join("scanner.cc").exists() {
+        return Err("its scanner is C++, which this does not build".to_string());
+    }
+    let scanner = source.join("scanner.c");
+
+    let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    let unfinished = out.join(format!("{}.building", pack.name));
+    let mut compile = Command::new(compiler);
+    compile
+        .args(["-shared", "-fPIC", "-O2", "-std=c11", "-w", "-I"])
+        .arg(&source)
+        .arg(&parser);
+    if scanner.exists() {
+        compile.arg(&scanner);
+    }
+    compile.arg("-o").arg(&unfinished);
+    run(&mut compile)?;
+    fs::rename(&unfinished, &library).map_err(|error| error.to_string())?;
+    fs::write(&stamp_file, stamp).map_err(|error| error.to_string())?;
+    Ok(true)
+}

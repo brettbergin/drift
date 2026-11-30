@@ -1,0 +1,12 @@
+//! Syntax for any language: language packs, tree-sitter parsing, and the
+//! colors of the text that is on screen.
+
+mod grammar;
+mod pack;
+mod role;
+mod syntax;
+
+pub use pack::{Comment, Detect, Grammar, Indent, Pack, Packs};
+pub use role::Role;
+pub use syntax::{Language, Languages, Span, Syntax, parse_apart};
+pub use tree_sitter::Tree;

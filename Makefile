@@ -26,7 +26,7 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update
+	release release-key publish check-update grammars
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -42,7 +42,14 @@ engine:
 build: engine
 	swift build -c $(CONFIG)
 
-test: engine
+# Builds the tree-sitter grammar of every language pack (packs/) into
+# build/grammars, each from the commit its pack pins. The first run
+# fetches them, which needs the network; after that it does nothing
+# until a pack changes its pin.
+grammars:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars
+
+test: engine grammars
 	$(CARGO) test $(CARGO_FLAGS) --workspace
 	swift test $(TEST_FLAGS)
 

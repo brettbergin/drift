@@ -8,7 +8,8 @@
 #   - `engine`: the Rust engine (engine/) in a Linux container: formatting, clippy with
 #     warnings as errors, and every engine test. The engine keeps macOS-only code behind
 #     small adapters so it builds there unchanged. Same commands as `make lint` and the
-#     cargo half of `make test`.
+#     cargo half of `make test`. The syntax tests need each language pack's grammar, which
+#     the Grammars step fetches at the commit the pack pins and builds with the image's cc.
 #   - The app (Swift, AppKit) builds only on macOS. That needs a `host: macos` job on a
 #     dedicated Mac CI agent, which the homelab does not have yet; until then `make check`
 #     on a Mac is the app's check.
@@ -28,4 +29,5 @@ jobs:
       - {name: Toolchain, run: rustup component add clippy rustfmt}
       - {name: Format, run: cargo fmt --manifest-path engine/Cargo.toml --all -- --check}
       - {name: Clippy, run: cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings}
+      - {name: Grammars, run: cargo run --manifest-path engine/Cargo.toml --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars}
       - {name: Test, run: cargo test --manifest-path engine/Cargo.toml --workspace}

@@ -12,7 +12,7 @@ use drift_rope::Rope;
 use crate::boundary::{
     find, floor_grapheme, next_grapheme, prev_grapheme, word_around, word_left, word_right,
 };
-use crate::edit::{Bias, Edit, Transaction};
+use crate::edit::{Bias, Changes, Edit, TextChange, Transaction};
 use crate::history::{EditKind, History, Step};
 use crate::selection::{Selection, Selections};
 
@@ -146,6 +146,10 @@ pub struct Buffer {
     history: History,
     revision: u64,
     indent: IndentStyle,
+    /// Every edit since they were last taken, in the order they happened.
+    changes: Vec<TextChange>,
+    /// More edits happened than `changes` keeps, and it was emptied.
+    changes_lost: bool,
 }
 
 impl Default for Buffer {
@@ -178,6 +182,38 @@ impl Buffer {
             history: History::default(),
             revision: 0,
             indent,
+            changes: Vec::new(),
+            changes_lost: false,
+        }
+    }
+
+    /// The most changes kept for [`Buffer::take_changes`]. A document
+    /// nobody is parsing never takes them.
+    pub const CHANGE_LIMIT: usize = 1024;
+
+    /// Every edit since this was last called, in the order they
+    /// happened, for keeping a syntax tree in step with the text. If
+    /// more than [`Buffer::CHANGE_LIMIT`] went by untaken, says so once
+    /// and starts again.
+    pub fn take_changes(&mut self) -> Changes {
+        if std::mem::take(&mut self.changes_lost) {
+            self.changes.clear();
+            return Changes::Lost;
+        }
+        Changes::Exact(std::mem::take(&mut self.changes))
+    }
+
+    /// Notes what `transaction` is about to do to the text.
+    fn note(&mut self, transaction: &Transaction) {
+        if self.changes_lost {
+            return;
+        }
+        let changes = transaction.changes(&self.text);
+        if self.changes.len() + changes.len() > Self::CHANGE_LIMIT {
+            self.changes.clear();
+            self.changes_lost = true;
+        } else {
+            self.changes.extend(changes);
         }
     }
 
@@ -621,6 +657,7 @@ impl Buffer {
             return;
         }
         let before = self.views[self.current].clone();
+        self.note(&transaction);
         let undo = transaction.apply(&mut self.text);
         self.revision += 1;
         let after = match follow {
@@ -951,6 +988,7 @@ impl Buffer {
 
     fn replay(&mut self, transactions: &[Transaction], selections: &Selections) {
         for transaction in transactions {
+            self.note(transaction);
             transaction.apply(&mut self.text);
             self.carry_other_views(transaction);
         }

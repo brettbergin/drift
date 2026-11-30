@@ -1,0 +1,24 @@
+[package]
+name = "drift-syntax"
+description = "Syntax for any language: language packs, tree-sitter parsing, and the colors of the visible text."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+drift-buffer = { path = "../drift-buffer" }
+drift-rope = { path = "../drift-rope" }
+serde = { version = "1", features = ["derive"] }
+# A pack's language.toml. Listed in docs/PLAN.md section 5 (serde: JSON,
+# TOML).
+toml = "1"
+# The tree-sitter runtime. Listed in docs/PLAN.md section 5. Grammars are
+# not dependencies: each is built from the source its pack pins and loaded
+# when a file needs it (src/bin/drift-grammars.rs).
+tree-sitter = "0.27"
+# The type a grammar hands its language over as; part of tree-sitter.
+tree-sitter-language = "0.1"
+
+[lints]
+workspace = true

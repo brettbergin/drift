@@ -1,0 +1,624 @@
+//! Parsing a document and coloring the part of it that is on screen.
+//!
+//! A [`Language`] is a pack with its grammar loaded and its queries
+//! compiled. A [`Syntax`] is one document's tree in that language, kept
+//! in step with the text by being told of each edit. Coloring runs the
+//! pack's queries over the bytes asked about and nothing else.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs;
+use std::ops::{ControlFlow, Range};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use drift_buffer::TextChange;
+use drift_rope::{Chunks, Rope};
+use tree_sitter::{
+    InputEdit, Node, ParseOptions, Parser, Point, Query, QueryCursor, StreamingIterator,
+    TextProvider, Tree,
+};
+
+use crate::grammar;
+use crate::{Pack, Packs, Role};
+
+/// A stretch of text that is all one thing. Offsets are bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    /// Where it starts.
+    pub start: usize,
+    /// Where it ends.
+    pub end: usize,
+    /// What it is. Never [`Role::Plain`]: plain text is left out.
+    pub role: Role,
+}
+
+/// How deep languages inside languages are followed: Markdown holding
+/// HTML holding CSS is three.
+const MAX_INJECTION_DEPTH: usize = 3;
+
+/// The query that finds one language inside another, and what its
+/// captures and settings mean.
+struct Injections {
+    query: Query,
+    /// The capture that is the text in the other language.
+    content: u32,
+    /// The capture whose text names the language, when the query has one.
+    language: Option<u32>,
+    /// For each pattern, the language it names outright.
+    fixed: Vec<Option<String>>,
+    /// For each pattern, whether the content's children are part of it.
+    include_children: Vec<bool>,
+}
+
+/// A pack with its grammar loaded and its queries compiled.
+pub struct Language {
+    name: String,
+    grammar: tree_sitter::Language,
+    highlights: Query,
+    /// What each capture of `highlights` paints. None paints nothing; a
+    /// capture that clears what is under it (`@none`, `@embedded`) paints
+    /// plain.
+    paints: Vec<Option<Role>>,
+    injections: Option<Injections>,
+    tags: Option<Query>,
+}
+
+impl Language {
+    /// The pack's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The grammar, for a parser.
+    #[must_use]
+    pub fn grammar(&self) -> &tree_sitter::Language {
+        &self.grammar
+    }
+
+    /// The query that names what a file defines, if the pack has one.
+    #[must_use]
+    pub fn tags(&self) -> Option<&Query> {
+        self.tags.as_ref()
+    }
+
+    /// One of the pack's queries: the same file from every pack it
+    /// inherits from, then its own. Empty if none of them has it.
+    fn query_text(packs: &Packs, pack: &Pack, file: &str, depth: usize) -> String {
+        let mut text = String::new();
+        if depth < 4 {
+            for inherited in &pack.inherits {
+                if let Some(parent) = packs.pack(inherited) {
+                    text.push_str(&Self::query_text(packs, parent, file, depth + 1));
+                    text.push('\n');
+                }
+            }
+        }
+        if let Ok(own) = fs::read_to_string(pack.root.join("queries").join(file)) {
+            text.push_str(&own);
+        }
+        text
+    }
+
+    /// Loads `pack`: its grammar from the library `drift-grammars` built,
+    /// and its queries. Ok(None) for a pack that has no grammar.
+    fn load(packs: &Packs, pack: &Pack) -> Result<Option<Self>, String> {
+        let Some(source) = &pack.grammar else {
+            return Ok(None);
+        };
+        let library = packs.grammar_file(pack);
+        if !library.exists() {
+            return Err(format!(
+                "its grammar is not built ({}); run make grammars",
+                library.display()
+            ));
+        }
+        let grammar =
+            grammar::load(&library, &source.symbol).map_err(|why| format!("its grammar: {why}"))?;
+        let compile = |file: &str| -> Result<Option<Query>, String> {
+            let text = Self::query_text(packs, pack, file, 0);
+            if text.trim().is_empty() {
+                return Ok(None);
+            }
+            Query::new(&grammar, &text)
+                .map(Some)
+                .map_err(|error| format!("queries/{file}: {error}"))
+        };
+
+        let highlights = match compile("highlights.scm")? {
+            Some(query) => query,
+            // A pack with a grammar and no colors still parses.
+            None => Query::new(&grammar, "").map_err(|error| error.to_string())?,
+        };
+        let paints = highlights
+            .capture_names()
+            .iter()
+            .map(|name| match *name {
+                "none" | "embedded" => Some(Role::Plain),
+                name => Some(Role::for_capture(name)).filter(|role| *role != Role::Plain),
+            })
+            .collect();
+
+        let injections = compile("injections.scm")?.and_then(|query| {
+            let content = query.capture_index_for_name("injection.content")?;
+            let language = query.capture_index_for_name("injection.language");
+            let mut fixed = Vec::new();
+            let mut include_children = Vec::new();
+            for pattern in 0..query.pattern_count() {
+                let settings = query.property_settings(pattern);
+                fixed.push(
+                    settings
+                        .iter()
+                        .find(|setting| &*setting.key == "injection.language")
+                        .and_then(|setting| setting.value.as_deref().map(str::to_string)),
+                );
+                include_children.push(
+                    settings
+                        .iter()
+                        .any(|setting| &*setting.key == "injection.include-children"),
+                );
+            }
+            Some(Injections {
+                query,
+                content,
+                language,
+                fixed,
+                include_children,
+            })
+        });
+
+        let tags = compile("tags.scm")?;
+        Ok(Some(Self {
+            name: pack.name.clone(),
+            grammar,
+            highlights,
+            paints,
+            injections,
+            tags,
+        }))
+    }
+
+    /// A parser for this language.
+    fn parser(&self) -> Parser {
+        let mut parser = Parser::new();
+        // The version was checked when the grammar was loaded.
+        let _ = parser.set_language(&self.grammar);
+        parser
+    }
+}
+
+/// The languages that have been asked for, loaded once each.
+pub struct Languages {
+    packs: Packs,
+    loaded: HashMap<String, Option<Arc<Language>>>,
+    problems: Vec<String>,
+}
+
+impl Languages {
+    /// Nothing is loaded until a file needs it.
+    #[must_use]
+    pub fn new(packs: Packs) -> Self {
+        Self {
+            packs,
+            loaded: HashMap::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    /// The packs these languages come from.
+    #[must_use]
+    pub fn packs(&self) -> &Packs {
+        &self.packs
+    }
+
+    /// The language of the pack called `name`, loading it the first
+    /// time. None if there is no such pack, it has no grammar, or it
+    /// cannot be loaded; the last is a problem, noted once.
+    pub fn get(&mut self, name: &str) -> Option<Arc<Language>> {
+        if let Some(known) = self.loaded.get(name) {
+            return known.clone();
+        }
+        let pack = self.packs.pack(name)?.clone();
+        let loaded = match Language::load(&self.packs, &pack) {
+            Ok(language) => language.map(Arc::new),
+            Err(why) => {
+                self.problems.push(format!("{name}: {why}"));
+                None
+            }
+        };
+        self.loaded.insert(name.to_string(), loaded.clone());
+        loaded
+    }
+
+    /// The language something inside a file calls `name`: a pack's name,
+    /// or what a modeline would call it, or an extension of its files.
+    /// A code block marked `py` is Python.
+    pub fn named(&mut self, name: &str) -> Option<Arc<Language>> {
+        let name = name.trim().to_lowercase();
+        let pack = self.packs.pack(&name).or_else(|| {
+            self.packs.all().iter().find(|pack| {
+                pack.detect.modes.contains(&name) || pack.detect.extensions.contains(&name)
+            })
+        })?;
+        let name = pack.name.clone();
+        self.get(&name)
+    }
+
+    /// What went wrong loading languages since this was last asked.
+    pub fn take_problems(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.problems)
+    }
+}
+
+/// The bytes of a node, for a query's predicates, read from the rope.
+struct RopeText<'a>(&'a Rope);
+
+/// The pieces of a stretch of a rope, as bytes.
+struct Pieces<'a>(Chunks<'a>);
+
+impl<'a> Iterator for Pieces<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        self.0.next().map(str::as_bytes)
+    }
+}
+
+impl<'a> TextProvider<&'a [u8]> for RopeText<'a> {
+    type I = Pieces<'a>;
+
+    fn text(&mut self, node: Node) -> Self::I {
+        Pieces(self.0.chunks(node.byte_range()))
+    }
+}
+
+/// What each byte of a stretch of text is painted as.
+struct Paint {
+    range: Range<usize>,
+    roles: Vec<Role>,
+}
+
+impl Paint {
+    fn new(range: Range<usize>) -> Self {
+        let roles = vec![Role::Plain; range.len()];
+        Self { range, roles }
+    }
+
+    /// Paints the part of `over` that is in range.
+    fn fill(&mut self, over: Range<usize>, role: Role) {
+        let start = over.start.max(self.range.start);
+        let end = over.end.min(self.range.end);
+        if start < end {
+            self.roles[start - self.range.start..end - self.range.start].fill(role);
+        }
+    }
+
+    /// Runs of one role, plain left out.
+    fn spans(&self) -> Vec<Span> {
+        let mut spans: Vec<Span> = Vec::new();
+        for (index, role) in self.roles.iter().enumerate() {
+            if *role == Role::Plain {
+                continue;
+            }
+            let at = self.range.start + index;
+            match spans.last_mut() {
+                Some(last) if last.end == at && last.role == *role => last.end = at + 1,
+                _ => spans.push(Span {
+                    start: at,
+                    end: at + 1,
+                    role: *role,
+                }),
+            }
+        }
+        spans
+    }
+}
+
+/// One document's syntax tree.
+pub struct Syntax {
+    language: Arc<Language>,
+    parser: Parser,
+    tree: Option<Tree>,
+    /// Whether `tree` is the tree of the text as it is now.
+    current: bool,
+    /// Trees of the languages found inside this one, by language and
+    /// where the text is. Emptied whenever the text changes.
+    inner: RefCell<HashMap<(String, usize, usize), Option<Tree>>>,
+}
+
+impl Syntax {
+    /// A document in `language`, not yet parsed.
+    #[must_use]
+    pub fn new(language: Arc<Language>) -> Self {
+        let parser = language.parser();
+        Self {
+            language,
+            parser,
+            tree: None,
+            current: false,
+            inner: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// The document's language.
+    #[must_use]
+    pub fn language(&self) -> &Arc<Language> {
+        &self.language
+    }
+
+    /// The tree as last parsed, moved along by any edits since.
+    #[must_use]
+    pub fn tree(&self) -> Option<&Tree> {
+        self.tree.as_ref()
+    }
+
+    /// Whether the tree is the tree of the text as it is now. False
+    /// before the first parse and after an edit.
+    #[must_use]
+    pub fn is_current(&self) -> bool {
+        self.current
+    }
+
+    /// Tells the tree what changed in the text, so that the next parse
+    /// reuses everything the changes did not touch, and so that colors
+    /// asked for before then are at least in the right place.
+    pub fn edit(&mut self, changes: &[TextChange]) {
+        if changes.is_empty() {
+            return;
+        }
+        let point = |point: drift_buffer::Point| Point::new(point.row, point.column);
+        if let Some(tree) = &mut self.tree {
+            for change in changes {
+                tree.edit(&InputEdit {
+                    start_byte: change.start,
+                    old_end_byte: change.old_end,
+                    new_end_byte: change.new_end,
+                    start_position: point(change.start_point),
+                    old_end_position: point(change.old_end_point),
+                    new_end_position: point(change.new_end_point),
+                });
+            }
+        }
+        self.current = false;
+        self.inner.borrow_mut().clear();
+    }
+
+    /// Forgets the tree: the text changed in ways that were not kept
+    /// track of.
+    pub fn reset(&mut self) {
+        self.tree = None;
+        self.current = false;
+        self.inner.borrow_mut().clear();
+    }
+
+    /// Parses `text`, reusing what it can of the last tree. True when
+    /// the tree is current afterwards.
+    pub fn parse(&mut self, text: &Rope) -> bool {
+        self.parse_until(text, None)
+    }
+
+    /// Parses `text` for at most `budget`. False if it ran out of time,
+    /// in which case nothing has changed and the parse is still owed.
+    pub fn parse_within(&mut self, text: &Rope, budget: Duration) -> bool {
+        self.parse_until(text, Some(Instant::now() + budget))
+    }
+
+    fn parse_until(&mut self, text: &Rope, deadline: Option<Instant>) -> bool {
+        if self.current {
+            return true;
+        }
+        match parse(&mut self.parser, text, self.tree.as_ref(), deadline) {
+            Some(tree) => {
+                self.adopt(tree);
+                true
+            }
+            None => {
+                // Half a parse is of no use once the text moves on.
+                self.parser.reset();
+                false
+            }
+        }
+    }
+
+    /// Takes `tree` as the tree of the text as it is now. For a tree
+    /// parsed elsewhere (see [`parse_apart`]).
+    pub fn adopt(&mut self, tree: Tree) {
+        self.tree = Some(tree);
+        self.current = true;
+        self.inner.borrow_mut().clear();
+    }
+
+    /// What each piece of `range` of `text` is. Empty before the first
+    /// parse. After an edit and before the next parse the answer comes
+    /// from the old tree, moved along with the edits: right nearly
+    /// everywhere, and right everywhere once the parse is done.
+    #[must_use]
+    pub fn highlight(
+        &self,
+        text: &Rope,
+        range: Range<usize>,
+        languages: &mut Languages,
+    ) -> Vec<Span> {
+        let end = range.end.min(text.len_bytes());
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        if range.start >= end {
+            return Vec::new();
+        }
+        let mut paint = Paint::new(range.start..end);
+        self.paint(
+            &self.language,
+            tree,
+            text,
+            range.start..end,
+            languages,
+            0,
+            &mut paint,
+        );
+        paint.spans()
+    }
+
+    /// Paints `range` from `tree`, a tree of `language`, and then from
+    /// the languages inside it.
+    #[allow(clippy::too_many_arguments)]
+    fn paint(
+        &self,
+        language: &Language,
+        tree: &Tree,
+        text: &Rope,
+        range: Range<usize>,
+        languages: &mut Languages,
+        depth: usize,
+        paint: &mut Paint,
+    ) {
+        // Every capture that touches the range. A capture inside another
+        // paints over it, and of two on the same node the one whose
+        // pattern comes later in the query wins: outer first, then by
+        // pattern.
+        let mut found: Vec<(usize, usize, usize, Role)> = Vec::new();
+        let mut cursor = QueryCursor::new();
+        cursor.set_byte_range(range.clone());
+        let mut captures = cursor.captures(&language.highlights, tree.root_node(), RopeText(text));
+        while let Some((matched, index)) = captures.next() {
+            let capture = matched.captures()[*index];
+            if let Some(role) = language.paints[capture.index as usize] {
+                found.push((
+                    capture.node.start_byte(),
+                    capture.node.end_byte(),
+                    matched.pattern_index,
+                    role,
+                ));
+            }
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+        for (start, end, _, role) in found {
+            paint.fill(start..end, role);
+        }
+
+        let Some(injections) = &language.injections else {
+            return;
+        };
+        if depth >= MAX_INJECTION_DEPTH {
+            return;
+        }
+        // The stretches of another language that touch the range.
+        let mut inside: Vec<(String, Vec<tree_sitter::Range>)> = Vec::new();
+        let mut cursor = QueryCursor::new();
+        cursor.set_byte_range(range.clone());
+        let mut matches = cursor.matches(&injections.query, tree.root_node(), RopeText(text));
+        while let Some(matched) = matches.next() {
+            let named = injections.language.and_then(|capture| {
+                matched
+                    .captures()
+                    .iter()
+                    .find(|found| found.index == capture)
+                    .map(|found| text.slice_to_string(found.node.byte_range()))
+            });
+            let Some(name) = injections.fixed[matched.pattern_index].clone().or(named) else {
+                continue;
+            };
+            for capture in matched
+                .captures()
+                .iter()
+                .filter(|found| found.index == injections.content)
+            {
+                let ranges = content_ranges(
+                    capture.node,
+                    injections.include_children[matched.pattern_index],
+                );
+                if !ranges.is_empty() {
+                    inside.push((name.clone(), ranges));
+                }
+            }
+        }
+        for (name, ranges) in inside {
+            let Some(inner) = languages.named(&name) else {
+                continue;
+            };
+            let (start, end) = (ranges[0].start_byte, ranges[ranges.len() - 1].end_byte);
+            let key = (inner.name.clone(), start, end);
+            let cached = self.inner.borrow().get(&key).cloned();
+            let tree = cached.unwrap_or_else(|| {
+                let mut parser = inner.parser();
+                let tree = parser
+                    .set_included_ranges(&ranges)
+                    .ok()
+                    .and_then(|()| parse(&mut parser, text, None, None));
+                self.inner.borrow_mut().insert(key, tree.clone());
+                tree
+            });
+            let Some(tree) = tree else {
+                continue;
+            };
+            // What the outer language made of this text gives way to
+            // what the inner one makes of it.
+            for part in &ranges {
+                paint.fill(part.start_byte..part.end_byte, Role::Plain);
+            }
+            let within = start.max(range.start)..end.min(range.end);
+            if within.start < within.end {
+                self.paint(&inner, &tree, text, within, languages, depth + 1, paint);
+            }
+        }
+    }
+}
+
+/// The parts of `node` that are text in another language: all of it, or
+/// all of it but its children (which belong to the language around it).
+fn content_ranges(node: Node, include_children: bool) -> Vec<tree_sitter::Range> {
+    if include_children || node.child_count() == 0 {
+        return vec![node.range()];
+    }
+    let mut ranges = Vec::new();
+    let mut at = (node.start_byte(), node.start_position());
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.start_byte() > at.0 {
+            ranges.push(tree_sitter::Range {
+                start_byte: at.0,
+                end_byte: child.start_byte(),
+                start_point: at.1,
+                end_point: child.start_position(),
+            });
+        }
+        at = (child.end_byte(), child.end_position());
+    }
+    if node.end_byte() > at.0 {
+        ranges.push(tree_sitter::Range {
+            start_byte: at.0,
+            end_byte: node.end_byte(),
+            start_point: at.1,
+            end_point: node.end_position(),
+        });
+    }
+    ranges
+}
+
+/// Parses `text` with `parser`, from `old` if there is one, stopping at
+/// `deadline`. None if it was stopped.
+fn parse(
+    parser: &mut Parser,
+    text: &Rope,
+    old: Option<&Tree>,
+    deadline: Option<Instant>,
+) -> Option<Tree> {
+    let length = text.len_bytes();
+    let mut read = |offset: usize, _: Point| text.chunks(offset..length).next().unwrap_or("");
+    let mut out_of_time = |_: &tree_sitter::ParseState| match deadline {
+        Some(deadline) if Instant::now() >= deadline => ControlFlow::Break(()),
+        _ => ControlFlow::Continue(()),
+    };
+    let options = ParseOptions::new().progress_callback(&mut out_of_time);
+    parser.parse_with_options(&mut read, old, Some(options))
+}
+
+/// Parses all of `text` as `language`, from `old` if there is one, on
+/// whatever thread calls it. This is how a large file is parsed without
+/// holding up typing: a worker gets a copy of the rope (a pointer) and
+/// the last tree, and its result is handed to [`Syntax::adopt`].
+#[must_use]
+pub fn parse_apart(language: &Language, text: &Rope, old: Option<&Tree>) -> Option<Tree> {
+    parse(&mut language.parser(), text, old, None)
+}

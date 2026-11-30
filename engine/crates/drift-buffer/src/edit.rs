@@ -14,6 +14,45 @@ pub enum Bias {
     After,
 }
 
+/// A place in text as a row and a column, the column in bytes from the
+/// start of the row. This is how a syntax tree counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Point {
+    /// The line, from 0.
+    pub row: usize,
+    /// Bytes from the start of the line.
+    pub column: usize,
+}
+
+/// One edit as it happened: what a syntax tree needs to be told to stay
+/// in step with the text. Every position is in the text as the change
+/// before this one left it, except where the new text ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextChange {
+    /// Where the change starts, in bytes.
+    pub start: usize,
+    /// Where the text it replaced ended.
+    pub old_end: usize,
+    /// Where the text it put there ends.
+    pub new_end: usize,
+    /// `start` as a row and column.
+    pub start_point: Point,
+    /// `old_end` as a row and column.
+    pub old_end_point: Point,
+    /// `new_end` as a row and column, in the text after the change.
+    pub new_end_point: Point,
+}
+
+/// What [`crate::Buffer::take_changes`] hands over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Changes {
+    /// Every change since the last time, in the order they happened.
+    Exact(Vec<TextChange>),
+    /// More changes than are kept happened with nobody taking them. Start
+    /// over from the text.
+    Lost,
+}
+
 /// Replace the bytes in `range` with `text`. An empty range inserts; empty
 /// text deletes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +114,52 @@ impl Transaction {
         self.edits
             .iter()
             .all(|edit| edit.range.is_empty() && edit.text.is_empty())
+    }
+
+    /// What applying this to `rope` will change, one [`TextChange`] for
+    /// each edit that does anything, the last edit first.
+    ///
+    /// Back to front is the order the edits are applied in, and it makes
+    /// every position simple: an edit further on moves nothing before
+    /// it, so each change's start and old end are where they are in
+    /// `rope` now.
+    #[must_use]
+    pub fn changes(&self, rope: &Rope) -> Vec<TextChange> {
+        let point_at = |offset: usize| {
+            let row = rope.byte_to_line(offset);
+            Point {
+                row,
+                column: offset - rope.line_to_byte(row),
+            }
+        };
+        self.edits
+            .iter()
+            .rev()
+            .filter(|edit| !(edit.range.is_empty() && edit.text.is_empty()))
+            .map(|edit| {
+                let start = rope.floor_char_boundary(edit.range.start);
+                let old_end = rope.floor_char_boundary(edit.range.end).max(start);
+                let start_point = point_at(start);
+                let new_end_point = match edit.text.rfind('\n') {
+                    None => Point {
+                        row: start_point.row,
+                        column: start_point.column + edit.text.len(),
+                    },
+                    Some(last_break) => Point {
+                        row: start_point.row + edit.text.matches('\n').count(),
+                        column: edit.text.len() - last_break - 1,
+                    },
+                };
+                TextChange {
+                    start,
+                    old_end,
+                    new_end: start + edit.text.len(),
+                    start_point,
+                    old_end_point: point_at(old_end),
+                    new_end_point,
+                }
+            })
+            .collect()
     }
 
     /// Applies every edit to `rope` and returns the transaction that undoes
