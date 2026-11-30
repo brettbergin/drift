@@ -15,7 +15,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use drift_kernel::{Engine, RowEstimate, Viewport};
-pub use drift_kernel::{LineCaret as DriftCaret, LineSpan as DriftSpan, LineStyle as DriftStyle};
+pub use drift_kernel::{
+    LineCaret as DriftCaret, LineMark as DriftMark, LineSpan as DriftSpan, LineStyle as DriftStyle,
+};
 
 /// The engine's version as a static NUL-terminated UTF-8 string, for example
 /// `"0.0.1"`. Never null. The caller must not free it.
@@ -70,6 +72,12 @@ pub struct DriftLine {
     pub styles: *const DriftStyle,
     /// Entries at `styles`.
     pub style_count: u32,
+    /// The stretches of this line that are picked out for a reason
+    /// other than what they are (the bracket by the caret and its
+    /// partner), in order. None for a long line or a slice.
+    pub marks: *const DriftMark,
+    /// Entries at `marks`.
+    pub mark_count: u32,
     /// Whether the line is too long to hand over whole. A long line of a
     /// viewport comes without text, carets, or selections: ask for those
     /// in slices, with `drift_line_slice`.
@@ -92,6 +100,8 @@ impl Default for DriftLine {
             span_count: 0,
             styles: std::ptr::null(),
             style_count: 0,
+            marks: std::ptr::null(),
+            mark_count: 0,
             is_long: false,
             length: 0,
             start: 0,
@@ -101,11 +111,12 @@ impl Default for DriftLine {
 
 /// `line` of `viewport` as C reads it, pointing into the viewport.
 fn lend(viewport: &Viewport, line: &drift_kernel::ViewLine) -> DriftLine {
-    let (text, carets, spans, styles) = (
+    let (text, carets, spans, styles, marks) = (
         viewport.text(line),
         viewport.carets(line),
         viewport.selections(line),
         viewport.styles(line),
+        viewport.marks(line),
     );
     DriftLine {
         text: text.as_ptr(),
@@ -116,6 +127,8 @@ fn lend(viewport: &Viewport, line: &drift_kernel::ViewLine) -> DriftLine {
         span_count: spans.len() as u32,
         styles: styles.as_ptr(),
         style_count: styles.len() as u32,
+        marks: marks.as_ptr(),
+        mark_count: marks.len() as u32,
         is_long: line.long,
         length: line.length,
         start: line.start,

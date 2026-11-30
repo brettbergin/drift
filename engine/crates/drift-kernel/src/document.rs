@@ -3,6 +3,7 @@
 //! UTF-16 units) and the byte offsets everything inside uses.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
@@ -11,7 +12,7 @@ use drift_syntax::Languages;
 use serde_json::{Value, json};
 
 use crate::syntax::DocSyntax;
-use crate::viewport::Viewport;
+use crate::viewport::{MARK_BRACKET, Viewport};
 
 /// The file a document is saved to.
 pub struct FileState {
@@ -45,7 +46,15 @@ pub struct Document {
     /// cell because a viewport, which only reads, is what takes in a
     /// parse that finished elsewhere.
     pub syntax: RefCell<Option<DocSyntax>>,
+    /// For each view, the bracket by its caret and that bracket's
+    /// partner as last worked out, and the revision and caret that was
+    /// for.
+    pub brackets: RefCell<HashMap<usize, BracketsBy>>,
 }
+
+/// A revision and a caret, and the bracket by that caret with its
+/// partner, if there is one.
+type BracketsBy = ((u64, usize), Option<(usize, usize)>);
 
 /// Whether the byte at `offset` of `text` is code, by the rules any
 /// text is colored by: not in quotes that close, and not in a comment.
@@ -80,6 +89,7 @@ impl Document {
             language_chosen: false,
             grown: None,
             syntax: RefCell::new(None),
+            brackets: RefCell::new(HashMap::new()),
         }
     }
 
@@ -181,6 +191,82 @@ impl Document {
                 viewport.pending = syntax.pending();
             }
             None => viewport.paint_generic(),
+        }
+    }
+
+    /// The pair the bracket at byte `at` is one of: as the tree has
+    /// it, or for text in no language, by counting.
+    fn bracket_pair(&self, at: usize) -> Option<(usize, usize)> {
+        let text = self.buffer.text();
+        match self.syntax.borrow().as_ref() {
+            Some(syntax) => syntax.bracket_pair(text, at),
+            None => drift_syntax::generic::bracket_pair(text, at),
+        }
+    }
+
+    /// The bracket by a caret at byte `caret`, and its partner: the
+    /// bracket after the caret if that is one of a pair, or else the one
+    /// before it.
+    pub fn brackets_by(&self, caret: usize) -> Option<(usize, usize)> {
+        let partner_of = |at: usize| {
+            self.bracket_pair(at)
+                .map(|(open, close)| (at, if at == open { close } else { open }))
+        };
+        partner_of(caret).or_else(|| {
+            // A bracket is one byte, so the one before starts one back.
+            let before = caret.checked_sub(1)?;
+            self.buffer
+                .text()
+                .is_char_boundary(before)
+                .then(|| partner_of(before))?
+        })
+    }
+
+    /// Marks, in `viewport`, the bracket by the caret of view number
+    /// `view` and its partner. Only for the caret the view follows, and
+    /// only while it selects nothing.
+    pub fn mark(&self, viewport: &mut Viewport, view: usize) {
+        let primary = self.selections(view).primary();
+        if !primary.is_empty() {
+            viewport.mark(&[]);
+            return;
+        }
+        // Asked every time the view is drawn, and the answer changes
+        // only with the text or the caret, unless a parse is still to
+        // come.
+        let key = (self.buffer.revision(), primary.head);
+        let pending = self
+            .syntax
+            .borrow()
+            .as_ref()
+            .is_some_and(DocSyntax::pending);
+        let known = self
+            .brackets
+            .borrow()
+            .get(&view)
+            .filter(|(of, _)| *of == key)
+            .map(|(_, pair)| *pair);
+        let pair = match known {
+            Some(pair) => pair,
+            None => {
+                let pair = self.brackets_by(primary.head);
+                if pending {
+                    self.brackets.borrow_mut().remove(&view);
+                } else {
+                    self.brackets.borrow_mut().insert(view, (key, pair));
+                }
+                pair
+            }
+        };
+        match pair {
+            Some((near, partner)) => {
+                let (first, second) = (near.min(partner), near.max(partner));
+                viewport.mark(&[
+                    (first..first + 1, MARK_BRACKET),
+                    (second..second + 1, MARK_BRACKET),
+                ]);
+            }
+            None => viewport.mark(&[]),
         }
     }
 

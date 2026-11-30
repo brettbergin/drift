@@ -1069,6 +1069,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                     selectedRects.append(rect)
                 }
 
+                for mark in UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count))
+                    where Int32(mark.kind) == DRIFT_MARK_BRACKET {
+                    let start = offset(of: UInt64(mark.start), on: shapedLine)
+                    let end = offset(of: UInt64(mark.end), on: shapedLine)
+                    drawBracketMark(CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight), in: context)
+                }
+
                 context.textPosition = CGPoint(x: lineX, y: baseline)
                 CTLineDraw(shapedLine, context)
 
@@ -1140,6 +1147,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
                 let spans = UnsafeBufferPointer(start: line.spans, count: Int(line.span_count))
                 let carets = UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count))
+                let marks = UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count))
                 context.saveGState()
                 context.clip(to: textArea)
                 // Only the rows in view: a long line can have thousands.
@@ -1179,6 +1187,16 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                         let rect = CGRect(x: origin.x + start, y: rowTop, width: end - start, height: lineHeight)
                         context.fill(rect)
                         selectedRects.append(rect)
+                    }
+
+                    for mark in marks where Int32(mark.kind) == DRIFT_MARK_BRACKET {
+                        // The part of the mark on this row.
+                        let from = max(Int(mark.start), columns.lowerBound)
+                        let to = min(Int(mark.end), columns.upperBound)
+                        guard from < to else { continue }
+                        let start = layout.x(of: from, row: row)
+                        let end = layout.x(of: to, row: row)
+                        drawBracketMark(CGRect(x: origin.x + start, y: rowTop, width: end - start, height: lineHeight), in: context)
                     }
 
                     context.textPosition = CGPoint(x: rowX, y: baseline)
@@ -1222,6 +1240,14 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 context.restoreGState()
             }
         }
+    }
+
+    /// Picks out a bracket: a rounded box behind the cell it is in.
+    private func drawBracketMark(_ cell: CGRect, in context: CGContext) {
+        let box = cell.insetBy(dx: 0, dy: 1)
+        context.setFillColor(theme.bracketMark.cgColor)
+        context.addPath(CGPath(roundedRect: box, cornerWidth: 2, cornerHeight: 2, transform: nil))
+        context.fillPath()
     }
 
     /// The character a block or underline cursor at `column` sits on:
@@ -1528,6 +1554,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     @objc public func shrinkSelection(_: Any?) {
         perform { try document.shrinkSelection() }
+    }
+
+    @objc public func goToMatchingBracket(_: Any?) {
+        perform { try document.goToMatchingBracket() }
     }
 
     @objc public func selectNextOccurrence(_: Any?) {

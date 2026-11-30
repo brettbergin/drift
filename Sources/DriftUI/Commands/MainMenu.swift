@@ -108,6 +108,7 @@ public enum MainMenu {
             ShellCommand("go.command_palette", "Command Palette...", #selector(EditorWindowController.showCommandPalette(_:)), "cmd+shift+p"),
             ShellCommand("go.line", "Go to Line...", #selector(EditorWindowController.showGoToLine(_:)), "ctrl+g"),
             ShellCommand("go.symbol", "Go to Symbol...", #selector(EditorWindowController.showGoToSymbol(_:)), "cmd+shift+o"),
+            ShellCommand("go.matching_bracket", "Go to Matching Bracket", #selector(EditorView.goToMatchingBracket(_:)), "cmd+shift+\\"),
         ]),
         ("Window", [
             ShellCommand("window.minimize", "Minimize", #selector(NSWindow.performMiniaturize(_:)), "cmd+m"),

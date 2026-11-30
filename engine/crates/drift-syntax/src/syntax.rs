@@ -20,8 +20,8 @@ use tree_sitter::{
     StreamingIterator, TextProvider, Tree,
 };
 
-use crate::grammar;
 use crate::{Pack, Packs, Role};
+use crate::{generic, grammar};
 
 /// A stretch of text that is all one thing. Offsets are bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -535,6 +535,60 @@ impl Syntax {
             });
         }
         symbols
+    }
+
+    /// The pair the bracket at byte `at` of `text` is one of: where the
+    /// opening one is and where the closing one is. None if there is no
+    /// bracket there, or it has no partner.
+    ///
+    /// A bracket that is a token of the language has for its partner
+    /// the token beside it in the same node, so one in a string is
+    /// never the partner of one in code. A bracket inside a string, a
+    /// comment, or prose pairs by counting, within that piece of text.
+    #[must_use]
+    pub fn bracket_pair(&self, text: &Rope, at: usize) -> Option<(usize, usize)> {
+        let tree = self.tree.as_ref()?;
+        let (open, close, opens) = generic::bracket(text.char_at(at)?)?;
+        let leaf = tree.root_node().descendant_for_byte_range(at, at + 1)?;
+        // A token that is a bracket, or that ends in one: a template's
+        // `${` opens what `}` closes.
+        let token = |node: &Node| node.child_count() == 0 && !node.is_named() && !node.is_missing();
+        let opening = |node: &Node| token(node) && node.kind().ends_with(open);
+        let closing = |node: &Node| token(node) && node.kind().starts_with(close);
+        let is_one = if opens {
+            opening(&leaf) && leaf.end_byte() == at + 1
+        } else {
+            closing(&leaf) && leaf.start_byte() == at
+        };
+        if !is_one {
+            // Text the language does not look inside.
+            return generic::count_pair(text, at, leaf.byte_range());
+        }
+        let mut depth = 0_usize;
+        let mut node = leaf;
+        loop {
+            node = if opens {
+                node.next_sibling()?
+            } else {
+                node.prev_sibling()?
+            };
+            let (same, other) = if opens {
+                (opening(&node), closing(&node))
+            } else {
+                (closing(&node), opening(&node))
+            };
+            if other && depth == 0 {
+                return Some(if opens {
+                    (at, node.start_byte())
+                } else {
+                    (node.end_byte() - 1, at)
+                });
+            } else if other {
+                depth -= 1;
+            } else if same {
+                depth += 1;
+            }
+        }
     }
 
     /// Whether the tree is the tree of the text as it is now. False

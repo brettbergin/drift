@@ -29,8 +29,8 @@ fn engine_version_pointer_is_stable_across_calls() {
 #[test]
 fn abi_version_matches_the_kernel() {
     assert_eq!(drift_abi_version(), drift_kernel::ABI_VERSION);
-    // 3: lines say how long they are, and long ones come in slices.
-    assert_eq!(drift_abi_version(), 4);
+    // 5: lines come with their marks.
+    assert_eq!(drift_abi_version(), 5);
 }
 
 /// A viewport as read back through its pointers: the header, the text of
@@ -190,6 +190,36 @@ fn the_colors_of_a_line_are_readable_through_pointers() {
     assert_eq!(
         found,
         vec![(4, 7, role("string")), (8, 12, role("comment"))]
+    );
+}
+
+#[test]
+fn the_marks_of_a_line_are_readable_through_pointers() {
+    // The bracket by the caret and its partner; no packs here, so they
+    // pair by counting.
+    let engine = Handle::new();
+    let doc = engine.result("doc.new", json!({"text": "\u{e9}(a)\n"}))["id"]
+        .as_u64()
+        .expect("an id");
+    engine.result("cursor.set", json!({"doc": doc, "line": 0, "column": 1}));
+    let mut viewport = DriftViewport::default();
+    // SAFETY: a live engine and a viewport to fill.
+    assert!(unsafe { drift_viewport(engine.0, doc, 0, 1, &mut viewport) });
+    // SAFETY: `lines` holds one entry until the next call on this engine.
+    let line = unsafe { &*viewport.lines };
+    assert_eq!(line.mark_count, 2);
+    // SAFETY: `marks` holds `mark_count` entries for as long.
+    let marks = unsafe { std::slice::from_raw_parts(line.marks, line.mark_count as usize) };
+    let found: Vec<(u32, u32, u8)> = marks
+        .iter()
+        .map(|mark| (mark.start, mark.end, mark.kind))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (1, 2, drift_kernel::MARK_BRACKET),
+            (3, 4, drift_kernel::MARK_BRACKET)
+        ]
     );
 }
 

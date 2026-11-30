@@ -179,6 +179,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case cursorAddVertically = "cursor.add_vertically"
     case cursorKeepPrimary = "cursor.keep_primary"
     case cursorList = "cursor.list"
+    case cursorMatchingBracket = "cursor.matching_bracket"
     case cursorMove = "cursor.move"
     case cursorSelectAll = "cursor.select_all"
     case cursorSelectLine = "cursor.select_line"

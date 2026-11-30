@@ -65,6 +65,16 @@ typedef struct {
     uint8_t role;   // which role: the command syntax.roles names them in order
 } DriftStyle;
 
+// A stretch of a line that is picked out for a reason other than what it is.
+typedef struct {
+    uint32_t start; // UTF-16 units from the start of the line
+    uint32_t end;   // UTF-16 units from the start of the line
+    uint8_t kind;   // why: DRIFT_MARK_BRACKET
+} DriftMark;
+
+// The bracket by the caret, or its partner.
+#define DRIFT_MARK_BRACKET 0
+
 // One line to draw, or one slice of a line.
 typedef struct {
     const uint8_t *text; // UTF-8, not NUL-terminated, no line ending
@@ -76,6 +86,9 @@ typedef struct {
     const DriftStyle *styles; // what each colored stretch is, in order; none
                               // for a long line or a slice
     uint32_t style_count;
+    const DriftMark *marks; // what is picked out on the line, in order; none
+                            // for a long line or a slice
+    uint32_t mark_count;
     bool is_long;    // too long to hand over whole: a long line of a viewport has no
                      // text, carets or spans; ask for them with drift_line_slice
     uint64_t length; // UTF-16 units in the whole line

@@ -358,6 +358,13 @@ public final class EditorDocument {
         try change(.cursorSelectNextOccurrence, target)
     }
 
+    /// Puts every cursor that is by a bracket just before that
+    /// bracket's partner.
+    @discardableResult
+    public func goToMatchingBracket() throws(EngineError) -> DocumentChange {
+        try change(.cursorMatchingBracket, target)
+    }
+
     /// Comments out the lines the cursors are on, or brings them back,
     /// the way the document's language writes a comment.
     @discardableResult

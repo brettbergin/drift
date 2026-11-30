@@ -33,7 +33,9 @@ use document::Document;
 use drift_syntax::{Languages, Packs, Role};
 pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
 pub use syntax::PARSE_NOW_BYTES;
-pub use viewport::{LineCaret, LineSpan, LineStyle, MAX_LINE_BYTES, ViewLine, Viewport};
+pub use viewport::{
+    LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET, MAX_LINE_BYTES, ViewLine, Viewport,
+};
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.
 ///
@@ -56,7 +58,9 @@ pub fn version() -> &'static str {
 /// not change.)
 /// 4: a line comes with what each stretch of it is, for coloring, and a
 /// viewport says whether more colors are on their way.
-pub const ABI_VERSION: u32 = 4;
+/// 5: a line comes with its marks: the bracket by the caret and its
+/// partner.
+pub const ABI_VERSION: u32 = 5;
 
 /// The name of each role a stretch of text can have, by number: what
 /// [`LineStyle::role`] counts in. The shell holds the same list.
@@ -302,6 +306,7 @@ impl Engine {
             Some((document, view)) => {
                 viewport.fill(&document.buffer, view, first_line, count);
                 document.paint(viewport, &mut self.languages.borrow_mut());
+                document.mark(viewport, view);
                 true
             }
             None => false,

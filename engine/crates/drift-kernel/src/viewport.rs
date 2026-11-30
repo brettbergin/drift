@@ -52,6 +52,22 @@ pub struct LineStyle {
     pub role: u8,
 }
 
+/// A stretch of a line that is picked out for a reason other than what
+/// it is. Laid out for C: the shell reads these in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct LineMark {
+    /// UTF-16 units from the start of the line.
+    pub start: u32,
+    /// UTF-16 units from the start of the line.
+    pub end: u32,
+    /// Why: [`MARK_BRACKET`].
+    pub kind: u8,
+}
+
+/// The kind of mark on the bracket by the caret and on its partner.
+pub const MARK_BRACKET: u8 = 0;
+
 /// One line of a [`Viewport`], or one slice of a line. Its text, carets,
 /// and selections are read through the viewport.
 #[derive(Clone, Debug, Default)]
@@ -71,6 +87,7 @@ pub struct ViewLine {
     carets: Range<usize>,
     spans: Range<usize>,
     styles: Range<usize>,
+    marks: Range<usize>,
     /// The bytes of the document the line's text is.
     bytes: Range<usize>,
 }
@@ -98,6 +115,7 @@ pub struct Viewport {
     carets: Vec<LineCaret>,
     spans: Vec<LineSpan>,
     styles: Vec<LineStyle>,
+    marks: Vec<LineMark>,
 }
 
 /// The bytes of `line` without its line ending: a carriage return before
@@ -173,6 +191,54 @@ impl Viewport {
     #[must_use]
     pub fn styles(&self, line: &ViewLine) -> &[LineStyle] {
         self.styles.get(line.styles.clone()).unwrap_or(&[])
+    }
+
+    /// The marks on `line`, in order. Empty for a long line.
+    #[must_use]
+    pub fn marks(&self, line: &ViewLine) -> &[LineMark] {
+        self.marks.get(line.marks.clone()).unwrap_or(&[])
+    }
+
+    /// Marks the lines from `marked`: stretches of the document, in
+    /// bytes and in order, and the kind of mark each is. In place of
+    /// any marks there were. A long line gets none.
+    pub fn mark(&mut self, marked: &[(Range<usize>, u8)]) {
+        self.marks.clear();
+        // The first mark that could touch the line being looked at.
+        let mut next = 0;
+        for index in 0..self.lines.len() {
+            let (bytes, text, long) = {
+                let line = &self.lines[index];
+                (line.bytes.clone(), line.text.clone(), line.long)
+            };
+            let first = self.marks.len();
+            if !long {
+                while next < marked.len() && marked[next].0.end <= bytes.start {
+                    next += 1;
+                }
+                let mut columns = Columns::new(self.text.get(text).unwrap_or(""));
+                let mut at = next;
+                while at < marked.len() && marked[at].0.start < bytes.end {
+                    let (range, kind) = &marked[at];
+                    let from = range.start.max(bytes.start) - bytes.start;
+                    let to = range.end.min(bytes.end) - bytes.start;
+                    let (start, end) = (columns.at(from), columns.at(to));
+                    if start < end {
+                        self.marks.push(LineMark {
+                            start,
+                            end,
+                            kind: *kind,
+                        });
+                    }
+                    if range.end > bytes.end {
+                        // It goes on, onto the next line.
+                        break;
+                    }
+                    at += 1;
+                }
+            }
+            self.lines[index].marks = first..self.marks.len();
+        }
     }
 
     /// The bytes of the document that the lines here are, first to
@@ -262,6 +328,7 @@ impl Viewport {
         self.carets.clear();
         self.spans.clear();
         self.styles.clear();
+        self.marks.clear();
         self.pending = false;
 
         let primary_line = rope.byte_to_line(primary.head);
@@ -311,6 +378,7 @@ impl Viewport {
                     carets: self.carets.len()..self.carets.len(),
                     spans: self.spans.len()..self.spans.len(),
                     styles: 0..0,
+                    marks: 0..0,
                     bytes: content.clone(),
                 });
                 continue;
@@ -371,6 +439,7 @@ impl Viewport {
                 carets: carets_start..self.carets.len(),
                 spans: spans_start..self.spans.len(),
                 styles: 0..0,
+                marks: 0..0,
                 bytes: content.clone(),
             });
         }
@@ -470,8 +539,9 @@ impl Viewport {
             text: 0..self.text.len(),
             carets: 0..self.carets.len(),
             spans: 0..self.spans.len(),
-            // A slice comes without colors.
+            // A slice comes without colors or marks.
             styles: 0..0,
+            marks: 0..0,
             bytes: 0..0,
         });
         true

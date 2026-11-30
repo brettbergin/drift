@@ -87,6 +87,7 @@ terminal split an editor.
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
 | `go.line` | Go to Line... | `ctrl+g` |
 | `go.symbol` | Go to Symbol...: a list of what the file defines (functions, classes, headings); choosing one goes to it | `cmd+shift+o` |
+| `go.matching_bracket` | Go to Matching Bracket: each cursor by a bracket goes to just before its partner | `cmd+shift+\` |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
 

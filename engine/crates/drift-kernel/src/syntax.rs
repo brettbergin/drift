@@ -217,6 +217,11 @@ impl DocSyntax {
             .any(|span| matches!(span.role, Role::String | Role::Comment | Role::Escape))
     }
 
+    /// The pair the bracket at byte `at` of `text` is one of.
+    pub fn bracket_pair(&self, text: &Rope, at: usize) -> Option<(usize, usize)> {
+        self.syntax.bracket_pair(text, at)
+    }
+
     /// What `text` defines, in the order of the text.
     pub fn outline(&self, text: &Rope) -> Vec<Symbol> {
         self.syntax.outline(text)

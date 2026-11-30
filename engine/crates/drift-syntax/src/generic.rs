@@ -7,7 +7,168 @@
 //! it gives way: a quote that never closes is not a string, and neither
 //! is an apostrophe.
 
+use std::ops::Range;
+
+use drift_rope::Rope;
+
 use crate::{Role, Span};
+
+/// How far from a bracket its partner is looked for, in bytes, in text
+/// that has no tree to say where it is.
+pub const BRACKET_SCAN_BYTES: usize = 64 * 1024;
+
+/// The pair the bracket at byte `at` of `text` is one of, in text that
+/// is in no language: where the opening one is and where the closing
+/// one is. Brackets pair by counting, leaving out those that the colors
+/// any text has call a string or a comment; one that is itself in a
+/// string or a comment pairs within it. None if there is no bracket
+/// there, or no partner within [`BRACKET_SCAN_BYTES`].
+#[must_use]
+pub fn bracket_pair(text: &Rope, at: usize) -> Option<(usize, usize)> {
+    let (open, close, opens) = bracket(text.char_at(at)?)?;
+    let (open, close) = (open as u8, close as u8);
+    let window = at.saturating_sub(BRACKET_SCAN_BYTES)
+        ..at.saturating_add(BRACKET_SCAN_BYTES).min(text.len_bytes());
+    let home = text.byte_to_line(at);
+    // The text of a line and the parts of it that are a string or a
+    // comment, in bytes of the text. A line too long to be colored is
+    // not read whole: only what of it is in the window, as it comes.
+    let read = |line: usize| -> (usize, String, Vec<Range<usize>>) {
+        let whole = text.line_range(line);
+        if whole.len() > LONG_LINE_BYTES {
+            let part = text.floor_char_boundary(whole.start.max(window.start))
+                ..text.floor_char_boundary(whole.end.min(window.end));
+            return (part.start, text.slice_to_string(part), Vec::new());
+        }
+        let shown = text.slice_to_string(whole.clone());
+        let quiet = highlight(&shown)
+            .iter()
+            .filter(|span| matches!(span.role, Role::String | Role::Comment))
+            .map(|span| whole.start + span.start..whole.start + span.end)
+            .collect();
+        (whole.start, shown, quiet)
+    };
+
+    let (start, shown, quiet) = read(home);
+    if let Some(inside) = quiet.iter().find(|span| span.contains(&at)) {
+        return count_pair(text, at, inside.clone());
+    }
+    let is_quiet =
+        |quiet: &[Range<usize>], offset: usize| quiet.iter().any(|span| span.contains(&offset));
+    let mut depth = 0_usize;
+    if opens {
+        let (mut line, mut start, mut shown, mut quiet) = (home, start, shown, quiet);
+        loop {
+            for (index, byte) in shown.bytes().enumerate() {
+                let offset = start + index;
+                if offset <= at || (byte != open && byte != close) || is_quiet(&quiet, offset) {
+                    continue;
+                }
+                if offset >= window.end {
+                    return None;
+                }
+                if byte == open {
+                    depth += 1;
+                } else if depth == 0 {
+                    return Some((at, offset));
+                } else {
+                    depth -= 1;
+                }
+            }
+            line += 1;
+            if line >= text.len_lines() || text.line_to_byte(line) >= window.end {
+                return None;
+            }
+            (start, shown, quiet) = read(line);
+        }
+    }
+    let (mut line, mut start, mut shown, mut quiet) = (home, start, shown, quiet);
+    loop {
+        for (index, byte) in shown.bytes().enumerate().rev() {
+            let offset = start + index;
+            if offset >= at || (byte != open && byte != close) || is_quiet(&quiet, offset) {
+                continue;
+            }
+            if offset < window.start {
+                return None;
+            }
+            if byte == close {
+                depth += 1;
+            } else if depth == 0 {
+                return Some((offset, at));
+            } else {
+                depth -= 1;
+            }
+        }
+        if line == 0 || text.line_to_byte(line) <= window.start {
+            return None;
+        }
+        line -= 1;
+        (start, shown, quiet) = read(line);
+    }
+}
+
+/// A line longer than this is not colored, and its brackets are counted
+/// without asking what is a string.
+const LONG_LINE_BYTES: usize = 16 * 1024;
+
+/// What `character` is as a bracket: the opening one of its kind, the
+/// closing one, and whether it is the opening one. Angle brackets are
+/// not brackets: they are also less than and greater than.
+pub(crate) fn bracket(character: char) -> Option<(char, char, bool)> {
+    match character {
+        '(' => Some(('(', ')', true)),
+        ')' => Some(('(', ')', false)),
+        '[' => Some(('[', ']', true)),
+        ']' => Some(('[', ']', false)),
+        '{' => Some(('{', '}', true)),
+        '}' => Some(('{', '}', false)),
+        _ => None,
+    }
+}
+
+/// The pair the bracket at byte `at` of `text` is one of, counting every
+/// bracket of its kind in `within` and no further than
+/// [`BRACKET_SCAN_BYTES`] from it.
+pub(crate) fn count_pair(text: &Rope, at: usize, within: Range<usize>) -> Option<(usize, usize)> {
+    let (open, close, opens) = bracket(text.char_at(at)?)?;
+    let (open, close) = (open as u8, close as u8);
+    let mut depth = 0_usize;
+    if opens {
+        let end = within
+            .end
+            .min(at.saturating_add(BRACKET_SCAN_BYTES))
+            .min(text.len_bytes());
+        let mut offset = at + 1;
+        for chunk in text.chunks(offset.min(end)..end) {
+            for byte in chunk.bytes() {
+                if byte == open {
+                    depth += 1;
+                } else if byte == close {
+                    if depth == 0 {
+                        return Some((at, offset));
+                    }
+                    depth -= 1;
+                }
+                offset += 1;
+            }
+        }
+        return None;
+    }
+    let start = text.floor_char_boundary(within.start.max(at.saturating_sub(BRACKET_SCAN_BYTES)));
+    let before = text.slice_to_string(start.min(at)..at);
+    for (index, byte) in before.bytes().enumerate().rev() {
+        if byte == close {
+            depth += 1;
+        } else if byte == open {
+            if depth == 0 {
+                return Some((start + index, at));
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
 
 /// Part of a word: a letter, a digit, an underscore, or any character
 /// that is not ASCII.

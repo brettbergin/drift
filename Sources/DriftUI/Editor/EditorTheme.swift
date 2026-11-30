@@ -30,6 +30,8 @@ public struct EditorTheme {
     public var cursorStyle = GhosttyAppearance.CursorStyle.bar
     /// The underline under text an input method is still composing.
     public var marked: NSColor
+    /// What the bracket by the caret and its partner are drawn on.
+    public var bracketMark = NSColor(white: 1, alpha: 0.22)
     /// The color of each syntax role, by the role's number. A role
     /// with no entry is drawn as plain text.
     public var syntax: [NSColor] = []
@@ -129,6 +131,7 @@ extension EditorTheme {
         selectionText = NSColor(scheme.selectionForeground)
         caret = NSColor(scheme.cursor)
         marked = NSColor(scheme.color(for: .subtext))
+        bracketMark = text.withAlphaComponent(0.22)
         statusText = NSColor(scheme.color(for: .subtext))
         syntax = Self.syntaxColors(scheme, overrides: overrides, text: text)
         // Ghostty picks a divider to suit the background when none is

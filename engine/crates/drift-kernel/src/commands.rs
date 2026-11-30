@@ -6,6 +6,7 @@
 //! instead of being guessed at.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -253,6 +254,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         language_chosen: false,
         grown: None,
         syntax: RefCell::new(None),
+        brackets: RefCell::new(HashMap::new()),
     };
     document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
@@ -796,6 +798,23 @@ fn cursor_set_all(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     })
 }
 
+/// Go to Matching Bracket: each cursor that is by a bracket goes to
+/// just before that bracket's partner, and lets go of what it had
+/// selected. The bracket after a caret is the one, or else the one
+/// before it. A cursor by no bracket, or by one with no partner, stays.
+fn cursor_matching_bracket(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    with_document(engine, &target, |document| {
+        let moved = document.buffer.selections().clone().map(|item| {
+            match document.brackets_by(item.head) {
+                Some((_, partner)) => Selection::new(partner, partner),
+                None => item,
+            }
+        });
+        document.buffer.set_selections(moved);
+    })
+}
+
 fn cursor_keep_primary(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     edit(engine, &target, Buffer::keep_primary_selection)
@@ -1026,6 +1045,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "cursor.list",
         title: "List Cursors",
         run: cursor_list,
+    },
+    CommandSpec {
+        name: "cursor.matching_bracket",
+        title: "Go to Matching Bracket",
+        run: cursor_matching_bracket,
     },
     CommandSpec {
         name: "cursor.move",
