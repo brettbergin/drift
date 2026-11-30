@@ -4,20 +4,15 @@ import DriftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var mainWindow: MainWindowController?
-    private var quickEdits: [QuickEditPlaceholder] = []
+    /// The one engine every window's document lives in.
+    private var session: EngineSession?
+    private var editors: [EditorWindowController] = []
+    /// Files asked for before launch finished (Finder, `drift <file>`).
+    private var pendingFiles: [String] = []
+    private var launched = false
     private var quickEditObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_: Notification) {
-        // Nothing else may call the engine until this passes.
-        do {
-            try Engine.requireCompatibleABI()
-        } catch {
-            fail("drift: the engine in this build does not match the app (\(error)). Rebuild with make.")
-        }
-        SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
-
-        NSApp.mainMenu = MainMenu.build()
         let options = CommandLine.arguments
         func option(_ flag: String) -> String? {
             options.firstIndex(of: flag).flatMap { $0 + 1 < options.count ? options[$0 + 1] : nil }
@@ -32,19 +27,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             UpdateSpike.run(feed: feed, publicKey: key, resultFile: option("--update-result"))
         }
 
-        // M0 spike: `Drift --spike-render <file> [--report <json>]` opens
-        // the render spike instead of the main window. With --report it
-        // runs the benchmark and exits.
-        let arguments = CommandLine.arguments
-        if let flag = arguments.firstIndex(of: "--spike-render"), flag + 1 < arguments.count {
-            let report = arguments.firstIndex(of: "--report").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
-            RenderSpike.run(path: arguments[flag + 1], reportPath: report)
-            return
+        // Nothing else may call the engine until this succeeds: it checks
+        // that the engine linked into this build is the one the app expects.
+        do {
+            session = try EngineSession()
+        } catch {
+            fail("drift: the engine in this build does not match the app (\(error)). Rebuild with make.")
         }
+        SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
+        NSApp.mainMenu = MainMenu.build()
+        launched = true
 
-        let window = MainWindowController()
-        mainWindow = window
-        window.showWindow(nil)
+        let files = pendingFiles + Self.filesNamed(in: options)
+        pendingFiles = []
+        for file in files { open(path: file) }
+        if editors.isEmpty { newDocument(nil) }
         NSApp.activate()
         listenForQuickEditRequests()
         SpikeProbe.emit("app", "launched")
@@ -56,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? Data(version.utf8).write(to: URL(fileURLWithPath: health), options: .atomic)
         }
 
-        if CommandLine.arguments.contains("--smoke") {
+        if options.contains("--smoke") {
             // One turn of the run loop, so the window is really on screen.
             DispatchQueue.main.async { [self] in runSmokeCheck() }
         }
@@ -66,10 +63,132 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    /// `drift://quick-edit?path=...` opened by any process.
-    func application(_: NSApplication, open urls: [URL]) {
-        for url in urls { openQuickEdit(url, route: "url") }
+    /// Quitting asks each window with unsaved changes, in turn. Any Cancel
+    /// cancels the quit.
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        for editor in editors {
+            guard let window = editor.window else { continue }
+            if !editor.windowShouldClose(window) { return .terminateCancel }
+        }
+        return .terminateNow
     }
+
+    // MARK: Opening
+
+    /// The files named on the command line (`Drift notes.txt`): every
+    /// argument that is an existing file and not a flag or a flag's value.
+    static func filesNamed(in arguments: [String]) -> [String] {
+        let flagsWithValues: Set<String> = ["--update-from", "--update-key", "--update-result", "--confirm-update"]
+        var files: [String] = []
+        var skipNext = true // the program's own path
+        for argument in arguments {
+            if skipNext {
+                skipNext = false
+                continue
+            }
+            if argument.hasPrefix("-") {
+                // AppKit's own options (-NSSomething value) take a value too.
+                skipNext = flagsWithValues.contains(argument) || !argument.hasPrefix("--")
+                continue
+            }
+            var isDirectory: ObjCBool = false
+            let path = URL(fileURLWithPath: argument).standardizedFileURL.path
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue {
+                files.append(path)
+            }
+        }
+        return files
+    }
+
+    /// Files from Finder or `drift <file>`, and `drift://quick-edit?path=`.
+    func application(_: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if url.isFileURL {
+                open(path: url.path)
+            } else {
+                openQuickEdit(url, route: "url")
+            }
+        }
+    }
+
+    @objc func newDocument(_: Any?) {
+        guard let session else { return }
+        do {
+            show(try EditorDocument.untitled(in: session))
+        } catch {
+            report(error, doing: "create a document")
+        }
+    }
+
+    @objc func openDocument(_: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { open(path: url.path) }
+    }
+
+    /// Opens the file at `path` in a window, or brings its window forward
+    /// if it is already open.
+    @discardableResult
+    private func open(path: String) -> EditorWindowController? {
+        guard launched, let session else {
+            pendingFiles.append(path)
+            return nil
+        }
+        do {
+            let document = try EditorDocument.open(path: path, in: session)
+            if let existing = editors.first(where: { $0.editorDocument.id == document.id }) {
+                existing.window?.makeKeyAndOrderFront(nil)
+                return existing
+            }
+            // A new window replaces an untouched empty one, as it does in
+            // most editors.
+            let blank = editors.count == 1 ? editors.first.flatMap(untouched) : nil
+            let controller = show(document)
+            blank?.close()
+            return controller
+        } catch {
+            report(error, doing: "open \((path as NSString).lastPathComponent)")
+            return nil
+        }
+    }
+
+    /// `editor` if it shows a never-saved document with nothing in it.
+    private func untouched(_ editor: EditorWindowController) -> EditorWindowController? {
+        guard let info = try? editor.editorDocument.info(), info.path == nil, !info.dirty, info.length == 0 else { return nil }
+        return editor
+    }
+
+    @discardableResult
+    private func show(_ document: EditorDocument) -> EditorWindowController {
+        let controller = EditorWindowController(document: document)
+        controller.onClose = { [weak self] closed in
+            self?.editors.removeAll { $0 === closed }
+        }
+        if let front = editors.last?.window {
+            // Each new window steps down and right from the last.
+            controller.window?.setFrameTopLeftPoint(NSPoint(x: front.frame.minX + 28, y: front.frame.maxY - 28))
+        }
+        editors.append(controller)
+        controller.showWindow(nil)
+        return controller
+    }
+
+    private func report(_ error: any Error, doing what: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "drift could not \(what)."
+        if case let EngineError.command(_, message) = error {
+            alert.informativeText = message
+        } else {
+            alert.informativeText = "\(error)"
+        }
+        alert.runModal()
+    }
+
+    // MARK: Hand-off from Quick Look
 
     /// The Quick Look extension cannot open URLs from its sandbox, so it
     /// posts the same request as a distributed notification instead.
@@ -84,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Both routes are open to every local process, so only the one shape
     /// QuickEditRequest accepts, naming a regular file that exists, does
-    /// anything, and all it does is show that file.
+    /// anything, and all it does is open that file.
     private func openQuickEdit(_ url: URL, route: String) {
         guard let request = QuickEditRequest(url: url) else {
             SpikeProbe.emit("app", "handoff rejected route=\(route): not a quick-edit request")
@@ -98,31 +217,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         SpikeProbe.emit("app", "handoff received route=\(route)")
-        let panel = QuickEditPlaceholder(path: request.path)
-        quickEdits.append(panel)
-        panel.showWindow(nil)
+        if let controller = open(path: request.path) {
+            // Until M6 gives Quick Edit its own window: a small editor.
+            controller.window?.setContentSize(NSSize(width: 760, height: 460))
+            controller.window?.center()
+        }
         NSApp.activate()
         SpikeProbe.emit("app", "handoff window shown")
     }
 
-    /// `make smoke`: the window is up, is glass, and shows the version the
-    /// engine reports. Prints one line and exits 0, or says what is wrong
-    /// and exits 1.
+    // MARK: Smoke check
+
+    /// `make smoke`: a window is up, it is glass, and text typed into its
+    /// editor comes back from the engine. Prints one line and exits 0, or
+    /// says what is wrong and exits 1.
     private func runSmokeCheck() {
-        guard let controller = mainWindow, let window = controller.window else {
-            fail("smoke: no main window")
+        guard let controller = editors.first, let window = controller.window else {
+            fail("smoke: no editor window")
         }
-        guard window.isVisible else { fail("smoke: the main window is not visible") }
+        guard window.isVisible else { fail("smoke: the editor window is not visible") }
         guard window.contentView === controller.glass, !window.isOpaque else {
             fail("smoke: the window is not glass")
         }
-        let engine = Engine.version
-        guard !engine.isEmpty, controller.engineLabel.stringValue == "engine \(engine)" else {
-            fail("smoke: the window shows \"\(controller.engineLabel.stringValue)\", the engine reports \"\(engine)\"")
+        let typed = "drift \(Engine.version)"
+        controller.editor.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+        let shown = controller.editorDocument.session.withViewport(document: controller.editorDocument.id, firstLine: 0, count: 1) { viewport in
+            viewport.line_count > 0
+                ? String(decoding: UnsafeBufferPointer(start: viewport.lines[0].text, count: Int(viewport.lines[0].text_len)), as: UTF8.self)
+                : ""
         }
+        guard shown == typed else {
+            fail("smoke: typed \"\(typed)\", the engine holds \"\(shown ?? "nothing")\"")
+        }
+        guard window.isDocumentEdited else { fail("smoke: the window does not show the document as edited") }
         let bundle = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unbundled"
         let size = window.frame.size
-        print("drift \(bundle) engine \(engine) abi \(Engine.linkedABI) window \(Int(size.width))x\(Int(size.height)) ok")
+        print("drift \(bundle) engine \(Engine.version) abi \(Engine.linkedABI) window \(Int(size.width))x\(Int(size.height)) editor ok")
         exit(0)
     }
 

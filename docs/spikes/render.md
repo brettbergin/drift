@@ -5,6 +5,9 @@ release build. Code: `engine/crates/drift-spike-text`,
 `engine/crates/drift-ffi/src/spike.rs`, `Sources/DriftUI/Spike`,
 `Scripts/spike-render.sh`.
 
+The spike's code was removed in M1, when the real editor replaced it. It
+is in the history at commit `48a01da`.
+
 ## Answer
 
 CoreText is fast enough. The simplest possible version, which redraws every

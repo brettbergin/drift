@@ -10,8 +10,6 @@
 //!   next call of the same kind on the same engine, and is never freed by
 //!   the caller.
 
-pub mod spike;
-
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;

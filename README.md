@@ -3,11 +3,11 @@
 A native macOS IDE with a Rust engine and a Swift (AppKit) shell, built
 from scratch: no Electron, no webview, no borrowed editor component.
 
-Status: M0 is done. The skeleton builds and three spikes are answered:
-Quick Look, the render loop, and self-update all work, self-signed, on the
-one Mac they were tried on ([docs/spikes](docs/spikes)). `make run` opens
-a glass window that shows the engine's version. There is no editor yet;
-that is M1. The build plan is [docs/PLAN.md](docs/PLAN.md).
+Status: M1 (the editor core) is under way. drift opens, edits, and saves
+real files: multiple cursors, undo, input methods, files in any common
+encoding. There is no syntax color, project view, or search yet; those
+are M3 to M5. The build plan is [docs/PLAN.md](docs/PLAN.md), and what
+the M0 spikes found is in [docs/spikes](docs/spikes).
 
 ## Build and run
 
@@ -39,11 +39,19 @@ first and stages `libdrift.a` where the Swift package links it.
 
 ## How it is put together
 
-- `engine/`: the Rust workspace. `drift-kernel` is what features build on;
-  `drift-ffi` is the C ABI and builds `libdrift.a`.
+- `engine/`: the Rust workspace.
+  - `drift-rope`: text storage; a persistent rope that counts bytes,
+    UTF-16 units, and lines.
+  - `drift-buffer`: an open document: cursors, editing commands, the undo
+    tree, and reading and writing files.
+  - `drift-kernel`: the engine: open documents, named commands, and the
+    viewport the shell draws.
+  - `drift-ffi`: the C ABI; builds `libdrift.a`.
 - `Sources/CDrift`: the C header for that ABI.
-- `Sources/DriftCore`: AppKit-free Swift with unit tests.
-- `Sources/DriftUI`, `Sources/Drift`: the AppKit views and the app.
+- `Sources/DriftCore`: AppKit-free Swift with unit tests: the engine
+  session, the typed document wrapper, update logic.
+- `Sources/DriftUI`: the editor view and its window.
+- `Sources/Drift`: the app: menus, opening files, launch.
 - `Sources/drift-updater`: the helper that swaps the app bundle during an
   update.
 - `Sources/DriftQuickLook`: the Finder space-bar preview. Ordinary builds
@@ -52,8 +60,8 @@ first and stages `libdrift.a` where the Swift package links it.
 - `Scripts/bundle.sh`: assembles `build/drift.app` and stamps its version
   from the engine's.
 
-Code marked "M0 spike" (`drift-spike-text`, `Sources/DriftUI/Spike`, the
-`Scripts/spike-*` helpers) exists to reproduce the spike reports and is
-removed as M1, M2, and M6 replace it.
+Code marked "M0 spike" (the update flags in `Sources/Drift/UpdateSpike.swift`,
+the Quick Look preview, the `Scripts/spike-*` helpers) exists to reproduce
+the spike reports and is replaced in M2 and M6.
 
 The name: ice drifts, and so does data through a program.

@@ -54,6 +54,13 @@ let package = Package(
             dependencies: ["DriftCore"],
             path: "Tests/DriftCoreTests"
         ),
+        // Views driven the way AppKit drives them (key commands, input
+        // methods, mouse events), without a visible window.
+        .testTarget(
+            name: "DriftUITests",
+            dependencies: ["DriftUI", "DriftCore"],
+            path: "Tests/DriftUITests"
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

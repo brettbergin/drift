@@ -15,7 +15,6 @@ name = "drift-ffi"
 version = "0.0.1"
 dependencies = [
  "drift-kernel",
- "drift-spike-text",
  "serde_json",
 ]
 
@@ -31,13 +30,6 @@ dependencies = [
 
 [[package]]
 name = "drift-rope"
-version = "0.0.1"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "drift-spike-text"
 version = "0.0.1"
 dependencies = [
  "memchr",

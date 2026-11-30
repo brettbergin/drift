@@ -1,0 +1,644 @@
+import AppKit
+import CDrift
+import CoreText
+import DriftCore
+
+/// The editor: one document, drawn and edited.
+///
+/// The view holds no text. Every frame it asks the engine for the lines on
+/// screen, with their carets and selections, and draws them with CoreText.
+/// Every key press, input-method call, and mouse event becomes an engine
+/// command, and the command's answer says where the caret went.
+///
+/// Text arrives through NSTextInputClient, so input methods, dead keys,
+/// and the system's key bindings (including your own
+/// DefaultKeyBinding.dict) work as they do in any Mac text view.
+@MainActor
+public final class EditorView: NSView, @preconcurrency NSTextInputClient {
+    public let document: EditorDocument
+    public let pasteboard: NSPasteboard
+    public var theme: EditorTheme {
+        didSet { themeDidChange() }
+    }
+
+    /// Called after anything that changed the document or its cursors.
+    public var onChange: ((EditorView) -> Void)?
+
+    // MARK: Metrics
+
+    private var font: CTFont
+    public private(set) var lineHeight: CGFloat = 0
+    public private(set) var characterWidth: CGFloat = 0
+    private var ascent: CGFloat = 0
+    private var padding: CGPoint { theme.padding }
+
+    /// Width of the line-number column, for the current number of lines.
+    private var gutterWidth: CGFloat {
+        let digits = max(3, String(lines).count)
+        return (CGFloat(digits) * characterWidth).rounded(.up) + characterWidth * 2
+    }
+
+    /// Where the first character of the first line is drawn when nothing is
+    /// scrolled.
+    public var textOrigin: CGPoint {
+        CGPoint(x: padding.x + gutterWidth, y: padding.y)
+    }
+
+    // MARK: State mirrored from the engine
+
+    /// Where the primary caret is.
+    public private(set) var caret = TextPosition(line: 0, column: 0)
+    private var selection = DriftCore.TextRange(start: 0, end: 0)
+    private var lines: UInt64 = 1
+
+    /// Text an input method is composing, as a UTF-16 range of the
+    /// document, and where it is on its line for drawing.
+    private var marked: NSRange?
+    private var markedOnLine: (line: UInt64, start: UInt64, end: UInt64)?
+
+    // MARK: Scrolling
+
+    private var scroll = CGPoint.zero
+    private var widestLine: CGFloat = 0
+
+    /// How far the text is scrolled, in points. Setting it clamps it to
+    /// the text.
+    public var scrollOffset: CGPoint {
+        get { scroll }
+        set {
+            let clamped = CGPoint(x: min(max(0, newValue.x), maxScroll.x), y: min(max(0, newValue.y), maxScroll.y))
+            guard clamped != scroll else { return }
+            scroll = clamped
+            needsDisplay = true
+        }
+    }
+
+    private var contentHeight: CGFloat { 2 * padding.y + CGFloat(lines) * lineHeight }
+    private var visibleTextWidth: CGFloat { max(0, bounds.width - textOrigin.x - padding.x) }
+
+    private var maxScroll: CGPoint {
+        CGPoint(x: max(0, widestLine - visibleTextWidth + characterWidth), y: max(0, contentHeight - bounds.height))
+    }
+
+    // MARK: Drawing state
+
+    /// Shaped lines by a hash of their text, so an edit reshapes only the
+    /// lines it touched.
+    private var shaped: [UInt64: CTLine] = [:]
+    private var numbers: [UInt64: CTLine] = [:]
+    private static let cacheLimit = 6000
+    private var caretOn = true
+    private var blink: Timer?
+
+    public init(document: EditorDocument, theme: EditorTheme = .standard, pasteboard: NSPasteboard = .general) {
+        self.document = document
+        self.theme = theme
+        self.pasteboard = pasteboard
+        font = theme.font as CTFont
+        super.init(frame: .zero)
+        wantsLayer = true
+        // Lines are drawn a little past the bottom edge; without this they
+        // show through whatever is below the editor.
+        clipsToBounds = true
+        themeDidChange()
+        if let info = try? document.info() {
+            caret = info.caret
+            selection = info.selection
+            lines = info.lines
+        }
+    }
+
+    @available(*, unavailable)
+    public required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    private func themeDidChange() {
+        font = theme.font as CTFont
+        let natural = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
+        lineHeight = (natural * (1 + theme.lineSpacing)).rounded()
+        ascent = (CTFontGetAscent(font) + (lineHeight - natural) / 2).rounded()
+        characterWidth = NSAttributedString(string: "0", attributes: [.font: theme.font]).size().width
+        shaped.removeAll()
+        numbers.removeAll()
+        needsDisplay = true
+    }
+
+    override public var isFlipped: Bool { true }
+    override public var acceptsFirstResponder: Bool { true }
+    override public var isOpaque: Bool { false }
+
+    // MARK: Running commands
+
+    /// Runs an engine command and takes in its answer. A failure is
+    /// reported and otherwise ignored: a refused command must not take the
+    /// editor down.
+    @discardableResult
+    private func perform(_ command: () throws -> DocumentChange) -> DocumentChange? {
+        do {
+            let change = try command()
+            adopt(change)
+            return change
+        } catch {
+            FileHandle.standardError.write(Data("drift: editor command failed: \(error)\n".utf8))
+            return nil
+        }
+    }
+
+    private func adopt(_ change: DocumentChange) {
+        caret = change.caret
+        selection = change.selection
+        lines = change.lines
+        caretOn = true
+        revealCaret()
+        needsDisplay = true
+        onChange?(self)
+    }
+
+    /// Call after running commands on `document` directly, so the view
+    /// catches up with where the caret now is.
+    public func documentDidChangeElsewhere() {
+        if let state = document.state {
+            adopt(state)
+        } else if let info = try? document.info() {
+            caret = info.caret
+            selection = info.selection
+            lines = info.lines
+            revealCaret()
+            needsDisplay = true
+        }
+    }
+
+    // MARK: Shaping
+
+    private static func hash(_ bytes: UnsafeBufferPointer<UInt8>) -> UInt64 {
+        // FNV-1a.
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in bytes {
+            hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01B3
+        }
+        return hash
+    }
+
+    private func shape(_ line: DriftLine) -> CTLine {
+        let bytes = UnsafeBufferPointer(start: line.text, count: Int(line.text_len))
+        let key = Self.hash(bytes)
+        if let cached = shaped[key] { return cached }
+        if shaped.count > Self.cacheLimit { shaped.removeAll(keepingCapacity: true) }
+        let string = String(decoding: bytes, as: UTF8.self)
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): theme.text.cgColor,
+        ]
+        let shapedLine = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
+        shaped[key] = shapedLine
+        widestLine = max(widestLine, CGFloat(CTLineGetTypographicBounds(shapedLine, nil, nil, nil)))
+        return shapedLine
+    }
+
+    private func numberLine(_ number: UInt64, current: Bool) -> CTLine {
+        let key = number << 1 | (current ? 1 : 0)
+        if let cached = numbers[key] { return cached }
+        if numbers.count > Self.cacheLimit { numbers.removeAll(keepingCapacity: true) }
+        let color = current ? theme.currentLineNumber : theme.lineNumber
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor,
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(number + 1), attributes: attributes))
+        numbers[key] = line
+        return line
+    }
+
+    /// The shaped line `number`, fetched from the engine. Nil past the end.
+    private func shapedLine(_ number: UInt64) -> CTLine? {
+        document.session.withViewport(document: document.id, firstLine: number, count: 1) { viewport -> CTLine? in
+            viewport.line_count > 0 ? self.shape(viewport.lines[0]) : nil
+        } ?? nil
+    }
+
+    /// The x of UTF-16 column `column` on `line`, from the start of the line.
+    private func offset(of column: UInt64, on line: CTLine) -> CGFloat {
+        let length = CTLineGetStringRange(line).length
+        return CTLineGetOffsetForStringIndex(line, min(Int(clamping: column), length), nil)
+    }
+
+    // MARK: Geometry
+
+    private var firstVisibleLine: UInt64 {
+        UInt64(max(0, ((scroll.y - padding.y) / lineHeight).rounded(.down)))
+    }
+
+    private var visibleLineCount: Int {
+        Int((bounds.height / lineHeight).rounded(.up)) + 1
+    }
+
+    private func top(of line: UInt64) -> CGFloat {
+        padding.y + CGFloat(line) * lineHeight - scroll.y
+    }
+
+    /// The line and column nearest to a point in the view.
+    public func position(at point: NSPoint) -> TextPosition {
+        let row = ((point.y + scroll.y - padding.y) / lineHeight).rounded(.down)
+        let line = UInt64(min(max(0, row), CGFloat(lines - 1)))
+        let x = point.x - textOrigin.x + scroll.x
+        guard x > 0, let shapedLine = shapedLine(line) else { return TextPosition(line: line, column: 0) }
+        let index = CTLineGetStringIndexForPosition(shapedLine, CGPoint(x: x, y: 0))
+        return TextPosition(line: line, column: UInt64(max(0, index)))
+    }
+
+    /// Where the primary caret is drawn, in view coordinates.
+    public func caretRect() -> NSRect {
+        let x = shapedLine(caret.line).map { offset(of: caret.column, on: $0) } ?? 0
+        return NSRect(x: textOrigin.x + x - scroll.x, y: top(of: caret.line), width: 2, height: lineHeight)
+    }
+
+    /// Scrolls just far enough that the primary caret is on screen.
+    private func revealCaret() {
+        guard bounds.height > 0 else { return }
+        var target = scroll
+        let lineTop = padding.y + CGFloat(caret.line) * lineHeight
+        if lineTop - padding.y < target.y {
+            target.y = lineTop - padding.y
+        } else if lineTop + lineHeight + padding.y > target.y + bounds.height {
+            target.y = lineTop + lineHeight + padding.y - bounds.height
+        }
+        let x = shapedLine(caret.line).map { offset(of: caret.column, on: $0) } ?? 0
+        widestLine = max(widestLine, x)
+        let margin = characterWidth * 4
+        if x - margin < target.x {
+            target.x = max(0, x - margin)
+        } else if x + margin > target.x + visibleTextWidth {
+            target.x = x + margin - visibleTextWidth
+        }
+        scrollOffset = target
+    }
+
+    override public func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        scrollOffset = scroll
+        needsDisplay = true
+    }
+
+    // MARK: Drawing
+
+    override public func draw(_: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.setBlendMode(.copy)
+        context.setFillColor(theme.background.cgColor)
+        context.fill(bounds)
+        context.setBlendMode(.normal)
+
+        let origin = textOrigin
+        let textArea = CGRect(x: origin.x, y: 0, width: bounds.width - origin.x, height: bounds.height)
+        let focused = window?.firstResponder === self
+        let plainCaret = selection.start == selection.end
+        // CoreText draws y-up; the view is flipped.
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+
+        _ = document.session.withViewport(document: document.id, firstLine: firstVisibleLine, count: UInt32(visibleLineCount)) { viewport in
+            for index in 0..<Int(viewport.line_count) {
+                let line = viewport.lines[index]
+                let number = viewport.first_line + UInt64(index)
+                let lineTop = top(of: number)
+                let baseline = lineTop + ascent
+                let shapedLine = shape(line)
+                let isCurrent = number == viewport.primary_line
+
+                if isCurrent, plainCaret {
+                    context.setFillColor(theme.currentLine.cgColor)
+                    context.fill(CGRect(x: 0, y: lineTop, width: bounds.width, height: lineHeight))
+                }
+
+                let label = numberLine(number, current: isCurrent)
+                let labelWidth = CGFloat(CTLineGetTypographicBounds(label, nil, nil, nil))
+                context.textPosition = CGPoint(x: origin.x - characterWidth - labelWidth, y: baseline)
+                CTLineDraw(label, context)
+
+                context.saveGState()
+                context.clip(to: textArea)
+                let lineX = origin.x - scroll.x
+
+                context.setFillColor(theme.selection.cgColor)
+                for span in UnsafeBufferPointer(start: line.spans, count: Int(line.span_count)) {
+                    let start = offset(of: UInt64(span.start), on: shapedLine)
+                    var end = offset(of: UInt64(span.end), on: shapedLine)
+                    // A selected line break shows as a little extra width.
+                    if span.through_line_end { end += characterWidth * 0.6 }
+                    context.fill(CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight))
+                }
+
+                context.textPosition = CGPoint(x: lineX, y: baseline)
+                CTLineDraw(shapedLine, context)
+
+                if let markedOnLine, markedOnLine.line == number {
+                    let start = offset(of: markedOnLine.start, on: shapedLine)
+                    let end = offset(of: markedOnLine.end, on: shapedLine)
+                    context.setFillColor(theme.marked.cgColor)
+                    context.fill(CGRect(x: lineX + start, y: lineTop + lineHeight - 2, width: end - start, height: 1))
+                }
+
+                if caretOn || !focused {
+                    context.setFillColor(theme.caret.withAlphaComponent(focused ? 1 : 0.5).cgColor)
+                    for caret in UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count)) {
+                        let x = offset(of: UInt64(caret.column), on: shapedLine)
+                        context.fill(CGRect(x: lineX + x, y: lineTop, width: 2, height: lineHeight))
+                    }
+                }
+                context.restoreGState()
+            }
+        }
+    }
+
+    // MARK: Focus and the blinking caret
+
+    override public func becomeFirstResponder() -> Bool {
+        startBlinking()
+        needsDisplay = true
+        return true
+    }
+
+    override public func resignFirstResponder() -> Bool {
+        if marked != nil { unmarkText() }
+        blink?.invalidate()
+        blink = nil
+        needsDisplay = true
+        return true
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            blink?.invalidate()
+            blink = nil
+        }
+    }
+
+    private func startBlinking() {
+        blink?.invalidate()
+        caretOn = true
+        blink = Timer.scheduledTimer(withTimeInterval: 0.53, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.caretOn.toggle()
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    // MARK: Keys
+
+    override public func keyDown(with event: NSEvent) {
+        // Through the input context: input methods and the system's key
+        // bindings turn the event into insertText or a command selector.
+        interpretKeyEvents([event])
+    }
+
+    private static let motions: [String: Motion] = [
+        "moveLeft": .left, "moveBackward": .left, "moveRight": .right, "moveForward": .right,
+        "moveUp": .up, "moveDown": .down,
+        "moveWordLeft": .wordLeft, "moveWordBackward": .wordLeft,
+        "moveWordRight": .wordRight, "moveWordForward": .wordRight,
+        "moveToBeginningOfLine": .lineStart, "moveToLeftEndOfLine": .lineStart,
+        "moveToBeginningOfParagraph": .lineStart, "moveParagraphBackward": .lineStart,
+        "moveToEndOfLine": .lineEnd, "moveToRightEndOfLine": .lineEnd,
+        "moveToEndOfParagraph": .lineEnd, "moveParagraphForward": .lineEnd,
+        "moveToBeginningOfDocument": .documentStart, "moveToEndOfDocument": .documentEnd,
+        "pageUp": .pageUp, "pageDown": .pageDown,
+    ]
+
+    private static let deletions: [String: Deletion] = [
+        "deleteBackward:": .backward, "deleteBackwardByDecomposingPreviousCharacter:": .backward,
+        "deleteForward:": .forward,
+        "deleteWordBackward:": .wordBackward, "deleteWordForward:": .wordForward,
+        "deleteToBeginningOfLine:": .toLineStart, "deleteToBeginningOfParagraph:": .toLineStart,
+        "deleteToEndOfLine:": .toLineEnd, "deleteToEndOfParagraph:": .toLineEnd,
+    ]
+
+    /// The standard key-binding commands (`moveLeft:`, `deleteBackward:`,
+    /// `insertNewline:`, and the rest), mapped onto engine commands. One
+    /// that has no meaning here is ignored.
+    override public func doCommand(by selector: Selector) {
+        let name = NSStringFromSelector(selector)
+        if let deletion = Self.deletions[name] {
+            perform { try document.delete(deletion) }
+            return
+        }
+        let extendSuffix = "AndModifySelection:"
+        let extend = name.hasSuffix(extendSuffix)
+        let base = extend ? String(name.dropLast(extendSuffix.count)) : String(name.dropLast(name.hasSuffix(":") ? 1 : 0))
+        if let motion = Self.motions[base] {
+            let page = max(1, Int((bounds.height / lineHeight).rounded(.down)) - 1)
+            perform { try document.move(motion, extend: extend, pageLines: page) }
+            return
+        }
+        switch name {
+        case "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:", "insertParagraphSeparator:":
+            perform { try document.newline() }
+        case "insertTab:", "insertTabIgnoringFieldEditor:":
+            perform { try document.indent() }
+        case "insertBacktab:":
+            perform { try document.outdent() }
+        case "cancelOperation:":
+            perform { try document.keepPrimaryCursor() }
+        case "selectAll:":
+            perform { try document.selectAll() }
+        case "scrollPageUp:":
+            scrollOffset.y -= bounds.height - lineHeight
+        case "scrollPageDown:":
+            scrollOffset.y += bounds.height - lineHeight
+        case "scrollToBeginningOfDocument:":
+            scrollOffset.y = 0
+        case "scrollToEndOfDocument:":
+            scrollOffset.y = .greatestFiniteMagnitude
+        default:
+            break
+        }
+    }
+
+    // MARK: Menu actions
+
+    override public func selectAll(_: Any?) {
+        perform { try document.selectAll() }
+    }
+
+    @objc public func undo(_: Any?) {
+        perform { try document.undo() }
+    }
+
+    @objc public func redo(_: Any?) {
+        perform { try document.redo() }
+    }
+
+    @objc public func copy(_: Any?) {
+        guard let texts = try? document.selectedText(), texts.contains(where: { !$0.isEmpty }) else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(texts.filter { !$0.isEmpty }.joined(separator: "\n"), forType: .string)
+    }
+
+    @objc public func cut(_: Any?) {
+        guard let texts = try? document.selectedText(), texts.contains(where: { !$0.isEmpty }) else { return }
+        copy(nil)
+        // Replacing every selection with nothing removes the selections
+        // and leaves bare carets alone.
+        perform { try document.insert("") }
+    }
+
+    @objc public func paste(_: Any?) {
+        guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
+        perform { try document.paste(text.replacingOccurrences(of: "\r\n", with: "\n")) }
+    }
+
+    @objc public func selectNextOccurrence(_: Any?) {
+        perform { try document.selectNextOccurrence() }
+    }
+
+    @objc public func addCursorAbove(_: Any?) {
+        perform { try document.addCursorVertically(-1) }
+    }
+
+    @objc public func addCursorBelow(_: Any?) {
+        perform { try document.addCursorVertically(1) }
+    }
+
+    // MARK: NSTextInputClient
+
+    private static func string(_ value: Any) -> String {
+        (value as? String) ?? (value as? NSAttributedString)?.string ?? ""
+    }
+
+    private static func range(_ range: NSRange) -> DriftCore.TextRange {
+        DriftCore.TextRange(start: UInt64(range.location), end: UInt64(range.location + range.length))
+    }
+
+    public func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = Self.string(string)
+        if let composing = marked {
+            // The input method is done: what it composed becomes this.
+            perform { try document.replace(Self.range(composing), with: text) }
+            endComposition()
+        } else if replacementRange.location != NSNotFound {
+            perform { try document.replace(Self.range(replacementRange), with: text) }
+        } else {
+            perform { try document.insert(text) }
+        }
+    }
+
+    public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let text = Self.string(string)
+        let target = marked ?? (replacementRange.location != NSNotFound ? replacementRange : self.selectedRange())
+        if marked == nil {
+            // Everything until the composition ends is one undo step.
+            try? document.beginUndoGroup()
+        }
+        guard let change = perform({ try document.replace(Self.range(target), with: text) }) else {
+            endComposition()
+            return
+        }
+        guard !text.isEmpty else {
+            // Composing down to nothing cancels.
+            endComposition()
+            return
+        }
+        let length = text.utf16.count
+        marked = NSRange(location: target.location, length: length)
+        // Composed text has no line break, so it ends at the caret on the
+        // caret's line.
+        let end = change.caret.column
+        markedOnLine = (change.caret.line, end >= UInt64(length) ? end - UInt64(length) : 0, end)
+        let inside = NSRange(location: target.location + min(selectedRange.location, length), length: 0)
+        let extent = min(selectedRange.length, length - (inside.location - target.location))
+        perform { try document.setSelection(Self.range(NSRange(location: inside.location, length: extent))) }
+    }
+
+    public func unmarkText() {
+        guard marked != nil else { return }
+        endComposition()
+        inputContext?.discardMarkedText()
+    }
+
+    private func endComposition() {
+        guard marked != nil || markedOnLine != nil else {
+            try? document.endUndoGroup()
+            return
+        }
+        marked = nil
+        markedOnLine = nil
+        try? document.endUndoGroup()
+        needsDisplay = true
+    }
+
+    public func selectedRange() -> NSRange {
+        NSRange(location: Int(selection.start), length: Int(selection.end - selection.start))
+    }
+
+    public func markedRange() -> NSRange {
+        marked ?? NSRange(location: NSNotFound, length: 0)
+    }
+
+    public func hasMarkedText() -> Bool {
+        marked != nil
+    }
+
+    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        guard range.location != NSNotFound, let text = try? document.text(in: Self.range(range)) else { return nil }
+        actualRange?.pointee = NSRange(location: range.location, length: text.utf16.count)
+        return NSAttributedString(string: text)
+    }
+
+    public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        []
+    }
+
+    /// Where an input method should put its candidate window: at the
+    /// caret. (Asking about any other range answers the same.)
+    public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        actualRange?.pointee = range
+        let inWindow = convert(caretRect(), to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
+    }
+
+    public func characterIndex(for _: NSPoint) -> Int {
+        NSNotFound
+    }
+
+    // MARK: The mouse
+
+    override public func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        // A real click is always inside the view. Synthetic ones (UI
+        // automation parking its pointer) are not, and must not move the
+        // caret.
+        guard bounds.contains(point) else { return }
+        window?.makeFirstResponder(self)
+        if marked != nil { unmarkText() }
+        let position = self.position(at: point)
+        if event.modifierFlags.contains(.option) {
+            perform { try document.addCursor(position) }
+            return
+        }
+        switch event.clickCount {
+        case 2:
+            perform { try document.selectWord(at: position) }
+        case 3...:
+            perform { try document.selectLine(at: position) }
+        default:
+            perform { try document.setCursor(position, extend: event.modifierFlags.contains(.shift)) }
+        }
+    }
+
+    override public func mouseDragged(with event: NSEvent) {
+        let position = self.position(at: convert(event.locationInWindow, from: nil))
+        guard position != caret else { return }
+        perform { try document.setCursor(position, extend: true) }
+    }
+
+    override public func scrollWheel(with event: NSEvent) {
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : lineHeight
+        scrollOffset = CGPoint(x: scroll.x - event.scrollingDeltaX * scale, y: scroll.y - event.scrollingDeltaY * scale)
+    }
+
+    override public func resetCursorRects() {
+        addCursorRect(bounds, cursor: .iBeam)
+    }
+}
