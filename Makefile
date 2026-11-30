@@ -25,7 +25,7 @@ LINKED_LIB := build/engine/libdrift.a
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
-.PHONY: engine build test app debug run smoke fmt lint check clean
+.PHONY: engine build test app debug run smoke register unregister fmt lint check clean
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -59,6 +59,14 @@ run: debug
 # and exits. Needs a logged-in GUI session.
 smoke:
 	build/drift.app/Contents/MacOS/Drift --smoke
+
+# Make drift the space-bar preview in Finder for the types it claims (and
+# undo that). Affects this Mac, not just this checkout; see Scripts/register.sh.
+register:
+	Scripts/register.sh
+
+unregister:
+	Scripts/register.sh --remove
 
 fmt:
 	$(CARGO) fmt $(CARGO_FLAGS) --all

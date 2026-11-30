@@ -32,6 +32,16 @@ let package = Package(
             dependencies: ["DriftCore", "DriftUI"],
             path: "Sources/Drift"
         ),
+        // The Quick Look preview extension. An app extension has no main():
+        // the system's NSExtensionMain is its entry point. Scripts/bundle.sh
+        // wraps the binary in an .appex, which SwiftPM cannot produce.
+        .executableTarget(
+            name: "DriftQuickLook",
+            dependencies: ["DriftCore"],
+            path: "Sources/DriftQuickLook",
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]
+        ),
         .testTarget(
             name: "DriftCoreTests",
             dependencies: ["DriftCore"],

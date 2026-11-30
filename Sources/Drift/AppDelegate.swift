@@ -5,6 +5,8 @@ import DriftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindow: MainWindowController?
+    private var quickEdits: [QuickEditPlaceholder] = []
+    private var quickEditObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_: Notification) {
         // Nothing else may call the engine until this passes.
@@ -13,12 +15,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             fail("drift: the engine in this build does not match the app (\(error)). Rebuild with make.")
         }
+        SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
 
         NSApp.mainMenu = MainMenu.build()
         let window = MainWindowController()
         mainWindow = window
         window.showWindow(nil)
         NSApp.activate()
+        listenForQuickEditRequests()
+        SpikeProbe.emit("app", "launched")
 
         if CommandLine.arguments.contains("--smoke") {
             // One turn of the run loop, so the window is really on screen.
@@ -28,6 +33,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
         true
+    }
+
+    /// `drift://quick-edit?path=...` opened by any process.
+    func application(_: NSApplication, open urls: [URL]) {
+        for url in urls { openQuickEdit(url, route: "url") }
+    }
+
+    /// The Quick Look extension cannot open URLs from its sandbox, so it
+    /// posts the same request as a distributed notification instead.
+    private func listenForQuickEditRequests() {
+        quickEditObserver = DistributedNotificationCenter.default().addObserver(
+            forName: QuickEditRequest.notificationName, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let text = note.object as? String, let url = URL(string: text) else { return }
+            MainActor.assumeIsolated { self?.openQuickEdit(url, route: "notification") }
+        }
+    }
+
+    /// Both routes are open to every local process, so only the one shape
+    /// QuickEditRequest accepts, naming a regular file that exists, does
+    /// anything, and all it does is show that file.
+    private func openQuickEdit(_ url: URL, route: String) {
+        guard let request = QuickEditRequest(url: url) else {
+            SpikeProbe.emit("app", "handoff rejected route=\(route): not a quick-edit request")
+            return
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: request.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue
+        else {
+            SpikeProbe.emit("app", "handoff rejected route=\(route): not an existing file")
+            return
+        }
+        SpikeProbe.emit("app", "handoff received route=\(route)")
+        let panel = QuickEditPlaceholder(path: request.path)
+        quickEdits.append(panel)
+        panel.showWindow(nil)
+        NSApp.activate()
+        SpikeProbe.emit("app", "handoff window shown")
     }
 
     /// `make smoke`: the window is up, is glass, and shows the version the

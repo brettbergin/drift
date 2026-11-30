@@ -25,5 +25,74 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<!-- drift://quick-edit?path=... : how the Quick Look extension hands a
+	     file to the app (Sources/DriftCore/QuickEditRequest.swift). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.brettbergin.drift</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>drift</string>
+			</array>
+		</dict>
+	</array>
+	<!-- File extensions macOS has no type for. Without a declaration such a
+	     file gets a dynamic type that no Quick Look extension can claim. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.brettbergin.drift.rust-source</string>
+			<key>UTTypeDescription</key>
+			<string>Rust source</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.source-code</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>rs</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.brettbergin.drift.go-source</string>
+			<key>UTTypeDescription</key>
+			<string>Go source</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.source-code</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>go</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.brettbergin.drift.toml</string>
+			<key>UTTypeDescription</key>
+			<string>TOML document</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>toml</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>
