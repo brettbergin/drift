@@ -125,8 +125,12 @@ Rules that hold the design together:
   borrowed memory (apply an edit; fetch text and style runs for visible
   lines). Everything else is one `send(command)` call and one event
   callback carrying serialized messages.
-- **Protocol types are written once.** They live in Rust; an in-repo
-  generator writes the Swift mirror; `make check` fails if they differ.
+- **The two sides of the seam are checked against each other.** Commands
+  are defined in Rust. The Swift mirror is written by hand for now, and
+  `EngineSessionTests` runs every command it knows through the real
+  engine and compares the two command lists in both directions, so
+  `make check` fails if either side changes alone. A generator replaces
+  the hand-written mirror when the protocol is large enough to earn one.
 - **Background work reads snapshots.** The rope is persistent, so a
   snapshot is a pointer copy. Parsing, search, indexing, LSP sync, and
   flow analysis run on worker threads against snapshots and never block

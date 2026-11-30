@@ -1,0 +1,222 @@
+import CDrift
+import Foundation
+
+/// One engine: its open documents and the commands that act on them.
+///
+/// Everything goes through `run`, by command name, as it does for the
+/// menus, the keys, the palette, and the tests. `EngineCommand` lists the
+/// names this shell uses, and a test checks that list against the engine,
+/// so the two cannot drift apart.
+///
+/// Not thread-safe: use a session from one thread (the main thread).
+public final class EngineSession {
+    private nonisolated(unsafe) let handle: OpaquePointer
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    public init() throws(EngineError) {
+        try Engine.requireCompatibleABI()
+        guard let handle = drift_engine_new() else { throw .unavailable }
+        self.handle = handle
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+    }
+
+    deinit {
+        drift_engine_free(handle)
+    }
+
+    // MARK: Commands
+
+    private struct Request<Arguments: Encodable>: Encodable {
+        let cmd: String
+        let args: Arguments
+    }
+
+    private struct Response<Result: Decodable>: Decodable {
+        struct Failure: Decodable {
+            let code: String
+            let message: String
+        }
+
+        let ok: Bool
+        let result: Result?
+        let error: Failure?
+    }
+
+    private struct NoArguments: Encodable {}
+
+    /// Runs `command` with `arguments` and decodes its result.
+    public func run<Result: Decodable>(
+        _ command: EngineCommand, _ arguments: some Encodable, as _: Result.Type = Result.self
+    ) throws(EngineError) -> Result {
+        try run(named: command.rawValue, arguments)
+    }
+
+    /// Runs a command by name. For commands this shell has no case for,
+    /// such as one a feature registered.
+    public func run<Result: Decodable>(
+        named name: String, _ arguments: some Encodable, as _: Result.Type = Result.self
+    ) throws(EngineError) -> Result {
+        let request: Data
+        do {
+            request = try encoder.encode(Request(cmd: name, args: arguments))
+        } catch {
+            throw .malformed("cannot encode \(name): \(error)")
+        }
+        // The answer is borrowed from the engine until the next call, so it
+        // is decoded before returning.
+        let answer: Data? = request.withUnsafeBytes { bytes -> Data? in
+            var text = Array(bytes.bindMemory(to: CChar.self))
+            text.append(0)
+            guard let response = drift_send(handle, text) else { return nil }
+            return Data(bytes: response, count: strlen(response))
+        }
+        guard let answer else { throw .unavailable }
+        let response: Response<Result>
+        do {
+            response = try decoder.decode(Response<Result>.self, from: answer)
+        } catch {
+            throw .malformed("cannot decode the answer to \(name): \(error)")
+        }
+        if let failure = response.error, !response.ok {
+            throw .command(code: failure.code, message: failure.message)
+        }
+        guard let result = response.result else {
+            // A command with nothing to say answers null.
+            if let nothing = Nothing() as? Result { return nothing }
+            throw .malformed("\(name) answered without a result")
+        }
+        return result
+    }
+
+    /// Runs a command that takes no arguments.
+    public func run<Result: Decodable>(_ command: EngineCommand, as _: Result.Type = Result.self) throws(EngineError) -> Result {
+        try run(command, NoArguments())
+    }
+
+    // MARK: Drawing
+
+    /// Calls `body` with `count` lines of `document` from `firstLine`.
+    /// Returns nil if there is no such document.
+    ///
+    /// What `body` receives is borrowed from the engine: it must not be
+    /// kept, and the engine must not be called from inside `body`.
+    public func withViewport<Result>(
+        document: DocumentID, firstLine: UInt64, count: UInt32, _ body: (DriftViewport) -> Result
+    ) -> Result? {
+        var viewport = DriftViewport()
+        guard drift_viewport(handle, document, firstLine, count, &viewport) else { return nil }
+        return body(viewport)
+    }
+}
+
+/// The result of a command that answers nothing.
+public struct Nothing: Decodable, Equatable, Sendable {
+    public init() {}
+
+    public init(from _: any Decoder) throws {}
+}
+
+public typealias DocumentID = UInt64
+
+/// Every engine command this shell calls. `EngineSessionTests` checks the
+/// list against what the engine registers, in both directions.
+public enum EngineCommand: String, CaseIterable, Sendable {
+    case commandsList = "commands.list"
+    case cursorAdd = "cursor.add"
+    case cursorAddVertically = "cursor.add_vertically"
+    case cursorKeepPrimary = "cursor.keep_primary"
+    case cursorMove = "cursor.move"
+    case cursorSelectAll = "cursor.select_all"
+    case cursorSelectLine = "cursor.select_line"
+    case cursorSelectNextOccurrence = "cursor.select_next_occurrence"
+    case cursorSelectWord = "cursor.select_word"
+    case cursorSet = "cursor.set"
+    case cursorSetRange = "cursor.set_range"
+    case docClose = "doc.close"
+    case docInfo = "doc.info"
+    case docNew = "doc.new"
+    case docOpen = "doc.open"
+    case docReload = "doc.reload"
+    case docSave = "doc.save"
+    case docSelectedText = "doc.selected_text"
+    case docText = "doc.text"
+    case editBeginGroup = "edit.begin_group"
+    case editDelete = "edit.delete"
+    case editEndGroup = "edit.end_group"
+    case editIndent = "edit.indent"
+    case editInsert = "edit.insert"
+    case editNewline = "edit.newline"
+    case editOutdent = "edit.outdent"
+    case editPaste = "edit.paste"
+    case editRedo = "edit.redo"
+    case editReplace = "edit.replace"
+    case editUndo = "edit.undo"
+}
+
+// MARK: What commands answer with
+
+/// A place in a document: a line, and a column in UTF-16 units.
+public struct TextPosition: Codable, Equatable, Sendable {
+    public var line: UInt64
+    public var column: UInt64
+
+    public init(line: UInt64, column: UInt64) {
+        self.line = line
+        self.column = column
+    }
+}
+
+/// A range of a document in UTF-16 units from its start, as NSRange counts.
+public struct TextRange: Codable, Equatable, Sendable {
+    public var start: UInt64
+    public var end: UInt64
+
+    public init(start: UInt64, end: UInt64) {
+        self.start = start
+        self.end = end
+    }
+}
+
+/// What every editing and cursor command answers with.
+public struct DocumentChange: Decodable, Equatable, Sendable {
+    /// Whether the text changed.
+    public let changed: Bool
+    public let revision: UInt64
+    public let lines: UInt64
+    public let dirty: Bool
+    public let cursors: Int
+    /// Where the primary caret is.
+    public let caret: TextPosition
+    /// The primary selection.
+    public let selection: TextRange
+}
+
+/// Everything about a document the shell shows around its text.
+public struct DocumentInfo: Decodable, Equatable, Sendable {
+    public let id: DocumentID
+    public let path: String?
+    public let name: String
+    public let dirty: Bool
+    public let revision: UInt64
+    public let lines: UInt64
+    /// Length in UTF-16 units.
+    public let length: UInt64
+    public let encoding: String
+    public let lineEnding: String
+    public let indentTabs: Bool
+    public let indentWidth: Int
+    public let binary: Bool
+    /// "none", "unchanged", "changed", or "missing".
+    public let disk: String
+    public let cursors: Int
+    public let caret: TextPosition
+    public let selection: TextRange
+}
+
+/// A command as the palette lists it.
+public struct CommandInfo: Decodable, Equatable, Sendable {
+    public let name: String
+    public let title: String
+}

@@ -1,8 +1,12 @@
 //! Calls the exported C symbols the way the Swift shell does.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 
-use drift::{drift_abi_version, drift_engine_version};
+use drift::{
+    DriftViewport, drift_abi_version, drift_engine_free, drift_engine_new, drift_engine_version,
+    drift_send, drift_viewport,
+};
+use serde_json::{Value, json};
 
 #[test]
 fn engine_version_is_a_c_string_equal_to_the_kernel_version() {
@@ -24,5 +28,182 @@ fn engine_version_pointer_is_stable_across_calls() {
 #[test]
 fn abi_version_matches_the_kernel() {
     assert_eq!(drift_abi_version(), drift_kernel::ABI_VERSION);
-    assert_eq!(drift_abi_version(), 1);
+    // 2: the engine object, drift_send, and drift_viewport.
+    assert_eq!(drift_abi_version(), 2);
+}
+
+/// A viewport as read back through its pointers: the header, the text of
+/// each line, and the carets as (line index, column, primary).
+type Screen = (DriftViewport, Vec<String>, Vec<(usize, u32, bool)>);
+
+/// An engine that frees itself, and the calls on it as safe methods.
+struct Handle(*mut drift::DriftEngine);
+
+impl Handle {
+    fn new() -> Self {
+        let engine = drift_engine_new();
+        assert!(!engine.is_null());
+        Self(engine)
+    }
+
+    fn send(&self, request: &Value) -> Value {
+        let request = CString::new(request.to_string()).expect("no NUL in the request");
+        // SAFETY: a live engine and a NUL-terminated request.
+        let response = unsafe { drift_send(self.0, request.as_ptr()) };
+        assert!(!response.is_null());
+        // SAFETY: the response is a NUL-terminated string valid until the next call.
+        let text = unsafe { CStr::from_ptr(response) }
+            .to_str()
+            .expect("the response is UTF-8");
+        serde_json::from_str(text).expect("the response is JSON")
+    }
+
+    fn result(&self, cmd: &str, args: Value) -> Value {
+        let response = self.send(&json!({"cmd": cmd, "args": args}));
+        assert_eq!(response["ok"], true, "{cmd}: {response}");
+        response["result"].clone()
+    }
+
+    /// The text of each line in the viewport, and the carets as
+    /// (line index, column, primary).
+    fn viewport(&self, doc: u64, first: u64, count: u32) -> Option<Screen> {
+        let mut viewport = DriftViewport::default();
+        // SAFETY: a live engine and a viewport to fill.
+        if !unsafe { drift_viewport(self.0, doc, first, count, &mut viewport) } {
+            return None;
+        }
+        let mut texts = Vec::new();
+        let mut carets = Vec::new();
+        for index in 0..viewport.line_count as usize {
+            // SAFETY: `lines` holds `line_count` entries until the next call on this engine.
+            let line = unsafe { &*viewport.lines.add(index) };
+            // SAFETY: `text` holds `text_len` bytes of UTF-8 for as long.
+            let bytes = unsafe { std::slice::from_raw_parts(line.text, line.text_len as usize) };
+            texts.push(
+                std::str::from_utf8(bytes)
+                    .expect("lines are UTF-8")
+                    .to_owned(),
+            );
+            for caret in 0..line.caret_count as usize {
+                // SAFETY: `carets` holds `caret_count` entries for as long.
+                let caret = unsafe { &*line.carets.add(caret) };
+                carets.push((index, caret.column, caret.primary));
+            }
+        }
+        Some((viewport, texts, carets))
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: created by drift_engine_new and freed once.
+        unsafe { drift_engine_free(self.0) };
+    }
+}
+
+#[test]
+fn commands_run_through_the_c_interface() {
+    let engine = Handle::new();
+    let doc = engine.result("doc.new", json!({}))["id"]
+        .as_u64()
+        .expect("an id");
+    let change = engine.result(
+        "edit.insert",
+        json!({"doc": doc, "text": "one\ntwo \u{1F600}"}),
+    );
+    assert_eq!(change["lines"], 2);
+    assert_eq!(change["caret"], json!({"line": 1, "column": 6}));
+}
+
+#[test]
+fn errors_come_back_as_responses() {
+    let engine = Handle::new();
+    let response = engine.send(&json!({"cmd": "edit.insert", "args": {"doc": 99, "text": "x"}}));
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "no_such_document");
+
+    let not_json = CString::new("not json").expect("no NUL");
+    // SAFETY: a live engine and a NUL-terminated request.
+    let response = unsafe { CStr::from_ptr(drift_send(engine.0, not_json.as_ptr())) };
+    let response: Value = serde_json::from_str(response.to_str().expect("UTF-8")).expect("JSON");
+    assert_eq!(response["error"]["code"], "bad_request");
+
+    // SAFETY: null arguments are answered, not dereferenced.
+    let response = unsafe { CStr::from_ptr(drift_send(engine.0, std::ptr::null())) };
+    let response: Value = serde_json::from_str(response.to_str().expect("UTF-8")).expect("JSON");
+    assert_eq!(response["error"]["code"], "bad_request");
+    // SAFETY: as above.
+    assert!(unsafe { drift_send(std::ptr::null_mut(), not_json.as_ptr()) }.is_null());
+}
+
+#[test]
+fn the_viewport_is_readable_through_pointers() {
+    let engine = Handle::new();
+    let doc = engine.result("doc.new", json!({}))["id"]
+        .as_u64()
+        .expect("an id");
+    engine.result(
+        "edit.insert",
+        json!({"doc": doc, "text": "zero\n\u{e9}\u{1F600}x\ntwo"}),
+    );
+    engine.result("cursor.set", json!({"doc": doc, "line": 1, "column": 3}));
+
+    let (viewport, texts, carets) = engine.viewport(doc, 0, 10).expect("the document exists");
+    assert_eq!(texts, ["zero", "\u{e9}\u{1F600}x", "two"]);
+    assert_eq!(carets, [(1, 3, true)]);
+    assert_eq!(viewport.total_lines, 3);
+    assert_eq!(viewport.first_line, 0);
+    assert_eq!((viewport.primary_line, viewport.primary_column), (1, 3));
+    assert!(viewport.revision > 0);
+
+    let (viewport, texts, _) = engine.viewport(doc, 2, 10).expect("the document exists");
+    assert_eq!(texts, ["two"]);
+    assert_eq!(viewport.first_line, 2);
+}
+
+#[test]
+fn the_viewport_reports_selections() {
+    let engine = Handle::new();
+    let doc = engine.result("doc.new", json!({}))["id"]
+        .as_u64()
+        .expect("an id");
+    engine.result("edit.insert", json!({"doc": doc, "text": "first\nsecond"}));
+    engine.result("cursor.set", json!({"doc": doc, "line": 0, "column": 2}));
+    engine.result(
+        "cursor.set",
+        json!({"doc": doc, "line": 1, "column": 3, "extend": true}),
+    );
+    let (viewport, _, _) = engine.viewport(doc, 0, 10).expect("the document exists");
+    let mut spans = Vec::new();
+    for index in 0..viewport.line_count as usize {
+        // SAFETY: as in `Handle::viewport`.
+        let line = unsafe { &*viewport.lines.add(index) };
+        for span in 0..line.span_count as usize {
+            // SAFETY: `spans` holds `span_count` entries until the next call.
+            let span = unsafe { &*line.spans.add(span) };
+            spans.push((index, span.start, span.end, span.through_line_end));
+        }
+    }
+    assert_eq!(spans, [(0, 2, 5, true), (1, 0, 3, false)]);
+}
+
+#[test]
+fn a_viewport_of_nothing_is_refused_not_crashed() {
+    let engine = Handle::new();
+    assert!(engine.viewport(99, 0, 10).is_none(), "no such document");
+    let mut viewport = DriftViewport::default();
+    // SAFETY: null arguments are refused, not dereferenced.
+    assert!(!unsafe { drift_viewport(std::ptr::null_mut(), 1, 0, 10, &mut viewport) });
+    // SAFETY: as above.
+    assert!(!unsafe { drift_viewport(engine.0, 1, 0, 10, std::ptr::null_mut()) });
+}
+
+#[test]
+fn engines_do_not_share_documents() {
+    let (one, two) = (Handle::new(), Handle::new());
+    let doc = one.result("doc.new", json!({}))["id"]
+        .as_u64()
+        .expect("an id");
+    let response = two.send(&json!({"cmd": "doc.info", "args": {"doc": doc}}));
+    assert_eq!(response["error"]["code"], "no_such_document");
 }

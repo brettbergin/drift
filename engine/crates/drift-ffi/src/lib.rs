@@ -6,11 +6,18 @@
 //! - Nothing unwinds across the boundary. A function that can panic catches
 //!   it and returns an error value.
 //! - Strings handed to C are NUL-terminated UTF-8 and say who frees them.
+//! - Memory the engine lends (a response, a viewport) stays valid until the
+//!   next call of the same kind on the same engine, and is never freed by
+//!   the caller.
 
 pub mod spike;
 
-use std::ffi::{CString, c_char};
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
+
+use drift_kernel::{Engine, Viewport};
+pub use drift_kernel::{LineCaret as DriftCaret, LineSpan as DriftSpan};
 
 /// The engine's version as a static NUL-terminated UTF-8 string, for example
 /// `"0.0.1"`. Never null. The caller must not free it.
@@ -27,4 +34,203 @@ pub extern "C" fn drift_engine_version() -> *const c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn drift_abi_version() -> u32 {
     drift_kernel::ABI_VERSION
+}
+
+/// An engine, plus the memory it lends to the shell.
+pub struct DriftEngine {
+    engine: Engine,
+    /// The last response from `drift_send`.
+    response: CString,
+    /// The last viewport from `drift_viewport`, and the line records that
+    /// point into it.
+    viewport: Viewport,
+    lines: Vec<DriftLine>,
+}
+
+/// One line to draw. Every pointer is borrowed from the engine.
+#[repr(C)]
+pub struct DriftLine {
+    /// UTF-8, not NUL-terminated, without the line ending.
+    pub text: *const u8,
+    /// Bytes at `text`.
+    pub text_len: u32,
+    /// The carets on this line, in order.
+    pub carets: *const DriftCaret,
+    /// Entries at `carets`.
+    pub caret_count: u32,
+    /// The selected stretches of this line, in order.
+    pub spans: *const DriftSpan,
+    /// Entries at `spans`.
+    pub span_count: u32,
+    /// Whether the line was too long to hand over whole and was cut.
+    pub truncated: bool,
+}
+
+/// A window of consecutive lines of one document.
+#[repr(C)]
+pub struct DriftViewport {
+    /// The document's revision; unchanged means the text is unchanged.
+    pub revision: u64,
+    /// How many lines the document has.
+    pub total_lines: u64,
+    /// The number of the first line at `lines`.
+    pub first_line: u64,
+    /// The line the primary caret is on, wherever that is.
+    pub primary_line: u64,
+    /// The primary caret's column, in UTF-16 units.
+    pub primary_column: u32,
+    /// Entries at `lines`.
+    pub line_count: u32,
+    /// Borrowed from the engine until the next `drift_viewport` on it.
+    pub lines: *const DriftLine,
+}
+
+impl Default for DriftViewport {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            total_lines: 0,
+            first_line: 0,
+            primary_line: 0,
+            primary_column: 0,
+            line_count: 0,
+            lines: std::ptr::null(),
+        }
+    }
+}
+
+/// A new engine with no documents. Free it with `drift_engine_free`. Call
+/// it from one thread only.
+#[unsafe(no_mangle)]
+pub extern "C" fn drift_engine_new() -> *mut DriftEngine {
+    let engine = catch_unwind(|| DriftEngine {
+        engine: Engine::new(),
+        response: CString::default(),
+        viewport: Viewport::default(),
+        lines: Vec::new(),
+    });
+    match engine {
+        Ok(engine) => Box::into_raw(Box::new(engine)),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Frees an engine and everything borrowed from it.
+///
+/// # Safety
+///
+/// `engine` must be null or a pointer from `drift_engine_new` not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drift_engine_free(engine: *mut DriftEngine) {
+    if !engine.is_null() {
+        // SAFETY: the caller promises it came from `drift_engine_new`.
+        drop(unsafe { Box::from_raw(engine) });
+    }
+}
+
+/// Runs one command. `request` is JSON of the form
+/// `{"cmd": name, "args": {...}}`; the answer is JSON of the form
+/// `{"ok": true, "result": ...}` or
+/// `{"ok": false, "error": {"code": ..., "message": ...}}`.
+///
+/// The answer is a NUL-terminated string borrowed from the engine, valid
+/// until the next `drift_send` on it. Null only if `engine` is null.
+///
+/// # Safety
+///
+/// `engine` must be null or a live pointer from `drift_engine_new`, and
+/// `request` must be null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drift_send(
+    engine: *mut DriftEngine,
+    request: *const c_char,
+) -> *const c_char {
+    // SAFETY: the caller promises null or a live engine.
+    let Some(state) = (unsafe { engine.as_mut() }) else {
+        return std::ptr::null();
+    };
+    let request = if request.is_null() {
+        ""
+    } else {
+        // SAFETY: the caller promises a NUL-terminated string.
+        unsafe { CStr::from_ptr(request) }.to_str().unwrap_or("")
+    };
+    let response = catch_unwind(AssertUnwindSafe(|| state.engine.run_json(request))).unwrap_or_else(|_| {
+        r#"{"ok":false,"error":{"code":"panic","message":"the engine failed while running this command"}}"#.to_owned()
+    });
+    // JSON never holds a raw NUL, so this cannot fail; the fallback keeps
+    // the function total anyway.
+    state.response = CString::new(response).unwrap_or_default();
+    state.response.as_ptr()
+}
+
+/// Fills `out` with `line_count` lines of document `doc` from `first_line`.
+/// False if there is no such document or an argument is null.
+///
+/// Everything `out` points to is borrowed from the engine and valid until
+/// the next `drift_viewport` on it, or any `drift_send` that changes the
+/// document.
+///
+/// # Safety
+///
+/// `engine` must be null or a live pointer from `drift_engine_new`, and
+/// `out` must be null or point to a `DriftViewport`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drift_viewport(
+    engine: *mut DriftEngine,
+    doc: u64,
+    first_line: u64,
+    line_count: u32,
+    out: *mut DriftViewport,
+) -> bool {
+    // SAFETY: the caller promises null or a live engine.
+    let Some(state) = (unsafe { engine.as_mut() }) else {
+        return false;
+    };
+    if out.is_null() {
+        return false;
+    }
+    let filled = catch_unwind(AssertUnwindSafe(|| {
+        if !state
+            .engine
+            .fill_viewport(doc, first_line, line_count, &mut state.viewport)
+        {
+            return false;
+        }
+        let viewport = &state.viewport;
+        state.lines.clear();
+        state.lines.extend(viewport.lines.iter().map(|line| {
+            let (text, carets, spans) = (
+                viewport.text(line),
+                viewport.carets(line),
+                viewport.selections(line),
+            );
+            DriftLine {
+                text: text.as_ptr(),
+                text_len: text.len() as u32,
+                carets: carets.as_ptr(),
+                caret_count: carets.len() as u32,
+                spans: spans.as_ptr(),
+                span_count: spans.len() as u32,
+                truncated: line.truncated,
+            }
+        }));
+        true
+    }))
+    .unwrap_or(false);
+    if !filled {
+        return false;
+    }
+    let viewport = DriftViewport {
+        revision: state.viewport.revision,
+        total_lines: state.viewport.total_lines,
+        first_line: state.viewport.first_line,
+        primary_line: state.viewport.primary_line,
+        primary_column: state.viewport.primary_column,
+        line_count: state.lines.len() as u32,
+        lines: state.lines.as_ptr(),
+    };
+    // SAFETY: the caller promises `out` points to a `DriftViewport`.
+    unsafe { out.write(viewport) };
+    true
 }

@@ -17,5 +17,8 @@ drift-kernel = { path = "../drift-kernel" }
 # M0 spike; removed with src/spike.rs in M1.
 drift-spike-text = { path = "../drift-spike-text" }
 
+[dev-dependencies]
+serde_json = "1"
+
 [lints]
 workspace = true

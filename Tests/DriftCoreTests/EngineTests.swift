@@ -35,7 +35,9 @@ struct EngineTests {
     @Test("The linked engine speaks the ABI this shell expects")
     func linkedABIIsExpected() {
         #expect(Engine.linkedABI == Engine.expectedABI)
-        #expect(Engine.expectedABI == 1)
+        // Pinned so a bump is deliberate. 2 added the engine object,
+        // drift_send, and drift_viewport (M1); it was 1 before.
+        #expect(Engine.expectedABI == 2)
     }
 
     @Test("A matching ABI passes the launch check")
@@ -45,8 +47,9 @@ struct EngineTests {
 
     @Test("A different ABI fails the launch check and names both versions")
     func mismatchedABIThrows() {
-        #expect(throws: EngineError.abiMismatch(expected: Engine.expectedABI, linked: 2)) {
-            try Engine.requireCompatibleABI(linked: 2)
+        let newer = Engine.expectedABI + 1
+        #expect(throws: EngineError.abiMismatch(expected: Engine.expectedABI, linked: newer)) {
+            try Engine.requireCompatibleABI(linked: newer)
         }
         #expect(throws: EngineError.abiMismatch(expected: Engine.expectedABI, linked: 0)) {
             try Engine.requireCompatibleABI(linked: 0)

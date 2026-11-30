@@ -4,10 +4,15 @@
 // ABI_VERSION in engine/crates/drift-kernel/src/lib.rs, and Engine.expectedABI
 // in Sources/DriftCore/Engine.swift, on any change an older shell could not
 // call safely.
+//
+// The engine is not thread-safe: call it from one thread. Memory it lends (a
+// response, a viewport) is valid until the next call of the same kind on the
+// same engine and is never freed by the caller.
 
 #ifndef DRIFT_H
 #define DRIFT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -21,6 +26,64 @@ const char *drift_engine_version(void);
 // The version of this C ABI. Compare it with the value the shell was built
 // against before calling anything else.
 uint32_t drift_abi_version(void);
+
+// An engine: open documents and the commands that act on them.
+typedef struct DriftEngine DriftEngine;
+
+// A new engine with no documents, or NULL if it cannot be made. Free it with
+// drift_engine_free.
+DriftEngine *drift_engine_new(void);
+void drift_engine_free(DriftEngine *engine);
+
+// Runs one command. `request` is JSON: {"cmd": name, "args": {...}}. The
+// answer is JSON: {"ok": true, "result": ...} or
+// {"ok": false, "error": {"code": ..., "message": ...}}.
+//
+// The answer is borrowed: valid until the next drift_send on this engine.
+// NULL only if `engine` is NULL.
+const char *drift_send(DriftEngine *engine, const char *request);
+
+// A caret on a line.
+typedef struct {
+    uint32_t column; // UTF-16 units from the start of the line
+    bool primary;    // the cursor the view follows
+} DriftCaret;
+
+// The part of a selection that lies on one line.
+typedef struct {
+    uint32_t start;        // UTF-16 units from the start of the line
+    uint32_t end;          // UTF-16 units from the start of the line
+    bool through_line_end; // the selection continues past this line
+} DriftSpan;
+
+// One line to draw.
+typedef struct {
+    const uint8_t *text; // UTF-8, not NUL-terminated, no line ending
+    uint32_t text_len;
+    const DriftCaret *carets;
+    uint32_t caret_count;
+    const DriftSpan *spans;
+    uint32_t span_count;
+    bool truncated; // the line was too long to hand over whole
+} DriftLine;
+
+// A window of consecutive lines of one document.
+typedef struct {
+    uint64_t revision;       // unchanged means the text is unchanged
+    uint64_t total_lines;    // lines in the whole document
+    uint64_t first_line;     // number of the first line at `lines`
+    uint64_t primary_line;   // where the primary caret is, in or out of view
+    uint32_t primary_column; // in UTF-16 units
+    uint32_t line_count;
+    const DriftLine *lines;
+} DriftViewport;
+
+// Fills `out` with `line_count` lines of document `doc` from `first_line`.
+// False if there is no such document or an argument is NULL.
+//
+// Everything `out` points to is borrowed: valid until the next
+// drift_viewport on this engine, or a drift_send that changes the document.
+bool drift_viewport(DriftEngine *engine, uint64_t doc, uint64_t first_line, uint32_t line_count, DriftViewport *out);
 
 #ifdef __cplusplus
 }
