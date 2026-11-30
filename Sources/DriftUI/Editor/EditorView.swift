@@ -235,13 +235,15 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     private func makeLine(_ bytes: UnsafeBufferPointer<UInt8>, color: NSColor) -> CTLine {
+        makeLine(String(decoding: bytes, as: UTF8.self), color: color)
+    }
+
+    private func makeLine(_ text: String, color: NSColor) -> CTLine {
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor,
         ]
-        return CTLineCreateWithAttributedString(
-            NSAttributedString(string: String(decoding: bytes, as: UTF8.self), attributes: attributes)
-        )
+        return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
     }
 
     private func numberLine(_ number: UInt64, current: Bool) -> CTLine {
@@ -410,10 +412,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 }
 
                 if caretOn || !focused {
-                    context.setFillColor(theme.caret.withAlphaComponent(focused ? 1 : 0.5).cgColor)
                     for caret in UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count)) {
-                        let x = offset(of: UInt64(caret.column), on: shapedLine)
-                        context.fill(CGRect(x: lineX + x, y: lineTop, width: 2, height: lineHeight))
+                        drawCaret(
+                            at: UInt64(caret.column), of: line, shaped: shapedLine,
+                            origin: CGPoint(x: lineX, y: lineTop), baseline: baseline, focused: focused, in: context
+                        )
                     }
                 }
                 context.restoreGState()
@@ -425,6 +428,66 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         if fadesWhenUnfocused, !focused, theme.unfocusedOpacity < 1 {
             context.setFillColor(theme.background.withAlphaComponent(1 - theme.unfocusedOpacity).cgColor)
             context.fill(bounds)
+        }
+    }
+
+    /// The character a block or underline cursor at `column` sits on:
+    /// where it starts on the line, how wide it is, and its text. At the
+    /// end of a line it is one character wide and has no text.
+    private func cell(at column: UInt64, of line: DriftLine, shaped: CTLine) -> (x: CGFloat, width: CGFloat, text: String?) {
+        let start = offset(of: column, on: shaped)
+        let text = String(decoding: UnsafeBufferPointer(start: line.text, count: Int(line.text_len)), as: UTF8.self) as NSString
+        let index = Int(clamping: column)
+        guard index < text.length else { return (start, characterWidth, nil) }
+        let range = text.rangeOfComposedCharacterSequence(at: index)
+        let width = offset(of: UInt64(range.upperBound), on: shaped) - start
+        // Nothing to stand on (a zero-width mark): one character's worth.
+        return (start, width > 0.5 ? width : characterWidth, text.substring(with: range))
+    }
+
+    /// Draws one cursor in the theme's style. `origin` is where the line
+    /// starts. Without the keyboard a block is drawn hollow, as Ghostty
+    /// draws it, and the other shapes are drawn fainter.
+    private func drawCaret(
+        at column: UInt64, of line: DriftLine, shaped: CTLine, origin: CGPoint, baseline: CGFloat, focused: Bool,
+        in context: CGContext
+    ) {
+        let faint = theme.caret.withAlphaComponent(focused ? 1 : 0.5).cgColor
+        switch theme.cursorStyle {
+        case .bar:
+            context.setFillColor(faint)
+            let x = offset(of: column, on: shaped)
+            context.fill(CGRect(x: origin.x + x, y: origin.y, width: 2, height: lineHeight))
+
+        case .underline:
+            context.setFillColor(faint)
+            let cell = cell(at: column, of: line, shaped: shaped)
+            context.fill(CGRect(x: origin.x + cell.x, y: origin.y + lineHeight - 2, width: cell.width, height: 2))
+
+        case .block where focused:
+            let cell = cell(at: column, of: line, shaped: shaped)
+            let rect = CGRect(x: origin.x + cell.x, y: origin.y, width: cell.width, height: lineHeight)
+            context.setFillColor(theme.caret.cgColor)
+            context.fill(rect)
+            // The character under the block again, in the background's
+            // color, so it stays readable whatever the cursor's color.
+            if let text = cell.text {
+                context.saveGState()
+                context.clip(to: rect)
+                context.textPosition = CGPoint(x: rect.minX, y: baseline)
+                CTLineDraw(makeLine(text, color: theme.background.withAlphaComponent(1)), context)
+                context.restoreGState()
+            }
+
+        case .block, .blockHollow:
+            let cell = cell(at: column, of: line, shaped: shaped)
+            let rect = CGRect(x: origin.x + cell.x, y: origin.y, width: cell.width, height: lineHeight)
+            context.setFillColor(theme.caret.cgColor)
+            // Four edges, one point thick, inside the cell.
+            context.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 1))
+            context.fill(CGRect(x: rect.minX, y: rect.maxY - 1, width: rect.width, height: 1))
+            context.fill(CGRect(x: rect.minX, y: rect.minY, width: 1, height: rect.height))
+            context.fill(CGRect(x: rect.maxX - 1, y: rect.minY, width: 1, height: rect.height))
         }
     }
 

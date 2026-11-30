@@ -26,6 +26,8 @@ public struct EditorTheme {
     /// The color selected text is redrawn in; nil leaves it as it is.
     public var selectionText: NSColor?
     public var caret: NSColor
+    /// The cursor's shape (Ghostty's cursor-style).
+    public var cursorStyle = GhosttyAppearance.CursorStyle.bar
     /// The underline under text an input method is still composing.
     public var marked: NSColor
     /// The status line under the editor.
@@ -66,7 +68,8 @@ extension EditorTheme {
     /// The editor's look for what the Ghostty config resolved to, in dark
     /// or light mode.
     ///
-    /// Font, line height, and padding always come from the config. Colors
+    /// Font, line height, padding, and the cursor's shape always come
+    /// from the config. Colors
     /// come from the scheme for the mode, or from the other mode's scheme
     /// if that is the only one; with no scheme at all drift keeps its own
     /// colors.
@@ -84,6 +87,7 @@ extension EditorTheme {
         }
         padding = CGPoint(x: appearance.windowPadding.left, y: appearance.windowPadding.top)
         unfocusedOpacity = CGFloat(appearance.unfocusedSplitOpacity)
+        cursorStyle = appearance.cursorStyle
         if let color = appearance.splitDividerColor { divider = NSColor(color) }
 
         let preferred = dark ? appearance.dark : appearance.light
