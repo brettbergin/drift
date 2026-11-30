@@ -118,6 +118,20 @@ public final class EngineSession {
         // The engine takes a document's id to mean its first view.
         withViewport(view: document, firstLine: firstLine, count: count, body)
     }
+
+    /// The engine's estimate of the rows of the document `view` shows,
+    /// wrapped at `columns` characters, in blocks of `block` lines. A
+    /// document's id may be given instead of a view's. Nil if there is no
+    /// such view, there are no columns or no block to count in, or the
+    /// document is too large to count quickly.
+    public func rowEstimate(view: ViewID, columns: Int, block: Int) -> RowEstimate? {
+        guard let columns = UInt32(exactly: columns), let size = UInt32(exactly: block) else { return nil }
+        var estimate = DriftRowEstimate()
+        guard drift_row_estimate(handle, view, columns, size, &estimate) else { return nil }
+        // Copied: what the engine lends is only good until the next call.
+        let rows = Array(UnsafeBufferPointer(start: estimate.rows, count: Int(estimate.count)))
+        return RowEstimate(lines: estimate.lines, block: Int(estimate.block), rows: rows)
+    }
 }
 
 /// The result of a command that answers nothing.

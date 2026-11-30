@@ -265,10 +265,18 @@ Adding a feature is the main thing this layout is built for:
   CoreText breaks each line for the pane's width and the engine never
   hears of rows. The caret moves by them all the same: the shell reads
   every cursor (`cursor.list`), works out where each lands, and sets
-  them (`cursor.set_all`). Nothing counts the rows of a whole file, so a
-  wrapped pane's place is a line and a number of rows into it, and its
-  scroll position and scroll bar are counted in lines: the same number
-  means the same line at any width, wrapped or not.
+  them (`cursor.set_all`); it deletes to the ends of a row by telling
+  the engine where each caret's deletion stops (`edit.delete_to`).
+  Nothing measures the rows of a whole file, so a wrapped pane's place
+  is a line and a number of rows into it, and its scroll position is
+  counted in lines: the same number means the same line at any width,
+  wrapped or not. The scroll bar is the one thing that needs the whole
+  file, and for it the engine estimates: `drift_row_estimate` counts
+  each line's rows from its length, in one pass over the text, and the
+  thumb is placed by that. A line of thirty rows moves it thirty times
+  as far as a line of one. The estimate is made again a moment after
+  the text or the width changes, not on each key press, and a file over
+  16 MB has none: its thumb goes by lines.
 
 ### 7.2 Rice (M1)
 
@@ -555,10 +563,12 @@ Done, each with tests written first:
   and selections on them, Up, Down, Page Up, Page Down, and the start
   and end of a line by row for every cursor, scrolling through them,
   and the window's switch in the saved session. For it the engine
-  gained `cursor.list` and `cursor.set_all`. Three things still go by
-  whole lines when the text is wrapped: Add Cursor Above and Below,
-  delete to the start or end of the line, and the scroll bar, whose
-  thumb passes a long line as fast as a short one.
+  gained `cursor.list` and `cursor.set_all`. Add Cursor Above and
+  Below, deleting to the start or end of a line (`edit.delete_to`), and
+  the scroll bar's thumb (`drift_row_estimate`) go by rows too. The
+  estimate counts a wide character as one column and does not keep
+  words whole, so the thumb is close, not exact; its two ends are
+  exact.
 
 - `~/.config/drift/config.toml`, drift's own settings, read the way
   the keys file is and applied the moment it is saved.

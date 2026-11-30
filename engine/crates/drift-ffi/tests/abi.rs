@@ -3,8 +3,8 @@
 use std::ffi::{CStr, CString};
 
 use drift::{
-    DriftViewport, drift_abi_version, drift_engine_free, drift_engine_new, drift_engine_version,
-    drift_send, drift_viewport,
+    DriftRowEstimate, DriftViewport, drift_abi_version, drift_engine_free, drift_engine_new,
+    drift_engine_version, drift_row_estimate, drift_send, drift_viewport,
 };
 use serde_json::{Value, json};
 
@@ -237,4 +237,74 @@ fn each_view_has_its_own_viewport() {
 
     engine.result("view.close", json!({"view": second}));
     assert!(engine.viewport(second, 0, 5).is_none());
+}
+
+#[test]
+fn the_row_estimate_is_readable_through_pointers() {
+    let engine = Handle::new();
+    let text = format!("{}\nshort\n{}", "x".repeat(45), "x".repeat(100));
+    let view = engine.result("doc.new", json!({"text": text}))["view"]
+        .as_u64()
+        .expect("a view");
+
+    let mut estimate = DriftRowEstimate::default();
+    // SAFETY: a live engine and a place for the answer.
+    assert!(unsafe { drift_row_estimate(engine.0, view, 20, 2, &mut estimate) });
+    assert_eq!(estimate.lines, 3);
+    assert_eq!(estimate.block, 2);
+    assert_eq!(estimate.count, 2);
+    // SAFETY: `count` entries, borrowed until the next call.
+    let rows = unsafe { std::slice::from_raw_parts(estimate.rows, estimate.count as usize) };
+    assert_eq!(rows, [4, 5]);
+
+    // Asking again reuses what was lent, with the new answer in it.
+    // SAFETY: as above.
+    assert!(unsafe { drift_row_estimate(engine.0, view, 20, 1, &mut estimate) });
+    // SAFETY: as above.
+    let rows = unsafe { std::slice::from_raw_parts(estimate.rows, estimate.count as usize) };
+    assert_eq!(rows, [3, 1, 5]);
+}
+
+#[test]
+fn a_row_estimate_of_nothing_is_refused_not_crashed() {
+    let engine = Handle::new();
+    let view = engine.result("doc.new", json!({}))["view"]
+        .as_u64()
+        .expect("a view");
+    let mut estimate = DriftRowEstimate::default();
+    // SAFETY: a live engine and a place for the answer, or nulls that
+    // are refused, not dereferenced.
+    unsafe {
+        assert!(
+            !drift_row_estimate(engine.0, view + 100, 20, 1, &mut estimate),
+            "no such view"
+        );
+        assert!(
+            !drift_row_estimate(engine.0, view, 0, 1, &mut estimate),
+            "no columns"
+        );
+        assert!(
+            !drift_row_estimate(engine.0, view, 20, 0, &mut estimate),
+            "no block"
+        );
+        assert!(!drift_row_estimate(
+            std::ptr::null_mut(),
+            view,
+            20,
+            1,
+            &mut estimate
+        ));
+        assert!(!drift_row_estimate(
+            engine.0,
+            view,
+            20,
+            1,
+            std::ptr::null_mut()
+        ));
+        assert!(
+            drift_row_estimate(engine.0, view, 20, 1, &mut estimate),
+            "and one that is there"
+        );
+    }
+    assert_eq!(estimate.count, 1);
 }

@@ -6,7 +6,7 @@
 //! - Nothing unwinds across the boundary. A function that can panic catches
 //!   it and returns an error value.
 //! - Strings handed to C are NUL-terminated UTF-8 and say who frees them.
-//! - Memory the engine lends (a response, a viewport) stays valid until the
+//! - Memory the engine lends (a response, a viewport, an estimate) stays valid until the
 //!   next call of the same kind on the same engine, and is never freed by
 //!   the caller.
 
@@ -14,7 +14,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
-use drift_kernel::{Engine, Viewport};
+use drift_kernel::{Engine, RowEstimate, Viewport};
 pub use drift_kernel::{LineCaret as DriftCaret, LineSpan as DriftSpan};
 
 /// The engine's version as a static NUL-terminated UTF-8 string, for example
@@ -43,6 +43,8 @@ pub struct DriftEngine {
     /// point into it.
     viewport: Viewport,
     lines: Vec<DriftLine>,
+    /// The last estimate from `drift_row_estimate`.
+    estimate: RowEstimate,
 }
 
 /// One line to draw. Every pointer is borrowed from the engine.
@@ -97,6 +99,32 @@ impl Default for DriftViewport {
     }
 }
 
+/// An estimate of how many rows a document takes when its lines are
+/// wrapped, summed over blocks of lines.
+#[repr(C)]
+pub struct DriftRowEstimate {
+    /// How many lines the document has.
+    pub lines: u64,
+    /// How many lines each entry at `rows` covers; the last may cover
+    /// fewer.
+    pub block: u32,
+    /// Entries at `rows`.
+    pub count: u32,
+    /// Borrowed from the engine until the next `drift_row_estimate` on it.
+    pub rows: *const u32,
+}
+
+impl Default for DriftRowEstimate {
+    fn default() -> Self {
+        Self {
+            lines: 0,
+            block: 0,
+            count: 0,
+            rows: std::ptr::null(),
+        }
+    }
+}
+
 /// A new engine with no documents. Free it with `drift_engine_free`. Call
 /// it from one thread only.
 #[unsafe(no_mangle)]
@@ -106,6 +134,7 @@ pub extern "C" fn drift_engine_new() -> *mut DriftEngine {
         response: CString::default(),
         viewport: Viewport::default(),
         lines: Vec::new(),
+        estimate: RowEstimate::default(),
     });
     match engine {
         Ok(engine) => Box::into_raw(Box::new(engine)),
@@ -232,5 +261,55 @@ pub unsafe extern "C" fn drift_viewport(
     };
     // SAFETY: the caller promises `out` points to a `DriftViewport`.
     unsafe { out.write(viewport) };
+    true
+}
+
+/// Fills `out` with an estimate of how many rows the document `view`
+/// shows takes when its lines are wrapped at `columns` characters, summed
+/// over blocks of `block` lines. The shell wraps with its font and only
+/// measures the lines it draws; this is what its scroll bar goes by for
+/// the rest. A document's id may be given instead of a view's. False if
+/// there is no such view or document, `columns` or `block` is zero, an
+/// argument is null, or the text is too large to count quickly.
+///
+/// What `out` points to is borrowed from the engine and valid until the
+/// next `drift_row_estimate` on it.
+///
+/// # Safety
+///
+/// `engine` must be null or a live pointer from `drift_engine_new`, and
+/// `out` must be null or point to a `DriftRowEstimate`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drift_row_estimate(
+    engine: *mut DriftEngine,
+    view: u64,
+    columns: u32,
+    block: u32,
+    out: *mut DriftRowEstimate,
+) -> bool {
+    // SAFETY: the caller promises null or a live engine.
+    let Some(state) = (unsafe { engine.as_mut() }) else {
+        return false;
+    };
+    if out.is_null() {
+        return false;
+    }
+    let filled = catch_unwind(AssertUnwindSafe(|| {
+        state
+            .engine
+            .fill_row_estimate(view, columns, block, &mut state.estimate)
+    }))
+    .unwrap_or(false);
+    if !filled {
+        return false;
+    }
+    let estimate = DriftRowEstimate {
+        lines: state.estimate.lines,
+        block: state.estimate.block,
+        count: state.estimate.rows.len() as u32,
+        rows: state.estimate.rows.as_ptr(),
+    };
+    // SAFETY: the caller promises `out` points to a `DriftRowEstimate`.
+    unsafe { out.write(estimate) };
     true
 }

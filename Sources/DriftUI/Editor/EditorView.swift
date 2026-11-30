@@ -174,6 +174,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             scroll = CGPoint(x: 0, y: CGFloat(rowScroll.offset(of: anchor)) * lineHeight)
             wrapped.removeAll()
             wrappedSelected.removeAll()
+            forgetRowEstimate()
             // Back inside the unwrapped text.
             let limit = maxScroll
             scroll = CGPoint(x: 0, y: min(max(0, scroll.y), limit.y))
@@ -227,6 +228,107 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> WrappedLine? in
             viewport.line_count > 0 ? self.wrap(viewport.lines[0]) : nil
         } ?? nil
+    }
+
+    // MARK: The rows of the whole document, for the scroll bar
+
+    /// The engine's estimate of how many rows the document takes at this
+    /// view's width, and what it was made for. The view measures only
+    /// the lines it shows; the scroll bar needs all of them, roughly.
+    private var rowEstimate: RowEstimate?
+    private var rowEstimateFor: RowEstimateKey?
+    private var rowEstimateTimer: Timer?
+    /// When a stale estimate is to be made again: a moment after the
+    /// last time it was wanted, so that it waits for typing to pause.
+    private var rowEstimateDue = Date.distantPast
+
+    private struct RowEstimateKey: Equatable {
+        var revision: UInt64
+        var columns: Int
+    }
+
+    /// How long after the text or the width last changed the estimate is
+    /// made again. Making it reads the whole text, which for a large
+    /// file is long enough to keep off the path of a key press.
+    private static let rowEstimateDelay: TimeInterval = 0.15
+    /// The most blocks an estimate comes in. A document with no more
+    /// lines than this is estimated line by line.
+    private static let rowEstimateBlocks: UInt64 = 65536
+
+    /// How many characters a row holds, as the estimate counts.
+    private var wrapColumns: Int {
+        max(1, Int(wrapWidth / max(characterWidth, 1)))
+    }
+
+    /// The estimate to place the scroll thumb by. The first is made on
+    /// the spot. One that the text or the width has since moved on from
+    /// is still used, being close, and made again a moment later. Nil
+    /// when the engine gives none: the document is too large.
+    private func estimateForScrollBar() -> RowEstimate? {
+        let wanted = RowEstimateKey(revision: document.state?.revision ?? 0, columns: wrapColumns)
+        guard rowEstimateFor != wanted else { return rowEstimate }
+        guard rowEstimateFor != nil else {
+            refreshRowEstimate()
+            return rowEstimate
+        }
+        rowEstimateDue = Date().addingTimeInterval(Self.rowEstimateDelay)
+        if rowEstimateTimer == nil { awaitRowEstimate() }
+        return rowEstimate
+    }
+
+    private func awaitRowEstimate() {
+        let wait = max(rowEstimateDue.timeIntervalSinceNow, 0.01)
+        rowEstimateTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.rowEstimateTimer = nil
+                // Wanted again since: not yet.
+                if self.rowEstimateDue.timeIntervalSinceNow > 0.005 {
+                    self.awaitRowEstimate()
+                } else {
+                    self.refreshRowEstimate()
+                    self.needsDisplay = true
+                }
+            }
+        }
+    }
+
+    /// Makes the estimate for the text and the width as they are now.
+    func refreshRowEstimate() {
+        rowEstimateTimer?.invalidate()
+        rowEstimateTimer = nil
+        let columns = wrapColumns
+        let block = max(1, (lines + Self.rowEstimateBlocks - 1) / Self.rowEstimateBlocks)
+        rowEstimate = document.session.rowEstimate(view: document.view, columns: columns, block: Int(block))
+        rowEstimateFor = RowEstimateKey(revision: document.state?.revision ?? 0, columns: columns)
+    }
+
+    private func forgetRowEstimate() {
+        rowEstimateTimer?.invalidate()
+        rowEstimateTimer = nil
+        rowEstimate = nil
+        rowEstimateFor = nil
+    }
+
+    /// How many rows are above the top edge when the view is scrolled to
+    /// `anchor`, by `estimate`, with the space above the text counted as
+    /// rows too: what the scroll bar measures in.
+    private func rowsAbove(_ anchor: RowAnchor, in rows: RowScroll, by estimate: RowEstimate) -> Double {
+        let place = rows.offset(of: anchor)
+        return place < rows.margin ? place : rows.margin + estimate.rows(before: place - rows.margin)
+    }
+
+    /// Scrolls to where the thumb's `offset` says, as `scrollThumb`
+    /// counts offsets.
+    private func scroll(toThumbOffset offset: CGFloat) {
+        guard wrapsLines, let estimate = estimateForScrollBar() else {
+            scrollOffset.y = offset
+            return
+        }
+        let rows = rowScroll
+        let above = Double(offset / lineHeight)
+        let place = above < rows.margin ? above : rows.margin + estimate.line(at: above - rows.margin)
+        scroll(to: rows.anchor(atOffset: place))
     }
 
     /// The row the primary caret is on, in its line.
@@ -913,9 +1015,22 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     private var thumbGrab: CGFloat?
 
     private func scrollThumb() -> ScrollThumb? {
+        if wrapsLines, let estimate = estimateForScrollBar() {
+            // In rows: the rows above the top edge, of the rows there
+            // are to scroll through, by the engine's estimate of them.
+            // The ends are exact whatever the estimate says.
+            let rows = rowScroll
+            let farthest = rowsAbove(rows.end, in: rows, by: estimate)
+            return ScrollThumb(
+                content: (farthest + rows.viewRows) * lineHeight, visible: rows.viewRows * lineHeight,
+                offset: rowsAbove(anchor, in: rows, by: estimate) * lineHeight,
+                track: bounds.height - 2 * Self.scrollTrackInset
+            )
+        }
         if wrapsLines {
-            // In lines, as `scrollOffset` counts: the thumb is as long as
-            // the last view of the text is of the whole.
+            // No estimate (the document is too large for one): in lines,
+            // as `scrollOffset` counts. The thumb is as long as the last
+            // view of the text is of the whole.
             let rows = rowScroll
             let farthest = rows.offset(of: rows.end)
             return ScrollThumb(
@@ -954,7 +1069,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         guard point.x >= bounds.maxX - Self.scrollBarWidth, let thumb = scrollThumb() else { return false }
         let along = point.y - Self.scrollTrackInset
         if along < thumb.start || along > thumb.start + thumb.length {
-            scrollOffset.y = thumb.offset(forStart: along - thumb.length / 2)
+            scroll(toThumbOffset: thumb.offset(forStart: along - thumb.length / 2))
         }
         thumbGrab = along - (scrollThumb() ?? thumb).start
         needsDisplay = true
@@ -983,6 +1098,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         if window == nil {
             blink?.invalidate()
             blink = nil
+            rowEstimateTimer?.invalidate()
+            rowEstimateTimer = nil
         }
     }
 
@@ -1269,7 +1386,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             // The thumb follows the pointer up and down, wherever the
             // pointer wanders sideways.
             if let thumb = scrollThumb() {
-                scrollOffset.y = thumb.offset(forStart: point.y - Self.scrollTrackInset - thumbGrab)
+                scroll(toThumbOffset: thumb.offset(forStart: point.y - Self.scrollTrackInset - thumbGrab))
             }
             return
         }

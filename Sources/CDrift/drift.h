@@ -89,6 +89,27 @@ typedef struct {
 // drift_viewport on this engine, or a drift_send that changes the document.
 bool drift_viewport(DriftEngine *engine, uint64_t view, uint64_t first_line, uint32_t line_count, DriftViewport *out);
 
+// An estimate of how many rows a document takes when its lines are wrapped,
+// summed over blocks of lines.
+typedef struct {
+    uint64_t lines;       // lines in the whole document
+    uint32_t block;       // lines each entry at `rows` covers; the last may cover fewer
+    uint32_t count;
+    const uint32_t *rows; // estimated rows of each block, in order
+} DriftRowEstimate;
+
+// Fills `out` with an estimate of how many rows the document `view` shows
+// takes when its lines are wrapped at `columns` characters, in blocks of
+// `block` lines. The shell wraps with its font and only measures the lines it
+// draws; this is what its scroll bar goes by for the rest. A line counts by
+// its length in UTF-16 units. A document's id may be given instead of a
+// view's. False if there is no such view or document, `columns` or `block` is
+// zero, an argument is NULL, or the text is too large to count quickly.
+//
+// What `out` points to is borrowed: valid until the next drift_row_estimate
+// on this engine.
+bool drift_row_estimate(DriftEngine *engine, uint64_t view, uint32_t columns, uint32_t block, DriftRowEstimate *out);
+
 #ifdef __cplusplus
 }
 #endif

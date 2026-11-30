@@ -19,6 +19,7 @@
 
 mod commands;
 mod document;
+mod estimate;
 mod viewport;
 
 use std::collections::{BTreeMap, HashMap};
@@ -27,6 +28,7 @@ use serde_json::{Value, json};
 
 use commands::Target;
 use document::Document;
+pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
 pub use viewport::{LineCaret, LineSpan, MAX_LINE_BYTES, ViewLine, Viewport};
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.
@@ -171,6 +173,34 @@ impl Engine {
         let mut viewport = Viewport::default();
         self.fill_viewport(view, first_line, count, &mut viewport)
             .then_some(viewport)
+    }
+
+    /// An estimate of how many rows the document `view` shows takes when
+    /// its lines are wrapped at `columns` characters, summed over blocks
+    /// of `block` lines: what a scroll bar goes by, since the shell only
+    /// measures the lines it draws. A document's id may be given instead
+    /// of a view's. None if there is no such view or document, no columns
+    /// or block to count in, or the text is too large to count quickly.
+    #[must_use]
+    pub fn row_estimate(&self, view: u64, columns: u32, block: u32) -> Option<RowEstimate> {
+        let mut estimate = RowEstimate::default();
+        self.fill_row_estimate(view, columns, block, &mut estimate)
+            .then_some(estimate)
+    }
+
+    /// As [`Engine::row_estimate`], into an estimate whose storage is
+    /// reused.
+    pub fn fill_row_estimate(
+        &self,
+        view: u64,
+        columns: u32,
+        block: u32,
+        estimate: &mut RowEstimate,
+    ) -> bool {
+        match self.locate(view) {
+            Some((document, _)) => estimate.fill(document.buffer.text(), columns, block),
+            None => false,
+        }
     }
 
     /// As [`Engine::viewport`], into a viewport whose storage is reused.
