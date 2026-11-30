@@ -1,0 +1,5 @@
+# Pinned so a Mac and the CI container build with the same compiler and
+# lints. Keep in step with the image in .berg-runner/ci.yaml.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]

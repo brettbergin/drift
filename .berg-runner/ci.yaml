@@ -1,0 +1,31 @@
+# CI on the homelab's berg-runner (github.com/brettbergin/berg-runner), as in ghostgrid.
+# This is the only CI: there are no GitHub Actions workflows in this repository.
+#
+#   berg-runner ci validate .berg-runner/ci.yaml
+#   berg-runner ci run                # every job, here, in containers
+#
+# What runs where:
+#   - `engine`: the Rust engine (engine/) in a Linux container: formatting, clippy with
+#     warnings as errors, and every engine test. The engine keeps macOS-only code behind
+#     small adapters so it builds there unchanged. Same commands as `make lint` and the
+#     cargo half of `make test`.
+#   - The app (Swift, AppKit) builds only on macOS. That needs a `host: macos` job on a
+#     dedicated Mac CI agent, which the homelab does not have yet; until then `make check`
+#     on a Mac is the app's check.
+#   - The image is pinned by digest and matches the compiler in rust-toolchain.toml. The
+#     official image ships a minimal toolchain, hence the first step.
+
+on:
+  pull_request: {}
+  push: {branches: [main]}
+
+jobs:
+  engine:
+    name: Rust engine (fmt, clippy, tests on Linux)
+    image: docker.io/library/rust:1.100.0@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
+    timeout: 20m
+    steps:
+      - {name: Toolchain, run: rustup component add clippy rustfmt}
+      - {name: Format, run: cargo fmt --manifest-path engine/Cargo.toml --all -- --check}
+      - {name: Clippy, run: cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings}
+      - {name: Test, run: cargo test --manifest-path engine/Cargo.toml --workspace}

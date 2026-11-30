@@ -1,0 +1,75 @@
+# drift: a Rust engine (engine/) linked into a Swift/AppKit shell.
+# `make check` is the canonical gate; run it before pushing.
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := build
+
+# debug or release, for the engine and the Swift build alike.
+CONFIG ?= debug
+
+# Homebrew's rustup is keg-only and rustup-init installs into ~/.cargo/bin;
+# neither is necessarily on PATH. Appended, so your own PATH wins. make
+# looks programs up with the PATH it started with, hence the full path.
+export PATH := $(PATH):/opt/homebrew/opt/rustup/bin:$(HOME)/.cargo/bin
+CARGO := $(shell PATH="$(PATH)" command -v cargo)
+ifeq ($(CARGO),)
+$(error cargo not found: install Rust with `brew install rustup && rustup toolchain install stable`)
+endif
+
+CARGO_FLAGS := --manifest-path engine/Cargo.toml
+ENGINE_LIB := engine/target/$(CONFIG)/libdrift.a
+LINKED_LIB := build/engine/libdrift.a
+
+# With only the Command Line Tools selected, Swift Testing's macro plugin is
+# outside the default search path; full Xcode does not need this.
+TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
+TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
+
+.PHONY: engine build test app debug run smoke fmt lint check clean
+
+# Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
+# not track the archive, so a changed archive touches the C header, which
+# makes everything that imports CDrift rebuild and relink.
+engine:
+	$(CARGO) build $(CARGO_FLAGS) -p drift-ffi $(if $(filter release,$(CONFIG)),--release)
+	@mkdir -p build/engine
+	@if ! cmp -s $(ENGINE_LIB) $(LINKED_LIB); then \
+		cp $(ENGINE_LIB) $(LINKED_LIB); \
+		touch Sources/CDrift/drift.h; \
+	fi
+
+build: engine
+	swift build -c $(CONFIG)
+
+test: engine
+	$(CARGO) test $(CARGO_FLAGS) --workspace
+	swift test $(TEST_FLAGS)
+
+# build/drift.app, release and debug.
+app:
+	Scripts/bundle.sh release
+
+debug:
+	Scripts/bundle.sh debug
+
+run: debug
+	open build/drift.app
+
+# Launches the assembled app, checks its window shows the engine's version,
+# and exits. Needs a logged-in GUI session.
+smoke:
+	build/drift.app/Contents/MacOS/Drift --smoke
+
+fmt:
+	$(CARGO) fmt $(CARGO_FLAGS) --all
+
+lint:
+	$(CARGO) fmt $(CARGO_FLAGS) --all -- --check
+	$(CARGO) clippy $(CARGO_FLAGS) --workspace --all-targets -- -D warnings
+	shellcheck Scripts/*.sh
+
+check: lint test app smoke
+
+clean:
+	$(CARGO) clean $(CARGO_FLAGS)
+	rm -rf .build build

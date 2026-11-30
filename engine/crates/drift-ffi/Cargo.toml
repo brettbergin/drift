@@ -1,0 +1,19 @@
+[package]
+name = "drift-ffi"
+description = "The C ABI between the drift engine and the Swift shell."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# libdrift.a is what the Swift package links (Sources/CDrift). The rlib lets
+# the integration tests call the same symbols.
+[lib]
+name = "drift"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+drift-kernel = { path = "../drift-kernel" }
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+# Working in this repository
+
+drift is a native macOS IDE: a Rust engine (`engine/`) linked into a
+Swift/AppKit shell (`Sources/`). Read [docs/PLAN.md](docs/PLAN.md) before
+changing anything; it holds the decisions, the architecture, and the
+milestone you are in.
+
+## Commands
+
+| Command      | What it does                                                    |
+|--------------|-----------------------------------------------------------------|
+| `make check` | The canonical gate: lint, every test, release app, smoke check   |
+| `make test`  | Engine tests (cargo) and shell tests (swift)                     |
+| `make lint`  | rustfmt check, clippy with warnings as errors, shellcheck        |
+| `make run`   | Debug build of `build/drift.app`, opened                         |
+| `make smoke` | Launch the built app, check its window, exit (needs a GUI login) |
+| `make fmt`   | Apply rustfmt                                                    |
+
+Always build through make. Bare `swift build` links whatever engine was
+staged last and does not notice Rust changes. Rust comes from rustup
+(`brew install rustup`); the Makefile finds cargo without a PATH change, and
+`rust-toolchain.toml` pins the compiler.
+
+## Rules
+
+- **The seam is narrow.** `Sources/CDrift/drift.h` and
+  `engine/crates/drift-ffi/src/lib.rs` change together. Bump `ABI_VERSION`
+  (drift-kernel) and `Engine.expectedABI` (DriftCore) on any incompatible
+  change. Nothing unwinds across the boundary.
+- **Dependencies.** Section 5 of the plan lists what may be borrowed. Adding
+  anything else needs a line in that table and a reason.
+- **Tests come first.** Write the contract test, watch it fail on the
+  assertion, then implement. Do not change an expectation to get green.
+- **Keep logic out of AppKit.** Anything testable lives in `DriftCore`
+  (Swift) or the engine (Rust); `DriftUI` and `Drift` stay thin.
+- **One version.** `engine/Cargo.toml` `[workspace.package]` is the only
+  place the version is written; `Scripts/bundle.sh` stamps it into the app.
+- **Docs are plain ASCII**, conclusion first.
+
+## Workflow
+
+- Branches are `brettbergin/<short-slug>`. Work in a worktree, not the
+  primary checkout.
+- `make check` passes before any push. Nothing is pushed, published, or
+  released without the owner saying so.
+- CI is berg-runner (`.berg-runner/ci.yaml`): the engine on Linux. The app
+  is checked by `make check` on a Mac.
