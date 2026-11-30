@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # drift: open files in drift from the terminal.
 #
-#   drift             bring drift forward, starting it if needed
-#   drift file...     open each file in its own window
+#   drift                  bring drift forward, starting it if needed
+#   drift file...          open each file in its own window
+#   drift --wait file...   the same, and return when the windows are closed
+#
+# With --wait a program can use drift as its editor:
+#   git config --global core.editor "drift --wait"
 #
 # It opens the installed app by path (DRIFT_APP overrides it), since a dev
 # build in build/ has the same name. `make install` puts this in
@@ -12,15 +16,19 @@ set -euo pipefail
 APP="${DRIFT_APP:-/Applications/drift.app}"
 
 usage() {
-  sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
 }
 
+wait=0
 files=()
 for argument in "$@"; do
   case "$argument" in
     -h | --help)
       usage
       exit 0
+      ;;
+    -w | --wait)
+      wait=1
       ;;
     -*)
       echo "drift: unknown option $argument" >&2
@@ -43,6 +51,19 @@ done
 if [[ ! -d $APP ]]; then
   echo "drift: $APP is not installed; run make install in the drift repository" >&2
   exit 69
+fi
+
+if ((wait)); then
+  if ((${#files[@]} == 0)); then
+    echo "drift: --wait needs a file to wait for" >&2
+    exit 64
+  fi
+  helper="$APP/Contents/Helpers/drift-wait"
+  if [[ ! -x $helper ]]; then
+    echo "drift: $APP is too old for --wait; run make install in the drift repository" >&2
+    exit 69
+  fi
+  exec "$helper" "${files[@]}"
 fi
 
 if ((${#files[@]})); then

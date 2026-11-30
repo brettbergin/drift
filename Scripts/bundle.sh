@@ -31,9 +31,11 @@ if [[ ${DRIFT_FAIL_ON_LAUNCH:-} == 1 ]]; then
   plutil -insert DriftSpikeFailOnLaunch -bool true "$APP/Contents/Info.plist"
 fi
 
-# The helper that swaps the bundle during an update.
+# The helpers: one swaps the bundle during an update, one is what
+# `drift --wait` runs.
 mkdir -p "$APP/Contents/Helpers"
 cp "$BIN/drift-updater" "$APP/Contents/Helpers/drift-updater"
+cp "$BIN/drift-wait" "$APP/Contents/Helpers/drift-wait"
 
 # Signing, inside out. Ad hoc ("-") by default: Apple Silicon runs nothing
 # unsigned.
@@ -56,5 +58,6 @@ if [[ ${DRIFT_QUICKLOOK:-} == 1 ]]; then
 fi
 
 codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-updater" >/dev/null
+codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-wait" >/dev/null
 codesign --force --sign "$IDENTITY" "$APP" >/dev/null
 echo "Built $APP ($VERSION build $BUILD, $CONFIG)"

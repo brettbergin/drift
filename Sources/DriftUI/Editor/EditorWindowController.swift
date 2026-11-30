@@ -23,6 +23,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// caret, the file, the panes, or the window's place.
     public var onStateChange: (() -> Void)?
     private var lastInfo: DocumentInfo?
+    /// Whether this window was opened for something that is waiting for
+    /// it to close (`drift --wait`, as git runs its editor). Such a
+    /// window is not part of the saved session.
+    public var isTransient = false
 
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
@@ -336,9 +340,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     /// This window as a saved session records it. Nil for a document that
-    /// has never been saved: there is nothing to reopen.
+    /// has never been saved, since there is nothing to reopen, and for a
+    /// transient window.
     public func sessionWindow() -> Session.Window? {
-        guard let window, let path = lastInfo?.path else { return nil }
+        guard !isTransient, let window, let path = lastInfo?.path else { return nil }
         let frame = window.frame
         let panes = editors
         var split: Session.Split?

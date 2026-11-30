@@ -39,6 +39,15 @@ let package = Package(
             path: "Sources/drift-updater",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // `drift --wait file`: asks the app to open files and returns
+        // when their windows have closed, so git can use drift as its
+        // editor.
+        .executableTarget(
+            name: "drift-wait",
+            dependencies: ["DriftCore"],
+            path: "Sources/drift-wait",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         // The Quick Look preview extension. An app extension has no main():
         // the system's NSExtensionMain is its entry point. Scripts/bundle.sh
         // wraps the binary in an .appex, which SwiftPM cannot produce.

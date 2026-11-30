@@ -511,13 +511,20 @@ Done, each with tests written first:
   fade and divider from the Ghostty config, and splits in the saved
   session.
 
+- `drift --wait file`, so git can use drift as its editor
+  (`git config --global core.editor "drift --wait"`). The launcher runs
+  a helper in the app, `drift-wait`, which asks the app to open the file
+  (`drift://wait?path=...&token=...`) and returns when the app announces
+  that the window has closed. A window opened this way is not part of
+  the saved session, and a drift started only for it leaves the saved
+  session as it was.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
   the window's one document.
 - **Keymap and config files** (`~/.config/drift/keys.toml`,
   `config.toml`, `theme.toml`). Keys are the system's and the menus'.
-- **`drift --wait`**, so git can use drift as its editor.
 - **Soft wrap**, a scroll bar, and block and underline cursor styles.
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one.

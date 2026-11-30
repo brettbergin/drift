@@ -9,6 +9,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var editors: [EditorWindowController] = []
     /// Files asked for before launch finished (Finder, `drift <file>`).
     private var pendingFiles: [String] = []
+    /// `drift --wait` requests that arrived before launch finished.
+    private var pendingWaits: [WaitRequest] = []
+    /// The tokens to announce when a window closes: the `drift --wait`
+    /// requests that are waiting on it.
+    private var waiters: [ObjectIdentifier: [String]] = [:]
+    /// Whether this run's windows are the session to remember. Not when
+    /// drift was only started to edit a file for something that waits
+    /// (git's commit message): the session from before stays as it was.
+    private var keepsSession = false
     private var launched = false
     private var quickEditObserver: NSObjectProtocol?
     /// Where the open files and their windows are remembered between
@@ -19,7 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var theme = EditorTheme.standard
     private var appearanceObserver: NSKeyValueObservation?
 
-    func applicationDidFinishLaunching(_: Notification) {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // False when drift was started to open something. A file is
+        // already in `pendingFiles` by now, but a URL (`drift --wait`,
+        // Quick Look) only arrives after this method returns.
+        let startedForNothing = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         let options = CommandLine.arguments
         func option(_ flag: String) -> String? {
             options.firstIndex(of: flag).flatMap { $0 + 1 < options.count ? options[$0 + 1] : nil }
@@ -58,15 +71,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sessionStore = .standard()
         }
         let files = pendingFiles + Self.filesNamed(in: options)
+        let waits = pendingWaits
         pendingFiles = []
-        if files.isEmpty {
+        pendingWaits = []
+        if files.isEmpty, waits.isEmpty, startedForNothing {
             // Nothing asked for: carry on where the last run left off.
+            keepsSession = true
             for saved in sessionStore?.load()?.restorable().windows ?? [] {
                 open(path: saved.path)?.restore(saved)
             }
         }
         for file in files { open(path: file) }
-        if editors.isEmpty { newDocument(nil) }
+        for request in waits { openAndWait(request) }
+        if editors.isEmpty {
+            if startedForNothing {
+                openUntitled()
+            } else {
+                // What drift was started to open is on its way. If it
+                // turns out to be nothing drift can open, do not sit
+                // there with no window.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
+                    if editors.isEmpty { openUntitled() }
+                }
+            }
+        }
         NSApp.activate()
         listenForQuickEditRequests()
         SpikeProbe.emit("app", "launched")
@@ -96,6 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_: Notification) {
         saveSession()
+        // Whoever is waiting on a window has waited long enough.
+        for token in waiters.values.joined() { announce(.closed, for: token) }
+        waiters = [:]
     }
 
     /// Saves the session soon. Carets move constantly; the file is written
@@ -110,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func saveSession() {
         sessionSave?.invalidate()
         sessionSave = nil
-        guard let sessionStore, launched else { return }
+        guard let sessionStore, launched, keepsSession else { return }
         // Back to front, so restoring in order leaves the same window on top.
         let order = Array(NSApp.orderedWindows.reversed())
         let windows = editors
@@ -171,18 +202,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return files
     }
 
-    /// Files from Finder or `drift <file>`, and `drift://quick-edit?path=`.
+    /// Files from Finder or `drift <file>`, `drift://wait` from
+    /// `drift --wait`, and `drift://quick-edit` from Quick Look.
     func application(_: NSApplication, open urls: [URL]) {
         for url in urls {
             if url.isFileURL {
                 open(path: url.path)
+            } else if let request = WaitRequest(url: url) {
+                openAndWait(request)
             } else {
                 openQuickEdit(url, route: "url")
             }
         }
     }
 
+    // MARK: drift --wait
+
+    /// Opens the file a `drift --wait` names and remembers to say when
+    /// its window closes. Like the quick-edit route this is open to every
+    /// local process, so all it does is open a regular file that exists
+    /// and announce the token it was given.
+    private func openAndWait(_ request: WaitRequest) {
+        guard launched else {
+            pendingWaits.append(request)
+            return
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: request.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            announce(.refused, for: request.token)
+            return
+        }
+        let before = editors.count
+        guard let controller = open(path: request.path, forWaiter: true) else {
+            announce(.refused, for: request.token)
+            return
+        }
+        // A window made for the request is not one to come back to. A
+        // file that was already open keeps its place in the session.
+        if editors.count > before { controller.isTransient = true }
+        waiters[ObjectIdentifier(controller), default: []].append(request.token)
+        announce(.opened(pid: ProcessInfo.processInfo.processIdentifier), for: request.token)
+        NSApp.activate()
+    }
+
+    private func announce(_ notice: WaitNotice, for token: String) {
+        DistributedNotificationCenter.default().postNotificationName(
+            WaitNotice.name, object: token, userInfo: notice.userInfo, deliverImmediately: true
+        )
+    }
+
     @objc func newDocument(_: Any?) {
+        keepsSession = true
+        openUntitled()
+    }
+
+    /// A window on a new, empty document.
+    private func openUntitled() {
         guard let session else { return }
         do {
             show(try EditorDocument.untitled(in: session))
@@ -207,13 +282,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opens the file at `path` in a window, or brings its window forward
-    /// if it is already open.
+    /// if it is already open. `forWaiter` is for `drift --wait`, whose
+    /// windows do not make this run's windows the session to remember.
     @discardableResult
-    private func open(path: String) -> EditorWindowController? {
+    private func open(path: String, forWaiter: Bool = false) -> EditorWindowController? {
         guard launched, let session else {
             pendingFiles.append(path)
             return nil
         }
+        if !forWaiter { keepsSession = true }
         do {
             let document = try EditorDocument.open(path: path, in: session)
             if let existing = editors.first(where: { $0.editorDocument.id == document.id }) {
@@ -242,8 +319,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func show(_ document: EditorDocument) -> EditorWindowController {
         let controller = EditorWindowController(document: document, theme: theme)
         controller.onClose = { [weak self] closed in
-            self?.editors.removeAll { $0 === closed }
-            self?.scheduleSessionSave()
+            guard let self else { return }
+            editors.removeAll { $0 === closed }
+            for token in waiters.removeValue(forKey: ObjectIdentifier(closed)) ?? [] {
+                announce(.closed, for: token)
+            }
+            scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
         if let front = editors.last?.window {

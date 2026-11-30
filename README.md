@@ -24,6 +24,14 @@ make check   # lint + tests + release app + smoke check
 Build through make, not bare `swift build`: make builds the Rust engine
 first and stages `libdrift.a` where the Swift package links it.
 
+`make install` puts the app in /Applications and a `drift` launcher in
+~/.local/bin. `drift file` opens a file; `drift --wait file` returns when
+its window is closed, so git can use drift as its editor:
+
+```bash
+git config --global core.editor "drift --wait"
+```
+
 ## What it is for
 
 - Open a folder and have the IDE work out what kind of project it is.
