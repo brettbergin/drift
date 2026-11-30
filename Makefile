@@ -69,9 +69,11 @@ smoke:
 	build/drift.app/Contents/MacOS/Drift --smoke
 
 # Measures the built app's editor (scrolling, jumping, typing) and fails if
-# it misses a limit. A window scrolls by itself for a few seconds.
+# it misses a limit. A window scrolls by itself for a few seconds. Then
+# the file finder, over half a million made-up paths.
 bench:
 	Scripts/bench.sh
+	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example find-budget
 
 # What drift has reported to the system log lately: each start, and
 # anything that went wrong. `make logs MINUTES=60` for the last hour.

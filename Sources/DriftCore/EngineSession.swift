@@ -221,6 +221,13 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case viewClose = "view.close"
     case viewOpen = "view.open"
     case viewState = "view.state"
+    case workspaceChildren = "workspace.children"
+    case workspaceClose = "workspace.close"
+    case workspaceFind = "workspace.find"
+    case workspaceOpen = "workspace.open"
+    case workspaceRefresh = "workspace.refresh"
+    case workspaceStatus = "workspace.status"
+    case workspaceWait = "workspace.wait"
 }
 
 // MARK: What commands answer with

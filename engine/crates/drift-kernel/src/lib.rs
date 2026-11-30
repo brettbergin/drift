@@ -22,6 +22,7 @@ mod document;
 mod estimate;
 mod syntax;
 mod viewport;
+mod workspace;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -31,6 +32,7 @@ use serde_json::{Value, json};
 use commands::Target;
 use document::Document;
 use drift_syntax::{Languages, Packs, Role};
+use drift_workspace::Workspace;
 pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
 pub use syntax::PARSE_NOW_BYTES;
 pub use viewport::{
@@ -115,6 +117,8 @@ pub struct Engine {
     /// In a cell because a viewport, which only reads, is what first
     /// needs a language inside another one.
     languages: RefCell<Languages>,
+    /// The open folders.
+    workspaces: BTreeMap<u64, Workspace>,
 }
 
 impl Default for Engine {
@@ -133,8 +137,9 @@ impl Engine {
             last_id: 0,
             commands: BTreeMap::new(),
             languages: RefCell::new(Languages::new(Packs::default())),
+            workspaces: BTreeMap::new(),
         };
-        for command in commands::BUILT_IN {
+        for command in commands::BUILT_IN.iter().chain(workspace::COMMANDS) {
             engine.register(*command);
         }
         engine

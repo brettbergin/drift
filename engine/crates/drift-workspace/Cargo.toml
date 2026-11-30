@@ -1,0 +1,15 @@
+[package]
+name = "drift-workspace"
+description = "An open folder: its files, what git ignores of them, finding one by typing, and what kind of project it is."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# What git leaves out of a folder. Listed in docs/PLAN.md section 5
+# (gitignore matching).
+ignore = "0.4"
+
+[lints]
+workspace = true

@@ -21,14 +21,14 @@ use drift_syntax::{Languages, Packs};
 use crate::document::{Document, FileState};
 use crate::{CommandError, CommandSpec, Engine};
 
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, CommandError> {
+pub(crate) fn parse<T: DeserializeOwned>(args: Value) -> Result<T, CommandError> {
     // A command that takes no arguments may be sent none at all.
     let args = if args.is_null() { json!({}) } else { args };
     serde_json::from_value(args)
         .map_err(|error| CommandError::new("bad_arguments", error.to_string()))
 }
 
-fn io_error(error: &std::io::Error) -> CommandError {
+pub(crate) fn io_error(error: &std::io::Error) -> CommandError {
     CommandError::new("io", error.to_string())
 }
 
