@@ -7,6 +7,8 @@
 //!   it and returns an error value.
 //! - Strings handed to C are NUL-terminated UTF-8 and say who frees them.
 
+pub mod spike;
+
 use std::ffi::{CString, c_char};
 use std::sync::OnceLock;
 

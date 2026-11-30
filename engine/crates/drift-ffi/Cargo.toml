@@ -14,6 +14,8 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 drift-kernel = { path = "../drift-kernel" }
+# M0 spike; removed with src/spike.rs in M1.
+drift-spike-text = { path = "../drift-spike-text" }
 
 [lints]
 workspace = true

@@ -1,5 +1,6 @@
 module CDrift [system] {
     header "drift.h"
+    header "drift_spike.h"
     link "drift"
     export *
 }

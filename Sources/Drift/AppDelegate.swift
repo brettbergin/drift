@@ -18,6 +18,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
 
         NSApp.mainMenu = MainMenu.build()
+
+        // M0 spike: `Drift --spike-render <file> [--report <json>]` opens
+        // the render spike instead of the main window. With --report it
+        // runs the benchmark and exits.
+        let arguments = CommandLine.arguments
+        if let flag = arguments.firstIndex(of: "--spike-render"), flag + 1 < arguments.count {
+            let report = arguments.firstIndex(of: "--report").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+            RenderSpike.run(path: arguments[flag + 1], reportPath: report)
+            return
+        }
+
         let window = MainWindowController()
         mainWindow = window
         window.showWindow(nil)
