@@ -15,7 +15,7 @@ milestone you are in.
 | `make run`   | Debug build of `build/drift.app`, opened                         |
 | `make smoke` | Launch the built app, check its window, exit (needs a GUI login) |
 | `make fmt`   | Apply rustfmt                                                    |
-| `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds) |
+| `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped) |
 | `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
 
 Always build through make. Bare `swift build` links whatever engine was

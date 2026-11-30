@@ -139,6 +139,13 @@ public final class EditorDocument {
         let text: String
     }
 
+    private struct Cursors: Encodable {
+        let doc: DocumentID
+        let view: ViewID
+        let cursors: [TextCursor]
+        let primary: Int
+    }
+
     private struct Direction: Encodable {
         let doc: DocumentID
         let view: ViewID
@@ -277,6 +284,22 @@ public final class EditorDocument {
     @discardableResult
     public func addCursor(_ position: TextPosition) throws(EngineError) -> DocumentChange {
         try change(.cursorAdd, Place(doc: id, view: view, line: position.line, column: position.column, extend: false))
+    }
+
+    /// Every cursor of this view, in the order of the text.
+    public func cursors() throws(EngineError) -> CursorList {
+        try session.run(.cursorList, target)
+    }
+
+    /// Puts this view's cursors where `cursors` says, in place of the
+    /// ones it had. `primary` is which of them the view follows. They may
+    /// be in any order, and ones that overlap become one.
+    ///
+    /// With `cursors()` this is how the editor moves cursors by what only
+    /// it can measure, such as a row of a wrapped line.
+    @discardableResult
+    public func setCursors(_ cursors: [TextCursor], primary: Int = 0) throws(EngineError) -> DocumentChange {
+        try change(.cursorSetAll, Cursors(doc: id, view: view, cursors: cursors, primary: primary))
     }
 
     /// Adds a cursor on the line below (1) or above (-1).

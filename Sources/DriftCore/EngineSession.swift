@@ -140,12 +140,14 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case cursorAdd = "cursor.add"
     case cursorAddVertically = "cursor.add_vertically"
     case cursorKeepPrimary = "cursor.keep_primary"
+    case cursorList = "cursor.list"
     case cursorMove = "cursor.move"
     case cursorSelectAll = "cursor.select_all"
     case cursorSelectLine = "cursor.select_line"
     case cursorSelectNextOccurrence = "cursor.select_next_occurrence"
     case cursorSelectWord = "cursor.select_word"
     case cursorSet = "cursor.set"
+    case cursorSetAll = "cursor.set_all"
     case cursorSetRange = "cursor.set_range"
     case docClose = "doc.close"
     case docInfo = "doc.info"
@@ -192,6 +194,35 @@ public struct TextRange: Codable, Equatable, Sendable {
     public init(start: UInt64, end: UInt64) {
         self.start = start
         self.end = end
+    }
+}
+
+/// One cursor: where its selection is anchored and where its caret is.
+/// The two are the same place for a caret with nothing selected.
+public struct TextCursor: Codable, Equatable, Sendable {
+    public var anchor: TextPosition
+    public var head: TextPosition
+
+    public init(anchor: TextPosition, head: TextPosition) {
+        self.anchor = anchor
+        self.head = head
+    }
+
+    /// A caret with nothing selected.
+    public init(at position: TextPosition) {
+        self.init(anchor: position, head: position)
+    }
+}
+
+/// Every cursor of a view, in the order of the text.
+public struct CursorList: Decodable, Equatable, Sendable {
+    /// Which of `cursors` the view follows.
+    public let primary: Int
+    public let cursors: [TextCursor]
+
+    public init(primary: Int, cursors: [TextCursor]) {
+        self.primary = primary
+        self.cursors = cursors
     }
 }
 

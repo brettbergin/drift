@@ -35,6 +35,9 @@ git config --global core.editor "drift --wait"
 Every menu command has a name and a key you can change in
 `~/.config/drift/keys.toml`; see [docs/keys.md](docs/keys.md).
 
+View > Soft Wrap (Control+Shift+Cmd+L) wraps a window's long lines to
+the width of each pane.
+
 ## What it is for
 
 - Open a folder and have the IDE work out what kind of project it is.

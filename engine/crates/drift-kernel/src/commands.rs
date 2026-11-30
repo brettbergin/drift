@@ -146,6 +146,29 @@ struct PositionArgs {
 }
 
 #[derive(Deserialize)]
+struct PlaceArg {
+    line: u64,
+    column: u64,
+}
+
+/// A cursor as `cursor.list` writes one.
+#[derive(Deserialize)]
+struct CursorArg {
+    anchor: PlaceArg,
+    head: PlaceArg,
+}
+
+#[derive(Deserialize)]
+struct CursorsArgs {
+    #[serde(flatten)]
+    target: Target,
+    cursors: Vec<CursorArg>,
+    /// Which of `cursors` the view follows.
+    #[serde(default)]
+    primary: usize,
+}
+
+#[derive(Deserialize)]
 struct DirectionArgs {
     #[serde(flatten)]
     target: Target,
@@ -548,6 +571,68 @@ fn cursor_select_line(engine: &mut Engine, args: Value) -> Result<Value, Command
     })
 }
 
+/// Every cursor of a view, in the order of the text: where each is
+/// anchored, where its caret is, and which one the view follows.
+///
+/// With `cursor.set_all` this is how the shell moves cursors by what
+/// only it can measure, such as a row of a wrapped line.
+fn cursor_list(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    let selections = document.selections(view);
+    let cursors: Vec<Value> = selections
+        .items()
+        .iter()
+        .map(|item| {
+            json!({
+                "anchor": document.position(item.anchor),
+                "head": document.position(item.head),
+            })
+        })
+        .collect();
+    Ok(json!({"primary": selections.primary_index(), "cursors": cursors}))
+}
+
+/// Puts every cursor of a view where the caller says, in place of the
+/// cursors it had. They may come in any order; ones that overlap become
+/// one, as everywhere else.
+fn cursor_set_all(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CursorsArgs {
+        target,
+        cursors,
+        primary,
+    } = parse(args)?;
+    if cursors.is_empty() {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "cursors: a view has at least one",
+        ));
+    }
+    if primary >= cursors.len() {
+        return Err(CommandError::new(
+            "bad_arguments",
+            format!(
+                "primary: {primary} is not one of the {} cursors",
+                cursors.len()
+            ),
+        ));
+    }
+    with_document(engine, &target, |document| {
+        let items = cursors
+            .iter()
+            .map(|cursor| {
+                Selection::new(
+                    document.offset_at(cursor.anchor.line, cursor.anchor.column),
+                    document.offset_at(cursor.head.line, cursor.head.column),
+                )
+            })
+            .collect();
+        document
+            .buffer
+            .set_selections(Selections::new(items, primary));
+    })
+}
+
 fn cursor_keep_primary(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     edit(engine, &target, Buffer::keep_primary_selection)
@@ -593,6 +678,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         run: cursor_keep_primary,
     },
     CommandSpec {
+        name: "cursor.list",
+        title: "List Cursors",
+        run: cursor_list,
+    },
+    CommandSpec {
         name: "cursor.move",
         title: "Move Cursor",
         run: cursor_move,
@@ -621,6 +711,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "cursor.set",
         title: "Set Cursor",
         run: cursor_set,
+    },
+    CommandSpec {
+        name: "cursor.set_all",
+        title: "Set Every Cursor",
+        run: cursor_set_all,
     },
     CommandSpec {
         name: "cursor.set_range",

@@ -85,7 +85,7 @@ impl Document {
     }
 
     /// A byte offset as `{line, column}` with the column in UTF-16 units.
-    fn position(&self, offset: usize) -> Value {
+    pub fn position(&self, offset: usize) -> Value {
         let text = self.buffer.text();
         let line = text.byte_to_line(offset);
         let column = text.byte_to_utf16(offset) - text.byte_to_utf16(text.line_to_byte(line));

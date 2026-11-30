@@ -157,6 +157,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return nil
         }
         let new = EditorView(document: document, theme: theme)
+        new.wrapsLines = wrapsLines
         new.scrollOffset = editor.scrollOffset
         guard grid.split(pane, toward: direction, adding: new) != nil else {
             // The window is as split as it gets.
@@ -248,6 +249,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         resize(toward: .down)
     }
 
+    /// Whether this window's panes wrap lines too long for them. One
+    /// switch for the window: every pane shows the same document.
+    public var wrapsLines = false {
+        didSet {
+            guard wrapsLines != oldValue else { return }
+            for pane in editors { pane.wrapsLines = wrapsLines }
+            onStateChange?()
+        }
+    }
+
+    @objc public func toggleSoftWrap(_: Any?) {
+        wrapsLines.toggle()
+    }
+
     @objc public func equalizePanes(_: Any?) {
         grid.equalize()
     }
@@ -266,9 +281,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(focusPaneDown(_:)), #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),
              #selector(resizePaneUp(_:)), #selector(resizePaneDown(_:)), #selector(equalizePanes(_:)),
              #selector(zoomPane(_:)):
-            editors.count > 1
+            return editors.count > 1
+        case #selector(toggleSoftWrap(_:)):
+            // Checked while the window wraps.
+            item.state = wrapsLines ? .on : .off
+            return true
         default:
-            true
+            return true
         }
     }
 
@@ -359,7 +378,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             frame: Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
             caret: editor.caret,
             scroll: Self.point(editor.scrollOffset),
-            split: split
+            split: split,
+            wrap: wrapsLines
         )
     }
 
@@ -372,6 +392,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         if saved.frame.isUsable, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
             window?.setFrame(frame, display: false)
         }
+        // Before the panes are placed: where a pane is scrolled to is
+        // read by how its lines are shown.
+        wrapsLines = saved.wrap
         if let split = saved.split, restore(split) { return }
         place(editor, caret: saved.caret, scroll: saved.scroll)
     }
@@ -390,7 +413,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // the others.
         var panes = [editor]
         while panes.count < split.panes.count, let document = try? editor.document.openView() {
-            panes.append(EditorView(document: document, theme: theme))
+            let pane = EditorView(document: document, theme: theme)
+            pane.wrapsLines = wrapsLines
+            panes.append(pane)
         }
         guard panes.count == split.panes.count, grid.restore(split.layout, views: panes) else {
             for pane in panes.dropFirst() { try? pane.document.closeView() }

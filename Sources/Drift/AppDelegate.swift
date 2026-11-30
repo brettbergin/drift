@@ -466,6 +466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// `Drift --benchmark <file> --report <json>`: opens the file, measures
     /// the editor on it (see EditorBenchmark), writes the report, exits.
+    /// With `--wrap` the text is wrapped, in a window narrow enough that
+    /// most lines of the benchmark's file take more than one row.
     private func runBenchmark(file: String, reportPath: String) {
         guard let session else { fail("benchmark: no engine") }
         let started = DispatchTime.now().uptimeNanoseconds
@@ -477,7 +479,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let openMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
         // The same size every time, so the numbers compare.
-        let controller = EditorWindowController(document: document, theme: theme, contentSize: NSSize(width: 1400, height: 900))
+        let wraps = CommandLine.arguments.contains("--wrap")
+        let controller = EditorWindowController(
+            document: document, theme: theme, contentSize: NSSize(width: wraps ? 560 : 1400, height: 900)
+        )
+        controller.wrapsLines = wraps
         editors.append(controller)
         controller.showWindow(nil)
         NSApp.activate()

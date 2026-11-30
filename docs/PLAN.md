@@ -256,6 +256,18 @@ Adding a feature is the main thing this layout is built for:
   Cmd+D and Cmd+Option+Up/Down from the cursor commands, which have
   Xcode's keys instead: Cmd+Option+E selects the next occurrence and
   Control+Shift+Up/Down add a cursor above or below.
+- **Soft wrap:** a switch on each window (View > Soft Wrap,
+  Control+Shift+Cmd+L as in Xcode). A line too long for its pane goes on
+  over more rows, broken between words where it can be, with the rows
+  after the first under the line's own indentation. The file is not
+  changed. Rows are the shell's business: only it can measure text, so
+  CoreText breaks each line for the pane's width and the engine never
+  hears of rows. The caret moves by them all the same: the shell reads
+  every cursor (`cursor.list`), works out where each lands, and sets
+  them (`cursor.set_all`). Nothing counts the rows of a whole file, so a
+  wrapped pane's place is a line and a number of rows into it, and its
+  scroll position and scroll bar are counted in lines: the same number
+  means the same line at any width, wrapped or not.
 
 ### 7.2 Rice (M1)
 
@@ -467,6 +479,12 @@ The 1 GB figure got worse on purpose: the spike mapped the file and drew
 from the mapping; the editor reads it into the rope, which is what makes
 it editable. It is inside the 1 s budget, with nothing to spare.
 
+`make bench` runs twice, the second time with soft wrap on in a window
+narrow enough that most lines of its file take two rows or more, and
+holds both runs to the same limits. Wrapped, in its first two runs, at
+p99: keystroke to drawn 1.5 and 1.6 ms, scrolling 0.4 and 1.2 ms a
+frame, a jump anywhere 2.0 and 2.1 ms.
+
 ## 9. Milestones
 
 Each milestone is delivered as small pull requests. Exit criteria are
@@ -531,14 +549,24 @@ Done, each with tests written first:
   file rebinds at once. [keys.md](keys.md) lists the commands. The file
   is read by drift's own reader for the part of TOML it uses.
 
+- Soft wrap (section 7.1): rows in each pane for its own width, clicks
+  and selections on them, Up, Down, Page Up, Page Down, and the start
+  and end of a line by row for every cursor, scrolling through them,
+  and the window's switch in the saved session. For it the engine
+  gained `cursor.list` and `cursor.set_all`. Three things still go by
+  whole lines when the text is wrapped: Add Cursor Above and Below,
+  delete to the start or end of the line, and the scroll bar, whose
+  thumb passes a long line as fast as a short one.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
   the window's one document.
-- **`config.toml` and `theme.toml`.** Nothing drift does has a setting
-  yet that the Ghostty config or the keys file does not hold; these
-  arrive with the first thing that needs one (syntax colors, in M3).
-- **Soft wrap.**
+- **`config.toml` and `theme.toml`.** Soft wrap is the first thing
+  that wants a setting: whether a new window wraps. Today it is a
+  switch on each window, off until you turn it on and remembered with
+  the window in the session. `theme.toml` arrives with syntax colors,
+  in M3.
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one.
 - **Why drift's log lines do not reach the system log** on this Mac.

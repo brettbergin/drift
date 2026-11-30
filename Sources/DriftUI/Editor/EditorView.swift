@@ -15,6 +15,10 @@ import DriftCore
 /// Text arrives through NSTextInputClient, so input methods, dead keys,
 /// and the system's key bindings (including your own
 /// DefaultKeyBinding.dict) work as they do in any Mac text view.
+///
+/// With `wrapsLines` a line too long for the view is drawn over several
+/// rows. The engine knows nothing of rows: they are measured here, with
+/// the font, and the caret moves by them.
 @MainActor
 public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     public let document: EditorDocument
@@ -35,6 +39,19 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// For benchmarks: called after each draw with how long it took, in
     /// milliseconds.
     public var onDraw: ((Double) -> Void)?
+
+    /// Whether a line too long for the view goes on over more rows
+    /// instead of running off the side. Nothing in the file changes: rows
+    /// are only how its lines are shown.
+    public var wrapsLines = false {
+        didSet { if wrapsLines != oldValue { wrappingDidChange() } }
+    }
+
+    /// How wide a row of wrapped text may be: the view, less the line
+    /// numbers, the padding, and the scroll bar's strip.
+    public var wrapWidth: CGFloat {
+        max(0, bounds.width - textOrigin.x - max(padding.x, Self.scrollBarWidth))
+    }
 
     // MARK: Metrics
 
@@ -70,14 +87,30 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     // MARK: Scrolling
 
+    /// How far unwrapped text is scrolled.
     private var scroll = CGPoint.zero
     private var widestLine: CGFloat = 0
+    /// Where wrapped text is scrolled to: the line at the top edge and
+    /// how many of its rows are above it.
+    private var anchor = RowAnchor(line: 0, rows: 0)
 
     /// How far the text is scrolled, in points. Setting it clamps it to
     /// the text.
+    ///
+    /// Wrapped text counts every line as one line high however many rows
+    /// it takes, so that a position means the same line at any width, and
+    /// the same line wrapped or not. Wrapped text has nothing to the
+    /// side, and its x is always zero.
     public var scrollOffset: CGPoint {
-        get { scroll }
+        get {
+            guard wrapsLines else { return scroll }
+            return CGPoint(x: 0, y: CGFloat(rowScroll.offset(of: anchor)) * lineHeight)
+        }
         set {
+            if wrapsLines {
+                scroll(to: rowScroll.anchor(atOffset: Double(newValue.y / lineHeight)))
+                return
+            }
             let clamped = CGPoint(x: min(max(0, newValue.x), maxScroll.x), y: min(max(0, newValue.y), maxScroll.y))
             guard clamped != scroll else { return }
             scroll = clamped
@@ -90,6 +123,184 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     private var maxScroll: CGPoint {
         CGPoint(x: max(0, widestLine - visibleTextWidth + characterWidth), y: max(0, contentHeight - bounds.height))
+    }
+
+    /// Scrolls by a distance on screen, as the wheel does. Wrapped text
+    /// moves by that much of its rows, and not sideways.
+    public func scroll(by distance: CGPoint) {
+        if wrapsLines {
+            scroll(to: rowScroll.moved(anchor, by: Double(distance.y / lineHeight)))
+        } else {
+            scrollOffset = CGPoint(x: scroll.x + distance.x, y: scroll.y + distance.y)
+        }
+    }
+
+    private func scroll(to place: RowAnchor) {
+        guard place != anchor else { return }
+        anchor = place
+        needsDisplay = true
+    }
+
+    // MARK: Wrapping
+
+    /// Wrapped lines by a hash of their text, for the width in
+    /// `wrappedWidth`. A change of width starts over.
+    private var wrapped: [UInt64: WrappedLine] = [:]
+    /// The same lines in the selection's text color.
+    private var wrappedSelected: [UInt64: WrappedLine] = [:]
+    private var wrappedWidth: CGFloat = -1
+    /// How far across each cursor is aiming to be while it moves up and
+    /// down by rows, in the order of the cursors. Any other change
+    /// forgets it.
+    private var rowGoals: [Double]?
+
+    /// The arithmetic of scrolling wrapped text, over this view's rows.
+    private var rowScroll: RowScroll {
+        RowScroll(
+            lines: lines, viewRows: Double(bounds.height / lineHeight), margin: Double(padding.y / lineHeight)
+        ) { [unowned self] line in
+            self.wrappedLine(line)?.rows.count ?? 1
+        }
+    }
+
+    private func wrappingDidChange() {
+        rowGoals = nil
+        if wrapsLines {
+            // The same line at the top, and nothing off to the side.
+            let top = Double(scroll.y / lineHeight)
+            scroll.x = 0
+            anchor = rowScroll.anchor(atOffset: top)
+        } else {
+            scroll = CGPoint(x: 0, y: CGFloat(rowScroll.offset(of: anchor)) * lineHeight)
+            wrapped.removeAll()
+            wrappedSelected.removeAll()
+            // Back inside the unwrapped text.
+            let limit = maxScroll
+            scroll = CGPoint(x: 0, y: min(max(0, scroll.y), limit.y))
+        }
+        needsDisplay = true
+    }
+
+    private func textAttributes(_ color: NSColor) -> [NSAttributedString.Key: Any] {
+        [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor,
+        ]
+    }
+
+    /// `line` broken into rows for this view's width.
+    private func wrap(_ line: DriftLine) -> WrappedLine {
+        let width = wrapWidth
+        if width != wrappedWidth {
+            wrapped.removeAll(keepingCapacity: true)
+            wrappedSelected.removeAll(keepingCapacity: true)
+            wrappedWidth = width
+        }
+        let bytes = UnsafeBufferPointer(start: line.text, count: Int(line.text_len))
+        let key = Self.hash(bytes)
+        if let cached = wrapped[key] { return cached }
+        if wrapped.count > Self.cacheLimit { wrapped.removeAll(keepingCapacity: true) }
+        let made = WrappedLine(
+            text: String(decoding: bytes, as: UTF8.self), attributes: textAttributes(theme.text), width: width
+        )
+        wrapped[key] = made
+        return made
+    }
+
+    /// `line` in rows again, in the selection's text color. Call after
+    /// `wrap`, which settles the width.
+    private func wrapSelected(_ line: DriftLine, color: NSColor) -> WrappedLine {
+        let bytes = UnsafeBufferPointer(start: line.text, count: Int(line.text_len))
+        let key = Self.hash(bytes)
+        if let cached = wrappedSelected[key] { return cached }
+        if wrappedSelected.count > Self.cacheLimit { wrappedSelected.removeAll(keepingCapacity: true) }
+        let made = WrappedLine(
+            text: String(decoding: bytes, as: UTF8.self), attributes: textAttributes(color), width: wrappedWidth
+        )
+        wrappedSelected[key] = made
+        return made
+    }
+
+    /// The line `number` in rows, fetched from the engine. Nil past the
+    /// end. Not for use while a viewport is borrowed: this borrows one.
+    private func wrappedLine(_ number: UInt64) -> WrappedLine? {
+        document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> WrappedLine? in
+            viewport.line_count > 0 ? self.wrap(viewport.lines[0]) : nil
+        } ?? nil
+    }
+
+    /// The row the primary caret is on, in its line.
+    private var caretRow: Int {
+        wrappedLine(caret.line)?.rows.row(of: Int(clamping: caret.column)) ?? 0
+    }
+
+    /// What `RowMotion` asks of a view, answered from this one.
+    private struct Rows: RowGeometry {
+        let lineCount: UInt64
+        let line: (UInt64) -> WrappedLine?
+
+        func rows(of line: UInt64) -> LineRows {
+            self.line(line)?.rows ?? LineRows(length: 0)
+        }
+
+        func x(of column: Int, on line: UInt64) -> Double {
+            Double(self.line(line)?.x(of: column) ?? 0)
+        }
+
+        func column(nearest x: Double, on line: UInt64, row: Int) -> Int {
+            self.line(line)?.column(nearest: CGFloat(x), row: row) ?? 0
+        }
+
+        func leadingBlank(of line: UInt64) -> Int {
+            self.line(line)?.leadingBlank ?? 0
+        }
+    }
+
+    /// The moves that go by rows when the text is wrapped. The paragraph
+    /// commands are not here: a paragraph is the whole line.
+    private enum RowMove {
+        case rows(Int)
+        case pages(Int)
+        case rowStart
+        case rowEnd
+    }
+
+    private static let rowMoves: [String: RowMove] = [
+        "moveUp": .rows(-1), "moveDown": .rows(1), "pageUp": .pages(-1), "pageDown": .pages(1),
+        "moveToBeginningOfLine": .rowStart, "moveToLeftEndOfLine": .rowStart,
+        "moveToEndOfLine": .rowEnd, "moveToRightEndOfLine": .rowEnd,
+    ]
+
+    /// Moves every cursor by rows: reads where they are, works out where
+    /// each goes on this view's rows, and puts them there.
+    private func move(_ move: RowMove, extend: Bool) {
+        guard let list = try? document.cursors() else { return }
+        let geometry = Rows(lineCount: lines) { [unowned self] line in self.wrappedLine(line) }
+        let aims = rowGoals?.count == list.cursors.count ? rowGoals : nil
+        var goals: [Double] = []
+        let moved = list.cursors.enumerated().map { index, cursor -> TextCursor in
+            let head: TextPosition
+            switch move {
+            case let .rows(count):
+                let step = RowMotion.vertical(from: cursor.head, by: count, goal: aims?[index], in: geometry)
+                goals.append(step.goal)
+                head = step.position
+            case let .pages(count):
+                let page = max(1, Int((bounds.height / lineHeight).rounded(.down)) - 1)
+                let step = RowMotion.vertical(from: cursor.head, by: count * page, goal: aims?[index], in: geometry)
+                goals.append(step.goal)
+                head = step.position
+            case .rowStart:
+                head = RowMotion.rowStart(of: cursor.head, in: geometry)
+            case .rowEnd:
+                head = RowMotion.rowEnd(of: cursor.head, in: geometry)
+            }
+            return TextCursor(anchor: extend ? cursor.anchor : head, head: head)
+        }
+        guard let change = perform({ try document.setCursors(moved, primary: list.primary) }) else { return }
+        // Cursors that met became one, and then nobody knows whose aim is
+        // whose.
+        rowGoals = goals.count == change.cursors ? goals : nil
     }
 
     // MARK: Drawing state
@@ -137,6 +348,12 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         shaped.removeAll()
         shapedSelected.removeAll()
         numbers.removeAll()
+        wrapped.removeAll()
+        wrappedSelected.removeAll()
+        if wrapsLines {
+            // A new font means new rows, and new padding a new start.
+            anchor = anchor.line == 0 && anchor.rows <= 0 ? rowScroll.start : rowScroll.clamped(anchor)
+        }
         needsDisplay = true
     }
 
@@ -166,6 +383,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         selection = change.selection
         lines = change.lines
         caretOn = true
+        rowGoals = nil
         revealCaret()
         needsDisplay = true
         onChange?(self)
@@ -187,13 +405,22 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// to the caret, because this is not the pane being used, and it does
     /// not report a change, because this view made none.
     public func documentChangedInAnotherView() {
-        let caretTop = top(of: caret.line)
+        let caretTop = wrapsLines ? rowTop(line: caret.line, row: caretRow) ?? -.infinity : top(of: caret.line)
         let caretWasOnScreen = caretTop + lineHeight > 0 && caretTop < bounds.height
         guard let state = try? document.refresh() else { return }
         let movedBy = CGFloat(state.caret.line) - CGFloat(caret.line)
         caret = state.caret
         selection = state.selection
         lines = state.lines
+        rowGoals = nil
+        if wrapsLines {
+            // The same, in lines: the line at the top moves with the
+            // caret's, and its rows stay where they were.
+            let line = max(0, Double(anchor.line) + (caretWasOnScreen ? Double(movedBy) : 0))
+            anchor = rowScroll.clamped(RowAnchor(line: UInt64(line), rows: anchor.rows))
+            needsDisplay = true
+            return
+        }
         // Lines added or removed above move the text this pane shows.
         // Keep the caret where it is on screen, so the text around it
         // stays put; setting the offset also keeps it inside the text.
@@ -239,11 +466,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     private func makeLine(_ text: String, color: NSColor) -> CTLine {
-        let attributes: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor,
-        ]
-        return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: textAttributes(color)))
     }
 
     private func numberLine(_ number: UInt64, current: Bool) -> CTLine {
@@ -267,10 +490,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         } ?? nil
     }
 
-    /// The x of UTF-16 column `column` on `line`, from the start of the line.
+    /// The x of UTF-16 column `column` on `line`, from where `line` starts.
+    /// `line` is a whole line or one row of a wrapped line; a column
+    /// outside it is its nearest end.
     private func offset(of column: UInt64, on line: CTLine) -> CGFloat {
-        let length = CTLineGetStringRange(line).length
-        return CTLineGetOffsetForStringIndex(line, min(Int(clamping: column), length), nil)
+        let range = CTLineGetStringRange(line)
+        let index = min(max(Int(clamping: column), range.location), range.location + range.length)
+        return CTLineGetOffsetForStringIndex(line, index, nil)
     }
 
     // MARK: Geometry
@@ -287,8 +513,19 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         padding.y + CGFloat(line) * lineHeight - scroll.y
     }
 
+    /// Where the top of row `row` of `line` is in a wrapping view, or nil
+    /// when it is more than a view away.
+    private func rowTop(line: UInt64, row: Int) -> CGFloat? {
+        rowScroll.distance(to: line, row: row, from: anchor).map { CGFloat($0) * lineHeight }
+    }
+
     /// The line and column nearest to a point in the view.
     public func position(at point: NSPoint) -> TextPosition {
+        if wrapsLines {
+            let found = rowScroll.row(at: Double(point.y / lineHeight), from: anchor)
+            let column = wrappedLine(found.line)?.column(nearest: point.x - textOrigin.x, row: found.row) ?? 0
+            return TextPosition(line: found.line, column: UInt64(column))
+        }
         let row = ((point.y + scroll.y - padding.y) / lineHeight).rounded(.down)
         let line = UInt64(min(max(0, row), CGFloat(lines - 1)))
         let x = point.x - textOrigin.x + scroll.x
@@ -299,6 +536,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     /// Where the primary caret is drawn, in view coordinates.
     public func caretRect() -> NSRect {
+        if wrapsLines {
+            let x = wrappedLine(caret.line)?.x(of: Int(clamping: caret.column)) ?? 0
+            // Out of sight is just past the edge it is beyond.
+            let y = rowTop(line: caret.line, row: caretRow)
+                ?? (caret.line < anchor.line ? -2 * lineHeight : bounds.height + lineHeight)
+            return NSRect(x: textOrigin.x + x, y: y, width: 2, height: lineHeight)
+        }
         let x = shapedLine(caret.line).map { offset(of: caret.column, on: $0) } ?? 0
         return NSRect(x: textOrigin.x + x - scroll.x, y: top(of: caret.line), width: 2, height: lineHeight)
     }
@@ -306,6 +550,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// Scrolls just far enough that the primary caret is on screen.
     private func revealCaret() {
         guard bounds.height > 0 else { return }
+        if wrapsLines {
+            scroll(to: rowScroll.revealing(line: caret.line, row: caretRow, from: anchor))
+            return
+        }
         var target = scroll
         let lineTop = padding.y + CGFloat(caret.line) * lineHeight
         if lineTop - padding.y < target.y {
@@ -326,7 +574,16 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     override public func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        scrollOffset = scroll
+        if wrapsLines {
+            // A new width is new rows; the line at the top stays. A view
+            // with no room for text (a pane sliding open from nothing)
+            // has no rows to go by, and keeps its place until it has.
+            if wrapWidth > 0, bounds.height > 0 {
+                anchor = rowScroll.clamped(anchor)
+            }
+        } else {
+            scrollOffset = scroll
+        }
         needsDisplay = true
     }
 
@@ -350,6 +607,25 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         // CoreText draws y-up; the view is flipped.
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
+        if wrapsLines {
+            drawRows(in: context, textArea: textArea, focused: focused, plainCaret: plainCaret)
+        } else {
+            drawLines(in: context, textArea: textArea, focused: focused, plainCaret: plainCaret)
+        }
+
+        drawScrollBar(in: context)
+
+        // Ghostty dims an unfocused split by drawing its background color
+        // over it, as strong as unfocused-split-opacity leaves room for.
+        if fadesWhenUnfocused, !focused, theme.unfocusedOpacity < 1 {
+            context.setFillColor(theme.background.withAlphaComponent(1 - theme.unfocusedOpacity).cgColor)
+            context.fill(bounds)
+        }
+    }
+
+    /// Unwrapped: one line to a row, scrolled both ways.
+    private func drawLines(in context: CGContext, textArea: CGRect, focused: Bool, plainCaret: Bool) {
+        let origin = textOrigin
         _ = document.session.withViewport(view: document.view, firstLine: firstVisibleLine, count: UInt32(visibleLineCount)) { viewport in
             for index in 0..<Int(viewport.line_count) {
                 let line = viewport.lines[index]
@@ -422,14 +698,108 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 context.restoreGState()
             }
         }
+    }
 
-        drawScrollBar(in: context)
+    /// Wrapped: each line over as many rows as it needs, from the line at
+    /// the top edge down. A line has one number, beside its first row,
+    /// and the caret's line is lit across all of its rows.
+    private func drawRows(in context: CGContext, textArea: CGRect, focused: Bool, plainCaret: Bool) {
+        let origin = textOrigin
+        var top = CGFloat(-anchor.rows) * lineHeight
+        // Every line takes at least a row, so this many lines fill the view.
+        _ = document.session.withViewport(view: document.view, firstLine: anchor.line, count: UInt32(visibleLineCount)) { viewport in
+            for index in 0..<Int(viewport.line_count) {
+                guard top < bounds.height else { break }
+                let line = viewport.lines[index]
+                let number = viewport.first_line + UInt64(index)
+                let layout = wrap(line)
+                let rows = layout.rows.count
+                let lineTop = top
+                top += CGFloat(rows) * lineHeight
+                guard top > 0 else { continue }
+                let isCurrent = number == viewport.primary_line
 
-        // Ghostty dims an unfocused split by drawing its background color
-        // over it, as strong as unfocused-split-opacity leaves room for.
-        if fadesWhenUnfocused, !focused, theme.unfocusedOpacity < 1 {
-            context.setFillColor(theme.background.withAlphaComponent(1 - theme.unfocusedOpacity).cgColor)
-            context.fill(bounds)
+                if isCurrent, plainCaret {
+                    context.setFillColor(theme.currentLine.cgColor)
+                    context.fill(CGRect(x: 0, y: lineTop, width: bounds.width, height: CGFloat(rows) * lineHeight))
+                }
+
+                let label = numberLine(number, current: isCurrent)
+                let labelWidth = CGFloat(CTLineGetTypographicBounds(label, nil, nil, nil))
+                context.textPosition = CGPoint(x: origin.x - characterWidth - labelWidth, y: lineTop + ascent)
+                CTLineDraw(label, context)
+
+                let spans = UnsafeBufferPointer(start: line.spans, count: Int(line.span_count))
+                let carets = UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count))
+                context.saveGState()
+                context.clip(to: textArea)
+                for row in 0..<rows {
+                    let rowTop = lineTop + CGFloat(row) * lineHeight
+                    guard rowTop + lineHeight > 0, rowTop < bounds.height else { continue }
+                    let baseline = rowTop + ascent
+                    let columns = layout.rows.columns(of: row)
+                    let isLastRow = row == rows - 1
+                    let shapedRow = layout.lines[row]
+                    let rowX = origin.x + layout.left(of: row)
+
+                    context.setFillColor(theme.selection.cgColor)
+                    var selectedRects: [CGRect] = []
+                    for span in spans {
+                        // The part of the selection on this row.
+                        let from = max(Int(span.start), columns.lowerBound)
+                        let to = min(Int(span.end), columns.upperBound)
+                        // A selected line break shows as a little extra
+                        // width, after the line's last row.
+                        let breakToo = isLastRow && span.through_line_end
+                        guard from < to || (breakToo && from == to) else { continue }
+                        let start = layout.x(of: from, row: row)
+                        var end = layout.x(of: to, row: row)
+                        if breakToo { end += characterWidth * 0.6 }
+                        let rect = CGRect(x: origin.x + start, y: rowTop, width: end - start, height: lineHeight)
+                        context.fill(rect)
+                        selectedRects.append(rect)
+                    }
+
+                    context.textPosition = CGPoint(x: rowX, y: baseline)
+                    CTLineDraw(shapedRow, context)
+
+                    if let selectionText = theme.selectionText, !selectedRects.isEmpty {
+                        let recolored = wrapSelected(line, color: selectionText)
+                        if row < recolored.lines.count {
+                            for rect in selectedRects {
+                                context.saveGState()
+                                context.clip(to: rect)
+                                context.setFillColor(theme.selection.cgColor)
+                                context.fill(rect)
+                                context.textPosition = CGPoint(x: rowX, y: baseline)
+                                CTLineDraw(recolored.lines[row], context)
+                                context.restoreGState()
+                            }
+                        }
+                    }
+
+                    if let markedOnLine, markedOnLine.line == number {
+                        let from = max(Int(clamping: markedOnLine.start), columns.lowerBound)
+                        let to = min(Int(clamping: markedOnLine.end), columns.upperBound)
+                        if from < to {
+                            let start = layout.x(of: from, row: row)
+                            let end = layout.x(of: to, row: row)
+                            context.setFillColor(theme.marked.cgColor)
+                            context.fill(CGRect(x: origin.x + start, y: rowTop + lineHeight - 2, width: end - start, height: 1))
+                        }
+                    }
+
+                    if caretOn || !focused {
+                        for caret in carets where layout.rows.row(of: Int(caret.column)) == row {
+                            drawCaret(
+                                at: UInt64(caret.column), of: line, shaped: shapedRow,
+                                origin: CGPoint(x: rowX, y: rowTop), baseline: baseline, focused: focused, in: context
+                            )
+                        }
+                    }
+                }
+                context.restoreGState()
+            }
         }
     }
 
@@ -506,7 +876,17 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     private var thumbGrab: CGFloat?
 
     private func scrollThumb() -> ScrollThumb? {
-        ScrollThumb(
+        if wrapsLines {
+            // In lines, as `scrollOffset` counts: the thumb is as long as
+            // the last view of the text is of the whole.
+            let rows = rowScroll
+            let farthest = rows.offset(of: rows.end)
+            return ScrollThumb(
+                content: rows.extent * lineHeight, visible: (rows.extent - farthest) * lineHeight,
+                offset: rows.offset(of: anchor) * lineHeight, track: bounds.height - 2 * Self.scrollTrackInset
+            )
+        }
+        return ScrollThumb(
             content: contentHeight, visible: bounds.height, offset: scroll.y,
             track: bounds.height - 2 * Self.scrollTrackInset
         )
@@ -622,6 +1002,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let extendSuffix = "AndModifySelection:"
         let extend = name.hasSuffix(extendSuffix)
         let base = extend ? String(name.dropLast(extendSuffix.count)) : String(name.dropLast(name.hasSuffix(":") ? 1 : 0))
+        if wrapsLines, let rowMove = Self.rowMoves[base] {
+            move(rowMove, extend: extend)
+            return
+        }
         if let motion = Self.motions[base] {
             let page = max(1, Int((bounds.height / lineHeight).rounded(.down)) - 1)
             perform { try document.move(motion, extend: extend, pageLines: page) }
@@ -639,9 +1023,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         case "selectAll:":
             perform { try document.selectAll() }
         case "scrollPageUp:":
-            scrollOffset.y -= bounds.height - lineHeight
+            scroll(by: CGPoint(x: 0, y: lineHeight - bounds.height))
         case "scrollPageDown:":
-            scrollOffset.y += bounds.height - lineHeight
+            scroll(by: CGPoint(x: 0, y: bounds.height - lineHeight))
         case "scrollToBeginningOfDocument:":
             scrollOffset.y = 0
         case "scrollToEndOfDocument:":
@@ -849,7 +1233,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     override public func scrollWheel(with event: NSEvent) {
         let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : lineHeight
-        scrollOffset = CGPoint(x: scroll.x - event.scrollingDeltaX * scale, y: scroll.y - event.scrollingDeltaY * scale)
+        scroll(by: CGPoint(x: -event.scrollingDeltaX * scale, y: -event.scrollingDeltaY * scale))
     }
 
     override public func resetCursorRects() {

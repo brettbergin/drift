@@ -84,13 +84,18 @@ public struct Session: Codable, Equatable, Sendable {
         public var scroll: Point
         /// How the window was split; nil for a window of one pane.
         public var split: Split?
+        /// Whether its lines were wrapped to the width of their pane.
+        public var wrap: Bool
 
-        public init(path: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil) {
+        public init(
+            path: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil, wrap: Bool = false
+        ) {
             self.path = path
             self.frame = frame
             self.caret = caret
             self.scroll = scroll
             self.split = split
+            self.wrap = wrap
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -99,6 +104,7 @@ public struct Session: Codable, Equatable, Sendable {
             case caret
             case scroll
             case split
+            case wrap
         }
 
         public init(from decoder: any Decoder) throws {
@@ -111,6 +117,9 @@ public struct Session: Codable, Equatable, Sendable {
             // the split, not the window.
             let saved = (try? container.decodeIfPresent(Split.self, forKey: .split)) ?? nil
             split = saved.flatMap { $0.isUsable ? $0 : nil }
+            // A session from before windows could wrap has no answer, and
+            // nonsense for an answer costs the answer, not the window.
+            wrap = ((try? container.decodeIfPresent(Bool.self, forKey: .wrap)) ?? nil) ?? false
         }
     }
 

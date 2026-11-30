@@ -86,6 +86,9 @@ public enum MainMenu {
             ShellCommand("pane.divider_down", "Move Divider Down", #selector(EditorWindowController.resizePaneDown(_:)), "cmd+ctrl+down"),
             ShellCommand("pane.equalize", "Equalize Panes", #selector(EditorWindowController.equalizePanes(_:)), "cmd+ctrl+="),
             ShellCommand("pane.zoom", "Zoom Pane", #selector(EditorWindowController.zoomPane(_:)), "cmd+shift+return"),
+            nil,
+            // Xcode's key for Wrap Lines.
+            ShellCommand("view.soft_wrap", "Soft Wrap", #selector(EditorWindowController.toggleSoftWrap(_:)), "ctrl+shift+cmd+l"),
         ]),
         ("Go", [
             ShellCommand("go.command_palette", "Command Palette...", #selector(EditorWindowController.showCommandPalette(_:)), "cmd+shift+p"),

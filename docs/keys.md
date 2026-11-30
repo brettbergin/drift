@@ -76,6 +76,7 @@ terminal split an editor.
 | `pane.divider_down` | Move Divider Down | `cmd+ctrl+down` |
 | `pane.equalize` | Equalize Panes | `cmd+ctrl+=` |
 | `pane.zoom` | Zoom Pane | `cmd+shift+return` |
+| `view.soft_wrap` | Soft Wrap: lines too long for the pane go on over more rows | `ctrl+shift+cmd+l` |
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
 | `go.line` | Go to Line... | `ctrl+g` |
 | `window.minimize` | Minimize | `cmd+m` |
