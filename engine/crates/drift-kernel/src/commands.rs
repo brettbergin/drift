@@ -201,10 +201,23 @@ fn with_document(
 
 // MARK: Documents
 
+#[derive(Deserialize)]
+struct NewArgs {
+    /// Text for the document to start with.
+    text: Option<String>,
+}
+
+/// A new document with no file. Given `text`, it starts with that text,
+/// which counts as unsaved and is not a change that undo takes back:
+/// how a document that never had a file comes back from a session.
 fn doc_new(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    parse::<NoArgs>(args)?;
+    let NewArgs { text } = parse(args)?;
     let (id, view) = (engine.next_id(), engine.next_id());
-    let document = Document::untitled(id, view);
+    let mut document = Document::untitled(id, view);
+    if let Some(text) = text.filter(|text| !text.is_empty()) {
+        document.buffer = Buffer::from_text(&text);
+        document.buffer.mark_unsaved();
+    }
     let info = document.info(0);
     engine.insert(document);
     Ok(info)

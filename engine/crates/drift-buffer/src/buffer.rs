@@ -211,6 +211,14 @@ impl Buffer {
         self.history.mark_saved();
     }
 
+    /// Says that the text as it is has never been saved anywhere: the
+    /// buffer is dirty, and stays dirty wherever undo and redo go, until
+    /// it is saved. For text that did not come from a file, such as a
+    /// document brought back from a session without ever having had one.
+    pub fn mark_unsaved(&mut self) {
+        self.history.mark_unsaved();
+    }
+
     /// What Tab inserts and Shift+Tab removes.
     #[must_use]
     pub fn indent_style(&self) -> IndentStyle {

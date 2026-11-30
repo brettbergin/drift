@@ -568,6 +568,20 @@ Done, each with tests written first:
   own switch still changes that window alone, and a window from the
   saved session comes back as it was.
 
+- A document that was never saved comes back with the session. Its
+  text is kept in a draft beside the session file
+  (`~/Library/Application Support/drift/drafts/`), written when the
+  text changes and at most twice a second, so quitting does not ask
+  about it and a crash costs half a second of typing at most. It comes
+  back unsaved, in its window as it was. Closing such a window still
+  asks, and so does quitting with unsaved changes to a file: those are
+  not kept this way. The draft goes when the document is saved to a
+  file or its window is closed. For this the engine's `doc.new` takes
+  text, which counts as unsaved and is not a change undo takes back.
+  What does not come back is the undo history. The whole text is
+  written each time, through the command channel, which is right for
+  notes and would be slow for an untitled document of many megabytes.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
@@ -578,7 +592,6 @@ Still owed before M1 is finished:
 - **Why drift's log lines do not reach the system log** on this Mac.
 - **Large files:** a load reads the whole file (0.9 s for 1 GB, and that
   much memory). Lines over 16 KB are cut when drawn.
-- Unsaved, untitled documents are not part of a restored session.
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it

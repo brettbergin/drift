@@ -1,0 +1,45 @@
+import AppKit
+import DriftCore
+
+/// Keeps the saved session up to date with the windows that are open:
+/// the session file, and beside it a draft for each document that has
+/// never been saved, holding its text.
+///
+/// The drafts are why quitting drift does not have to ask about an
+/// untitled document: its text is on disk, and comes back with its
+/// window the next time. A draft is written when its text has changed,
+/// not every time a caret moves, and removed once its document has been
+/// saved to a file or its window closed.
+@MainActor
+public final class SessionKeeper {
+    public let store: SessionStore
+    /// For each draft written, the revision its text was at.
+    private var written: [String: UInt64] = [:]
+
+    public init(store: SessionStore) {
+        self.store = store
+    }
+
+    /// Saves `windows`, back to front, as the session. Drafts are
+    /// written first, so the session file never names one that is not
+    /// there, and the ones no window names any more are removed last.
+    public func save(_ windows: [EditorWindowController]) throws {
+        var saved: [Session.Window] = []
+        var drafts: Set<String> = []
+        for controller in windows {
+            guard let window = controller.sessionWindow() else { continue }
+            if let name = window.draft {
+                if written[name] != controller.textRevision || !store.hasDraft(named: name) {
+                    guard let draft = controller.draft() else { continue }
+                    try store.writeDraft(draft.text, named: name)
+                    written[name] = draft.revision
+                }
+                drafts.insert(name)
+            }
+            saved.append(window)
+        }
+        try store.save(Session(windows: saved))
+        store.removeDrafts(except: drafts)
+        written = written.filter { drafts.contains($0.key) }
+    }
+}

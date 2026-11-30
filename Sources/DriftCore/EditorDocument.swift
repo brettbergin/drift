@@ -52,8 +52,12 @@ public final class EditorDocument {
     }
 
     /// A new, empty, unsaved document, through its first view.
-    public static func untitled(in session: EngineSession) throws(EngineError) -> EditorDocument {
-        let info: DocumentInfo = try session.run(.docNew)
+    ///
+    /// Given `text`, the document starts with it. That text counts as
+    /// unsaved and is not a change undo takes back: how a document that
+    /// never had a file comes back from a saved session.
+    public static func untitled(in session: EngineSession, text: String = "") throws(EngineError) -> EditorDocument {
+        let info: DocumentInfo = text.isEmpty ? try session.run(.docNew) : try session.run(.docNew, ["text": text])
         return EditorDocument(session: session, id: info.id, view: info.view)
     }
 

@@ -23,6 +23,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// caret, the file, the panes, or the window's place.
     public var onStateChange: (() -> Void)?
     private var lastInfo: DocumentInfo?
+    /// The name of the draft this window's text is kept in between runs
+    /// while its document has never been saved (see `SessionKeeper`). A
+    /// window brought back from a session is given the name it had.
+    public var draftName = SessionStore.newDraftName()
+
+    /// Whether this window shows a document that has never been saved
+    /// and has text in it: what a session keeps as a draft.
+    public var isUntitledWithText: Bool {
+        guard let info = lastInfo else { return false }
+        return info.path == nil && info.length > 0
+    }
+
+    /// The text to keep as this window's draft, and the revision it is
+    /// at. Nil for a file's window and for an empty document.
+    public func draft() -> (text: String, revision: UInt64)? {
+        guard isUntitledWithText, let info = lastInfo,
+              let text = try? editorDocument.text(in: TextRange(start: 0, end: info.length))
+        else { return nil }
+        return (text, info.revision)
+    }
+
+    /// The revision of the document's text, as last reported.
+    public var textRevision: UInt64? { lastInfo?.revision }
+
     /// Whether this window was opened for something that is waiting for
     /// it to close (`drift --wait`, as git runs its editor). Such a
     /// window is not part of the saved session.
@@ -358,11 +382,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         Session.Point(x: offset.x, y: offset.y)
     }
 
-    /// This window as a saved session records it. Nil for a document that
-    /// has never been saved, since there is nothing to reopen, and for a
-    /// transient window.
+    /// This window as a saved session records it: by its file's path,
+    /// or, for a document that has never been saved, by the name of its
+    /// draft. Nil for a transient window, and for an untitled document
+    /// with nothing in it, which there is nothing to bring back of.
     public func sessionWindow() -> Session.Window? {
-        guard !isTransient, let window, let path = lastInfo?.path else { return nil }
+        guard !isTransient, let window, let info = lastInfo, info.path != nil || info.length > 0 else { return nil }
         let frame = window.frame
         let panes = editors
         var split: Session.Split?
@@ -373,13 +398,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 focus: focus
             )
         }
+        let place = Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
+        let scroll = Self.point(editor.scrollOffset)
+        guard let path = info.path else {
+            return Session.Window(
+                draft: draftName, frame: place, caret: editor.caret, scroll: scroll, split: split, wrap: wrapsLines
+            )
+        }
         return Session.Window(
-            path: path,
-            frame: Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
-            caret: editor.caret,
-            scroll: Self.point(editor.scrollOffset),
-            split: split,
-            wrap: wrapsLines
+            path: path, frame: place, caret: editor.caret, scroll: scroll, split: split, wrap: wrapsLines
         )
     }
 

@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// runs. Nil when this run must not touch it (the smoke check).
     private var sessionStore: SessionStore?
     private var sessionSave: Timer?
+    /// Writes the session file, and the drafts of documents that were
+    /// never saved.
+    private var keeper: SessionKeeper?
     /// The look every window uses, from the Ghostty config.
     private var theme = EditorTheme.standard
     /// What the config last resolved to, so a change that changes
@@ -132,8 +135,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// with an empty document if there is nowhere to carry on from.
     private func startWithNothingAskedFor() {
         keepsSession = true
-        for saved in sessionStore?.load()?.restorable().windows ?? [] {
-            open(path: saved.path)?.restore(saved)
+        let store = sessionStore
+        let session = store?.load()?.restorable { name in store?.hasDraft(named: name) ?? false }
+        for saved in session?.windows ?? [] {
+            if let path = saved.path {
+                open(path: path)?.restore(saved)
+            } else if let name = saved.draft, let text = store?.readDraft(named: name) {
+                // A document that was never saved: its text, unsaved
+                // still, and kept from here on under the same name.
+                guard let controller = openUntitled(text: text) else { continue }
+                controller.draftName = name
+                controller.restore(saved)
+            }
         }
         if editors.isEmpty { openUntitled() }
     }
@@ -162,14 +175,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func scheduleSessionSave() {
         guard sessionStore != nil, sessionSave == nil else { return }
         sessionSave = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveSession() }
+            MainActor.assumeIsolated { _ = self?.saveSession() }
         }
     }
 
-    private func saveSession() {
+    /// Writes the session and its drafts now. False if this run's
+    /// windows are not being kept, or they could not be written.
+    @discardableResult
+    private func saveSession() -> Bool {
         sessionSave?.invalidate()
         sessionSave = nil
-        guard let sessionStore, launched, keepsSession else { return }
+        guard let sessionStore, launched, keepsSession else { return false }
         // Back to front, so restoring in order leaves the same window on top.
         let order = Array(NSApp.orderedWindows.reversed())
         let windows = editors
@@ -178,11 +194,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let b = second.window.flatMap { order.firstIndex(of: $0) } ?? 0
                 return a < b
             }
-            .compactMap { $0.sessionWindow() }
+        let keeper = keeper ?? SessionKeeper(store: sessionStore)
+        self.keeper = keeper
         do {
-            try sessionStore.save(Session(windows: windows))
+            try keeper.save(windows)
+            return true
         } catch {
             FileHandle.standardError.write(Data("drift: could not save the session: \(error)\n".utf8))
+            return false
         }
     }
 
@@ -264,11 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for editor in editors { editor.theme = theme }
     }
 
-    /// Quitting asks each window with unsaved changes, in turn. Any Cancel
-    /// cancels the quit.
+    /// Quitting asks each window with unsaved changes to a file, in turn.
+    /// Any Cancel cancels the quit. A document that has never been saved
+    /// is not asked about: the session keeps its text, and it comes back
+    /// with its window next time.
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        // Only once the drafts are on disk: if they could not be written,
+        // every unsaved document is asked about, as it used to be.
+        let keepsDrafts = saveSession()
         for editor in editors {
             guard let window = editor.window else { continue }
+            if keepsDrafts, !editor.isTransient, editor.isUntitledWithText { continue }
             if !editor.windowShouldClose(window) { return .terminateCancel }
         }
         return .terminateNow
@@ -360,13 +385,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openUntitled()
     }
 
-    /// A window on a new, empty document.
-    private func openUntitled() {
-        guard let session else { return }
+    /// A window on a new document: empty, or holding `text` that was
+    /// never saved.
+    @discardableResult
+    private func openUntitled(text: String = "") -> EditorWindowController? {
+        guard let session else { return nil }
         do {
-            show(try EditorDocument.untitled(in: session))
+            return show(try EditorDocument.untitled(in: session, text: text))
         } catch {
             report(error, doing: "create a document")
+            return nil
         }
     }
 

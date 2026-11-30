@@ -3,8 +3,9 @@ import Foundation
 /// What was open when drift last ran: which files, where their windows
 /// were, how each was split, and where you were in each pane.
 ///
-/// Only files are remembered. A document that was never saved has nowhere
-/// to come back from.
+/// A window shows a file, remembered by its path, or a document that was
+/// never saved, whose text is kept in a draft file beside the session
+/// (see `SessionStore`) and remembered by that file's name.
 public struct Session: Codable, Equatable, Sendable {
     /// A window's place on screen, in AppKit's screen coordinates.
     public struct Frame: Codable, Equatable, Sendable {
@@ -75,8 +76,13 @@ public struct Session: Codable, Equatable, Sendable {
 
     /// One editor window.
     public struct Window: Codable, Equatable, Sendable {
-        /// The absolute path of the file it showed.
-        public var path: String
+        /// The absolute path of the file it showed. Nil for a document
+        /// that was never saved.
+        public var path: String?
+        /// For a document that was never saved: the name of the draft
+        /// that holds its text, in the store's drafts folder. Nil for a
+        /// file's window.
+        public var draft: String?
         public var frame: Frame
         /// Where the primary caret was.
         public var caret: TextPosition
@@ -91,6 +97,21 @@ public struct Session: Codable, Equatable, Sendable {
             path: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil, wrap: Bool = false
         ) {
             self.path = path
+            draft = nil
+            self.frame = frame
+            self.caret = caret
+            self.scroll = scroll
+            self.split = split
+            self.wrap = wrap
+        }
+
+        /// A window on a document that was never saved, whose text is
+        /// the draft named `draft`.
+        public init(
+            draft: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil, wrap: Bool = false
+        ) {
+            path = nil
+            self.draft = draft
             self.frame = frame
             self.caret = caret
             self.scroll = scroll
@@ -100,6 +121,7 @@ public struct Session: Codable, Equatable, Sendable {
 
         private enum CodingKeys: String, CodingKey {
             case path
+            case draft
             case frame
             case caret
             case scroll
@@ -109,7 +131,21 @@ public struct Session: Codable, Equatable, Sendable {
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            path = try container.decode(String.self, forKey: .path)
+            if let path = try container.decodeIfPresent(String.self, forKey: .path) {
+                // A file's window, whatever else it says.
+                self.path = path
+                draft = nil
+            } else {
+                // The name is used as a file's: only a plain one will do.
+                let name = try container.decode(String.self, forKey: .draft)
+                guard SessionStore.isDraftName(name) else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .draft, in: container, debugDescription: "not the name of a draft"
+                    )
+                }
+                path = nil
+                draft = name
+            }
             frame = try container.decode(Frame.self, forKey: .frame)
             caret = try container.decode(TextPosition.self, forKey: .caret)
             scroll = try container.decode(Point.self, forKey: .scroll)
@@ -132,15 +168,24 @@ public struct Session: Codable, Equatable, Sendable {
 
     /// The part of this session that can be brought back now: windows on
     /// absolute paths to files that still exist, each file once.
-    public func restorable() -> Session {
+    ///
+    /// A window on a document that was never saved can be brought back
+    /// while its draft is still there, which `draftExists` answers for a
+    /// draft's name (`SessionStore.hasDraft`); each draft once.
+    public func restorable(draftExists: (String) -> Bool = { _ in false }) -> Session {
         var seen = Set<String>()
         return Session(windows: windows.filter { window in
+            guard let path = window.path else {
+                guard let draft = window.draft, SessionStore.isDraftName(draft), draftExists(draft) else { return false }
+                // A path starts with a slash, so the two cannot collide.
+                return seen.insert("draft " + draft).inserted
+            }
             var isDirectory: ObjCBool = false
-            guard window.path.hasPrefix("/"),
-                  FileManager.default.fileExists(atPath: window.path, isDirectory: &isDirectory),
+            guard path.hasPrefix("/"),
+                  FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
                   !isDirectory.boolValue
             else { return false }
-            return seen.insert(window.path).inserted
+            return seen.insert(path).inserted
         })
     }
 }
@@ -180,6 +225,71 @@ public struct SessionStore: Sendable {
               stored.version == Stored.currentVersion
         else { return nil }
         return Session(windows: stored.windows)
+    }
+
+    // MARK: Drafts
+
+    /// Where the text of documents that were never saved is kept: a
+    /// folder beside the session file, one file for each document.
+    public var draftsDirectory: URL {
+        file.deletingLastPathComponent().appendingPathComponent("drafts", isDirectory: true)
+    }
+
+    public enum DraftError: Error, Equatable {
+        case notADraftName(String)
+    }
+
+    /// Whether `name` can name a draft: lower-case letters, digits, and
+    /// hyphens, then `.txt`. A session file is outside input and its
+    /// draft names become file names, so nothing with a slash or a dot
+    /// to climb with gets through.
+    public static func isDraftName(_ name: String) -> Bool {
+        guard name.hasSuffix(".txt") else { return false }
+        let stem = name.dropLast(4).unicodeScalars
+        return (1...64).contains(stem.count) && stem.allSatisfy { scalar in
+            ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) || scalar == "-"
+        }
+    }
+
+    /// A name no other draft has.
+    public static func newDraftName() -> String {
+        UUID().uuidString.lowercased() + ".txt"
+    }
+
+    private func draftFile(named name: String) -> URL? {
+        Self.isDraftName(name) ? draftsDirectory.appendingPathComponent(name) : nil
+    }
+
+    /// Keeps `text` as the draft `name`, in one step, replacing what the
+    /// draft held.
+    public func writeDraft(_ text: String, named name: String) throws {
+        guard let url = draftFile(named: name) else { throw DraftError.notADraftName(name) }
+        try FileManager.default.createDirectory(at: draftsDirectory, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url, options: .atomic)
+    }
+
+    /// The text of the draft `name`, or nil if there is none.
+    public func readDraft(named name: String) -> String? {
+        guard hasDraft(named: name), let url = draftFile(named: name), let data = try? Data(contentsOf: url) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public func hasDraft(named name: String) -> Bool {
+        guard let url = draftFile(named: name) else { return false }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+    }
+
+    /// Removes every draft that is not one of `names`: the drafts of
+    /// documents that have since been saved to a file, or closed. Only
+    /// drafts go; anything else in the folder is not drift's to remove.
+    public func removeDrafts(except names: Set<String>) {
+        guard let found = try? FileManager.default.contentsOfDirectory(atPath: draftsDirectory.path) else { return }
+        for name in found where !names.contains(name) && hasDraft(named: name) {
+            try? FileManager.default.removeItem(at: draftsDirectory.appendingPathComponent(name))
+        }
     }
 
     /// Replaces the saved session, in one step.

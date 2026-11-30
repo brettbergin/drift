@@ -55,6 +55,9 @@ pub struct History {
     roots: Vec<usize>,
     current: Position,
     saved: Position,
+    /// Set when the text was never saved at all: then no place in the
+    /// tree is the saved one, the starting point included.
+    never_saved: bool,
     /// Set when something happened that ends a run of typing.
     sealed: bool,
     group_depth: usize,
@@ -155,11 +158,18 @@ impl History {
     /// The text as it is now is what is on disk.
     pub fn mark_saved(&mut self) {
         self.saved = self.current;
+        self.never_saved = false;
         self.sealed = true;
+    }
+
+    /// Nothing is on disk: the text is unsaved wherever undo goes, until
+    /// it is saved.
+    pub fn mark_unsaved(&mut self) {
+        self.never_saved = true;
     }
 
     /// Whether the text differs from what was last saved.
     pub fn is_dirty(&self) -> bool {
-        self.current != self.saved
+        self.never_saved || self.current != self.saved
     }
 }
