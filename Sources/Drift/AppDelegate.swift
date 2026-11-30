@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// drift was only started to edit a file for something that waits
     /// (git's commit message): the session from before stays as it was.
     private var keepsSession = false
+    /// Whether anything has asked drift to open something this run.
+    private var askedToOpen = false
     private var launched = false
     private var quickEditObserver: NSObjectProtocol?
     /// Where the open files and their windows are remembered between
@@ -26,13 +28,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sessionSave: Timer?
     /// The look every window uses, from the Ghostty config.
     private var theme = EditorTheme.standard
+    /// What the config last resolved to, so a change that changes
+    /// nothing restyles nothing.
+    private var lastLook: (appearance: GhosttyAppearance?, dark: Bool)?
+    /// Watches the config's folders, so saving it restyles drift at once.
+    private var configWatcher: DirectoryWatcher?
+    private var watchedDirectories: [URL] = []
     private var appearanceObserver: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // False when drift was started to open something. A file is
-        // already in `pendingFiles` by now, but a URL (`drift --wait`,
-        // Quick Look) only arrives after this method returns.
-        let startedForNothing = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        // False when drift was started to open something: a file, which
+        // is already in `pendingFiles` by now, or a URL (`drift --wait`,
+        // Quick Look), which only arrives after this method returns. It
+        // is also false after drift was killed or crashed, when nothing
+        // is on its way; so false means "maybe", not "yes".
+        let plainLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         let options = CommandLine.arguments
         func option(_ flag: String) -> String? {
             options.firstIndex(of: flag).flatMap { $0 + 1 < options.count ? options[$0 + 1] : nil }
@@ -56,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
         NSApp.mainMenu = MainMenu.build()
-        theme = .fromGhosttyConfig()
+        reloadTheme()
         // Light and dark each have their own scheme.
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.reloadTheme() }
@@ -74,24 +84,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let waits = pendingWaits
         pendingFiles = []
         pendingWaits = []
-        if files.isEmpty, waits.isEmpty, startedForNothing {
-            // Nothing asked for: carry on where the last run left off.
-            keepsSession = true
-            for saved in sessionStore?.load()?.restorable().windows ?? [] {
-                open(path: saved.path)?.restore(saved)
-            }
-        }
         for file in files { open(path: file) }
         for request in waits { openAndWait(request) }
         if editors.isEmpty {
-            if startedForNothing {
-                openUntitled()
+            if plainLaunch || sessionStore == nil {
+                startWithNothingAskedFor()
             } else {
-                // What drift was started to open is on its way. If it
-                // turns out to be nothing drift can open, do not sit
-                // there with no window.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
-                    if editors.isEmpty { openUntitled() }
+                // A URL may be on its way. Restoring the last session
+                // before it arrives would put those windows up for a
+                // `drift --wait`, so give it a moment first.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+                    guard editors.isEmpty else { return }
+                    // Asked for something that could not be opened: an
+                    // empty document, and the saved session left alone.
+                    if askedToOpen { openUntitled() } else { startWithNothingAskedFor() }
                 }
             }
         }
@@ -110,6 +116,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // One turn of the run loop, so the window is really on screen.
             DispatchQueue.main.async { [self] in runSmokeCheck() }
         }
+    }
+
+    /// Nothing was asked for: carry on where the last run left off, or
+    /// with an empty document if there is nowhere to carry on from.
+    private func startWithNothingAskedFor() {
+        keepsSession = true
+        for saved in sessionStore?.load()?.restorable().windows ?? [] {
+            open(path: saved.path)?.restore(saved)
+        }
+        if editors.isEmpty { openUntitled() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
@@ -158,8 +174,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Reads the Ghostty config again and restyles every window if what
+    /// it says has changed. Called at launch, when the config's folders
+    /// change, when drift becomes active, and when the Mac goes between
+    /// light and dark.
     private func reloadTheme() {
-        theme = .fromGhosttyConfig()
+        let look = EditorTheme.loadGhosttyConfig()
+        if look.watch != watchedDirectories {
+            // Includes and themes can move the config's files around.
+            watchedDirectories = look.watch
+            configWatcher = DirectoryWatcher(directories: look.watch) { [weak self] in
+                MainActor.assumeIsolated { self?.reloadTheme() }
+            }
+        }
+        if let lastLook, lastLook.appearance == look.appearance, lastLook.dark == look.dark { return }
+        lastLook = (look.appearance, look.dark)
+        theme = look.theme
         for editor in editors { editor.theme = theme }
     }
 
@@ -205,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Files from Finder or `drift <file>`, `drift://wait` from
     /// `drift --wait`, and `drift://quick-edit` from Quick Look.
     func application(_: NSApplication, open urls: [URL]) {
+        askedToOpen = true
         for url in urls {
             if url.isFileURL {
                 open(path: url.path)
@@ -214,6 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openQuickEdit(url, route: "url")
             }
         }
+        // drift is not left without a window by a request it refused.
+        if launched, editors.isEmpty { openUntitled() }
     }
 
     // MARK: drift --wait

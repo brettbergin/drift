@@ -61,10 +61,14 @@ public struct GhosttyAppearance: Equatable, Sendable {
     public struct Resolution: Equatable, Sendable {
         public var appearance: GhosttyAppearance
         public var diagnostics: [GhosttyDiagnostic]
+        /// Every file that was read, in the order they were read: the
+        /// entry files, what they include, and the themes.
+        public var files: [String]
 
-        public init(appearance: GhosttyAppearance, diagnostics: [GhosttyDiagnostic]) {
+        public init(appearance: GhosttyAppearance, diagnostics: [GhosttyDiagnostic], files: [String] = []) {
             self.appearance = appearance
             self.diagnostics = diagnostics
+            self.files = files
         }
     }
 
@@ -292,7 +296,7 @@ private struct Resolver {
         appearance.light = scheme(theme?.setting.light)
         appearance.dark = scheme(theme?.setting.dark)
 
-        return GhosttyAppearance.Resolution(appearance: appearance, diagnostics: orderedDiagnostics())
+        return GhosttyAppearance.Resolution(appearance: appearance, diagnostics: orderedDiagnostics(), files: files)
     }
 
     /// The color lines of a theme. Nil, with a diagnostic, if there is no

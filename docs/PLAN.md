@@ -264,7 +264,7 @@ Adding a feature is the main thing this layout is built for:
   optional `?local.ghostty`), custom themes in `themes/`, and Ghostty's
   bundled themes. Today that resolves to JetBrainsMono NF 14, Catppuccin
   Latte (light) / Catppuccin Mocha Black (dark), padding 12/10, opacity
-  0.92, blur 20, bar cursor. Changes reload live.
+  0.92, blur 20, bar cursor. Saving the config restyles drift at once.
 - **Syntax colors:** tree-sitter capture names map onto the theme's 16
   colors plus foreground/background through one role table. Overrides go
   in `~/.config/drift/theme.toml`.
@@ -519,17 +519,20 @@ Done, each with tests written first:
   the saved session, and a drift started only for it leaves the saved
   session as it was.
 
+- A scroll bar in each pane, and the cursor in Ghostty's `cursor-style`
+  (bar, block, underline, hollow block).
+- The Ghostty config is read again the moment it is saved: drift
+  watches the folders of every file the config was read from.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
   the window's one document.
 - **Keymap and config files** (`~/.config/drift/keys.toml`,
   `config.toml`, `theme.toml`). Keys are the system's and the menus'.
-- **Soft wrap**, a scroll bar, and block and underline cursor styles.
+- **Soft wrap.**
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one.
-- **Reloading the Ghostty config when it is saved.** Today it reloads
-  when drift becomes active.
 - **Why drift's log lines do not reach the system log** on this Mac.
 - **Large files:** a load reads the whole file (0.9 s for 1 GB, and that
   much memory). Lines over 16 KB are cut when drawn.

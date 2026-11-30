@@ -63,7 +63,8 @@ struct GhosttyFixture {
         let resolution = GhosttyAppearance.load(from: location(entries: entries))
         return GhosttyAppearance.Resolution(
             appearance: resolution.appearance,
-            diagnostics: resolution.diagnostics.map(relative)
+            diagnostics: resolution.diagnostics.map(relative),
+            files: resolution.files.map(relative)
         )
     }
 
