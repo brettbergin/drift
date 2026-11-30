@@ -11,6 +11,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 use ignore::{Match, WalkBuilder};
 
 use crate::find::{Ranked, rank};
+use crate::profile::{Profile, profile};
 
 /// The most files a workspace lists. A folder with more (someone
 /// opened their home folder) is listed as far as this.
@@ -340,6 +341,17 @@ impl Workspace {
             // No thread to be had: here, then.
             work();
         }
+    }
+
+    /// What kind of project the folder is, and the projects in the
+    /// folders under it, as far as the files gathered so far say.
+    #[must_use]
+    pub fn profile(&self) -> Profile {
+        let (files, indexing) = {
+            let listing = self.shared.listing();
+            (listing.files.clone(), listing.gathering)
+        };
+        profile(&self.root, &files, indexing)
     }
 
     /// The `limit` files that `query` fits best (see [`crate::rank`]).

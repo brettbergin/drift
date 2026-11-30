@@ -239,3 +239,79 @@ fn what_cannot_be_opened_or_listed_is_an_error_not_a_crash() {
         "no_such_workspace"
     );
 }
+
+#[test]
+fn a_folder_s_profile_says_what_kind_of_project_it_is() {
+    let tree = Tree::new(&[
+        (
+            "pyproject.toml",
+            "[project]\nname = \"inventory\"\ndependencies = [\"flask\"]\n",
+        ),
+        ("uv.lock", ""),
+        ("Makefile", "test:\n\tuv run pytest\n"),
+        ("src/app.py", ""),
+    ]);
+    let mut engine = Engine::new();
+    let id = tree.open(&mut engine);
+    let profile = run(&mut engine, "workspace.profile", json!({"workspace": id}));
+    assert_eq!(profile["indexing"], json!(false));
+    assert_eq!(
+        profile["projects"],
+        json!([
+            {
+                "path": "", "kind": "python", "name": "inventory", "manager": "uv",
+                "runtime": null, "environment": null, "workspace": false,
+                "frameworks": ["flask"], "tools": [],
+                "tasks": [{"name": "install", "command": "uv sync"}],
+            },
+            {
+                "path": "", "kind": "make", "name": null, "manager": null,
+                "runtime": null, "environment": null, "workspace": false,
+                "frameworks": [], "tools": [],
+                "tasks": [{"name": "test", "command": "make test"}],
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_profile_counts_the_folder_s_files_by_language() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let tree = Tree::new(&[
+        ("a.py", ""),
+        ("b.py", ""),
+        ("pkg/c.py", ""),
+        ("README.md", ""),
+        ("Makefile", ""),
+        ("data.xyz", ""),
+        ("notes", ""),
+    ]);
+    let mut engine = Engine::new();
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": root.join("packs"), "grammars": root.join("build/grammars")}),
+    );
+    let id = tree.open(&mut engine);
+    let profile = run(&mut engine, "workspace.profile", json!({"workspace": id}));
+    // The most files first, then by name. A file no pack knows is not
+    // counted, and the shares are of the files that are.
+    assert_eq!(
+        profile["languages"],
+        json!([
+            {"name": "python", "title": "Python", "files": 3, "share": 0.6},
+            {"name": "make", "title": "Make", "files": 1, "share": 0.2},
+            {"name": "markdown", "title": "Markdown", "files": 1, "share": 0.2},
+        ])
+    );
+}
+
+#[test]
+fn with_no_packs_a_profile_has_no_languages() {
+    let tree = Tree::new(&[("a.py", "")]);
+    let mut engine = Engine::new();
+    let id = tree.open(&mut engine);
+    let profile = run(&mut engine, "workspace.profile", json!({"workspace": id}));
+    assert_eq!(profile["languages"], json!([]));
+    assert_eq!(profile["projects"], json!([]));
+}

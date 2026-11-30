@@ -225,6 +225,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case workspaceClose = "workspace.close"
     case workspaceFind = "workspace.find"
     case workspaceOpen = "workspace.open"
+    case workspaceProfile = "workspace.profile"
     case workspaceRefresh = "workspace.refresh"
     case workspaceStatus = "workspace.status"
     case workspaceWait = "workspace.wait"

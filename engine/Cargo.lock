@@ -109,6 +109,9 @@ name = "drift-workspace"
 version = "0.0.1"
 dependencies = [
  "ignore",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

@@ -1,9 +1,11 @@
 //! The commands for open folders: a folder's tree, a folder at a time,
 //! and its files, found by typing.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use drift_syntax::{Pack, Packs};
 use drift_workspace::{Kind, Workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -156,6 +158,58 @@ fn workspace_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     workspace_status(engine, args)
 }
 
+/// What kind of project a folder is: the projects in it, and its files
+/// counted by language.
+fn workspace_profile(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WorkspaceArgs { workspace } = parse(args)?;
+    let open = engine.workspace(workspace)?;
+    let profile = open.profile();
+    let languages = census(&open.files(), engine.languages.borrow().packs());
+    Ok(json!({
+        "projects": profile.projects,
+        "languages": languages,
+        "indexing": profile.indexing,
+    }))
+}
+
+/// The most files that are counted by language. A share of the first
+/// two hundred thousand is share enough, and a folder is asked for its
+/// profile on the thread that types.
+const CENSUS_FILES: usize = 200_000;
+
+/// `files` counted by the language pack each one's name says it is:
+/// the most files first, then by name. A file no pack knows is not
+/// counted, and each share is of the files that are.
+fn census(files: &[String], packs: &Packs) -> Vec<Value> {
+    // What each name of a file has been found to be: names repeat.
+    let mut known: HashMap<&str, Option<&Pack>> = HashMap::new();
+    let mut counts: HashMap<&str, (&Pack, usize)> = HashMap::new();
+    let mut counted = 0_usize;
+    for file in files.iter().take(CENSUS_FILES) {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let pack = *known
+            .entry(name)
+            .or_insert_with(|| packs.detect(Some(Path::new(name)), ""));
+        if let Some(pack) = pack {
+            counts.entry(pack.name.as_str()).or_insert((pack, 0)).1 += 1;
+            counted += 1;
+        }
+    }
+    let mut counts: Vec<(&Pack, usize)> = counts.into_values().collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.name.cmp(&b.0.name)));
+    counts
+        .into_iter()
+        .map(|(pack, files)| {
+            json!({
+                "name": pack.name,
+                "title": pack.title,
+                "files": files,
+                "share": files as f64 / counted as f64,
+            })
+        })
+        .collect()
+}
+
 /// The commands for open folders.
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
@@ -177,6 +231,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "workspace.open",
         title: "Open Folder",
         run: workspace_open,
+    },
+    CommandSpec {
+        name: "workspace.profile",
+        title: "Project Profile",
+        run: workspace_profile,
     },
     CommandSpec {
         name: "workspace.refresh",

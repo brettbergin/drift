@@ -11,6 +11,8 @@
 
 mod find;
 mod index;
+mod profile;
 
 pub use find::{Found, Ranked, rank};
 pub use index::{Entry, Kind, Workspace};
+pub use profile::{Profile, Project, Task};
