@@ -173,6 +173,18 @@ public struct Session: Codable, Equatable, Sendable {
             self.wrap = wrap
         }
 
+        /// A window on `folder` with nothing open in it.
+        public init(folder: String, frame: Frame, wrap: Bool = false) {
+            path = nil
+            draft = nil
+            self.frame = frame
+            caret = TextPosition(line: 0, column: 0)
+            scroll = Point(x: 0, y: 0)
+            split = nil
+            self.wrap = wrap
+            self.folder = folder
+        }
+
         private enum CodingKeys: String, CodingKey {
             case path
             case draft

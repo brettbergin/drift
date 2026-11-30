@@ -100,6 +100,139 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let tabBar = TabBarView(theme: .standard)
     /// How tall the tab bar is: nothing while it is hidden.
     private var tabBarHeight: NSLayoutConstraint?
+    /// The folder this window is on, if it is on one.
+    public private(set) var workspace: Workspace?
+    /// The folder's tree, down the left side while the window is on a
+    /// folder and the sidebar has not been put away.
+    public let sidebar = NSScrollView()
+    /// What the sidebar shows.
+    public let fileTree = FileTreeView(theme: .standard)
+    /// How wide the sidebar is.
+    public static let sidebarWidth: CGFloat = 240
+
+    /// How wide the sidebar is now: nothing while it is hidden.
+    private var sidebarWidthNow: NSLayoutConstraint?
+    /// Whether the sidebar is wanted. It shows only while there is a
+    /// folder as well.
+    private var wantsSidebar = true
+    /// Tells the window when something under the folder changes.
+    private var folderWatcher: DirectoryWatcher?
+    /// What kind of project the folder is, once that is known.
+    public private(set) var profile: ProjectProfile?
+    private var profileTimer: Timer?
+    /// The document whose file the tree last selected, so that the tree
+    /// follows a change of tab and is otherwise left as it was put.
+    private var revealed: DocumentID?
+
+    /// Puts this window on `workspace`: its tree down the side, and its
+    /// name in the title bar.
+    public func openFolder(_ workspace: Workspace) {
+        self.workspace = workspace
+        fileTree.tree = FileTree { [weak workspace] folder in
+            (try? workspace?.children(of: folder)) ?? []
+        }
+        fileTree.onOpen = { [weak self] entry in self?.openFile(entry.path) }
+        folderWatcher = DirectoryWatcher(directories: [URL(fileURLWithPath: workspace.root)], latency: 0.5) { [weak self] in
+            MainActor.assumeIsolated { self?.reloadFolder() }
+        }
+        profile = nil
+        loadProfile(tries: 100)
+        layOutSidebar()
+        revealed = nil
+        refresh()
+    }
+
+    /// Opens the file at `path`, a path from the folder's root, in a
+    /// tab of this window.
+    public func openFile(_ path: String) {
+        guard let workspace else { return }
+        do {
+            openInPlaceOfBlank(try EditorDocument.open(path: workspace.path(of: path), in: workspace.session))
+        } catch {
+            show(error, doing: "open \((path as NSString).lastPathComponent) in")
+        }
+    }
+
+    /// Opens `document` as `open` does. If all the window had was an
+    /// empty document that was never touched, that one goes: a file
+    /// takes its place, as it does in most editors.
+    @discardableResult
+    public func openInPlaceOfBlank(_ document: EditorDocument) -> WindowTab {
+        var blank: WindowTab?
+        if tabs.count == 1, tabs[0].id != document.id, let info = try? tabs[0].document.info(),
+           info.path == nil, !info.dirty, info.length == 0 {
+            blank = tabs[0]
+        }
+        let tab = open(document)
+        if let blank { close(blank) }
+        return tab
+    }
+
+    /// Shows the sidebar if there is a folder and it is wanted, and
+    /// gives the panes the room if not.
+    private func layOutSidebar() {
+        let shows = workspace != nil && wantsSidebar
+        sidebar.isHidden = !shows
+        sidebarWidthNow?.constant = shows ? Self.sidebarWidth : 0
+    }
+
+    /// Hides the sidebar, or brings it back.
+    @objc public func toggleSidebar(_: Any?) {
+        wantsSidebar.toggle()
+        layOutSidebar()
+        if sidebar.isHidden, window?.firstResponder === fileTree {
+            window?.makeFirstResponder(editor)
+        }
+        onStateChange?()
+    }
+
+    /// Reads the folder again: something in it has changed.
+    public func reloadFolder() {
+        guard let workspace else { return }
+        fileTree.tree.reload()
+        // One gathering at a time: a build writes thousands of files,
+        // and each change would start another.
+        if (try? workspace.status())?.indexing != true {
+            try? workspace.refresh()
+        }
+        loadProfile(tries: 100)
+    }
+
+    /// Asks what kind of project the folder is, and asks again shortly
+    /// while its files are still being gathered.
+    private func loadProfile(tries: Int) {
+        profileTimer?.invalidate()
+        profileTimer = nil
+        guard let workspace, let found = try? workspace.profile() else { return }
+        profile = found
+        updateSubtitle()
+        if found.indexing, tries > 0 {
+            profileTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.loadProfile(tries: tries - 1) }
+            }
+        }
+    }
+
+    /// Under the title: the folder, and what kind of project it is.
+    private func updateSubtitle() {
+        guard let workspace else {
+            window?.subtitle = ""
+            return
+        }
+        let summary = profile?.summary ?? ""
+        window?.subtitle = summary.isEmpty ? workspace.name : "\(workspace.name) - \(summary)"
+    }
+
+    /// Selects the shown document's file in the tree, when the document
+    /// shown has changed.
+    private func revealCurrent() {
+        let current = currentTab
+        guard let workspace, revealed != current.id else { return }
+        revealed = current.id
+        if let path = current.path, let relative = workspace.relativePath(of: path) {
+            fileTree.tree.reveal(relative)
+        }
+    }
     private let status = NSTextField(labelWithString: "")
     /// Offers an update, at the left of the status line, while there is
     /// one. Hidden otherwise.
@@ -160,21 +293,37 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
         tabBar.theme = theme
         tabBar.isHidden = true
-        for view in [tabBar, grid, status, updateButton] {
+        fileTree.theme = theme
+        fileTree.autoresizingMask = [.width]
+        sidebar.documentView = fileTree
+        sidebar.drawsBackground = false
+        sidebar.hasVerticalScroller = true
+        sidebar.autohidesScrollers = true
+        sidebar.scrollerStyle = .overlay
+        sidebar.isHidden = true
+        for view in [sidebar, tabBar, grid, status, updateButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
+        let sidebarWidthNow = sidebar.widthAnchor.constraint(equalToConstant: 0)
+        self.sidebarWidthNow = sidebarWidthNow
         let tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 0)
         self.tabBarHeight = tabBarHeight
         NSLayoutConstraint.activate([
             // Below the transparent title bar: the tabs, when there are
             // any to show, and then the panes.
             tabBar.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
-            tabBar.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            // The folder's tree down the left, when there is one, and
+            // the tabs and the panes beside it.
+            sidebar.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
+            sidebarWidthNow,
+            tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             tabBarHeight,
             grid.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
-            grid.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            grid.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             grid.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
@@ -248,6 +397,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 for view in views.values { view.theme = newValue }
             }
             tabBar.theme = newValue
+            fileTree.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
         }
@@ -426,6 +576,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 view.onFocus = nil
             }
         }
+        stop(running.removeValue(forKey: tab.id))
         // Closing the document closes every view of it.
         try? tab.document.close()
         tabs.remove(at: index)
@@ -437,7 +588,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Whether `tab` may close: yes if it has nothing unsaved, and
     /// otherwise what the person says.
     private func mayClose(_ tab: WindowTab) -> Bool {
-        guard let info = try? tab.document.info(), info.dirty else { return true }
+        // What drift wrote is not something to save.
+        guard !tab.isScratch, let info = try? tab.document.info(), info.dirty else { return true }
         switch askToSave(info) {
         case .save: return save(tab)
         case .discard: return true
@@ -596,6 +748,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return editors.count > 1
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
             return tabs.count > 1
+        case #selector(stopTask(_:)):
+            return running[currentTab.id] != nil
+        case #selector(toggleSidebar(_:)):
+            // There is a sidebar to show only on a folder.
+            item.state = workspace != nil && !sidebar.isHidden ? .on : .off
+            return workspace != nil
         case #selector(toggleSoftWrap(_:)):
             // Checked while the window wraps.
             item.state = wrapsLines ? .on : .off
@@ -612,11 +770,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         guard let window, let info = try? editorDocument.info() else { return }
         lastInfo = info
         onStateChange?()
-        window.title = info.name
+        window.title = currentTab.title
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
-        window.isDocumentEdited = info.dirty
+        window.isDocumentEdited = currentTab.isDirty
         status.stringValue = Self.statusLine(info)
         reloadTabBar()
+        revealCurrent()
         onTabsChange?()
     }
 
@@ -660,6 +819,169 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         controller.onClose = { [weak self] in self?.palette = nil }
         palette = controller
         controller.show(over: window, query: query)
+    }
+
+    /// The folder's files that `query` fits, best first, as rows of a
+    /// list: each a file's name, with the folder it is in beside it.
+    func fileResults(_ query: String) -> [PaletteModel.Result] {
+        guard let workspace, let found = try? workspace.find(query, limit: 50) else { return [] }
+        return found.matches.map { match in
+            let name = (match.path as NSString).lastPathComponent
+            let folder = (match.path as NSString).deletingLastPathComponent
+            // The engine counts a path's letters in UTF-16 units from
+            // its start; a row marks characters of the name.
+            let before = match.path.utf16.count - name.utf16.count
+            var places: [Int: Int] = [:]
+            var units = 0
+            for (index, character) in name.enumerated() {
+                places[units] = index
+                units += character.utf16.count
+            }
+            let marked = match.positions.compactMap { places[$0 - before] }
+            let item = PaletteItem(title: name, detail: folder) { [weak self] in self?.openFile(match.path) }
+            return PaletteModel.Result(item: item, positions: marked)
+        }
+    }
+
+    /// What Go to File shows: a list that asks the folder for its files
+    /// as you type.
+    func fileFinder() -> PaletteModel {
+        guard workspace != nil else {
+            return PaletteModel(items: [], emptyMessage: "Open a folder to find files in it")
+        }
+        let model = PaletteModel { [weak self] query in self?.fileResults(query) ?? [] }
+        model.onGoToLine = { [weak self] line in self?.goTo(line: line) }
+        return model
+    }
+
+    /// Opens a list of the folder's files; choosing one opens it.
+    @objc public func showGoToFile(_: Any?) {
+        guard let window, palette == nil else { return }
+        let controller = PaletteController(model: fileFinder(), theme: theme, placeholder: "Go to a file")
+        controller.onClose = { [weak self] in self?.palette = nil }
+        palette = controller
+        controller.show(over: window)
+    }
+
+    // MARK: Tasks and recents
+
+    /// The shell tasks run through. Nil, the usual case, is the user's
+    /// own, as a login shell.
+    public var taskShell: String?
+
+    /// A task that is running: the run, and whether it was told to stop.
+    private final class Running {
+        let run: TaskRun
+        var stopped = false
+
+        init(_ run: TaskRun) {
+            self.run = run
+        }
+    }
+
+    /// The tasks that are running, by the document their output is in.
+    private var running: [DocumentID: Running] = [:]
+
+    /// Whether a task started from this window is still running.
+    public var isRunningTask: Bool { !running.isEmpty }
+
+    /// What Run Task lists: every task of the folder's projects, the
+    /// command to run with its name and where it runs.
+    func taskItems() -> [PaletteItem] {
+        (profile?.runnableTasks ?? []).map { task in
+            PaletteItem(title: task.command, detail: task.detail) { [weak self] in self?.run(task) }
+        }
+    }
+
+    /// Runs `task` in its project's folder, with what it prints in a tab
+    /// named for the command. A task run again starts over in the tab
+    /// it has.
+    public func run(_ task: ProjectProfile.RunnableTask) {
+        guard let workspace else { return }
+        let tab: WindowTab
+        if let had = tabs.first(where: { $0.isScratch && $0.label == task.command }) {
+            tab = had
+            stop(running.removeValue(forKey: tab.id))
+            select(tab)
+            if let length = try? tab.document.info().length {
+                _ = try? tab.document.replace(TextRange(start: 0, end: length), with: "")
+            }
+        } else {
+            guard let document = try? EditorDocument.untitled(in: workspace.session) else { return }
+            tab = open(document)
+            tab.label = task.command
+            tab.isScratch = true
+        }
+        write("$ \(task.command)\n", to: tab)
+        let run = TaskRun(command: task.command, folder: workspace.path(of: task.folder), shell: taskShell)
+        let entry = Running(run)
+        running[tab.id] = entry
+        do {
+            try run.start(
+                onOutput: { [weak self, weak tab] text in
+                    guard let self, let tab, running[tab.id] === entry else { return }
+                    write(TaskRun.plain(text), to: tab)
+                },
+                onExit: { [weak self, weak tab] status in
+                    guard let self, let tab, running[tab.id] === entry else { return }
+                    running[tab.id] = nil
+                    let ending = entry.stopped ? "stopped" : (status == 0 ? "finished" : "exit \(status)")
+                    write("\n[\(ending)]\n", to: tab)
+                }
+            )
+        } catch {
+            running[tab.id] = nil
+            write("drift could not run this: \(error)\n", to: tab)
+        }
+        refresh()
+    }
+
+    private func stop(_ entry: Running?) {
+        entry?.stopped = true
+        entry?.run.stop()
+    }
+
+    /// Adds `text` to the end of `tab`'s document, and keeps the panes
+    /// that show it at its end.
+    private func write(_ text: String, to tab: WindowTab) {
+        guard let length = try? tab.document.info().length else { return }
+        _ = try? tab.document.replace(TextRange(start: length, end: length), with: text)
+        for pane in editors where pane.document.id == tab.id {
+            _ = try? pane.document.move(.documentEnd)
+            pane.documentDidChangeElsewhere()
+        }
+        tab.info = try? tab.document.info()
+        reloadTabBar()
+    }
+
+    /// Ends the task whose output is showing.
+    @objc public func stopTask(_: Any?) {
+        stop(running[currentTab.id])
+    }
+
+    /// Opens a list of the project's tasks; choosing one runs it.
+    @objc public func showRunTask(_: Any?) {
+        showList(
+            taskItems(), placeholder: "Run a task",
+            emptyMessage: workspace == nil ? "Open a folder to run its tasks" : "This folder has no tasks drift knows of"
+        )
+    }
+
+    /// Opens a list of the folders and files opened lately.
+    @objc public func showOpenRecent(_: Any?) {
+        showList(recentItems(), placeholder: "Open a recent folder or file", emptyMessage: "Nothing has been opened yet")
+    }
+
+    /// What has been opened lately, as the app knows it.
+    public var recents: () -> RecentItems = { RecentItems() }
+    /// Asks the app to open a folder or a file, wherever it belongs.
+    public var onOpenPath: ((String) -> Void)?
+
+    /// What Open Recent lists.
+    func recentItems() -> [PaletteItem] {
+        recents().rows().map { row in
+            PaletteItem(title: row.title, detail: row.detail) { [weak self] in self?.onOpenPath?(row.path) }
+        }
     }
 
     /// What Go to Symbol lists: everything the document defines.
@@ -750,6 +1072,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// text is not among them: there is nothing to bring back of it.
     private func savableTabs() -> [(tab: WindowTab, saved: Session.Tab)] {
         tabs.compactMap { tab in
+            // A task's output is not part of a session.
+            if tab.isScratch { return nil }
             // Asked fresh: a tab that is not showing may have been
             // saved or typed in through another pane since it was.
             tab.info = (try? tab.document.info()) ?? tab.info
@@ -775,12 +1099,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func sessionWindow() -> Session.Window? {
         guard !isTransient, let window else { return nil }
         let savable = savableTabs()
+        let frame = window.frame
+        let place = Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
         // The document showing stands for the window; if there is
         // nothing to bring back of that one, the first tab that has.
-        guard let own = savable.first(where: { $0.tab === currentTab }) ?? savable.first else { return nil }
+        guard let own = savable.first(where: { $0.tab === currentTab }) ?? savable.first else {
+            // Nothing open that can come back: a window on a folder
+            // still is one.
+            return workspace.map { Session.Window(folder: $0.root, frame: place, wrap: wrapsLines) }
+        }
         let showsOwn = own.tab === currentTab
         let several = savable.count > 1
-        let frame = window.frame
         let panes = editors
         var split: Session.Split?
         if panes.count > 1, let focus = panes.firstIndex(where: { $0 === editor }) {
@@ -795,7 +1124,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 focus: focus
             )
         }
-        let place = Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
         let caret = showsOwn ? editor.caret : TextPosition(line: 0, column: 0)
         let scroll = showsOwn ? Self.point(editor.scrollOffset) : Session.Point(x: 0, y: 0)
         var saved = if let path = own.saved.path {
@@ -806,6 +1134,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             )
         }
         if several { saved.tabs = savable.map(\.saved) }
+        saved.folder = workspace?.root
         return saved
     }
 
@@ -1022,6 +1351,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     public func windowWillClose(_: Notification) {
+        for entry in running.values { stop(entry) }
+        running = [:]
         // Closing a document closes every pane's view of it.
         for tab in tabs {
             try? tab.document.close()

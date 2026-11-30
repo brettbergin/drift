@@ -3,13 +3,15 @@
 A native macOS IDE with a Rust engine and a Swift (AppKit) shell, built
 from scratch: no Electron, no webview, no borrowed editor component.
 
-Status: the editor core (M1), self-update (M2), and syntax (M3) are
-built. drift opens, edits, and saves real files: multiple cursors, undo,
-input methods, files in any common encoding, and windows split into
-panes with Ghostty's split keys. Seventeen languages are colored from
-language packs, and the editor comments, indents, selects, matches
-brackets, and lists symbols by what the language says. There is no
-project view or search yet; those are M4 and M5. The build plan is
+Status: the editor core (M1), self-update (M2), syntax (M3), and the
+workspace (M4) are built. drift opens, edits, and saves real files:
+multiple cursors, undo, input methods, files in any common encoding,
+tabs, and windows split into panes with Ghostty's split keys.
+Seventeen languages are colored from language packs, and the editor
+comments, indents, selects, matches brackets, and lists symbols by
+what the language says. A window opens on a folder: its tree, a file
+finder, what kind of project it is, and its tasks. There is no search
+across files yet; that is M5. The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 
@@ -30,8 +32,11 @@ Build through make, not bare `swift build`: make builds the Rust engine
 first and stages `libdrift.a` where the Swift package links it.
 
 `make install` puts the app in /Applications and a `drift` launcher in
-~/.local/bin. `drift file` opens a file; `drift --wait file` returns when
-its window is closed, so git can use drift as its editor:
+~/.local/bin. `drift file` opens a file as a tab of the window in
+front, and `drift folder` opens a window on a folder: its tree down the
+side, Cmd+P to find a file, and Cmd+Shift+B to run one of the
+project's tasks. `drift --wait file` returns when its window is
+closed, so git can use drift as its editor:
 
 ```bash
 git config --global core.editor "drift --wait"
@@ -81,6 +86,9 @@ theme, and `~/.config/drift/theme.toml` changes any of them
     tree, and reading and writing files.
   - `drift-syntax`: language packs, tree-sitter parsing, and what each
     piece of the text on screen is.
+  - `drift-workspace`: an open folder: its tree, its list of files,
+    the matcher that finds one by typing, and what kind of project it
+    is.
   - `drift-kernel`: the engine: open documents, named commands, and the
     viewport the shell draws.
   - `drift-ffi`: the C ABI; builds `libdrift.a`.

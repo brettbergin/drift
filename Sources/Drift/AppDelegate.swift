@@ -29,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// Writes the session file, and the drafts of documents that were
     /// never saved.
     private var keeper: SessionKeeper?
+    /// Where the folders and files opened lately are remembered. Nil
+    /// when this run must not touch it (the smoke check).
+    private var recentStore: RecentStore?
+    private var recentItems = RecentItems()
     /// The look every window uses, from the Ghostty config.
     private var theme = EditorTheme.standard
     /// What the config last resolved to, so a change that changes
@@ -108,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         if !options.contains("--smoke") {
             sessionStore = .standard()
+            recentStore = .standard()
+            recentItems = recentStore?.load() ?? RecentItems()
             startUpdates(options)
         }
         let files = pendingFiles + Self.filesNamed(in: options)
@@ -164,6 +170,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 // still, and kept from here on under the same name.
                 controller = openUntitled(text: text)
                 controller?.draftName = name
+            } else if saved.folder != nil {
+                // A window on a folder with nothing open in it.
+                controller = openUntitled()
+            }
+            if let folder = saved.folder, let engine = self.session,
+               let workspace = try? Workspace.open(path: folder, in: engine) {
+                controller?.openFolder(workspace)
             }
             // The window's other tabs, each a file or a draft.
             controller?.restore(saved) { [self] tab in
@@ -414,7 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             }
             var isDirectory: ObjCBool = false
             let path = URL(fileURLWithPath: argument).standardizedFileURL.path
-            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            // A file to open, or a folder to open a window on.
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) {
                 files.append(path)
             }
         }
@@ -500,7 +514,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     @objc func openDocument(_: Any?) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        // A folder chosen is opened as a folder: a window on it.
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
         for url in panel.urls { open(path: url.path) }
@@ -518,6 +533,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             pendingFiles.append(path)
             return nil
         }
+        var isDirectory: ObjCBool = false
+        if !forWaiter, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
+            return openFolder(path: path)
+        }
         if !forWaiter { keepsSession = true }
         do {
             let document = try EditorDocument.open(path: path, in: session)
@@ -526,19 +545,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 existing.window?.makeKeyAndOrderFront(nil)
                 return existing
             }
-            if !forWaiter, let front = frontEditor() {
-                // A file takes the place of an untouched empty document,
-                // as it does in most editors.
-                let blank = front.tabs.count == 1 ? untouched(front.tabs[0]) : nil
-                front.open(document)
-                if let blank { front.close(blank) }
-                front.window?.makeKeyAndOrderFront(nil)
+            // In the window whose folder the file is in, if there is
+            // one, and otherwise in the window in front.
+            let home = editors.first { !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
+            if !forWaiter, let real = try? document.info().path { noteRecent(real, folder: false) }
+            if !forWaiter, let window = home ?? frontEditor() {
+                window.openInPlaceOfBlank(document)
+                window.window?.makeKeyAndOrderFront(nil)
                 scheduleSessionSave()
-                return front
+                return window
             }
             return show(document)
         } catch {
             report(error, doing: "open \((path as NSString).lastPathComponent)")
+            return nil
+        }
+    }
+
+    /// Opens the folder at `path`: in the window that is already on it,
+    /// or in the window in front if that has no folder and nothing in
+    /// it yet, or else in a new window.
+    @discardableResult
+    private func openFolder(path: String) -> EditorWindowController? {
+        guard let session else { return nil }
+        keepsSession = true
+        do {
+            let workspace = try Workspace.open(path: path, in: session)
+            noteRecent(workspace.root, folder: true)
+            if let existing = editors.first(where: { $0.workspace?.id == workspace.id }) {
+                existing.window?.makeKeyAndOrderFront(nil)
+                return existing
+            }
+            let window: EditorWindowController
+            if let front = frontEditor(), front.workspace == nil, front.tabs.count == 1, untouched(front.tabs[0]) != nil {
+                window = front
+            } else {
+                window = show(try EditorDocument.untitled(in: session))
+            }
+            window.openFolder(workspace)
+            window.window?.makeKeyAndOrderFront(nil)
+            scheduleSessionSave()
+            return window
+        } catch {
+            report(error, doing: "open the folder \((path as NSString).lastPathComponent)")
             return nil
         }
     }
@@ -551,6 +600,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         if editors.contains(where: { window in window.tabs.contains { $0.id == document.id } }) { return nil }
         keepsSession = true
         return show(document)
+    }
+
+    /// Remembers that the folder or the file at `path` was opened.
+    private func noteRecent(_ path: String, folder: Bool) {
+        if folder {
+            recentItems.note(folder: path)
+        } else {
+            recentItems.note(file: path)
+        }
+        do {
+            try recentStore?.save(recentItems)
+        } catch {
+            // The error may name a file: only standard error sees it.
+            DriftLog.problem("could not save what was opened lately", detail: "\(error)", category: "session")
+        }
     }
 
     /// The editor window a new file opens in: the one with the
@@ -582,6 +646,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
+        // What is gone from the disk is not offered.
+        controller.recents = { [weak self] in self?.recentItems.existing() ?? RecentItems() }
+        controller.onOpenPath = { [weak self] path in self?.open(path: path) }
         reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label
         controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }

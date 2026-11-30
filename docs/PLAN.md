@@ -7,7 +7,9 @@ section 9. M2 is built and updates itself against a local feed; it has
 never met a real release, because nothing has been published. M3 is
 built but for folding: seventeen languages are colored from packs, and
 the editor comments, indents, selects, matches brackets, and lists
-symbols by what the language says. Spike reports are in
+symbols by what the language says. M4 is built: a window opens on a
+folder, with its tree, tabs, a file finder, the project it is, and its
+tasks; what it owes is under M4 in section 9. Spike reports are in
 [spikes/](spikes/).
 
 ## 1. Summary
@@ -344,6 +346,13 @@ Adding a feature is the main thing this layout is built for:
   shows what the project is, the flow catalogs for the detected framework
   load.
 - File tree, fuzzy file finder (our matcher), FSEvents watcher, recents.
+- As built: the engine's half is `engine/crates/drift-workspace` (the
+  tree a folder at a time, the list of files gathered on a thread, the
+  matcher, the detectors); the kernel's `workspace.*` commands wrap it,
+  and `Workspace`, `ProjectProfile`, `FileTree`, `RecentItems`, and
+  `TaskRun` in DriftCore are what the window is built from. The
+  detectors are code, one for each kind of project; packs do not
+  declare any yet.
 
 ### 7.5 Global search (M5)
 
@@ -533,6 +542,12 @@ holds both runs to the same limits. Wrapped, in its first two runs, at
 p99: keystroke to drawn 1.5 and 1.6 ms, scrolling 0.4 and 1.2 ms a
 frame, a jump anywhere 2.0 and 2.1 ms.
 
+`make bench` also holds the file finder to its limit, over 500,000
+made-up paths shaped like a large checkout's: a key takes 4 to 5 ms at
+the median and 6 to 7 ms at worst, against 16. It reads each path once
+and splits the list across threads; one thread and a table for each
+path took 36 and 129 ms.
+
 ## 9. Milestones
 
 Each milestone is delivered as small pull requests. Exit criteria are
@@ -665,9 +680,6 @@ Done, each with tests written first:
   registered on this Mac to try.
 
 Still owed before M1 is finished:
-- **Tabs**, and a pane showing a different document from its neighbor.
-  Both wait for the workspace (M4): today every pane of a window shows
-  the window's one document.
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one, and that is
   still so. The system only composes for the app in front, from real
@@ -754,10 +766,55 @@ Still owed:
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
-**M4 - Workspace and project detection.** Section 7.4.
+**M4 - Workspace and project detection.** Section 7.4. Built; the exit
+is met.
 Exit: for a fixture repo of each kind (uv Python, npm TypeScript, Swift
 package, Go module, Cargo workspace, mixed monorepo) the profile matches
 the expected one, and the palette offers that project's tasks.
+
+Done, each with tests written first unless its commit says otherwise:
+- Tabs, which M1 owed: a window has a tab for each document open in
+  it, each pane shows one of them, and two panes can show two. A pane
+  keeps its place in every document it has shown. Close closes the
+  pane when the window is split and the tab otherwise; New Tab, Close
+  Tab, Show Next and Previous Tab. A file opened from Finder or `drift
+  file` is a tab of the window in front, or of the window whose folder
+  it is in.
+- A window on a folder (`drift folder`, or Open): the folder's tree
+  down the side, read a folder at a time, with what git ignores drawn
+  fainter; Sidebar (Cmd+B) puts it away. The tree follows the tab that
+  is showing and the keys move through it. A change on disk shows by
+  itself (FSEvents).
+- Go to File (Cmd+P): every file git would not leave out, found by
+  typing some of its path. Section 8 has its numbers.
+- The project profile, from six kinds of fixture: the title bar says
+  what the folder is ("proj - Python (uv, FastAPI), Make"), and
+  Project > Run Task (Cmd+Shift+B) lists what its projects can run. A
+  task runs through your login shell in its project's folder, and
+  what it prints goes in a tab of its own, which is not a document:
+  it is not asked about, kept, or restored.
+- Open Recent (Control+R), and the session: a window comes back on
+  its folder with its tabs, the tab each pane showed, and every
+  document that was never saved.
+
+Still owed:
+- **Detectors declared by packs.** Each kind of project is a detector
+  written in Rust; a pack cannot add one.
+- **The tree only opens files.** No new file, rename, move, or delete
+  from it, and nothing can be dragged. Which folders were open in it
+  is not in the session, and its width is fixed.
+- **Tabs cannot be dragged** to reorder them or to another window, and
+  a tab that is not showing in any pane comes back at its top.
+- **A task cannot be typed to** (its input is nothing), its colors are
+  taken out rather than shown, and it starts as slowly as your shell
+  logs in.
+- **Language servers and flow catalogs** for the detected project are
+  M7 and M9. The profile names frameworks and tools; nothing starts
+  from it yet.
+- **Not tried:** a folder with hundreds of thousands of real files in
+  the app (the finder is measured on made-up paths, and the gathering
+  only in tests), and a build writing thousands of files into a folder
+  that is open.
 
 **M5 - Global search.** Section 7.5.
 Exit: search budgets pass on a large fixture checkout; pinned highlights

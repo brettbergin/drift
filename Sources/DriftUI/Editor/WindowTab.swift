@@ -31,13 +31,22 @@ public final class WindowTab {
         info = try? document.info()
     }
 
+    /// What the tab is called when that is not its document's name: a
+    /// task's command, for the tab its output is in.
+    public var label: String?
+    /// Whether the document is only somewhere for drift to write: a
+    /// task's output. Such a tab is never asked about, kept as a draft,
+    /// or made part of a session.
+    public var isScratch = false
+
     public var id: DocumentID { document.id }
 
-    /// The document's name: its file's, or "untitled".
-    public var title: String { info?.name ?? "untitled" }
+    /// The tab's label, or its document's name: its file's, or
+    /// "untitled".
+    public var title: String { label ?? info?.name ?? "untitled" }
 
-    /// Whether the document has unsaved changes.
-    public var isDirty: Bool { info?.dirty ?? false }
+    /// Whether the document has unsaved changes that are a person's.
+    public var isDirty: Bool { !isScratch && (info?.dirty ?? false) }
 
     /// The document's file, if it has one.
     public var path: String? { info?.path }
@@ -45,7 +54,7 @@ public final class WindowTab {
     /// Whether the document has never been saved and has text in it:
     /// what a session keeps as a draft.
     public var isUntitledWithText: Bool {
-        guard let info else { return false }
+        guard let info, !isScratch else { return false }
         return info.path == nil && info.length > 0
     }
 

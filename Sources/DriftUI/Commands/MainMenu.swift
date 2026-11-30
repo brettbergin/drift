@@ -57,6 +57,7 @@ public enum MainMenu {
             ShellCommand("file.new", "New", #selector(NSDocumentController.newDocument(_:)), "cmd+n"),
             ShellCommand("file.new_tab", "New Tab", #selector(EditorWindowController.newTab(_:)), "cmd+t"),
             ShellCommand("file.open", "Open...", #selector(NSDocumentController.openDocument(_:)), "cmd+o"),
+            ShellCommand("file.open_recent", "Open Recent...", #selector(EditorWindowController.showOpenRecent(_:)), "ctrl+r"),
             nil,
             ShellCommand("file.save", "Save", #selector(EditorWindowController.saveDocument(_:)), "cmd+s"),
             ShellCommand("file.save_as", "Save As...", #selector(EditorWindowController.saveDocumentAs(_:)), "cmd+shift+s"),
@@ -105,12 +106,19 @@ public enum MainMenu {
             // Xcode's key for Wrap Lines.
             ShellCommand("view.soft_wrap", "Soft Wrap", #selector(EditorWindowController.toggleSoftWrap(_:)), "ctrl+shift+cmd+l"),
             ShellCommand("view.language", "Set Language...", #selector(EditorWindowController.showSetLanguage(_:))),
+            nil,
+            ShellCommand("view.sidebar", "Sidebar", #selector(EditorWindowController.toggleSidebar(_:)), "cmd+b"),
         ]),
         ("Go", [
             ShellCommand("go.command_palette", "Command Palette...", #selector(EditorWindowController.showCommandPalette(_:)), "cmd+shift+p"),
+            ShellCommand("go.file", "Go to File...", #selector(EditorWindowController.showGoToFile(_:)), "cmd+p"),
             ShellCommand("go.line", "Go to Line...", #selector(EditorWindowController.showGoToLine(_:)), "ctrl+g"),
             ShellCommand("go.symbol", "Go to Symbol...", #selector(EditorWindowController.showGoToSymbol(_:)), "cmd+shift+o"),
             ShellCommand("go.matching_bracket", "Go to Matching Bracket", #selector(EditorView.goToMatchingBracket(_:)), "cmd+shift+\\"),
+        ]),
+        ("Project", [
+            ShellCommand("task.run", "Run Task...", #selector(EditorWindowController.showRunTask(_:)), "cmd+shift+b"),
+            ShellCommand("task.stop", "Stop Task", #selector(EditorWindowController.stopTask(_:))),
         ]),
         ("Window", [
             ShellCommand("window.minimize", "Minimize", #selector(NSWindow.performMiniaturize(_:)), "cmd+m"),

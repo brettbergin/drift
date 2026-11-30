@@ -93,9 +93,23 @@ public final class PaletteModel {
         /// Which characters of the title matched the query.
         public let positions: [Int]
         fileprivate var runnable = true
+
+        public init(item: PaletteItem, positions: [Int]) {
+            self.item = item
+            self.positions = positions
+        }
+
+        fileprivate init(item: PaletteItem, positions: [Int], runnable: Bool) {
+            self.item = item
+            self.positions = positions
+            self.runnable = runnable
+        }
     }
 
     private let items: [PaletteItem]
+    /// For a list that is not a fixed one: what to show for what has
+    /// been typed.
+    private let source: ((String) -> [Result])?
 
     public var query = "" {
         didSet { refilter() }
@@ -113,12 +127,25 @@ public final class PaletteModel {
     public init(items: [PaletteItem], emptyMessage: String? = nil) {
         self.items = items
         self.emptyMessage = emptyMessage
+        source = nil
+        refilter()
+    }
+
+    /// A list that asks `source` what to show each time what is typed
+    /// changes: the results, best first, already narrowed and ranked.
+    /// For a list too long to hold here, such as a project's files.
+    public init(source: @escaping (String) -> [Result]) {
+        items = []
+        emptyMessage = nil
+        self.source = source
         refilter()
     }
 
     private func refilter() {
         if query.hasPrefix(":") {
             results = [goToLine(String(query.dropFirst()))]
+        } else if let source {
+            results = source(query)
         } else if items.isEmpty, let emptyMessage {
             results = [Result(item: PaletteItem(title: emptyMessage, detail: "") {}, positions: [], runnable: false)]
         } else {

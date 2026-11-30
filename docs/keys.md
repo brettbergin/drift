@@ -53,7 +53,8 @@ terminal split an editor.
 | `app.quit` | Quit drift | `cmd+q` |
 | `file.new` | New | `cmd+n` |
 | `file.new_tab` | New Tab: an empty document in a tab of the window in front | `cmd+t` |
-| `file.open` | Open... | `cmd+o` |
+| `file.open` | Open...: files, each as a tab of the window in front, or a folder, as a window on it | `cmd+o` |
+| `file.open_recent` | Open Recent...: a list of the folders and files opened lately | `ctrl+r` |
 | `file.save` | Save | `cmd+s` |
 | `file.save_as` | Save As... | `cmd+shift+s` |
 | `file.revert` | Revert to Saved | |
@@ -85,11 +86,15 @@ terminal split an editor.
 | `pane.equalize` | Equalize Panes | `cmd+ctrl+=` |
 | `pane.zoom` | Zoom Pane | `cmd+shift+return` |
 | `view.soft_wrap` | Soft Wrap: lines too long for the pane go on over more rows | `ctrl+shift+cmd+l` |
+| `view.sidebar` | Sidebar: show or hide the folder's tree, in a window opened on a folder | `cmd+b` |
 | `view.language` | Set Language...: put the file in a language whatever it is called, or back to Automatic | |
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
+| `go.file` | Go to File...: a list of the folder's files that narrows as you type some of a path; what git ignores is left out | `cmd+p` |
 | `go.line` | Go to Line... | `ctrl+g` |
 | `go.symbol` | Go to Symbol...: a list of what the file defines (functions, classes, headings); choosing one goes to it | `cmd+shift+o` |
 | `go.matching_bracket` | Go to Matching Bracket: each cursor by a bracket goes to just before its partner | `cmd+shift+\` |
+| `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own | `cmd+shift+b` |
+| `task.stop` | Stop Task: end the task whose output is showing | |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |

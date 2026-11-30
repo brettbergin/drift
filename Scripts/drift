@@ -2,8 +2,10 @@
 # drift: open files in drift from the terminal.
 #
 #   drift                  bring drift forward, starting it if needed
-#   drift file...          open each file in its own window
-#   drift --wait file...   the same, and return when the windows are closed
+#   drift file...          open each file, as a tab of the window in front
+#   drift folder           open a window on the folder
+#   drift --wait file...   open each file in a window of its own, and
+#                          return when the windows are closed
 #
 # With --wait a program can use drift as its editor:
 #   git config --global core.editor "drift --wait"
@@ -16,11 +18,12 @@ set -euo pipefail
 APP="${DRIFT_APP:-/Applications/drift.app}"
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 wait=0
 files=()
+folders=0
 for argument in "$@"; do
   case "$argument" in
     -h | --help)
@@ -36,10 +39,8 @@ for argument in "$@"; do
       ;;
     *)
       if [[ -d $argument ]]; then
-        echo "drift: $argument is a folder; opening folders arrives with M4" >&2
-        exit 64
-      fi
-      if [[ ! -f $argument ]]; then
+        folders=1
+      elif [[ ! -f $argument ]]; then
         echo "drift: $argument does not exist" >&2
         exit 66
       fi
@@ -56,6 +57,10 @@ fi
 if ((wait)); then
   if ((${#files[@]} == 0)); then
     echo "drift: --wait needs a file to wait for" >&2
+    exit 64
+  fi
+  if ((folders)); then
+    echo "drift: --wait is for files; a folder has no window to wait on" >&2
     exit 64
   fi
   helper="$APP/Contents/Helpers/drift-wait"

@@ -56,7 +56,9 @@ struct MainMenuTests {
     @Test("The menu bar has the menus in order, and an item for every command")
     func menus() throws {
         let menu = MainMenu.build(keymap: keymap())
-        #expect(menu.items.map { $0.submenu?.title ?? "" } == ["drift", "File", "Edit", "Selection", "View", "Go", "Window"])
+        #expect(menu.items.map { $0.submenu?.title ?? "" } == [
+            "drift", "File", "Edit", "Selection", "View", "Go", "Project", "Window",
+        ])
         for command in MainMenu.commands {
             let found = try item(command.id, in: menu)
             #expect(found.target == nil, "\(command.id) goes to whoever in the responder chain answers")
