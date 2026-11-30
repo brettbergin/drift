@@ -1,0 +1,706 @@
+//! Searching a folder's files for text.
+//!
+//! A search takes the list of the folder's files as it stands and looks
+//! through it on several threads, a handful of files at a time. Each
+//! thread takes the next handful; what the handfuls find is handed out
+//! in the order of the list, not the order they finish in, so results
+//! arrive steadily and never jump about. Whoever started the search
+//! asks it now and then for what is new, and can call it off.
+//!
+//! A file is read whole and searched as bytes: plain text by `memchr`'s
+//! substring search, anything else by `regex`. Line numbers are worked
+//! out only for the lines that match. A match never runs from one line
+//! into the next.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+
+use ignore::overrides::{Override, OverrideBuilder};
+use memchr::memmem;
+use regex::bytes::{Regex, RegexBuilder};
+
+/// The most matches a search finds unless it is told otherwise.
+pub const USUAL_LIMIT: usize = 20_000;
+/// A file larger than this is not searched.
+const MOST_BYTES: u64 = 64 * 1024 * 1024;
+/// A file with a zero byte this near its start is not text.
+const LOOKED_AT_FOR_TEXT: usize = 8 * 1024;
+/// How many files a thread takes at a time.
+const HANDFUL: usize = 16;
+/// The most of a line that is kept to show.
+const MOST_SHOWN: usize = 300;
+/// Of a longer line, how much is shown before its match.
+const SHOWN_BEFORE: usize = 60;
+
+/// What to look for, and where.
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    /// The text, or the regular expression.
+    pub pattern: String,
+    /// Whether `pattern` is a regular expression.
+    pub regex: bool,
+    /// Whether a capital is different from its small letter.
+    pub case_sensitive: bool,
+    /// Whether a match must not be part of a longer word.
+    pub whole_word: bool,
+    /// Only files these globs fit are searched; all files, if there are
+    /// none. A glob with no slash in it fits a name in any folder.
+    pub include: Vec<String>,
+    /// Files these globs fit are not searched.
+    pub exclude: Vec<String>,
+    /// What each match would become, to show beside it. In a regular
+    /// expression's replacement `$1` is its first group; plain text is
+    /// put in as it is.
+    pub replacement: Option<String>,
+    /// Text that has not been saved, by its file's path from the root:
+    /// it is searched in place of what is on disk.
+    pub unsaved: HashMap<String, String>,
+    /// The most matches to find. 0 is the usual limit.
+    pub limit: usize,
+}
+
+/// One match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    /// Its line, counted from 0.
+    pub line: usize,
+    /// Where on the line it starts, in UTF-16 units.
+    pub column: usize,
+    /// How long it is, in UTF-16 units.
+    pub length: usize,
+    /// The line, to show; of a very long line, the part around the
+    /// match.
+    pub text: String,
+    /// Where the match starts in `text`, in UTF-16 units.
+    pub text_column: usize,
+    /// What the match would become, if a replacement was asked for.
+    pub replaced: Option<String>,
+}
+
+/// The matches in one file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileHits {
+    /// The file, by its path from the root.
+    pub path: String,
+    /// Its matches, in the order of its lines.
+    pub hits: Vec<Hit>,
+}
+
+/// How far a search has got.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// The files with matches found since the place asked from, in the
+    /// order of the folder's files.
+    pub files: Vec<FileHits>,
+    /// Whether the search is over.
+    pub done: bool,
+    /// Whether it was called off.
+    pub cancelled: bool,
+    /// Whether it stopped at its limit with more to find.
+    pub truncated: bool,
+    /// How many files have been looked through.
+    pub searched_files: usize,
+    /// How many of them had a match.
+    pub matched_files: usize,
+    /// How many matches there are.
+    pub matches: usize,
+}
+
+/// How the pattern is looked for.
+enum Matcher {
+    /// Plain text, case and all.
+    Text(memmem::Finder<'static>),
+    /// Anything else.
+    Pattern(Regex),
+}
+
+/// Something to look for in text, made ready: plain text or a regular
+/// expression, with or without regard to case, as a whole word or not.
+///
+/// A search uses one for a folder's files; the editor uses one for the
+/// lines on screen, to pick out what a search found.
+pub struct TextPattern {
+    matcher: Matcher,
+    whole_word: bool,
+}
+
+/// A query made ready to run.
+pub(crate) struct Plan {
+    pattern: TextPattern,
+    /// What each match becomes, and whether `$1` in it means a group.
+    replacement: Option<(Vec<u8>, bool)>,
+    /// Which files to search, when not all of them.
+    only: Option<Override>,
+    unsaved: HashMap<String, String>,
+    limit: usize,
+}
+
+/// Part of a word, for telling a whole word from a piece of one.
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+}
+
+/// How many UTF-16 units `bytes` is as text; what is not UTF-8 counts
+/// as the mark that stands in for it.
+fn units(bytes: &[u8]) -> usize {
+    String::from_utf8_lossy(bytes).encode_utf16().count()
+}
+
+impl TextPattern {
+    /// `pattern`, as plain text or (with `regex`) a regular expression.
+    ///
+    /// # Errors
+    ///
+    /// If there is nothing to look for, or the regular expression
+    /// cannot be read; with the reason.
+    pub fn new(
+        pattern: &str,
+        regex: bool,
+        case_sensitive: bool,
+        whole_word: bool,
+    ) -> Result<Self, String> {
+        if pattern.is_empty() {
+            return Err("there is nothing to look for".to_string());
+        }
+        let matcher = if !regex && case_sensitive {
+            Matcher::Text(memmem::Finder::new(pattern.as_bytes()).into_owned())
+        } else {
+            let pattern = if regex {
+                pattern.to_string()
+            } else {
+                regex::escape(pattern)
+            };
+            let built = RegexBuilder::new(&pattern)
+                .case_insensitive(!case_sensitive)
+                // `^` and `$` are the ends of a line, not of a file.
+                .multi_line(true)
+                .build()
+                .map_err(|error| error.to_string())?;
+            Matcher::Pattern(built)
+        };
+        Ok(Self {
+            matcher,
+            whole_word,
+        })
+    }
+
+    /// Every match in `text`, each as where it starts and ends, in
+    /// bytes.
+    #[must_use]
+    pub fn matches(&self, text: &[u8]) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        let mut from = 0;
+        while let Some((start, end)) = self.next(text, from) {
+            found.push((start, end));
+            from = end;
+        }
+        found
+    }
+
+    /// Where the next match at or after `from` is in `text`: its start
+    /// and its end. A match is on one line, has something in it, and is
+    /// a whole word if that was asked for.
+    #[must_use]
+    pub fn next(&self, text: &[u8], mut from: usize) -> Option<(usize, usize)> {
+        while from <= text.len() {
+            let (start, end) = match &self.matcher {
+                Matcher::Text(finder) => {
+                    let start = from + finder.find(&text[from..])?;
+                    (start, start + finder.needle().len())
+                }
+                Matcher::Pattern(pattern) => {
+                    let found = pattern.find_at(text, from)?;
+                    let (start, end) = (found.start(), found.end());
+                    if text[start..end].contains(&b'\n') {
+                        // It ran on into the next line. What of it is on
+                        // the line it started on, if anything is.
+                        let line_end = start
+                            + memchr::memchr(b'\n', &text[start..]).unwrap_or(text.len() - start);
+                        match pattern.find_at(&text[..line_end], start) {
+                            Some(found) => (found.start(), found.end()),
+                            None => {
+                                from = line_end + 1;
+                                continue;
+                            }
+                        }
+                    } else {
+                        (start, end)
+                    }
+                }
+            };
+            if start == end {
+                // Nothing matched is nothing found.
+                from = end + 1;
+                continue;
+            }
+            if self.whole_word {
+                let joined_before = start > 0 && is_word(text[start - 1]) && is_word(text[start]);
+                let joined_after = end < text.len() && is_word(text[end]) && is_word(text[end - 1]);
+                if joined_before || joined_after {
+                    from = start + 1;
+                    continue;
+                }
+            }
+            return Some((start, end));
+        }
+        None
+    }
+
+    /// What the match at `start` of `text` is replaced by:
+    /// `replacement`, with `$1` and the like filled in from the match's
+    /// groups if `expands` and this is a regular expression.
+    #[must_use]
+    pub fn replacement(
+        &self,
+        text: &[u8],
+        start: usize,
+        replacement: &str,
+        expands: bool,
+    ) -> String {
+        let mut becomes = Vec::new();
+        self.replace(
+            text,
+            start,
+            line_end(text, start),
+            replacement.as_bytes(),
+            expands,
+            &mut becomes,
+        );
+        String::from_utf8_lossy(&becomes).into_owned()
+    }
+
+    /// Adds to `becomes` what the match at `start` of `text` is
+    /// replaced by: `replacement`, with `$1` and the like filled in
+    /// from the match's groups if `expands` and this is a regular
+    /// expression. `line_end` is where the match's line ends.
+    fn replace(
+        &self,
+        text: &[u8],
+        start: usize,
+        line_end: usize,
+        replacement: &[u8],
+        expands: bool,
+        becomes: &mut Vec<u8>,
+    ) {
+        match &self.matcher {
+            Matcher::Pattern(pattern) if expands => {
+                if let Some(groups) = pattern.captures_at(&text[..line_end], start) {
+                    groups.expand(replacement, becomes);
+                }
+            }
+            _ => becomes.extend_from_slice(replacement),
+        }
+    }
+}
+
+/// Where the line that byte `at` of `text` is on ends.
+fn line_end(text: &[u8], at: usize) -> usize {
+    at + memchr::memchr(b'\n', &text[at..]).unwrap_or(text.len() - at)
+}
+
+impl Plan {
+    /// Makes `query` ready to search files under `root`, or says why it
+    /// cannot be.
+    pub(crate) fn new(root: &Path, query: Query) -> Result<Self, String> {
+        let pattern = TextPattern::new(
+            &query.pattern,
+            query.regex,
+            query.case_sensitive,
+            query.whole_word,
+        )?;
+        let only = if query.include.is_empty() && query.exclude.is_empty() {
+            None
+        } else {
+            let mut globs = OverrideBuilder::new(root);
+            for glob in &query.include {
+                globs.add(glob).map_err(|error| error.to_string())?;
+            }
+            for glob in &query.exclude {
+                globs
+                    .add(&format!("!{glob}"))
+                    .map_err(|error| error.to_string())?;
+            }
+            Some(globs.build().map_err(|error| error.to_string())?)
+        };
+        Ok(Self {
+            pattern,
+            replacement: query
+                .replacement
+                .map(|replacement| (replacement.into_bytes(), query.regex)),
+            only,
+            unsaved: query.unsaved,
+            limit: if query.limit == 0 {
+                USUAL_LIMIT
+            } else {
+                query.limit
+            },
+        })
+    }
+
+    /// Whether the file at `path`, from the root, is one to search.
+    fn wants(&self, root: &Path, path: &str) -> bool {
+        match &self.only {
+            Some(only) => !only.matched(root.join(path), false).is_ignore(),
+            None => true,
+        }
+    }
+
+    /// What the match at `start` of `text` becomes, if a replacement
+    /// was asked for. `line_end` is where its line ends.
+    fn replaced(&self, text: &[u8], start: usize, line_end: usize) -> Option<String> {
+        let (replacement, expands) = self.replacement.as_ref()?;
+        let mut becomes = Vec::new();
+        self.pattern
+            .replace(text, start, line_end, replacement, *expands, &mut becomes);
+        Some(String::from_utf8_lossy(&becomes).into_owned())
+    }
+
+    /// `text`, a file's bytes, with every match replaced, and how many
+    /// there were. None if there were none, or no replacement was asked
+    /// for.
+    fn rewritten(&self, text: &[u8]) -> Option<(Vec<u8>, usize)> {
+        let (replacement, expands) = self.replacement.as_ref()?;
+        let mut becomes = Vec::with_capacity(text.len());
+        let (mut copied_to, mut count) = (0, 0);
+        while let Some((start, end)) = self.pattern.next(text, copied_to) {
+            becomes.extend_from_slice(&text[copied_to..start]);
+            self.pattern.replace(
+                text,
+                start,
+                line_end(text, start),
+                replacement,
+                *expands,
+                &mut becomes,
+            );
+            copied_to = end;
+            count += 1;
+        }
+        becomes.extend_from_slice(&text[copied_to..]);
+        (count > 0).then_some((becomes, count))
+    }
+
+    /// The bytes of the file at `path`, from `root`, if it is one to
+    /// search: text, of a size a source file is, that can be read.
+    fn read<'a>(&'a self, root: &Path, path: &str) -> Option<Cow<'a, [u8]>> {
+        let text: Cow<[u8]> = match self.unsaved.get(path) {
+            Some(unsaved) => Cow::Borrowed(unsaved.as_bytes()),
+            None => {
+                let file = root.join(path);
+                if fs::metadata(&file).ok()?.len() > MOST_BYTES {
+                    return None;
+                }
+                Cow::Owned(fs::read(file).ok()?)
+            }
+        };
+        let start = &text[..text.len().min(LOOKED_AT_FOR_TEXT)];
+        memchr::memchr(0, start).is_none().then_some(text)
+    }
+
+    /// Every match in `text`, a file's bytes, up to `most` of them.
+    fn hits(&self, text: &[u8], most: usize) -> Vec<Hit> {
+        let mut found = Vec::new();
+        // The line the last match was on, where that line starts, and
+        // how far the lines have been counted: lines are counted only
+        // between one match and the next.
+        let (mut line, mut line_start, mut counted_to) = (0_usize, 0_usize, 0_usize);
+        let mut from = 0;
+        while found.len() < most {
+            let Some((start, end)) = self.pattern.next(text, from) else {
+                break;
+            };
+            from = end;
+            for newline in memchr::memchr_iter(b'\n', &text[counted_to..start]) {
+                line += 1;
+                line_start = counted_to + newline + 1;
+            }
+            counted_to = start;
+            let mut line_end = line_end(text, start);
+            let whole_line_end = line_end;
+            if line_end > line_start && text[line_end - 1] == b'\r' {
+                line_end -= 1;
+            }
+            let end = end.min(line_end.max(start));
+            let column = units(&text[line_start..start]);
+            let length = units(&text[start..end]);
+            // A long line is shown from a little before its match.
+            let (shown_from, shown_to) = if line_end - line_start <= MOST_SHOWN {
+                (line_start, line_end)
+            } else {
+                let mut shown_from = start.saturating_sub(SHOWN_BEFORE).max(line_start);
+                while shown_from < start && text[shown_from] & 0xC0 == 0x80 {
+                    shown_from += 1;
+                }
+                let mut shown_to = (shown_from + MOST_SHOWN).max(end).min(line_end);
+                while shown_to < line_end && text[shown_to] & 0xC0 == 0x80 {
+                    shown_to += 1;
+                }
+                (shown_from, shown_to)
+            };
+            found.push(Hit {
+                line,
+                column,
+                length,
+                text: String::from_utf8_lossy(&text[shown_from..shown_to]).into_owned(),
+                text_column: units(&text[shown_from..start]),
+                replaced: self.replaced(text, start, whole_line_end),
+            });
+        }
+        found
+    }
+
+    /// The matches in the file at `path`, from `root`. None if it has
+    /// none, is not text, or cannot be read.
+    fn search(&self, root: &Path, path: &str, most: usize) -> Option<FileHits> {
+        let text = self.read(root, path)?;
+        let hits = self.hits(&text, most);
+        (!hits.is_empty()).then(|| FileHits {
+            path: path.to_string(),
+            hits,
+        })
+    }
+}
+
+/// What the threads of a search share.
+struct Shared {
+    root: PathBuf,
+    files: Arc<Vec<String>>,
+    plan: Plan,
+    /// The next handful of files nobody has taken.
+    next: AtomicUsize,
+    stop: AtomicBool,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    /// What each finished handful found, until the handfuls before it
+    /// have been handed out.
+    waiting: BTreeMap<usize, Vec<FileHits>>,
+    /// The next handful to hand out.
+    due: usize,
+    /// Everything handed out so far, in the order of the files.
+    found: Vec<FileHits>,
+    matches: usize,
+    searched: usize,
+    truncated: bool,
+    cancelled: bool,
+    /// The threads still at work.
+    working: usize,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What one thread does: handfuls of files, until there are none.
+    fn work(&self) {
+        while !self.stop.load(Ordering::Relaxed) {
+            let handful = self.next.fetch_add(1, Ordering::Relaxed);
+            let first = handful * HANDFUL;
+            if first >= self.files.len() {
+                break;
+            }
+            let last = (first + HANDFUL).min(self.files.len());
+            let mut found = Vec::new();
+            let mut searched = 0;
+            for path in &self.files[first..last] {
+                if self.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if !self.plan.wants(&self.root, path) {
+                    continue;
+                }
+                searched += 1;
+                found.extend(self.plan.search(&self.root, path, self.plan.limit));
+            }
+            let mut state = self.state();
+            state.searched += searched;
+            state.waiting.insert(handful, found);
+            // Hand out every handful that is next in line.
+            while !state.truncated {
+                let due = state.due;
+                let Some(files) = state.waiting.remove(&due) else {
+                    break;
+                };
+                state.due += 1;
+                for mut file in files {
+                    let room = self.plan.limit - state.matches;
+                    if file.hits.len() > room {
+                        file.hits.truncate(room);
+                        state.truncated = true;
+                    }
+                    state.matches += file.hits.len();
+                    if !file.hits.is_empty() {
+                        state.found.push(file);
+                    }
+                    if state.truncated || state.matches >= self.plan.limit {
+                        // No more is wanted, from this handful or any.
+                        state.truncated = true;
+                        self.stop.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+            self.changed.notify_all();
+        }
+        let mut state = self.state();
+        state.working -= 1;
+        self.changed.notify_all();
+    }
+}
+
+/// A search that is running, or has run.
+pub struct Search {
+    shared: Arc<Shared>,
+}
+
+impl Search {
+    /// What has been found: the files with matches after the first
+    /// `after` of them, and how far the search has got.
+    #[must_use]
+    pub fn poll(&self, after: usize) -> Progress {
+        let state = self.shared.state();
+        Progress {
+            files: state.found.get(after..).unwrap_or(&[]).to_vec(),
+            done: state.working == 0,
+            cancelled: state.cancelled,
+            truncated: state.truncated,
+            searched_files: state.searched,
+            matched_files: state.found.len(),
+            matches: state.matches,
+        }
+    }
+
+    /// Calls the search off.
+    pub fn cancel(&self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.state().cancelled = true;
+    }
+
+    /// Does not return until the search is over.
+    pub fn wait(&self) {
+        let mut state = self.shared.state();
+        while state.working > 0 {
+            state = self
+                .shared
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        // Nobody is asking any more.
+        self.shared.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What a replace did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Replaced {
+    /// The files that were changed, by their paths from the root.
+    pub files: Vec<String>,
+    /// How many matches were replaced.
+    pub replacements: usize,
+    /// The files that have matches and were left alone because the
+    /// caller said to.
+    pub skipped: Vec<String>,
+    /// The files that have matches and could not be written, each with
+    /// why.
+    pub failed: Vec<(String, String)>,
+}
+
+/// Writes `text` over the file at `path` in one step: to a file beside
+/// it, which then takes its place, keeping what the file was allowed.
+fn write_over(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let beside = path.with_file_name(format!(".{name}.drift-{}", std::process::id()));
+    let permissions = fs::metadata(path)?.permissions();
+    let written = fs::write(&beside, text)
+        .and_then(|()| fs::set_permissions(&beside, permissions))
+        .and_then(|()| fs::rename(&beside, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&beside);
+    }
+    written
+}
+
+/// Replaces every match of `query` in `files`, paths from `root`, with
+/// its replacement, in the files themselves. With `only`, in those
+/// files and no others. A file in `leave` that has matches is not
+/// changed, and is named in what comes back.
+pub(crate) fn replace(
+    root: &Path,
+    files: &[String],
+    query: Query,
+    only: Option<&[String]>,
+    leave: &HashSet<String>,
+) -> Result<Replaced, String> {
+    if query.replacement.is_none() {
+        return Err("there is nothing to replace it with".to_string());
+    }
+    let plan = Plan::new(root, query)?;
+    let mut done = Replaced::default();
+    for path in files {
+        if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
+            continue;
+        }
+        let Some((becomes, count)) = plan.read(root, path).and_then(|text| plan.rewritten(&text))
+        else {
+            continue;
+        };
+        if leave.contains(path) {
+            done.skipped.push(path.clone());
+            continue;
+        }
+        match write_over(&root.join(path), &becomes) {
+            Ok(()) => {
+                done.files.push(path.clone());
+                done.replacements += count;
+            }
+            Err(error) => done.failed.push((path.clone(), error.to_string())),
+        }
+    }
+    Ok(done)
+}
+
+/// Starts a search of `files`, paths from `root`.
+pub(crate) fn start(root: &Path, files: Arc<Vec<String>>, query: Query) -> Result<Search, String> {
+    let plan = Plan::new(root, query)?;
+    let threads = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(12)
+        .min(files.len().div_ceil(HANDFUL).max(1));
+    let shared = Arc::new(Shared {
+        root: root.to_path_buf(),
+        files,
+        plan,
+        next: AtomicUsize::new(0),
+        stop: AtomicBool::new(false),
+        state: Mutex::new(State {
+            working: threads,
+            ..State::default()
+        }),
+        changed: Condvar::new(),
+    });
+    for _ in 0..threads {
+        let working = shared.clone();
+        let spawned = thread::Builder::new()
+            .name("drift-search".to_string())
+            .spawn(move || working.work());
+        if spawned.is_err() {
+            // No thread to be had: this one, then.
+            shared.work();
+        }
+    }
+    Ok(Search { shared })
+}

@@ -3,7 +3,8 @@
 //! UTF-16 units) and the byte offsets everything inside uses.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
@@ -11,8 +12,9 @@ use drift_buffer::{Buffer, IndentStyle, Selection, Selections, floor_grapheme};
 use drift_syntax::Languages;
 use serde_json::{Value, json};
 
+use crate::search::Highlight;
 use crate::syntax::DocSyntax;
-use crate::viewport::{MARK_BRACKET, Viewport};
+use crate::viewport::{MARK_BRACKET, MARK_FOUND, Viewport};
 
 /// The file a document is saved to.
 pub struct FileState {
@@ -222,14 +224,36 @@ impl Document {
         })
     }
 
-    /// Marks, in `viewport`, the bracket by the caret of view number
-    /// `view` and its partner. Only for the caret the view follows, and
-    /// only while it selects nothing.
-    pub fn mark(&self, viewport: &mut Viewport, view: usize) {
+    /// Marks `viewport`'s lines: the bracket by the caret of view
+    /// number `view` and its partner, and whatever `highlights` picks
+    /// out, each slot in a kind of its own.
+    pub fn mark(&self, viewport: &mut Viewport, view: usize, highlights: &BTreeMap<u8, Highlight>) {
+        let mut marked: Vec<(Range<usize>, u8)> = Vec::new();
+        if let Some((near, partner)) = self.caret_brackets(view) {
+            marked.push((near..near + 1, MARK_BRACKET));
+            marked.push((partner..partner + 1, MARK_BRACKET));
+        }
+        if !highlights.is_empty() {
+            for line in viewport.lines.iter().filter(|line| !line.long) {
+                let (bytes, text) = (line.bytes(), viewport.text(line).as_bytes());
+                for (slot, highlight) in highlights {
+                    for (start, end) in highlight.pattern.matches(text) {
+                        marked.push((bytes.start + start..bytes.start + end, MARK_FOUND + slot));
+                    }
+                }
+            }
+        }
+        marked.sort_by_key(|(range, kind)| (range.start, *kind));
+        viewport.mark(&marked);
+    }
+
+    /// The bracket by the caret of view number `view` and its partner.
+    /// Only for the caret the view follows, and only while it selects
+    /// nothing.
+    fn caret_brackets(&self, view: usize) -> Option<(usize, usize)> {
         let primary = self.selections(view).primary();
         if !primary.is_empty() {
-            viewport.mark(&[]);
-            return;
+            return None;
         }
         // Asked every time the view is drawn, and the answer changes
         // only with the text or the caret, unless a parse is still to
@@ -246,7 +270,7 @@ impl Document {
             .get(&view)
             .filter(|(of, _)| *of == key)
             .map(|(_, pair)| *pair);
-        let pair = match known {
+        match known {
             Some(pair) => pair,
             None => {
                 let pair = self.brackets_by(primary.head);
@@ -257,16 +281,6 @@ impl Document {
                 }
                 pair
             }
-        };
-        match pair {
-            Some((near, partner)) => {
-                let (first, second) = (near.min(partner), near.max(partner));
-                viewport.mark(&[
-                    (first..first + 1, MARK_BRACKET),
-                    (second..second + 1, MARK_BRACKET),
-                ]);
-            }
-            None => viewport.mark(&[]),
         }
     }
 

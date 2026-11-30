@@ -109,6 +109,8 @@ name = "drift-workspace"
 version = "0.0.1"
 dependencies = [
  "ignore",
+ "memchr",
+ "regex",
  "serde",
  "serde_json",
  "toml",

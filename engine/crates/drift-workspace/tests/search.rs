@@ -1,0 +1,380 @@
+//! Searching a folder's files for text. A search runs on threads of its
+//! own and is asked, as it goes, for what it has found since the last
+//! time it was asked. What it finds comes in the order of the files and
+//! then of their lines, whichever thread found it, so that a list of
+//! results does not jump about; and every file git would leave out is
+//! left out.
+
+mod common;
+
+use std::collections::HashMap;
+
+use common::Tree;
+use drift_workspace::{FileHits, Hit, Query, Workspace};
+
+fn literal(pattern: &str) -> Query {
+    Query {
+        pattern: pattern.to_string(),
+        case_sensitive: true,
+        ..Query::default()
+    }
+}
+
+/// Everything `query` finds in `workspace`, once it is done.
+fn found(workspace: &Workspace, query: Query) -> Vec<FileHits> {
+    workspace.wait_indexed();
+    let search = workspace.search(query).expect("the search starts");
+    search.wait();
+    let progress = search.poll(0);
+    assert!(progress.done);
+    progress.files
+}
+
+/// What was found, as `path:line:column:length` for each hit (lines
+/// counted from 1, as a person reads them).
+fn places(files: &[FileHits]) -> Vec<String> {
+    files
+        .iter()
+        .flat_map(|file| {
+            file.hits.iter().map(move |hit| {
+                format!(
+                    "{}:{}:{}:{}",
+                    file.path,
+                    hit.line + 1,
+                    hit.column,
+                    hit.length
+                )
+            })
+        })
+        .collect()
+}
+
+fn sample() -> Tree {
+    Tree::new(&[
+        (".gitignore", "build/\n"),
+        ("build/out.txt", "needle in what git ignores\n"),
+        (
+            "a.txt",
+            "first needle\nnothing here\nNeedle again, and a needle\n",
+        ),
+        ("src/b.rs", "fn needle() {}\n\n// needles\n"),
+        ("c.txt", "no match at all\n"),
+    ])
+}
+
+#[test]
+fn text_is_found_with_its_line_and_where_on_the_line() {
+    let tree = sample();
+    let hits = found(&tree.open(), literal("needle"));
+    assert_eq!(
+        places(&hits),
+        vec![
+            "a.txt:1:6:6",
+            "a.txt:3:20:6",
+            "src/b.rs:1:3:6",
+            "src/b.rs:3:3:6",
+        ]
+    );
+    // Each hit carries its line, to show.
+    assert_eq!(hits[0].hits[0].text, "first needle");
+    assert_eq!(hits[0].hits[1].text, "Needle again, and a needle");
+    assert_eq!(hits[0].hits[1].text_column, 20);
+}
+
+#[test]
+fn what_git_ignores_is_not_searched() {
+    let tree = sample();
+    let hits = found(&tree.open(), literal("needle"));
+    assert!(hits.iter().all(|file| !file.path.starts_with("build/")));
+}
+
+#[test]
+fn case_can_be_left_out_of_it() {
+    let tree = sample();
+    let query = Query {
+        pattern: "NEEDLE".to_string(),
+        ..Query::default()
+    };
+    assert_eq!(
+        places(&found(&tree.open(), query)),
+        vec![
+            "a.txt:1:6:6",
+            "a.txt:3:0:6",
+            "a.txt:3:20:6",
+            "src/b.rs:1:3:6",
+            "src/b.rs:3:3:6",
+        ]
+    );
+}
+
+#[test]
+fn a_whole_word_is_not_part_of_a_longer_one() {
+    let tree = sample();
+    let query = Query {
+        whole_word: true,
+        ..literal("needle")
+    };
+    assert_eq!(
+        places(&found(&tree.open(), query)),
+        vec!["a.txt:1:6:6", "a.txt:3:20:6", "src/b.rs:1:3:6"],
+        "not the needles of the comment"
+    );
+    // A pattern that does not start or end with a letter is whole
+    // wherever it is.
+    let tree = Tree::new(&[("a.txt", "a->b a ->b\n")]);
+    let query = Query {
+        whole_word: true,
+        ..literal("->")
+    };
+    assert_eq!(
+        places(&found(&tree.open(), query)),
+        vec!["a.txt:1:1:2", "a.txt:1:7:2"]
+    );
+}
+
+#[test]
+fn a_pattern_can_be_a_regular_expression() {
+    let tree = Tree::new(&[(
+        "a.py",
+        "def one(x):\n    return x\n\ndef  two(y, z):\n    pass\nundefined = 1\n",
+    )]);
+    let query = Query {
+        regex: true,
+        ..literal(r"^def\s+(\w+)\(")
+    };
+    let hits = found(&tree.open(), query);
+    assert_eq!(places(&hits), vec!["a.py:1:0:8", "a.py:4:0:9"]);
+}
+
+#[test]
+fn a_match_never_runs_from_one_line_into_the_next() {
+    let tree = Tree::new(&[("a.txt", "foo  \nbar\nfoo bar\n")]);
+    // `\s*` would take the line ending and the spaces of the next line
+    // with it if it were allowed to.
+    let query = Query {
+        regex: true,
+        ..literal(r"foo\s*")
+    };
+    assert_eq!(
+        places(&found(&tree.open(), query)),
+        vec!["a.txt:1:0:5", "a.txt:3:0:4"]
+    );
+    // And what could only match across lines does not match.
+    let query = Query {
+        regex: true,
+        ..literal(r"foo\s+bar")
+    };
+    assert_eq!(places(&found(&tree.open(), query)), vec!["a.txt:3:0:7"]);
+}
+
+#[test]
+fn places_are_counted_in_utf16_units() {
+    // An e with an acute is two bytes and one unit; the clef is four
+    // bytes and two units.
+    let tree = Tree::new(&[("a.txt", "caf\u{e9} \u{1d11e} needle \u{e9}\n")]);
+    let hits = found(&tree.open(), literal("needle"));
+    assert_eq!(places(&hits), vec!["a.txt:1:8:6"]);
+    let hits = found(&tree.open(), literal("\u{1d11e} n"));
+    assert_eq!(places(&hits), vec!["a.txt:1:5:4"]);
+}
+
+#[test]
+fn only_the_files_asked_for_are_searched() {
+    let tree = Tree::new(&[
+        ("src/a.rs", "needle\n"),
+        ("src/b.py", "needle\n"),
+        ("docs/c.md", "needle\n"),
+        ("tests/d.rs", "needle\n"),
+    ]);
+    let workspace = tree.open();
+    let only = |include: &[&str], exclude: &[&str]| {
+        let query = Query {
+            include: include.iter().map(|glob| (*glob).to_string()).collect(),
+            exclude: exclude.iter().map(|glob| (*glob).to_string()).collect(),
+            ..literal("needle")
+        };
+        found(&workspace, query)
+            .into_iter()
+            .map(|file| file.path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(only(&["*.rs"], &[]), vec!["src/a.rs", "tests/d.rs"]);
+    assert_eq!(only(&["src/**"], &[]), vec!["src/a.rs", "src/b.py"]);
+    assert_eq!(
+        only(&["*.rs", "*.md"], &["tests/**"]),
+        vec!["docs/c.md", "src/a.rs"]
+    );
+    assert_eq!(only(&[], &["*.rs"]), vec!["docs/c.md", "src/b.py"]);
+}
+
+#[test]
+fn what_is_not_text_is_not_searched() {
+    let tree = Tree::new(&[("a.txt", "needle\n")]);
+    std::fs::write(tree.path().join("image.bin"), b"\x89PNG\0\0needle\0").unwrap();
+    // Bytes that are not UTF-8 but are text all the same (Latin-1).
+    std::fs::write(tree.path().join("latin.txt"), b"caf\xe9 needle\n").unwrap();
+    let hits = found(&tree.open(), literal("needle"));
+    assert_eq!(places(&hits), vec!["a.txt:1:0:6", "latin.txt:1:5:6"]);
+    assert_eq!(hits[1].hits[0].text, "caf\u{fffd} needle");
+}
+
+#[test]
+fn a_long_line_is_shown_around_its_match() {
+    let line = format!("{}needle{}", "x".repeat(5000), "y".repeat(5000));
+    let tree = Tree::new(&[("min.js", &line)]);
+    let hits = found(&tree.open(), literal("needle"));
+    let hit = &hits[0].hits[0];
+    assert_eq!(hit.column, 5000, "where it is on the whole line");
+    assert!(hit.text.len() < 400, "{} bytes of the line", hit.text.len());
+    let shown: Vec<u16> = hit.text.encode_utf16().collect();
+    let at = hit.text_column;
+    assert_eq!(
+        String::from_utf16_lossy(&shown[at..at + hit.length]),
+        "needle",
+        "and where it is in what is shown"
+    );
+}
+
+#[test]
+fn a_replacement_is_shown_for_each_match_before_anything_is_written() {
+    let tree = Tree::new(&[("a.py", "name = get_name(user)\nget_id(user)\n")]);
+    let query = Query {
+        regex: true,
+        replacement: Some("fetch_$1".to_string()),
+        ..literal(r"get_(\w+)")
+    };
+    let hits = found(&tree.open(), query);
+    let replaced: Vec<Option<&str>> = hits[0]
+        .hits
+        .iter()
+        .map(|hit| hit.replaced.as_deref())
+        .collect();
+    assert_eq!(replaced, vec![Some("fetch_name"), Some("fetch_id")]);
+    // Plain text is put in as it is: a dollar is a dollar.
+    let query = Query {
+        replacement: Some("$1 user".to_string()),
+        ..literal("user")
+    };
+    let hits = found(&tree.open(), query);
+    assert_eq!(hits[0].hits[0].replaced.as_deref(), Some("$1 user"));
+    assert_eq!(
+        std::fs::read_to_string(tree.path().join("a.py")).unwrap(),
+        "name = get_name(user)\nget_id(user)\n",
+        "nothing was written"
+    );
+}
+
+#[test]
+fn text_that_has_not_been_saved_is_searched_as_it_is_now() {
+    let tree = Tree::new(&[("a.txt", "old needle\n"), ("b.txt", "needle\n")]);
+    let workspace = tree.open();
+    let query = Query {
+        unsaved: HashMap::from([("a.txt".to_string(), "new text\nand a needle\n".to_string())]),
+        ..literal("needle")
+    };
+    assert_eq!(
+        places(&found(&workspace, query)),
+        vec!["a.txt:2:6:6", "b.txt:1:0:6"]
+    );
+}
+
+#[test]
+fn a_pattern_that_cannot_be_read_is_refused_with_the_reason() {
+    let tree = sample();
+    let workspace = tree.open();
+    let query = Query {
+        regex: true,
+        ..literal("(unclosed")
+    };
+    let refused = workspace.search(query).err().expect("no search starts");
+    assert!(refused.contains("unclosed"), "{refused}");
+    assert!(
+        workspace.search(literal("")).is_err(),
+        "nothing to look for"
+    );
+    let query = Query {
+        include: vec!["[".to_string()],
+        ..literal("needle")
+    };
+    assert!(workspace.search(query).is_err(), "a glob that is not one");
+}
+
+#[test]
+fn a_search_says_how_far_it_got_and_hands_over_only_what_is_new() {
+    let files: Vec<(String, String)> = (0..300)
+        .map(|n| (format!("f{n:03}.txt"), format!("needle {n}\n")))
+        .collect();
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let tree = Tree::new(&borrowed);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let search = workspace.search(literal("needle")).unwrap();
+    search.wait();
+    let all = search.poll(0);
+    assert!(all.done);
+    assert_eq!(all.files.len(), 300);
+    assert_eq!(all.matches, 300);
+    assert_eq!(all.matched_files, 300);
+    assert_eq!(all.searched_files, 300);
+    assert!(!all.truncated);
+    // In the order of the files, whichever thread found what.
+    let paths: Vec<&str> = all.files.iter().map(|file| file.path.as_str()).collect();
+    let mut sorted = paths.clone();
+    sorted.sort_unstable();
+    assert_eq!(paths, sorted);
+    // Asked again from where it had got to: nothing new.
+    assert!(search.poll(300).files.is_empty());
+    assert_eq!(search.poll(290).files.len(), 10);
+    assert_eq!(search.poll(290).files[0].path, "f290.txt");
+}
+
+#[test]
+fn a_search_stops_at_a_limit_and_says_so() {
+    let text = "needle\n".repeat(1000);
+    let tree = Tree::new(&[("a.txt", &text), ("b.txt", &text), ("c.txt", &text)]);
+    let query = Query {
+        limit: 1500,
+        ..literal("needle")
+    };
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let search = workspace.search(query).unwrap();
+    search.wait();
+    let progress = search.poll(0);
+    assert!(progress.truncated);
+    assert_eq!(progress.matches, 1500);
+    let listed: usize = progress.files.iter().map(|file| file.hits.len()).sum();
+    assert_eq!(listed, 1500);
+}
+
+#[test]
+fn a_search_that_is_called_off_ends() {
+    let text = "needle\n".repeat(2000);
+    let files: Vec<(String, String)> = (0..200)
+        .map(|n| (format!("f{n:03}.txt"), text.clone()))
+        .collect();
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let tree = Tree::new(&borrowed);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let search = workspace.search(literal("needle")).unwrap();
+    search.cancel();
+    search.wait();
+    let progress = search.poll(0);
+    assert!(progress.done, "a search that was called off is over");
+    assert!(progress.cancelled);
+}
+
+#[test]
+fn hits_know_nothing_they_were_not_asked_for() {
+    let tree = sample();
+    let hits = found(&tree.open(), literal("needle"));
+    let hit: &Hit = &hits[0].hits[0];
+    assert_eq!(hit.replaced, None, "no replacement was asked for");
+}

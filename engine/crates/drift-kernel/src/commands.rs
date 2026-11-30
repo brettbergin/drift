@@ -310,6 +310,12 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 fn doc_reload(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     let (document, view) = engine.target(&target)?;
+    reload(document)?;
+    Ok(document.info(view))
+}
+
+/// Reads a document's file again, in place of the text it has.
+pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
     let Some(path) = document.path().map(PathBuf::from) else {
         return Err(CommandError::new("no_path", "this document is not a file"));
     };
@@ -337,7 +343,7 @@ fn doc_reload(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     });
     document.format = loaded.format;
     document.is_binary = loaded.is_binary;
-    Ok(document.info(view))
+    Ok(())
 }
 
 fn doc_text(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {

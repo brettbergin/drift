@@ -69,11 +69,15 @@ typedef struct {
 typedef struct {
     uint32_t start; // UTF-16 units from the start of the line
     uint32_t end;   // UTF-16 units from the start of the line
-    uint8_t kind;   // why: DRIFT_MARK_BRACKET
+    uint8_t kind;   // why: DRIFT_MARK_BRACKET, DRIFT_MARK_FOUND, or a pin
 } DriftMark;
 
 // The bracket by the caret, or its partner.
 #define DRIFT_MARK_BRACKET 0
+// Text that is being looked for (highlight.set, slot 0). The kinds after
+// it, up to DRIFT_MARK_FOUND + 8, are the pins: slot n is kind
+// DRIFT_MARK_FOUND + n.
+#define DRIFT_MARK_FOUND 1
 
 // One line to draw, or one slice of a line.
 typedef struct {

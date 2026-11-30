@@ -32,6 +32,22 @@ public struct EditorTheme {
     public var marked: NSColor
     /// What the bracket by the caret and its partner are drawn on.
     public var bracketMark = NSColor(white: 1, alpha: 0.22)
+    /// What text that is being looked for is drawn on.
+    public var foundMark = NSColor(srgbRed: 0.98, green: 0.80, blue: 0.20, alpha: 0.38)
+    /// What pinned text is drawn on: a color for each pin, taken round
+    /// again if there are more pins than colors.
+    public var pinMarks: [NSColor] = EditorTheme.standardPins
+    /// The pin colors when the Ghostty theme gives none.
+    public static let standardPins: [NSColor] = [
+        NSColor(srgbRed: 0.35, green: 0.78, blue: 0.98, alpha: 0.38),
+        NSColor(srgbRed: 0.96, green: 0.45, blue: 0.80, alpha: 0.38),
+        NSColor(srgbRed: 0.45, green: 0.88, blue: 0.50, alpha: 0.38),
+        NSColor(srgbRed: 0.55, green: 0.60, blue: 0.99, alpha: 0.38),
+        NSColor(srgbRed: 0.98, green: 0.50, blue: 0.40, alpha: 0.38),
+        NSColor(srgbRed: 0.60, green: 0.90, blue: 0.85, alpha: 0.38),
+        NSColor(srgbRed: 0.90, green: 0.70, blue: 0.98, alpha: 0.38),
+        NSColor(srgbRed: 0.80, green: 0.85, blue: 0.40, alpha: 0.38),
+    ]
     /// The color of each syntax role, by the role's number. A role
     /// with no entry is drawn as plain text.
     public var syntax: [NSColor] = []
@@ -132,6 +148,12 @@ extension EditorTheme {
         caret = NSColor(scheme.cursor)
         marked = NSColor(scheme.color(for: .subtext))
         bracketMark = text.withAlphaComponent(0.22)
+        // What is found on the theme's yellow, and each pin on another
+        // of its sixteen colors, all faint enough to read through.
+        if scheme.palette.count >= 16 {
+            foundMark = NSColor(scheme.palette[3]).withAlphaComponent(0.38)
+            pinMarks = [6, 5, 2, 4, 1, 14, 13, 10].map { NSColor(scheme.palette[$0]).withAlphaComponent(0.38) }
+        }
         statusText = NSColor(scheme.color(for: .subtext))
         syntax = Self.syntaxColors(scheme, overrides: overrides, text: text)
         // Ghostty picks a divider to suit the background when none is

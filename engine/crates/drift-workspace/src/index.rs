@@ -1,5 +1,6 @@
 //! A folder's tree and its list of files.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -12,6 +13,7 @@ use ignore::{Match, WalkBuilder};
 
 use crate::find::{Ranked, rank};
 use crate::profile::{Profile, profile};
+use crate::search::{self, Query, Replaced, Search};
 
 /// The most files a workspace lists. A folder with more (someone
 /// opened their home folder) is listed as far as this.
@@ -352,6 +354,34 @@ impl Workspace {
             (listing.files.clone(), listing.gathering)
         };
         profile(&self.root, &files, indexing)
+    }
+
+    /// Starts a search of the folder's files, as far as they have been
+    /// gathered, for what `query` says. It runs on threads of its own;
+    /// ask the [`Search`] what it has found.
+    ///
+    /// # Errors
+    ///
+    /// If the pattern or a glob cannot be read, with the reason.
+    pub fn search(&self, query: Query) -> Result<Search, String> {
+        search::start(&self.root, self.files(), query)
+    }
+
+    /// Replaces every match of `query` with its replacement, in the
+    /// files themselves: in `only` those files, if any are named, and
+    /// never in a file named in `leave` (one with unsaved changes in
+    /// the editor).
+    ///
+    /// # Errors
+    ///
+    /// If the query has no replacement, or cannot be read.
+    pub fn replace(
+        &self,
+        query: Query,
+        only: Option<&[String]>,
+        leave: &HashSet<String>,
+    ) -> Result<Replaced, String> {
+        search::replace(&self.root, &self.files(), query, only, leave)
     }
 
     /// The `limit` files that `query` fits best (see [`crate::rank`]).

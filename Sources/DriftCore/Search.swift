@@ -1,0 +1,362 @@
+import Foundation
+
+// Search: across a folder's files, in one document, and picked out in
+// every document's text.
+
+/// What to look for.
+public struct SearchQuery: Equatable, Sendable {
+    /// The text, or the regular expression.
+    public var pattern: String
+    /// Whether `pattern` is a regular expression.
+    public var regex: Bool
+    /// Whether a capital is different from its small letter.
+    public var caseSensitive: Bool
+    /// Whether a match must not be part of a longer word.
+    public var wholeWord: Bool
+    /// Across a folder: only files these globs fit are searched.
+    public var include: [String]
+    /// Across a folder: files these globs fit are not searched.
+    public var exclude: [String]
+    /// What each match would become. In a regular expression's
+    /// replacement `$1` is its first group.
+    public var replacement: String?
+
+    public init(
+        pattern: String, regex: Bool = false, caseSensitive: Bool = false, wholeWord: Bool = false,
+        include: [String] = [], exclude: [String] = [], replacement: String? = nil
+    ) {
+        self.pattern = pattern
+        self.regex = regex
+        self.caseSensitive = caseSensitive
+        self.wholeWord = wholeWord
+        self.include = include
+        self.exclude = exclude
+        self.replacement = replacement
+    }
+
+    /// Globs as a person types them in one field.
+    public struct Globs: Equatable, Sendable {
+        public var include: [String]
+        public var exclude: [String]
+
+        public init(include: [String], exclude: [String]) {
+            self.include = include
+            self.exclude = exclude
+        }
+    }
+
+    /// Reads globs typed with commas between them: `*.rs, src/**`. A
+    /// `!` in front of one leaves the files it fits out.
+    public static func globs(_ typed: String) -> Globs {
+        var globs = Globs(include: [], exclude: [])
+        for part in typed.split(separator: ",") {
+            let glob = part.trimmingCharacters(in: .whitespaces)
+            if glob.hasPrefix("!") {
+                let left = glob.dropFirst().trimmingCharacters(in: .whitespaces)
+                if !left.isEmpty { globs.exclude.append(left) }
+            } else if !glob.isEmpty {
+                globs.include.append(glob)
+            }
+        }
+        return globs
+    }
+
+    /// The part that says what to look for, as the engine's commands
+    /// take it.
+    fileprivate struct Wanted: Encodable {
+        var pattern: String
+        var regex: Bool
+        var caseSensitive: Bool
+        var wholeWord: Bool
+
+        init(_ query: SearchQuery) {
+            pattern = query.pattern
+            regex = query.regex
+            caseSensitive = query.caseSensitive
+            wholeWord = query.wholeWord
+        }
+    }
+}
+
+/// One match in a file.
+public struct SearchHit: Decodable, Equatable, Sendable {
+    /// Its line, counted from 0.
+    public var line: UInt64
+    /// Where on the line it starts, in UTF-16 units.
+    public var column: UInt64
+    /// How long it is, in UTF-16 units.
+    public var length: Int
+    /// The line, to show; of a very long line, the part around the match.
+    public var text: String
+    /// Where the match starts in `text`, in UTF-16 units.
+    public var textColumn: Int
+    /// What the match would become, if a replacement was asked for.
+    public var replaced: String?
+
+    public init(line: UInt64, column: UInt64, length: Int, text: String, textColumn: Int, replaced: String?) {
+        self.line = line
+        self.column = column
+        self.length = length
+        self.text = text
+        self.textColumn = textColumn
+        self.replaced = replaced
+    }
+}
+
+/// The matches in one file.
+public struct SearchFile: Decodable, Equatable, Sendable {
+    /// The file, by its path from the folder's root.
+    public var path: String
+    public var hits: [SearchHit]
+
+    public init(path: String, hits: [SearchHit]) {
+        self.path = path
+        self.hits = hits
+    }
+}
+
+/// How far a search has got.
+public struct SearchProgress: Decodable, Equatable, Sendable {
+    /// The files with matches found since the place asked from, in the
+    /// order of the folder's files.
+    public var files: [SearchFile]
+    public var done: Bool
+    public var cancelled: Bool
+    /// Whether it stopped at its limit with more to find.
+    public var truncated: Bool
+    public var searchedFiles: Int
+    public var matchedFiles: Int
+    public var matches: Int
+}
+
+/// What a replace across files did.
+public struct ReplaceOutcome: Decodable, Equatable, Sendable {
+    public struct Failure: Decodable, Equatable, Sendable {
+        public var path: String
+        public var why: String
+    }
+
+    /// The files that were changed, by their paths from the root.
+    public var files: [String]
+    /// How many matches were replaced.
+    public var replacements: Int
+    /// Files with matches that were left alone: they are open with
+    /// unsaved changes.
+    public var skipped: [String]
+    /// Files with matches that could not be written.
+    public var failed: [Failure]
+    /// The open documents that were read again from their files.
+    public var reloaded: [DocumentID]
+}
+
+/// A search of a folder that is running, or has run.
+public final class FolderSearch {
+    public let session: EngineSession
+    public let id: UInt64
+
+    private struct Asked: Encodable {
+        var search: UInt64
+        var after: Int
+    }
+
+    fileprivate init(session: EngineSession, id: UInt64) {
+        self.session = session
+        self.id = id
+    }
+
+    /// What has been found: the files with matches after the first
+    /// `after` of them, and how far the search has got.
+    public func poll(after: Int = 0) throws(EngineError) -> SearchProgress {
+        try session.run(.searchPoll, Asked(search: id, after: after))
+    }
+
+    /// Does not return until the search is over. For tests and
+    /// measurements; a window asks now and then for what is new.
+    public func wait() throws(EngineError) {
+        let _: Nothing = try session.run(.searchWait, Asked(search: id, after: 0))
+    }
+
+    /// Calls the search off. One that is already gone stays gone.
+    public func cancel() throws(EngineError) {
+        do {
+            let _: Nothing = try session.run(.searchCancel, Asked(search: id, after: 0))
+        } catch {
+            if case .command(code: "no_such_search", _) = error { return }
+            throw error
+        }
+    }
+}
+
+extension Workspace {
+    private struct Start: Encodable {
+        var workspace: UInt64
+        var pattern: String
+        var regex: Bool
+        var caseSensitive: Bool
+        var wholeWord: Bool
+        var include: [String]
+        var exclude: [String]
+        var replacement: String?
+        var limit: Int
+        var files: [String]?
+    }
+
+    private struct Started: Decodable {
+        var search: UInt64
+    }
+
+    private func arguments(_ query: SearchQuery, limit: Int = 0, files: [String]? = nil) -> Start {
+        Start(
+            workspace: id, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
+            wholeWord: query.wholeWord, include: query.include, exclude: query.exclude, replacement: query.replacement,
+            limit: limit, files: files
+        )
+    }
+
+    /// Sets a search of the folder going. Whatever search the folder
+    /// had is called off. `limit` is the most matches to find; 0 is the
+    /// engine's usual limit.
+    public func search(_ query: SearchQuery, limit: Int = 0) throws(EngineError) -> FolderSearch {
+        let started: Started = try session.run(.searchStart, arguments(query, limit: limit))
+        return FolderSearch(session: session, id: started.search)
+    }
+
+    /// Replaces every match of `query` with its replacement, in the
+    /// files themselves; in `files` only, if any are named.
+    public func replace(_ query: SearchQuery, files: [String]? = nil) throws(EngineError) -> ReplaceOutcome {
+        try session.run(.searchReplace, arguments(query, files: files))
+    }
+}
+
+extension EngineSession {
+    private struct Slot: Encodable {
+        var slot: Int
+    }
+
+    private struct Set: Encodable {
+        var slot: Int
+        var pattern: String
+        var regex: Bool
+        var caseSensitive: Bool
+        var wholeWord: Bool
+    }
+
+    private struct Listed: Decodable {
+        struct Entry: Decodable {
+            var slot: Int
+            var pattern: String
+            var regex: Bool
+            var caseSensitive: Bool
+            var wholeWord: Bool
+        }
+
+        var highlights: [Entry]
+    }
+
+    /// The most pins there can be: slots 1 to this.
+    public static let pinSlots = 8
+
+    /// Picks what `query` matches out in every document's text. Slot 0
+    /// is what is being looked for; slots 1 to `pinSlots` are pins,
+    /// each drawn in a color of its own.
+    public func setHighlight(_ query: SearchQuery, slot: Int) throws(EngineError) {
+        let _: Nothing = try run(
+            .highlightSet,
+            Set(
+                slot: slot, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
+                wholeWord: query.wholeWord
+            )
+        )
+    }
+
+    public func clearHighlight(slot: Int) throws(EngineError) {
+        let _: Nothing = try run(.highlightClear, Slot(slot: slot))
+    }
+
+    /// What is picked out, by slot.
+    public func highlights() throws(EngineError) -> [Int: SearchQuery] {
+        let listed: Listed = try run(.highlightList)
+        return Dictionary(uniqueKeysWithValues: listed.highlights.map { entry in
+            (
+                entry.slot,
+                SearchQuery(
+                    pattern: entry.pattern, regex: entry.regex, caseSensitive: entry.caseSensitive,
+                    wholeWord: entry.wholeWord
+                )
+            )
+        })
+    }
+}
+
+/// What a find in a document found.
+public struct FindResult: Decodable, Equatable, Sendable {
+    /// Whether there is a match at all.
+    public var found: Bool
+    /// Whether finding it meant going round the end of the text.
+    public var wrapped: Bool
+    /// How many matches the document has.
+    public var count: Int
+    /// Which of them is selected, counted from 1; 0 with none.
+    public var index: Int
+    /// The selection afterwards: the match, if one was found.
+    public var selection: TextRange
+    /// For a replace: how many matches were replaced.
+    public var replaced: Int?
+}
+
+extension EditorDocument {
+    private struct Find: Encodable {
+        var doc: DocumentID
+        var view: ViewID
+        var pattern: String
+        var regex: Bool
+        var caseSensitive: Bool
+        var wholeWord: Bool
+        var backward: Bool
+        var incremental: Bool
+    }
+
+    private struct Replace: Encodable {
+        var doc: DocumentID
+        var view: ViewID
+        var pattern: String
+        var regex: Bool
+        var caseSensitive: Bool
+        var wholeWord: Bool
+        var replacement: String
+        var all: Bool
+    }
+
+    /// Selects the next match of `query` after the selection, or with
+    /// `backward` the one before it, going round at the ends. With
+    /// `incremental` the match is looked for from where the selection
+    /// starts: for a pattern that is still being typed.
+    @discardableResult
+    public func find(_ query: SearchQuery, backward: Bool = false, incremental: Bool = false) throws(EngineError) -> FindResult {
+        let result: FindResult = try session.run(
+            .findNext,
+            Find(
+                doc: id, view: view, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
+                wholeWord: query.wholeWord, backward: backward, incremental: incremental
+            )
+        )
+        try refresh()
+        return result
+    }
+
+    /// Replaces the selected match of `query` with `replacement` and
+    /// selects the next; or, with `all`, every match in the document in
+    /// one step to undo. With no match selected it only finds the next.
+    @discardableResult
+    public func replace(_ query: SearchQuery, with replacement: String, all: Bool = false) throws(EngineError) -> FindResult {
+        let result: FindResult = try session.run(
+            .findReplace,
+            Replace(
+                doc: id, view: view, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
+                wholeWord: query.wholeWord, replacement: replacement, all: all
+            )
+        )
+        try refresh()
+        return result
+    }
+}

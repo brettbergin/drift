@@ -70,10 +70,13 @@ smoke:
 
 # Measures the built app's editor (scrolling, jumping, typing) and fails if
 # it misses a limit. A window scrolls by itself for a few seconds. Then
-# the file finder, over half a million made-up paths.
+# the file finder, over half a million made-up paths, and the search,
+# over a made-up checkout of about a gigabyte (written once, under
+# build/bench/search).
 bench:
 	Scripts/bench.sh
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example find-budget
+	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example search-budget
 
 # What drift has reported to the system log lately: each start, and
 # anything that went wrong. `make logs MINUTES=60` for the last hour.

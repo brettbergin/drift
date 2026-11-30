@@ -10,6 +10,10 @@ publish.workspace = true
 # What git leaves out of a folder. Listed in docs/PLAN.md section 5
 # (gitignore matching).
 ignore = "0.4"
+# Looking for text in files. Both listed in docs/PLAN.md section 5
+# (regex + memchr).
+memchr = "2"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 # Keeps a package.json's scripts in the order they were written.
 serde_json = { version = "1", features = ["preserve_order"] }

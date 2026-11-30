@@ -68,6 +68,14 @@ pub struct LineMark {
 /// The kind of mark on the bracket by the caret and on its partner.
 pub const MARK_BRACKET: u8 = 0;
 
+/// The kind of mark on text that is being looked for. The kinds after
+/// it, up to [`MARK_FOUND`] + 8, are for text that has been pinned:
+/// one kind for each pin, so that each can have a color of its own.
+pub const MARK_FOUND: u8 = 1;
+
+/// How many pins there can be: the slots after slot 0.
+pub const MOST_PINS: u8 = 8;
+
 /// One line of a [`Viewport`], or one slice of a line. Its text, carets,
 /// and selections are read through the viewport.
 #[derive(Clone, Debug, Default)]
@@ -90,6 +98,14 @@ pub struct ViewLine {
     marks: Range<usize>,
     /// The bytes of the document the line's text is.
     bytes: Range<usize>,
+}
+
+impl ViewLine {
+    /// The bytes of the document the line's text is.
+    #[must_use]
+    pub fn bytes(&self) -> Range<usize> {
+        self.bytes.clone()
+    }
 }
 
 /// A window of consecutive lines of one document, at one revision; or

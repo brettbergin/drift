@@ -12,7 +12,9 @@
 mod find;
 mod index;
 mod profile;
+mod search;
 
 pub use find::{Found, Ranked, rank};
 pub use index::{Entry, Kind, Workspace};
 pub use profile::{Profile, Project, Task};
+pub use search::{FileHits, Hit, Progress, Query, Replaced, Search, TextPattern};

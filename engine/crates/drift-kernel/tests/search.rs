@@ -1,0 +1,707 @@
+//! Search, through the engine's commands: across a folder's files, in
+//! one document, and picked out in the text on screen.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use drift_kernel::{Engine, MARK_BRACKET, MARK_FOUND};
+use serde_json::{Value, json};
+
+fn run(engine: &mut Engine, name: &str, args: Value) -> Value {
+    engine
+        .run(name, args)
+        .unwrap_or_else(|error| panic!("{name} failed: {error:?}"))
+}
+
+fn refused(engine: &mut Engine, name: &str, args: Value) -> &'static str {
+    engine
+        .run(name, args)
+        .expect_err("this should be refused")
+        .code
+}
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// A folder of files, gone when this is dropped.
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "drift-kernel-search-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        for (path, text) in files {
+            let whole = root.join(path);
+            fs::create_dir_all(whole.parent().unwrap()).unwrap();
+            fs::write(whole, text).unwrap();
+        }
+        Self(fs::canonicalize(&root).unwrap())
+    }
+
+    /// Opens the folder in `engine` and waits for its files.
+    fn open(&self, engine: &mut Engine) -> u64 {
+        let id = run(engine, "workspace.open", json!({"path": self.0}))["id"]
+            .as_u64()
+            .expect("an id");
+        run(engine, "workspace.wait", json!({"workspace": id}));
+        id
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.0.join(path)).unwrap()
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sample() -> Tree {
+    Tree::new(&[
+        ("a.txt", "first needle\nnothing\nNeedle and needle\n"),
+        ("src/b.rs", "fn needle() {}\n"),
+        ("c.txt", "none\n"),
+    ])
+}
+
+/// Runs a search to its end and answers with all it found.
+fn search(engine: &mut Engine, args: Value) -> Value {
+    let id = run(engine, "search.start", args)["search"]
+        .as_u64()
+        .expect("a search");
+    run(engine, "search.wait", json!({"search": id}));
+    run(engine, "search.poll", json!({"search": id}))
+}
+
+// MARK: Across files
+
+#[test]
+fn a_folder_is_searched_and_what_is_found_comes_back_by_file_and_line() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let found = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": "needle", "case_sensitive": true}),
+    );
+    assert_eq!(found["done"], json!(true));
+    assert_eq!(found["matches"], json!(3));
+    assert_eq!(found["matched_files"], json!(2));
+    assert_eq!(found["searched_files"], json!(3));
+    assert_eq!(found["truncated"], json!(false));
+    assert_eq!(
+        found["files"],
+        json!([
+            {"path": "a.txt", "hits": [
+                {"line": 0, "column": 6, "length": 6, "text": "first needle", "text_column": 6, "replaced": null},
+                {"line": 2, "column": 11, "length": 6, "text": "Needle and needle", "text_column": 11, "replaced": null},
+            ]},
+            {"path": "src/b.rs", "hits": [
+                {"line": 0, "column": 3, "length": 6, "text": "fn needle() {}", "text_column": 3, "replaced": null},
+            ]},
+        ])
+    );
+}
+
+#[test]
+fn the_options_of_a_search_are_its_arguments() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let any_case = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": "NEEDLE"}),
+    );
+    assert_eq!(
+        any_case["matches"],
+        json!(4),
+        "case is left out unless it is asked for"
+    );
+    let pattern = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": r"^fn \w+", "regex": true, "case_sensitive": true}),
+    );
+    assert_eq!(pattern["matches"], json!(1));
+    let only = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": "needle", "include": ["*.rs"]}),
+    );
+    assert_eq!(only["files"][0]["path"], json!("src/b.rs"));
+    assert_eq!(only["matched_files"], json!(1));
+    let with = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": "needle", "case_sensitive": true, "replacement": "pin", "limit": 2}),
+    );
+    assert_eq!(with["files"][0]["hits"][0]["replaced"], json!("pin"));
+    assert_eq!(with["matches"], json!(2));
+    assert_eq!(with["truncated"], json!(true));
+}
+
+#[test]
+fn only_what_is_new_is_handed_over_when_asked_from_a_place() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let id = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace": workspace, "pattern": "needle"}),
+    )["search"]
+        .as_u64()
+        .unwrap();
+    run(&mut engine, "search.wait", json!({"search": id}));
+    let rest = run(
+        &mut engine,
+        "search.poll",
+        json!({"search": id, "after": 1}),
+    );
+    assert_eq!(rest["files"].as_array().unwrap().len(), 1);
+    assert_eq!(rest["files"][0]["path"], json!("src/b.rs"));
+    assert_eq!(
+        rest["matched_files"],
+        json!(2),
+        "the counts are of everything"
+    );
+}
+
+#[test]
+fn a_new_search_of_a_folder_calls_off_the_one_before() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let first = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace": workspace, "pattern": "needle"}),
+    )["search"]
+        .as_u64()
+        .unwrap();
+    let second = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace": workspace, "pattern": "first"}),
+    )["search"]
+        .as_u64()
+        .unwrap();
+    assert_ne!(first, second);
+    assert_eq!(
+        refused(&mut engine, "search.poll", json!({"search": first})),
+        "no_such_search"
+    );
+    run(&mut engine, "search.wait", json!({"search": second}));
+    run(&mut engine, "search.cancel", json!({"search": second}));
+    assert_eq!(
+        refused(&mut engine, "search.poll", json!({"search": second})),
+        "no_such_search",
+        "a search that was called off is gone"
+    );
+}
+
+#[test]
+fn a_pattern_that_cannot_be_read_is_an_error_with_the_reason() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let error = engine
+        .run(
+            "search.start",
+            json!({"workspace": workspace, "pattern": "(", "regex": true}),
+        )
+        .expect_err("no search starts");
+    assert_eq!(error.code, "bad_pattern");
+    assert!(error.message.contains("unclosed"), "{}", error.message);
+    assert_eq!(
+        refused(
+            &mut engine,
+            "search.start",
+            json!({"workspace": 999, "pattern": "x"})
+        ),
+        "no_such_workspace"
+    );
+}
+
+#[test]
+fn text_that_is_open_and_not_saved_is_searched_as_it_is() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let view = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("c.txt")}),
+    )["view"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "a needle typed just now\n"}),
+    );
+    let found = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": "needle", "case_sensitive": true}),
+    );
+    let paths: Vec<&str> = found["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec!["a.txt", "c.txt", "src/b.rs"]);
+}
+
+#[test]
+fn replacing_writes_the_files_and_leaves_alone_the_ones_with_unsaved_changes() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    // One file open and clean, one open with something typed in it.
+    let clean = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("src/b.rs")}),
+    );
+    let dirty = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("a.txt")}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": dirty["view"], "text": "typed "}),
+    );
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace": workspace, "pattern": "needle", "case_sensitive": true, "replacement": "pin"}),
+    );
+    assert_eq!(done["files"], json!(["src/b.rs"]));
+    assert_eq!(done["replacements"], json!(1));
+    assert_eq!(done["skipped"], json!(["a.txt"]));
+    assert_eq!(done["failed"], json!([]));
+    assert_eq!(tree.read("src/b.rs"), "fn pin() {}\n");
+    assert_eq!(
+        tree.read("a.txt"),
+        "first needle\nnothing\nNeedle and needle\n"
+    );
+    // The open, unchanged document now shows what is on disk.
+    assert_eq!(done["reloaded"], json!([clean["id"]]));
+    let text = run(
+        &mut engine,
+        "doc.text",
+        json!({"view": clean["view"], "start": 0, "end": 100}),
+    );
+    assert_eq!(text, json!("fn pin() {}\n"));
+    let info = run(&mut engine, "doc.info", json!({"view": clean["view"]}));
+    assert_eq!(info["dirty"], json!(false));
+    assert_eq!(info["disk"], json!("unchanged"));
+}
+
+#[test]
+fn replacing_can_be_kept_to_some_of_the_files() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace": workspace, "pattern": "needle", "replacement": "pin", "files": ["a.txt"]}),
+    );
+    assert_eq!(done["files"], json!(["a.txt"]));
+    assert_eq!(done["replacements"], json!(3));
+    assert_eq!(tree.read("a.txt"), "first pin\nnothing\npin and pin\n");
+    assert_eq!(tree.read("src/b.rs"), "fn needle() {}\n");
+    assert_eq!(
+        refused(
+            &mut engine,
+            "search.replace",
+            json!({"workspace": workspace, "pattern": "needle"})
+        ),
+        "bad_arguments",
+        "a replace says what to put in"
+    );
+}
+
+// MARK: Picked out on screen
+
+/// The marks on each of the first `count` lines of `view`: the columns
+/// each starts and ends at, and its kind.
+fn marks(engine: &Engine, view: u64, count: u32) -> Vec<Vec<(u32, u32, u8)>> {
+    let viewport = engine.viewport(view, 0, count).expect("a viewport");
+    viewport
+        .lines
+        .iter()
+        .map(|line| {
+            viewport
+                .marks(line)
+                .iter()
+                .map(|mark| (mark.start, mark.end, mark.kind))
+                .collect()
+        })
+        .collect()
+}
+
+fn document(engine: &mut Engine, text: &str) -> u64 {
+    run(engine, "doc.new", json!({"text": text}))["view"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn what_is_being_looked_for_is_marked_in_every_document() {
+    let mut engine = Engine::new();
+    let one = document(&mut engine, "a needle\nno\nneedle needle\n");
+    let two = document(&mut engine, "\u{1d11e} needle\n");
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "pattern": "needle", "case_sensitive": true}),
+    );
+    assert_eq!(
+        marks(&engine, one, 3),
+        vec![
+            vec![(2, 8, MARK_FOUND)],
+            vec![],
+            vec![(0, 6, MARK_FOUND), (7, 13, MARK_FOUND)],
+        ]
+    );
+    // In UTF-16 columns: the clef is two.
+    assert_eq!(marks(&engine, two, 1), vec![vec![(3, 9, MARK_FOUND)]]);
+    run(&mut engine, "highlight.clear", json!({"slot": 0}));
+    assert_eq!(marks(&engine, one, 3), vec![vec![], vec![], vec![]]);
+}
+
+#[test]
+fn several_things_can_be_marked_at_once_each_in_its_own_kind() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "alpha beta alpha gamma\n");
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 3}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 1, "pattern": "alpha"}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 2, "pattern": "GAMMA"}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "pattern": r"b\w+", "regex": true}),
+    );
+    assert_eq!(
+        marks(&engine, view, 1),
+        vec![vec![
+            (0, 5, MARK_FOUND + 1),
+            (6, 10, MARK_FOUND),
+            (11, 16, MARK_FOUND + 1),
+            (17, 22, MARK_FOUND + 2),
+        ]]
+    );
+    assert_eq!(
+        run(&mut engine, "highlight.list", json!({})),
+        json!({"highlights": [
+            {"slot": 0, "pattern": r"b\w+", "regex": true, "case_sensitive": false, "whole_word": false},
+            {"slot": 1, "pattern": "alpha", "regex": false, "case_sensitive": false, "whole_word": false},
+            {"slot": 2, "pattern": "GAMMA", "regex": false, "case_sensitive": false, "whole_word": false},
+        ]})
+    );
+    // A slot set again is replaced.
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 1, "pattern": "alpha", "whole_word": true, "case_sensitive": true}),
+    );
+    run(&mut engine, "highlight.clear", json!({"slot": 0}));
+    run(&mut engine, "highlight.clear", json!({"slot": 2}));
+    assert_eq!(
+        marks(&engine, view, 1),
+        vec![vec![(0, 5, MARK_FOUND + 1), (11, 16, MARK_FOUND + 1)]]
+    );
+}
+
+#[test]
+fn the_bracket_by_the_caret_is_still_marked_among_them() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "f(needle)\n");
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 1}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "pattern": "needle"}),
+    );
+    assert_eq!(
+        marks(&engine, view, 1),
+        vec![vec![
+            (1, 2, MARK_BRACKET),
+            (2, 8, MARK_FOUND),
+            (8, 9, MARK_BRACKET)
+        ]]
+    );
+}
+
+#[test]
+fn a_highlight_that_cannot_be_read_or_has_no_slot_is_refused() {
+    let mut engine = Engine::new();
+    assert_eq!(
+        refused(
+            &mut engine,
+            "highlight.set",
+            json!({"slot": 0, "pattern": "(", "regex": true})
+        ),
+        "bad_pattern"
+    );
+    assert_eq!(
+        refused(
+            &mut engine,
+            "highlight.set",
+            json!({"slot": 99, "pattern": "x"})
+        ),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused(
+            &mut engine,
+            "highlight.set",
+            json!({"slot": 0, "pattern": ""})
+        ),
+        "bad_pattern"
+    );
+}
+
+// MARK: In one document
+
+fn selection(engine: &mut Engine, view: u64) -> (u64, u64) {
+    let state = run(engine, "view.state", json!({"view": view}));
+    (
+        state["selection"]["start"].as_u64().unwrap(),
+        state["selection"]["end"].as_u64().unwrap(),
+    )
+}
+
+#[test]
+fn find_selects_the_next_match_after_the_caret_and_goes_round() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "one two one\nthree one\n");
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    assert_eq!(found["found"], json!(true));
+    assert_eq!(found["wrapped"], json!(false));
+    assert_eq!(found["count"], json!(3));
+    assert_eq!(found["index"], json!(1));
+    assert_eq!(selection(&mut engine, view), (0, 3));
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    assert_eq!(found["index"], json!(2));
+    assert_eq!(selection(&mut engine, view), (8, 11));
+    run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    assert_eq!(selection(&mut engine, view), (18, 21));
+    let round = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    assert_eq!(round["wrapped"], json!(true));
+    assert_eq!(round["index"], json!(1));
+    assert_eq!(selection(&mut engine, view), (0, 3));
+}
+
+#[test]
+fn while_a_pattern_is_being_typed_its_match_stays_where_it_started() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "two one two one\n");
+    for (typed, selected) in [
+        ("o", (2, 3)),
+        ("on", (4, 6)),
+        ("one", (4, 7)),
+        ("one t", (4, 9)),
+    ] {
+        let found = run(
+            &mut engine,
+            "find.next",
+            json!({"view": view, "pattern": typed, "incremental": true}),
+        );
+        assert_eq!(found["found"], json!(true), "{typed}");
+        assert_eq!(selection(&mut engine, view), selected, "{typed}");
+    }
+    // Without it, the same pattern again moves on.
+    run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    assert_eq!(selection(&mut engine, view), (12, 15));
+}
+
+#[test]
+fn find_goes_backward_too() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "one two one\nthree one\n");
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 9}),
+    );
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "backward": true}),
+    );
+    assert_eq!(found["wrapped"], json!(false));
+    assert_eq!(selection(&mut engine, view), (0, 3));
+    let round = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "backward": true}),
+    );
+    assert_eq!(round["wrapped"], json!(true));
+    assert_eq!(selection(&mut engine, view), (18, 21));
+}
+
+#[test]
+fn find_with_nothing_to_find_leaves_the_caret_and_says_so() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "one two\n");
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 4}),
+    );
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "zebra"}),
+    );
+    assert_eq!(found["found"], json!(false));
+    assert_eq!(found["count"], json!(0));
+    assert_eq!(selection(&mut engine, view), (4, 4));
+    assert_eq!(
+        refused(
+            &mut engine,
+            "find.next",
+            json!({"view": view, "pattern": "(", "regex": true})
+        ),
+        "bad_pattern"
+    );
+}
+
+#[test]
+fn find_counts_in_utf16_units_and_takes_the_same_options() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "\u{1d11e} Cat cat category\n");
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "cat", "case_sensitive": true, "whole_word": true}),
+    );
+    assert_eq!(found["count"], json!(1));
+    assert_eq!(selection(&mut engine, view), (7, 10));
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": r"c\w+y", "regex": true}),
+    );
+    assert_eq!(found["found"], json!(true));
+    assert_eq!(selection(&mut engine, view), (11, 19));
+}
+
+#[test]
+fn replace_in_a_document_changes_the_selected_match_and_moves_on() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "one two one\n");
+    run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": "one", "replacement": "1"}),
+    );
+    assert_eq!(done["replaced"], json!(1));
+    assert_eq!(
+        run(
+            &mut engine,
+            "doc.text",
+            json!({"view": view, "start": 0, "end": 100})
+        ),
+        json!("1 two one\n")
+    );
+    assert_eq!(
+        selection(&mut engine, view),
+        (6, 9),
+        "the next one is selected"
+    );
+    // With no match selected, it only finds.
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 0}),
+    );
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": "one", "replacement": "1"}),
+    );
+    assert_eq!(done["replaced"], json!(0));
+    assert_eq!(selection(&mut engine, view), (6, 9));
+}
+
+#[test]
+fn replace_all_in_a_document_is_one_step_to_undo() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "get_a(x) get_b(y)\nget_c(z)\n");
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": r"get_(\w)\((\w)\)", "regex": true, "replacement": "$2.$1", "all": true}),
+    );
+    assert_eq!(done["replaced"], json!(3));
+    assert_eq!(done["count"], json!(0), "none are left to find");
+    assert_eq!(done["found"], json!(false));
+    assert_eq!(
+        run(
+            &mut engine,
+            "doc.text",
+            json!({"view": view, "start": 0, "end": 100})
+        ),
+        json!("x.a y.b\nz.c\n")
+    );
+    run(&mut engine, "edit.undo", json!({"view": view}));
+    assert_eq!(
+        run(
+            &mut engine,
+            "doc.text",
+            json!({"view": view, "start": 0, "end": 100})
+        ),
+        json!("get_a(x) get_b(y)\nget_c(z)\n")
+    );
+}

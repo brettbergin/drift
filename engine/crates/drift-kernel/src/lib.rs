@@ -20,6 +20,7 @@
 mod commands;
 mod document;
 mod estimate;
+mod search;
 mod syntax;
 mod viewport;
 mod workspace;
@@ -32,11 +33,13 @@ use serde_json::{Value, json};
 use commands::Target;
 use document::Document;
 use drift_syntax::{Languages, Packs, Role};
-use drift_workspace::Workspace;
+use drift_workspace::{Search, Workspace};
 pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
+use search::Highlight;
 pub use syntax::PARSE_NOW_BYTES;
 pub use viewport::{
-    LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET, MAX_LINE_BYTES, ViewLine, Viewport,
+    LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET, MARK_FOUND, MAX_LINE_BYTES, ViewLine,
+    Viewport,
 };
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.
@@ -119,6 +122,11 @@ pub struct Engine {
     languages: RefCell<Languages>,
     /// The open folders.
     workspaces: BTreeMap<u64, Workspace>,
+    /// The searches that are running or have run and not been let go
+    /// of, each with the folder it is a search of.
+    searches: BTreeMap<u64, (u64, Search)>,
+    /// What is picked out in every document's text, by slot.
+    highlights: BTreeMap<u8, Highlight>,
 }
 
 impl Default for Engine {
@@ -138,8 +146,14 @@ impl Engine {
             commands: BTreeMap::new(),
             languages: RefCell::new(Languages::new(Packs::default())),
             workspaces: BTreeMap::new(),
+            searches: BTreeMap::new(),
+            highlights: BTreeMap::new(),
         };
-        for command in commands::BUILT_IN.iter().chain(workspace::COMMANDS) {
+        for command in commands::BUILT_IN
+            .iter()
+            .chain(workspace::COMMANDS)
+            .chain(search::COMMANDS)
+        {
             engine.register(*command);
         }
         engine
@@ -311,7 +325,7 @@ impl Engine {
             Some((document, view)) => {
                 viewport.fill(&document.buffer, view, first_line, count);
                 document.paint(viewport, &mut self.languages.borrow_mut());
-                document.mark(viewport, view);
+                document.mark(viewport, view, &self.highlights);
                 true
             }
             None => false,

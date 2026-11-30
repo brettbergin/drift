@@ -1,0 +1,569 @@
+//! The commands for search: across a folder's files, in one document,
+//! and picked out in the text on screen.
+//!
+//! - `search.start` sets a search of a folder going and answers at
+//!   once; `search.poll` hands over what it has found since the place
+//!   asked from. A folder has one search at a time: starting another
+//!   calls off the one before. Text that is open and not saved is
+//!   searched as it is, not as it is on disk.
+//! - `search.replace` writes the files. A file that is open with
+//!   unsaved changes is left alone and named; one that is open and
+//!   unchanged is read again.
+//! - `highlight.set` picks text out in every document, in the lines a
+//!   viewport hands over. Slot 0 is what is being looked for; the slots
+//!   after it are pins, each drawn in a color of its own.
+//! - `find.next` and `find.replace` work in one document, through one
+//!   of its views.
+
+use std::collections::{HashMap, HashSet};
+
+use drift_buffer::{Selection, Selections};
+use drift_workspace::{Progress, Query, TextPattern};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::commands::{Target, parse, reload};
+use crate::document::Document;
+use crate::viewport::MOST_PINS;
+use crate::{CommandError, CommandSpec, Engine};
+
+/// A document larger than this is not searched by `find.next`: its
+/// text would have to be copied out whole for each key.
+const MOST_FIND_BYTES: usize = 64 * 1024 * 1024;
+
+/// What to look for: the part of a search, a highlight, and a find that
+/// is the same.
+#[derive(Clone, Deserialize)]
+struct Wanted {
+    pattern: String,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default)]
+    case_sensitive: bool,
+    #[serde(default)]
+    whole_word: bool,
+}
+
+impl Wanted {
+    fn compile(&self) -> Result<TextPattern, CommandError> {
+        TextPattern::new(
+            &self.pattern,
+            self.regex,
+            self.case_sensitive,
+            self.whole_word,
+        )
+        .map_err(bad_pattern)
+    }
+}
+
+fn bad_pattern(why: String) -> CommandError {
+    CommandError::new("bad_pattern", why)
+}
+
+/// Text picked out in every document.
+pub(crate) struct Highlight {
+    wanted: Wanted,
+    pub(crate) pattern: TextPattern,
+}
+
+#[derive(Deserialize)]
+struct StartArgs {
+    workspace: u64,
+    #[serde(flatten)]
+    wanted: Wanted,
+    #[serde(default)]
+    include: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+    replacement: Option<String>,
+    #[serde(default)]
+    limit: usize,
+}
+
+#[derive(Deserialize)]
+struct ReplaceArgs {
+    workspace: u64,
+    #[serde(flatten)]
+    wanted: Wanted,
+    #[serde(default)]
+    include: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+    replacement: String,
+    /// The files to change, by their paths from the root. All that
+    /// match, when left out.
+    files: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct SearchArgs {
+    search: u64,
+    #[serde(default)]
+    after: usize,
+}
+
+impl Engine {
+    /// The documents open on files under the folder `workspace`, by
+    /// each file's path from the folder's root.
+    fn open_under(&self, workspace: u64) -> Result<Vec<(String, &Document)>, CommandError> {
+        let root = self.workspace(workspace)?.root().to_path_buf();
+        Ok(self
+            .documents
+            .values()
+            .filter_map(|document| {
+                let rest = document.path()?.strip_prefix(&root).ok()?;
+                let parts: Vec<String> = rest
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                Some((parts.join("/"), document))
+            })
+            .collect())
+    }
+}
+
+/// Sets a search of a folder going. Whatever search that folder had is
+/// called off.
+fn search_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let StartArgs {
+        workspace,
+        wanted,
+        include,
+        exclude,
+        replacement,
+        limit,
+    } = parse(args)?;
+    // What is open and not saved is searched as it is now.
+    let unsaved: HashMap<String, String> = engine
+        .open_under(workspace)?
+        .into_iter()
+        .filter(|(_, document)| document.buffer.is_dirty())
+        .map(|(path, document)| {
+            let text = document.buffer.text();
+            (path, text.slice_to_string(0..text.len_bytes()))
+        })
+        .collect();
+    let query = Query {
+        pattern: wanted.pattern,
+        regex: wanted.regex,
+        case_sensitive: wanted.case_sensitive,
+        whole_word: wanted.whole_word,
+        include,
+        exclude,
+        replacement,
+        unsaved,
+        limit,
+    };
+    let search = engine
+        .workspace(workspace)?
+        .search(query)
+        .map_err(bad_pattern)?;
+    engine.searches.retain(|_, (of, _)| *of != workspace);
+    let id = engine.next_id();
+    engine.searches.insert(id, (workspace, search));
+    Ok(json!({"search": id}))
+}
+
+fn no_such_search(id: u64) -> CommandError {
+    CommandError::new("no_such_search", format!("there is no search {id}"))
+}
+
+fn progress(found: &Progress) -> Value {
+    let files: Vec<Value> = found
+        .files
+        .iter()
+        .map(|file| {
+            let hits: Vec<Value> = file
+                .hits
+                .iter()
+                .map(|hit| {
+                    json!({
+                        "line": hit.line,
+                        "column": hit.column,
+                        "length": hit.length,
+                        "text": hit.text,
+                        "text_column": hit.text_column,
+                        "replaced": hit.replaced,
+                    })
+                })
+                .collect();
+            json!({"path": file.path, "hits": hits})
+        })
+        .collect();
+    json!({
+        "files": files,
+        "done": found.done,
+        "cancelled": found.cancelled,
+        "truncated": found.truncated,
+        "searched_files": found.searched_files,
+        "matched_files": found.matched_files,
+        "matches": found.matches,
+    })
+}
+
+/// What a search has found: the files with matches after the first
+/// `after` of them, and how far it has got.
+fn search_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let SearchArgs { search, after } = parse(args)?;
+    let (_, running) = engine
+        .searches
+        .get(&search)
+        .ok_or_else(|| no_such_search(search))?;
+    Ok(progress(&running.poll(after)))
+}
+
+/// Does not answer until a search is over. For tests and measurements.
+fn search_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let SearchArgs { search, .. } = parse(args)?;
+    let (_, running) = engine
+        .searches
+        .get(&search)
+        .ok_or_else(|| no_such_search(search))?;
+    running.wait();
+    Ok(Value::Null)
+}
+
+/// Calls a search off and forgets it.
+fn search_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let SearchArgs { search, .. } = parse(args)?;
+    engine
+        .searches
+        .remove(&search)
+        .map(|_| Value::Null)
+        .ok_or_else(|| no_such_search(search))
+}
+
+/// Replaces every match in a folder's files with something else, in
+/// the files themselves.
+fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ReplaceArgs {
+        workspace,
+        wanted,
+        include,
+        exclude,
+        replacement,
+        files,
+    } = parse(args)?;
+    // A file open with unsaved changes is not written under them; one
+    // open and unchanged is read again afterwards.
+    let mut leave = HashSet::new();
+    let mut unchanged: HashMap<String, u64> = HashMap::new();
+    for (path, document) in engine.open_under(workspace)? {
+        if document.buffer.is_dirty() {
+            leave.insert(path);
+        } else {
+            unchanged.insert(path, document.id);
+        }
+    }
+    let query = Query {
+        pattern: wanted.pattern,
+        regex: wanted.regex,
+        case_sensitive: wanted.case_sensitive,
+        whole_word: wanted.whole_word,
+        include,
+        exclude,
+        replacement: Some(replacement),
+        ..Query::default()
+    };
+    let done = engine
+        .workspace(workspace)?
+        .replace(query, files.as_deref(), &leave)
+        .map_err(bad_pattern)?;
+    let mut reloaded = Vec::new();
+    for path in &done.files {
+        if let Some(id) = unchanged.get(path)
+            && let Some(document) = engine.documents.get_mut(id)
+            && reload(document).is_ok()
+        {
+            reloaded.push(*id);
+        }
+    }
+    let failed: Vec<Value> = done
+        .failed
+        .iter()
+        .map(|(path, why)| json!({"path": path, "why": why}))
+        .collect();
+    Ok(json!({
+        "files": done.files,
+        "replacements": done.replacements,
+        "skipped": done.skipped,
+        "failed": failed,
+        "reloaded": reloaded,
+    }))
+}
+
+// MARK: Highlights
+
+#[derive(Deserialize)]
+struct SlotArgs {
+    slot: u8,
+}
+
+#[derive(Deserialize)]
+struct HighlightArgs {
+    slot: u8,
+    #[serde(flatten)]
+    wanted: Wanted,
+}
+
+fn check(slot: u8) -> Result<(), CommandError> {
+    if slot > MOST_PINS {
+        return Err(CommandError::new(
+            "bad_arguments",
+            format!("slot: there are slots 0 to {MOST_PINS}; {slot} is not one"),
+        ));
+    }
+    Ok(())
+}
+
+/// Picks text out in every document: slot 0 is what is being looked
+/// for, and the slots after it are pins.
+fn highlight_set(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HighlightArgs { slot, wanted } = parse(args)?;
+    check(slot)?;
+    let pattern = wanted.compile()?;
+    engine
+        .highlights
+        .insert(slot, Highlight { wanted, pattern });
+    Ok(Value::Null)
+}
+
+fn highlight_clear(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let SlotArgs { slot } = parse(args)?;
+    check(slot)?;
+    engine.highlights.remove(&slot);
+    Ok(Value::Null)
+}
+
+fn highlight_list(engine: &mut Engine, _args: Value) -> Result<Value, CommandError> {
+    let listed: Vec<Value> = engine
+        .highlights
+        .iter()
+        .map(|(slot, highlight)| {
+            json!({
+                "slot": slot,
+                "pattern": highlight.wanted.pattern,
+                "regex": highlight.wanted.regex,
+                "case_sensitive": highlight.wanted.case_sensitive,
+                "whole_word": highlight.wanted.whole_word,
+            })
+        })
+        .collect();
+    Ok(json!({"highlights": listed}))
+}
+
+// MARK: In one document
+
+#[derive(Deserialize)]
+struct FindArgs {
+    #[serde(flatten)]
+    target: Target,
+    #[serde(flatten)]
+    wanted: Wanted,
+    /// Toward the start of the text.
+    #[serde(default)]
+    backward: bool,
+    /// Whether the pattern is still being typed: the match is looked
+    /// for from where the selection starts, so that it stays put while
+    /// it grows, and not from where it ends.
+    #[serde(default)]
+    incremental: bool,
+}
+
+#[derive(Deserialize)]
+struct FindReplaceArgs {
+    #[serde(flatten)]
+    target: Target,
+    #[serde(flatten)]
+    wanted: Wanted,
+    replacement: String,
+    /// Every match in the document, in one step to undo.
+    #[serde(default)]
+    all: bool,
+}
+
+/// All of a document's text, to look through.
+fn whole_text(document: &Document) -> Result<String, CommandError> {
+    let text = document.buffer.text();
+    if text.len_bytes() > MOST_FIND_BYTES {
+        return Err(CommandError::new(
+            "too_large",
+            "this document is too large to search this way",
+        ));
+    }
+    Ok(text.slice_to_string(0..text.len_bytes()))
+}
+
+/// Selects, in view number `view` of `document`, the match of
+/// `matches` that follows the selection: the first that starts at or
+/// after `from`, or with `backward` the last that ends at or before
+/// it, going round if there is none. Answers with what a find says.
+fn select_match(
+    document: &mut Document,
+    view: usize,
+    matches: &[(usize, usize)],
+    from: usize,
+    backward: bool,
+) -> Value {
+    let chosen = if backward {
+        matches.iter().rposition(|(_, end)| *end <= from)
+    } else {
+        matches.iter().position(|(start, _)| *start >= from)
+    };
+    let (index, wrapped) = match (chosen, matches.is_empty()) {
+        (_, true) => {
+            let mut answer = document.change(view, false);
+            answer["found"] = json!(false);
+            answer["wrapped"] = json!(false);
+            answer["count"] = json!(0);
+            answer["index"] = json!(0);
+            return answer;
+        }
+        (Some(index), _) => (index, false),
+        (None, _) => (if backward { matches.len() - 1 } else { 0 }, true),
+    };
+    let (start, end) = matches[index];
+    document
+        .buffer
+        .set_selections(Selections::single(Selection::new(start, end)));
+    let mut answer = document.change(view, false);
+    answer["found"] = json!(true);
+    answer["wrapped"] = json!(wrapped);
+    answer["count"] = json!(matches.len());
+    answer["index"] = json!(index + 1);
+    answer
+}
+
+/// Selects the next match of a pattern in a document, after the
+/// selection or before it, going round at the ends.
+fn find_next(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let FindArgs {
+        target,
+        wanted,
+        backward,
+        incremental,
+    } = parse(args)?;
+    let pattern = wanted.compile()?;
+    let (document, view) = engine.target(&target)?;
+    document.buffer.set_current_view(view);
+    let text = whole_text(document)?;
+    let matches = pattern.matches(text.as_bytes());
+    let selected = document.selections(view).primary();
+    let from = if backward || incremental {
+        selected.start()
+    } else {
+        selected.end()
+    };
+    Ok(select_match(document, view, &matches, from, backward))
+}
+
+/// Replaces the selected match with something else and selects the
+/// next one; or, with `all`, replaces every match in the document in
+/// one step. With no match selected it only finds the next.
+fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let FindReplaceArgs {
+        target,
+        wanted,
+        replacement,
+        all,
+    } = parse(args)?;
+    let pattern = wanted.compile()?;
+    let (document, view) = engine.target(&target)?;
+    document.buffer.set_current_view(view);
+    let text = whole_text(document)?;
+    let matches = pattern.matches(text.as_bytes());
+    let selected = document.selections(view).primary();
+    let chosen: Vec<(usize, usize)> = if all {
+        matches.clone()
+    } else {
+        matches
+            .iter()
+            .copied()
+            .filter(|found| *found == (selected.start(), selected.end()))
+            .collect()
+    };
+    // From the last to the first, so that the places of the ones still
+    // to do are not moved by the ones done.
+    let mut after = selected.end();
+    document.buffer.begin_undo_group();
+    for (start, end) in chosen.iter().rev() {
+        let becomes = pattern.replacement(text.as_bytes(), *start, &replacement, wanted.regex);
+        after = start + becomes.len();
+        document.buffer.replace(*start..*end, &becomes);
+    }
+    document.buffer.end_undo_group();
+    // What is left to find, in the text as it is now.
+    let text = whole_text(document)?;
+    let matches = pattern.matches(text.as_bytes());
+    let mut answer = if all {
+        // Every match is gone, unless what replaced one matches too;
+        // the selection is left where the edits carried it.
+        let mut answer = document.change(view, !chosen.is_empty());
+        answer["found"] = json!(false);
+        answer["wrapped"] = json!(false);
+        answer["count"] = json!(matches.len());
+        answer["index"] = json!(0);
+        answer
+    } else {
+        // On to the next one.
+        let mut answer = select_match(document, view, &matches, after, false);
+        answer["changed"] = json!(!chosen.is_empty());
+        answer
+    };
+    answer["replaced"] = json!(chosen.len());
+    Ok(answer)
+}
+
+/// The commands for search.
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "find.next",
+        title: "Find Next",
+        run: find_next,
+    },
+    CommandSpec {
+        name: "find.replace",
+        title: "Replace",
+        run: find_replace,
+    },
+    CommandSpec {
+        name: "highlight.clear",
+        title: "Clear a Highlight",
+        run: highlight_clear,
+    },
+    CommandSpec {
+        name: "highlight.list",
+        title: "List Highlights",
+        run: highlight_list,
+    },
+    CommandSpec {
+        name: "highlight.set",
+        title: "Highlight Text",
+        run: highlight_set,
+    },
+    CommandSpec {
+        name: "search.cancel",
+        title: "Call Off a Search",
+        run: search_cancel,
+    },
+    CommandSpec {
+        name: "search.poll",
+        title: "Search Results",
+        run: search_poll,
+    },
+    CommandSpec {
+        name: "search.replace",
+        title: "Replace in Files",
+        run: search_replace,
+    },
+    CommandSpec {
+        name: "search.start",
+        title: "Search in Files",
+        run: search_start,
+    },
+    CommandSpec {
+        name: "search.wait",
+        title: "Finish a Search",
+        run: search_wait,
+    },
+];

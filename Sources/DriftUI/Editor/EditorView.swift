@@ -1069,11 +1069,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                     selectedRects.append(rect)
                 }
 
-                for mark in UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count))
-                    where Int32(mark.kind) == DRIFT_MARK_BRACKET {
+                for mark in UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count)) {
                     let start = offset(of: UInt64(mark.start), on: shapedLine)
                     let end = offset(of: UInt64(mark.end), on: shapedLine)
-                    drawBracketMark(CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight), in: context)
+                    draw(mark, in: CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight), context)
                 }
 
                 context.textPosition = CGPoint(x: lineX, y: baseline)
@@ -1189,14 +1188,14 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                         selectedRects.append(rect)
                     }
 
-                    for mark in marks where Int32(mark.kind) == DRIFT_MARK_BRACKET {
+                    for mark in marks {
                         // The part of the mark on this row.
                         let from = max(Int(mark.start), columns.lowerBound)
                         let to = min(Int(mark.end), columns.upperBound)
                         guard from < to else { continue }
                         let start = layout.x(of: from, row: row)
                         let end = layout.x(of: to, row: row)
-                        drawBracketMark(CGRect(x: origin.x + start, y: rowTop, width: end - start, height: lineHeight), in: context)
+                        draw(mark, in: CGRect(x: origin.x + start, y: rowTop, width: end - start, height: lineHeight), context)
                     }
 
                     context.textPosition = CGPoint(x: rowX, y: baseline)
@@ -1247,6 +1246,30 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let box = cell.insetBy(dx: 0, dy: 1)
         context.setFillColor(theme.bracketMark.cgColor)
         context.addPath(CGPath(roundedRect: box, cornerWidth: 2, cornerHeight: 2, transform: nil))
+        context.fillPath()
+    }
+
+    /// Draws one mark behind the text it is on, which is in `cells`: a
+    /// bracket and its partner in a box, what is being looked for and
+    /// what is pinned each on a color of its own.
+    private func draw(_ mark: DriftMark, in cells: CGRect, _ context: CGContext) {
+        let kind = Int32(mark.kind)
+        if kind == DRIFT_MARK_BRACKET {
+            drawBracketMark(cells, in: context)
+            return
+        }
+        let color: NSColor
+        if kind == DRIFT_MARK_FOUND {
+            color = theme.foundMark
+        } else if kind > DRIFT_MARK_FOUND, !theme.pinMarks.isEmpty {
+            // The pins after the first, each the next color, and round
+            // again past the last.
+            color = theme.pinMarks[Int(kind - DRIFT_MARK_FOUND - 1) % theme.pinMarks.count]
+        } else {
+            return
+        }
+        context.setFillColor(color.cgColor)
+        context.addPath(CGPath(roundedRect: cells.insetBy(dx: 0, dy: 1), cornerWidth: 2, cornerHeight: 2, transform: nil))
         context.fillPath()
     }
 
