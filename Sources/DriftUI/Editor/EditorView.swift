@@ -1518,6 +1518,18 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         perform { try document.paste(text.replacingOccurrences(of: "\r\n", with: "\n")) }
     }
 
+    @objc public func toggleComment(_: Any?) {
+        perform { try document.toggleComment() }
+    }
+
+    @objc public func expandSelection(_: Any?) {
+        perform { try document.expandSelection() }
+    }
+
+    @objc public func shrinkSelection(_: Any?) {
+        perform { try document.shrinkSelection() }
+    }
+
     @objc public func selectNextOccurrence(_: Any?) {
         perform { try document.selectNextOccurrence() }
     }

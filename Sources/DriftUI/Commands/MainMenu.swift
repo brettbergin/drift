@@ -73,11 +73,16 @@ public enum MainMenu {
             ShellCommand("edit.copy", "Copy", #selector(EditorView.copy(_:)), "cmd+c"),
             ShellCommand("edit.paste", "Paste", #selector(EditorView.paste(_:)), "cmd+v"),
             ShellCommand("edit.select_all", "Select All", #selector(NSResponder.selectAll(_:)), "cmd+a"),
+            nil,
+            ShellCommand("edit.toggle_comment", "Toggle Comment", #selector(EditorView.toggleComment(_:)), "cmd+/"),
         ]),
         ("Selection", [
             ShellCommand("selection.select_next_occurrence", "Select Next Occurrence", #selector(EditorView.selectNextOccurrence(_:)), "cmd+opt+e"),
             ShellCommand("selection.add_cursor_above", "Add Cursor Above", #selector(EditorView.addCursorAbove(_:)), "ctrl+shift+up"),
             ShellCommand("selection.add_cursor_below", "Add Cursor Below", #selector(EditorView.addCursorBelow(_:)), "ctrl+shift+down"),
+            nil,
+            ShellCommand("selection.expand", "Expand Selection", #selector(EditorView.expandSelection(_:)), "ctrl+shift+cmd+right"),
+            ShellCommand("selection.shrink", "Shrink Selection", #selector(EditorView.shrinkSelection(_:)), "ctrl+shift+cmd+left"),
         ]),
         ("View", [
             ShellCommand("pane.split_right", "Split Right", #selector(EditorWindowController.splitRight(_:)), "cmd+d"),

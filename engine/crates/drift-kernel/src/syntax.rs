@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use drift_buffer::{Buffer, Changes, TextChange};
 use drift_rope::Rope;
-use drift_syntax::{Language, Languages, Span, Syntax, Tree, parse_apart};
+use drift_syntax::{Language, Languages, Role, Span, Syntax, Tree, parse_apart};
 
 /// The most text that is parsed before a file is shown. More than this
 /// is parsed apart, and shown uncolored until that is done.
@@ -200,6 +200,21 @@ impl DocSyntax {
                 self.syntax.parse(text);
             }
         }
+    }
+
+    /// The bytes of the next larger thing the tree sees around `range`.
+    pub fn enclosing(&self, range: Range<usize>) -> Option<Range<usize>> {
+        self.syntax.enclosing(range)
+    }
+
+    /// Whether the byte at `offset` is code: not in a string or a
+    /// comment, as the tree has it.
+    pub fn is_code(&self, text: &Rope, offset: usize, languages: &mut Languages) -> bool {
+        !self
+            .syntax
+            .highlight(text, offset..offset + 1, languages)
+            .iter()
+            .any(|span| matches!(span.role, Role::String | Role::Comment | Role::Escape))
     }
 
     /// Whether the colors may change without the text changing: a parse

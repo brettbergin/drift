@@ -357,4 +357,25 @@ public final class EditorDocument {
     public func selectNextOccurrence() throws(EngineError) -> DocumentChange {
         try change(.cursorSelectNextOccurrence, target)
     }
+
+    /// Comments out the lines the cursors are on, or brings them back,
+    /// the way the document's language writes a comment.
+    @discardableResult
+    public func toggleComment() throws(EngineError) -> DocumentChange {
+        try change(.editToggleComment, target)
+    }
+
+    /// Grows every selection to the next larger thing the language sees
+    /// around it.
+    @discardableResult
+    public func expandSelection() throws(EngineError) -> DocumentChange {
+        try change(.selectionExpand, target)
+    }
+
+    /// Goes back to what the selections were before the last
+    /// `expandSelection`, if they have not been moved since.
+    @discardableResult
+    public func shrinkSelection() throws(EngineError) -> DocumentChange {
+        try change(.selectionShrink, target)
+    }
 }

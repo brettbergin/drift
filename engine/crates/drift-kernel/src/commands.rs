@@ -251,6 +251,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         is_binary: loaded.is_binary,
         language: None,
         language_chosen: false,
+        grown: None,
         syntax: RefCell::new(None),
     };
     document.detect_language(engine.languages.get_mut());
@@ -478,9 +479,91 @@ fn edit_delete_to(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     })
 }
 
+/// Return: a new line under the one it left, a level further in after
+/// a bracket or whatever the document's language says opens a block,
+/// unless that is in a comment or a string.
 fn edit_newline(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
-    edit(engine, &target, Buffer::newline)
+    with_language(engine, &target, |document, languages| {
+        let after = document
+            .language
+            .as_ref()
+            .and_then(|(name, _)| languages.packs().pack(name))
+            .map(|pack| pack.indent.after.clone())
+            .unwrap_or_default();
+        // The text as it is before the new line goes in: a copy of the
+        // rope is a pointer.
+        let text = document.buffer.text().clone();
+        let languages = RefCell::new(languages);
+        let syntax = document.syntax.get_mut().as_ref();
+        document.buffer.newline_in(&after, |offset| match syntax {
+            Some(syntax) => syntax.is_code(&text, offset, &mut languages.borrow_mut()),
+            None => crate::document::is_code_in_any_text(&text, offset),
+        });
+    })
+}
+
+/// Runs `action` on the document a command is for, with the languages
+/// at hand, and answers with what changed.
+fn with_language(
+    engine: &mut Engine,
+    target: &Target,
+    action: impl FnOnce(&mut Document, &mut Languages),
+) -> Result<Value, CommandError> {
+    let (document, view) = engine.target(target)?;
+    let id = document.id;
+    engine.with_languages(id, |document, languages| {
+        document.buffer.set_current_view(view);
+        let before = document.buffer.revision();
+        action(document, languages);
+        document.change(view, document.buffer.revision() != before)
+    })
+}
+
+/// What an Expand or Shrink Selection left: `changed` says whether the
+/// selections are other than they were, since the text never is.
+fn reselect(
+    engine: &mut Engine,
+    args: Value,
+    action: impl FnOnce(&mut Document, usize),
+) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    document.buffer.set_current_view(view);
+    let before = document.selections(view).clone();
+    action(document, view);
+    let changed = *document.selections(view) != before;
+    Ok(document.change(view, changed))
+}
+
+fn selection_expand(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    reselect(engine, args, Document::expand_selection)
+}
+
+fn selection_shrink(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    reselect(engine, args, Document::shrink_selection)
+}
+
+/// Comments out the lines the cursors are on, or brings them back, in
+/// the way the document's language writes a comment. Text in no
+/// language has no comment to toggle.
+fn edit_toggle_comment(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    with_language(engine, &target, |document, languages| {
+        let comment = document
+            .language
+            .as_ref()
+            .and_then(|(name, _)| languages.packs().pack(name))
+            .map(|pack| pack.comment.clone())
+            .unwrap_or_default();
+        document.buffer.toggle_comment(
+            comment.line.as_deref(),
+            comment
+                .block
+                .as_ref()
+                .map(|(open, close)| (open.as_str(), close.as_str())),
+        );
+    })
 }
 
 fn edit_delete(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -866,6 +949,21 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "syntax.wait",
         title: "Finish Parsing",
         run: syntax_wait,
+    },
+    CommandSpec {
+        name: "selection.expand",
+        title: "Expand Selection",
+        run: selection_expand,
+    },
+    CommandSpec {
+        name: "selection.shrink",
+        title: "Shrink Selection",
+        run: selection_shrink,
+    },
+    CommandSpec {
+        name: "edit.toggle_comment",
+        title: "Toggle Comment",
+        run: edit_toggle_comment,
     },
     CommandSpec {
         name: "doc.set_language",

@@ -372,6 +372,24 @@ impl Syntax {
         self.tree.as_ref()
     }
 
+    /// The bytes of the smallest thing in the tree that holds all of
+    /// `range` and more. None before the first parse, and when `range`
+    /// is already everything.
+    #[must_use]
+    pub fn enclosing(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let tree = self.tree.as_ref()?;
+        let mut node = tree
+            .root_node()
+            .descendant_for_byte_range(range.start, range.end)?;
+        loop {
+            let found = node.byte_range();
+            if found.start <= range.start && range.end <= found.end && found.len() > range.len() {
+                return Some(found);
+            }
+            node = node.parent()?;
+        }
+    }
+
     /// Whether the tree is the tree of the text as it is now. False
     /// before the first parse and after an edit.
     #[must_use]

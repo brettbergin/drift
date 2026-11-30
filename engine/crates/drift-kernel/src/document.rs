@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
-use drift_buffer::{Buffer, IndentStyle, Selections, floor_grapheme};
+use drift_buffer::{Buffer, IndentStyle, Selection, Selections, floor_grapheme};
 use drift_syntax::Languages;
 use serde_json::{Value, json};
 
@@ -36,10 +36,31 @@ pub struct Document {
     /// Whether the language was chosen (`doc.set_language`) and not
     /// worked out, so that it stays when the file's name changes.
     pub language_chosen: bool,
+    /// What Expand Selection has done, so that Shrink Selection can
+    /// undo it: the view it was done in, the selections it started from
+    /// at each step, and the selections it left. It holds only while
+    /// that view's selections are still the ones it left.
+    pub grown: Option<(usize, Vec<Selections>, Selections)>,
     /// The document's tree, when its pack has a grammar that loads. In a
     /// cell because a viewport, which only reads, is what takes in a
     /// parse that finished elsewhere.
     pub syntax: RefCell<Option<DocSyntax>>,
+}
+
+/// Whether the byte at `offset` of `text` is code, by the rules any
+/// text is colored by: not in quotes that close, and not in a comment.
+pub fn is_code_in_any_text(text: &drift_rope::Rope, offset: usize) -> bool {
+    let line = text.line_range(text.byte_to_line(offset));
+    let within = offset - line.start;
+    let shown = text.slice_to_string(line);
+    !drift_syntax::generic::highlight(&shown).iter().any(|span| {
+        span.start <= within
+            && within < span.end
+            && matches!(
+                span.role,
+                drift_syntax::Role::String | drift_syntax::Role::Comment
+            )
+    })
 }
 
 impl Document {
@@ -57,8 +78,59 @@ impl Document {
             is_binary: false,
             language: None,
             language_chosen: false,
+            grown: None,
             syntax: RefCell::new(None),
         }
+    }
+
+    /// Expand Selection: every selection of view number `view` grows to
+    /// the next larger thing around it. The tree says what that is; with
+    /// no tree it is the word, the line, and then everything.
+    pub fn expand_selection(&mut self, view: usize) {
+        let now = self.selections(view).clone();
+        let grown = {
+            let syntax = self.syntax.get_mut();
+            let buffer = &self.buffer;
+            now.map(|item| {
+                let wider = match syntax.as_ref() {
+                    Some(syntax) => syntax.enclosing(item.range()),
+                    None => buffer.wider(item.range()),
+                };
+                match wider {
+                    Some(range) => Selection::new(range.start, range.end),
+                    None => item,
+                }
+            })
+        };
+        if grown == now {
+            return;
+        }
+        // The way back, kept only while it is still this view's.
+        let mut steps = match self.grown.take() {
+            Some((of, steps, left)) if of == view && left == now => steps,
+            _ => Vec::new(),
+        };
+        steps.push(now);
+        self.buffer.set_selections(grown);
+        self.grown = Some((view, steps, self.selections(view).clone()));
+    }
+
+    /// Shrink Selection: back to what the selections of view number
+    /// `view` were before the last Expand Selection, if they have not
+    /// been moved since.
+    pub fn shrink_selection(&mut self, view: usize) {
+        let now = self.selections(view).clone();
+        let Some((of, mut steps, left)) = self.grown.take() else {
+            return;
+        };
+        if of != view || left != now {
+            return;
+        }
+        let Some(before) = steps.pop() else {
+            return;
+        };
+        self.buffer.set_selections(before);
+        self.grown = Some((view, steps, self.selections(view).clone()));
     }
 
     /// Puts the document in the pack called `name`, or in none, and

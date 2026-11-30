@@ -64,9 +64,12 @@ terminal split an editor.
 | `edit.copy` | Copy | `cmd+c` |
 | `edit.paste` | Paste | `cmd+v` |
 | `edit.select_all` | Select All | `cmd+a` |
+| `edit.toggle_comment` | Toggle Comment: comment out the cursors' lines the language's way, or bring them back | `cmd+/` |
 | `selection.select_next_occurrence` | Select Next Occurrence | `cmd+opt+e` |
 | `selection.add_cursor_above` | Add Cursor Above | `ctrl+shift+up` |
 | `selection.add_cursor_below` | Add Cursor Below | `ctrl+shift+down` |
+| `selection.expand` | Expand Selection: to the next larger thing the language sees around it | `ctrl+shift+cmd+right` |
+| `selection.shrink` | Shrink Selection: back the way Expand Selection came | `ctrl+shift+cmd+left` |
 | `pane.split_right` | Split Right | `cmd+d` |
 | `pane.split_down` | Split Down | `cmd+shift+d` |
 | `pane.focus_left` | Focus Pane Left | `cmd+opt+left` |

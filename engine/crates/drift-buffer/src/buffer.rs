@@ -509,6 +509,26 @@ impl Buffer {
         self.history.seal();
     }
 
+    /// What `range` grows to with nothing known about the text: the
+    /// word it is in, then its line, then everything. None when it is
+    /// everything already.
+    #[must_use]
+    pub fn wider(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let holds = |outer: &Range<usize>| {
+            outer.start <= range.start && range.end <= outer.end && outer.len() > range.len()
+        };
+        let (start, end) = word_around(&self.text, range.start);
+        if holds(&(start..end)) {
+            return Some(start..end);
+        }
+        let line = self.line_text_range(self.text.byte_to_line(range.start));
+        if holds(&line) {
+            return Some(line);
+        }
+        let all = 0..self.text.len_bytes();
+        holds(&all).then_some(all)
+    }
+
     /// Selects the line at `offset` with its line break, as a triple click
     /// does.
     pub fn select_line_at(&mut self, offset: usize) {
@@ -746,6 +766,197 @@ impl Buffer {
             })
             .collect();
         self.replace_selections(EditKind::Other, |index, _| format!("\n{}", indents[index]));
+    }
+
+    /// Return, in a language. A new line starts under the line it left,
+    /// and one level further in when that line opened something: a
+    /// bracket, or one of `after` (Python's `:`). Between a bracket and
+    /// its partner, the partner goes down to a line of its own.
+    ///
+    /// `is_code` says whether the byte at an offset is code and not a
+    /// comment or a string, where nothing opens anything.
+    pub fn newline_in(&mut self, after: &[String], is_code: impl Fn(usize) -> bool) {
+        let unit = match self.indent {
+            IndentStyle::Tabs => "\t".to_owned(),
+            IndentStyle::Spaces(width) => " ".repeat(width.max(1)),
+        };
+        // For each cursor: what it is replaced with, and how far into
+        // that the caret ends up.
+        let plans: Vec<(Range<usize>, String, usize)> = self
+            .selections()
+            .items()
+            .iter()
+            .map(|item| {
+                let line_start = self.text.line_to_byte(self.text.byte_to_line(item.start()));
+                let blank = self.leading_blank(line_start..item.start());
+                let indent = self.text.slice_to_string(line_start..line_start + blank);
+                let before = self.text.slice_to_string(line_start..item.start());
+                let said = before.trim_end();
+                let last = said.chars().last();
+                let code =
+                    last.is_some_and(|last| is_code(line_start + said.len() - last.len_utf8()));
+                let bracket = last.filter(|last| matches!(last, '(' | '[' | '{'));
+                let opens = code
+                    && (bracket.is_some()
+                        || after
+                            .iter()
+                            .any(|token| !token.is_empty() && said.ends_with(token.as_str())));
+                if !opens {
+                    let text = format!("\n{indent}");
+                    let caret = text.len();
+                    return (item.range(), text, caret);
+                }
+                let partner = bracket.map(|bracket| match bracket {
+                    '(' => ')',
+                    '[' => ']',
+                    _ => '}',
+                });
+                let inner = format!("\n{indent}{unit}");
+                let caret = inner.len();
+                if partner.is_some() && self.text.char_at(item.end()) == partner {
+                    (item.range(), format!("{inner}\n{indent}"), caret)
+                } else {
+                    (item.range(), inner, caret)
+                }
+            })
+            .collect();
+
+        // Where each caret is once all of them have been replaced.
+        let mut order: Vec<usize> = (0..plans.len()).collect();
+        order.sort_by_key(|&index| plans[index].0.start);
+        let mut carets = vec![0; plans.len()];
+        let mut shift = 0isize;
+        for index in order {
+            let (range, text, caret) = &plans[index];
+            carets[index] = range.start.saturating_add_signed(shift) + caret;
+            shift += text.len() as isize - range.len() as isize;
+        }
+        let mut next = 0;
+        let after_edit = self.views[self.current].map(|_| {
+            next += 1;
+            Selection::caret(carets[next - 1])
+        });
+        let edits = plans
+            .into_iter()
+            .map(|(range, text, _)| Edit { range, text })
+            .collect();
+        if let Some(transaction) = Transaction::new(edits) {
+            self.commit(transaction, EditKind::Other, Follow::Exactly(after_edit));
+        }
+    }
+
+    /// Toggle Comment. Comments out every line a cursor or a selection
+    /// is on, or, if every one of them is a comment already, brings them
+    /// back. `line` is what starts a comment that runs to the end of the
+    /// line; `block` is what opens and closes one, used a line at a time
+    /// in a language that has only that. Blank lines among others are
+    /// left alone. False if there is no way to comment, or nothing
+    /// changed.
+    pub fn toggle_comment(&mut self, line: Option<&str>, block: Option<(&str, &str)>) -> bool {
+        let lines: Vec<(usize, String)> = self
+            .selected_line_starts()
+            .into_iter()
+            .map(|start| {
+                let range = self.line_text_range(self.text.byte_to_line(start));
+                (start, self.text.slice_to_string(range))
+            })
+            .collect();
+        let indent_of = |text: &str| text.len() - text.trim_start_matches([' ', '\t']).len();
+        // The lines that count are the ones with something on them, or
+        // all of them when none has.
+        let all_blank = lines.iter().all(|(_, text)| text.trim().is_empty());
+        let counted: Vec<&(usize, String)> = lines
+            .iter()
+            .filter(|(_, text)| all_blank || !text.trim().is_empty())
+            .collect();
+
+        let mut edits = Vec::new();
+        match (line, block) {
+            (None, None) => return false,
+            (Some(sign), _) => {
+                let commented = !all_blank
+                    && counted
+                        .iter()
+                        .all(|(_, text)| text[indent_of(text)..].starts_with(sign));
+                if commented {
+                    for (start, text) in &counted {
+                        let at = start + indent_of(text);
+                        let rest = &text[indent_of(text) + sign.len()..];
+                        let space = usize::from(rest.starts_with(' '));
+                        edits.push(Edit {
+                            range: at..at + sign.len() + space,
+                            text: String::new(),
+                        });
+                    }
+                } else {
+                    // One column for all of them: the least indented's.
+                    let column = counted
+                        .iter()
+                        .map(|(_, text)| indent_of(text))
+                        .min()
+                        .unwrap_or(0);
+                    for (start, _) in &counted {
+                        edits.push(Edit {
+                            range: start + column..start + column,
+                            text: format!("{sign} "),
+                        });
+                    }
+                }
+            }
+            (None, Some((open, close))) => {
+                let wrapped = |text: &str| {
+                    let text = text.trim();
+                    text.len() >= open.len() + close.len()
+                        && text.starts_with(open)
+                        && text.ends_with(close)
+                };
+                let commented = !all_blank && counted.iter().all(|(_, text)| wrapped(text));
+                for (start, text) in &counted {
+                    let (first, last) = (indent_of(text), text.trim_end().len());
+                    if commented {
+                        let inner = &text[first + open.len()..last - close.len()];
+                        let lead = usize::from(inner.starts_with(' '));
+                        let trail = usize::from(inner.len() > lead && inner.ends_with(' '));
+                        edits.push(Edit {
+                            range: start + first..start + first + open.len() + lead,
+                            text: String::new(),
+                        });
+                        edits.push(Edit {
+                            range: start + last - close.len() - trail..start + last,
+                            text: String::new(),
+                        });
+                    } else {
+                        edits.push(Edit {
+                            range: start + first..start + first,
+                            text: format!("{open} "),
+                        });
+                        edits.push(Edit {
+                            range: start + last..start + last,
+                            text: format!(" {close}"),
+                        });
+                    }
+                }
+            }
+        }
+        let Some(transaction) = Transaction::new(edits).filter(|found| !found.is_noop()) else {
+            return false;
+        };
+        // A caret stays on its text. A selection keeps everything it
+        // had, the new signs at its edges included.
+        let after = self.views[self.current].map(|item| {
+            if item.is_empty() {
+                return Selection::caret(transaction.map(item.head, Bias::After));
+            }
+            let start = transaction.map(item.start(), Bias::Before);
+            let end = transaction.map(item.end(), Bias::After);
+            if item.head >= item.anchor {
+                Selection::new(start, end)
+            } else {
+                Selection::new(end, start)
+            }
+        });
+        self.commit(transaction, EditKind::Other, Follow::Exactly(after));
+        true
     }
 
     /// Replaces `range` with `text` and leaves a single caret after it.
