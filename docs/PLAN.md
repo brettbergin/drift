@@ -149,6 +149,7 @@ Rules that hold the design together:
 | LSP client (transport, lifecycle, sync)          | LSP type definitions (`lsp-types`)     | NSTextView as the editor      |
 | Git layer (drives the git CLI)                   | serde (JSON, TOML)                     | Sparkle                       |
 | Search, fuzzy match, indexes                     | Apple CryptoKit (signature checks)     | libgit2 as the git engine     |
+| Cursor movement, word and line rules             | Unicode grapheme tables (`unicode-segmentation`): the rules that keep a cursor out of the middle of an emoji are data, not design |  |
 | Project detection, flow analysis                 |                                        | tower-lsp or any LSP framework |
 | Updater, extension API, Ghostty config reader    |                                        | An async runtime              |
 

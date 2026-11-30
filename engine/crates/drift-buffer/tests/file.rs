@@ -1,0 +1,429 @@
+//! Reading and writing files: a file opened and saved without edits must
+//! come back byte for byte, whatever its encoding and line endings; a save
+//! must never leave a half-written file; and drift must notice when the
+//! file changed underneath it.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
+
+use drift_buffer::file::{
+    DiskState, Encoding, FileFormat, LineEnding, decode, disk_state, encode, load, save,
+};
+use drift_rope::Rope;
+
+/// A fresh empty directory, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "drift-buffer-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create scratch directory");
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&self.0)
+            .expect("list scratch directory")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const UTF8: FileFormat = FileFormat {
+    encoding: Encoding::Utf8,
+    line_ending: LineEnding::Lf,
+};
+
+fn utf16(text: &str, little_endian: bool) -> Vec<u8> {
+    let mut bytes = if little_endian {
+        vec![0xFF, 0xFE]
+    } else {
+        vec![0xFE, 0xFF]
+    };
+    for unit in text.encode_utf16() {
+        bytes.extend(if little_endian {
+            unit.to_le_bytes()
+        } else {
+            unit.to_be_bytes()
+        });
+    }
+    bytes
+}
+
+// MARK: Decoding
+
+#[test]
+fn utf8_is_read_as_utf8() {
+    let decoded = decode("h\u{e9}llo \u{1F600}\n".as_bytes());
+    assert_eq!(decoded.text, "h\u{e9}llo \u{1F600}\n");
+    assert_eq!(decoded.format, UTF8);
+    assert!(!decoded.is_binary);
+}
+
+#[test]
+fn an_empty_file_is_empty_utf8() {
+    let decoded = decode(b"");
+    assert_eq!(decoded.text, "");
+    assert_eq!(decoded.format, UTF8);
+    assert!(!decoded.is_binary);
+}
+
+#[test]
+fn a_byte_order_mark_is_noted_and_not_part_of_the_text() {
+    let decoded = decode(b"\xEF\xBB\xBFhi\n");
+    assert_eq!(decoded.text, "hi\n");
+    assert_eq!(decoded.format.encoding, Encoding::Utf8Bom);
+}
+
+#[test]
+fn utf16_with_a_byte_order_mark_is_read() {
+    let text = "h\u{e9}llo \u{1F600}\n";
+    let little = decode(&utf16(text, true));
+    assert_eq!(little.text, text);
+    assert_eq!(little.format.encoding, Encoding::Utf16Le);
+    assert!(
+        !little.is_binary,
+        "the zero bytes of UTF-16 do not make it binary"
+    );
+    let big = decode(&utf16(text, false));
+    assert_eq!(big.text, text);
+    assert_eq!(big.format.encoding, Encoding::Utf16Be);
+}
+
+#[test]
+fn bytes_that_are_not_utf8_are_read_as_latin1() {
+    let decoded = decode(b"caf\xE9\n");
+    assert_eq!(decoded.text, "caf\u{e9}\n");
+    assert_eq!(decoded.format.encoding, Encoding::Latin1);
+}
+
+#[test]
+fn a_file_with_zero_bytes_is_flagged_binary() {
+    assert!(decode(b"\x7FELF\x00\x01\x02").is_binary);
+    assert!(decode(b"text\x00more").is_binary);
+    assert!(!decode(b"plain text\n").is_binary);
+}
+
+// MARK: Line endings
+
+#[test]
+fn windows_line_endings_are_noted_and_normalized() {
+    let decoded = decode(b"a\r\nb\r\n");
+    assert_eq!(decoded.text, "a\nb\n");
+    assert_eq!(decoded.format.line_ending, LineEnding::Crlf);
+}
+
+#[test]
+fn mixed_line_endings_are_left_exactly_as_they_are() {
+    let decoded = decode(b"a\nb\r\nc");
+    assert_eq!(decoded.text, "a\nb\r\nc");
+    assert_eq!(decoded.format.line_ending, LineEnding::Mixed);
+}
+
+#[test]
+fn a_lone_carriage_return_is_just_a_character() {
+    let decoded = decode(b"a\rb\n");
+    assert_eq!(decoded.text, "a\rb\n");
+    assert_eq!(decoded.format.line_ending, LineEnding::Lf);
+    // And it does not stop a file from being CR LF.
+    let decoded = decode(b"a\rb\r\n");
+    assert_eq!(decoded.text, "a\rb\n");
+    assert_eq!(decoded.format.line_ending, LineEnding::Crlf);
+}
+
+// MARK: Encoding
+
+#[test]
+fn encoding_writes_the_noted_format() {
+    let rope = Rope::from("a\n\u{e9}\n");
+    let crlf = FileFormat {
+        encoding: Encoding::Utf8,
+        line_ending: LineEnding::Crlf,
+    };
+    assert_eq!(
+        encode(&rope, crlf).expect("utf8"),
+        "a\r\n\u{e9}\r\n".as_bytes()
+    );
+    let bom = FileFormat {
+        encoding: Encoding::Utf8Bom,
+        line_ending: LineEnding::Lf,
+    };
+    assert_eq!(
+        encode(&rope, bom).expect("utf8 bom"),
+        b"\xEF\xBB\xBFa\n\xC3\xA9\n"
+    );
+    let latin = FileFormat {
+        encoding: Encoding::Latin1,
+        line_ending: LineEnding::Lf,
+    };
+    assert_eq!(encode(&rope, latin).expect("latin1"), b"a\n\xE9\n");
+    let wide = FileFormat {
+        encoding: Encoding::Utf16Le,
+        line_ending: LineEnding::Crlf,
+    };
+    assert_eq!(
+        encode(&rope, wide).expect("utf16"),
+        utf16("a\r\n\u{e9}\r\n", true)
+    );
+}
+
+#[test]
+fn latin1_cannot_encode_text_outside_it() {
+    let latin = FileFormat {
+        encoding: Encoding::Latin1,
+        line_ending: LineEnding::Lf,
+    };
+    assert!(encode(&Rope::from("price: 5\u{20AC}"), latin).is_none());
+    assert!(encode(&Rope::from("\u{ff}"), latin).is_some());
+    assert!(encode(&Rope::from("\u{100}"), latin).is_none());
+}
+
+#[test]
+fn a_file_decoded_and_encoded_again_is_byte_identical() {
+    let cases: Vec<Vec<u8>> = vec![
+        b"".to_vec(),
+        b"no newline".to_vec(),
+        "unix\nlines \u{1F600}\n".as_bytes().to_vec(),
+        b"windows\r\nlines\r\n".to_vec(),
+        b"windows\r\nno final newline".to_vec(),
+        b"mixed\nlines\r\nhere\n".to_vec(),
+        b"lone\rreturn\n".to_vec(),
+        b"lone\rreturn\r\n".to_vec(),
+        b"\xEF\xBB\xBFwith bom\r\n".to_vec(),
+        utf16("wide \u{1F600}\r\ntext\r\n", true),
+        utf16("wide\ntext", false),
+        b"latin1 caf\xE9\r\n".to_vec(),
+        (0u8..=255).collect(),
+        b"\xff\xfe".to_vec(),
+        b"\xef\xbb".to_vec(),
+    ];
+    for bytes in cases {
+        let decoded = decode(&bytes);
+        let again = encode(&Rope::from(decoded.text.as_str()), decoded.format)
+            .expect("what was decoded can be encoded");
+        assert_eq!(
+            again,
+            bytes,
+            "round trip of {:?} via {:?}",
+            String::from_utf8_lossy(&bytes),
+            decoded.format
+        );
+    }
+}
+
+// MARK: Loading and saving
+
+#[test]
+fn load_reads_text_format_and_stamp() {
+    let scratch = Scratch::new();
+    let path = scratch.path("a.txt");
+    fs::write(&path, b"one\r\ntwo\r\n").expect("write fixture");
+    let loaded = load(&path).expect("load");
+    assert_eq!(loaded.text.to_string(), "one\ntwo\n");
+    assert_eq!(
+        loaded.format,
+        FileFormat {
+            encoding: Encoding::Utf8,
+            line_ending: LineEnding::Crlf
+        }
+    );
+    assert!(!loaded.is_binary);
+    assert_eq!(disk_state(&path, &loaded.stamp), DiskState::Unchanged);
+}
+
+#[test]
+fn load_reports_what_cannot_be_read() {
+    let scratch = Scratch::new();
+    assert_eq!(
+        load(&scratch.path("missing.txt")).err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::NotFound)
+    );
+    assert!(load(&scratch.0).is_err(), "a directory is not a file");
+}
+
+#[test]
+fn save_writes_a_new_file() {
+    let scratch = Scratch::new();
+    let path = scratch.path("new.txt");
+    let saved = save(&path, &Rope::from("hello\n"), UTF8).expect("save");
+    assert_eq!(fs::read(&path).expect("read back"), b"hello\n");
+    assert_eq!(saved.format, UTF8);
+    assert_eq!(disk_state(&path, &saved.stamp), DiskState::Unchanged);
+    assert_eq!(scratch.names(), ["new.txt"], "nothing else left behind");
+}
+
+#[test]
+fn save_replaces_an_existing_file_and_keeps_its_permissions() {
+    let scratch = Scratch::new();
+    let path = scratch.path("script.sh");
+    fs::write(&path, b"old contents that are longer than the new ones\n").expect("write fixture");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).expect("chmod");
+    save(&path, &Rope::from("new\n"), UTF8).expect("save");
+    assert_eq!(fs::read(&path).expect("read back"), b"new\n");
+    assert_eq!(
+        fs::metadata(&path).expect("stat").permissions().mode() & 0o777,
+        0o750
+    );
+    assert_eq!(
+        scratch.names(),
+        ["script.sh"],
+        "no temporary file left behind"
+    );
+}
+
+#[test]
+fn save_writes_through_a_symlink_and_leaves_the_link() {
+    let scratch = Scratch::new();
+    let target = scratch.path("real.txt");
+    let link = scratch.path("link.txt");
+    fs::write(&target, b"old\n").expect("write fixture");
+    std::os::unix::fs::symlink(&target, &link).expect("symlink");
+    save(&link, &Rope::from("new\n"), UTF8).expect("save");
+    assert_eq!(fs::read(&target).expect("read target"), b"new\n");
+    assert!(
+        fs::symlink_metadata(&link)
+            .expect("lstat")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(scratch.names(), ["link.txt", "real.txt"]);
+}
+
+#[test]
+fn save_into_a_missing_directory_fails_and_creates_nothing() {
+    let scratch = Scratch::new();
+    let path = scratch.path("no-such-dir/file.txt");
+    assert!(save(&path, &Rope::from("x"), UTF8).is_err());
+    assert!(scratch.names().is_empty());
+}
+
+#[test]
+fn save_keeps_the_format() {
+    let scratch = Scratch::new();
+    let path = scratch.path("win.txt");
+    let format = FileFormat {
+        encoding: Encoding::Utf8Bom,
+        line_ending: LineEnding::Crlf,
+    };
+    let saved = save(&path, &Rope::from("a\nb\n"), format).expect("save");
+    assert_eq!(
+        fs::read(&path).expect("read back"),
+        b"\xEF\xBB\xBFa\r\nb\r\n"
+    );
+    assert_eq!(saved.format, format);
+}
+
+#[test]
+fn save_as_latin1_falls_back_to_utf8_when_the_text_does_not_fit() {
+    let scratch = Scratch::new();
+    let path = scratch.path("legacy.txt");
+    let latin = FileFormat {
+        encoding: Encoding::Latin1,
+        line_ending: LineEnding::Lf,
+    };
+    let saved = save(&path, &Rope::from("5\u{20AC}\n"), latin).expect("save");
+    assert_eq!(
+        fs::read(&path).expect("read back"),
+        "5\u{20AC}\n".as_bytes()
+    );
+    assert_eq!(
+        saved.format.encoding,
+        Encoding::Utf8,
+        "the caller is told the encoding changed"
+    );
+}
+
+#[test]
+fn a_large_file_survives_load_and_save() {
+    let scratch = Scratch::new();
+    let path = scratch.path("big.log");
+    let bytes: Vec<u8> = "2026-11-29 worker \u{1F600} request ok\r\n"
+        .repeat(120_000)
+        .into_bytes();
+    fs::write(&path, &bytes).expect("write fixture");
+    let loaded = load(&path).expect("load");
+    assert_eq!(loaded.text.len_lines(), 120_001);
+    let copy = scratch.path("copy.log");
+    save(&copy, &loaded.text, loaded.format).expect("save");
+    assert!(
+        fs::read(&copy).expect("read back") == bytes,
+        "the copy differs from the original"
+    );
+}
+
+// MARK: Changes on disk
+
+#[test]
+fn a_file_changed_by_someone_else_is_noticed() {
+    let scratch = Scratch::new();
+    let path = scratch.path("a.txt");
+    fs::write(&path, b"one\n").expect("write fixture");
+    let loaded = load(&path).expect("load");
+
+    // Same size, later modification time.
+    let later = SystemTime::now() + Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open")
+        .set_modified(later)
+        .expect("set mtime");
+    assert_eq!(disk_state(&path, &loaded.stamp), DiskState::Changed);
+
+    // Different size.
+    let loaded = load(&path).expect("load again");
+    assert_eq!(disk_state(&path, &loaded.stamp), DiskState::Unchanged);
+    fs::write(&path, b"one\ntwo\n").expect("rewrite");
+    assert_eq!(disk_state(&path, &loaded.stamp), DiskState::Changed);
+}
+
+#[test]
+fn a_deleted_file_is_noticed() {
+    let scratch = Scratch::new();
+    let path = scratch.path("a.txt");
+    fs::write(&path, b"one\n").expect("write fixture");
+    let loaded = load(&path).expect("load");
+    fs::remove_file(&path).expect("delete");
+    assert_eq!(disk_state(&path, &loaded.stamp), DiskState::Missing);
+}
+
+#[test]
+fn saving_refreshes_the_stamp() {
+    let scratch = Scratch::new();
+    let path = scratch.path("a.txt");
+    fs::write(&path, b"one\n").expect("write fixture");
+    let loaded = load(&path).expect("load");
+    let saved = save(&path, &Rope::from("one\ntwo\n"), loaded.format).expect("save");
+    assert_eq!(
+        disk_state(&path, &loaded.stamp),
+        DiskState::Changed,
+        "the old stamp is stale"
+    );
+    assert_eq!(disk_state(&path, &saved.stamp), DiskState::Unchanged);
+}
