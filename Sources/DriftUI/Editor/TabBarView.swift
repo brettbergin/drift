@@ -18,11 +18,15 @@ public final class TabBarView: NSView {
         /// Whether its document is the one the pane with the keyboard
         /// shows.
         public var isCurrent: Bool
+        /// Whether its file is only being looked at, from a search: it
+        /// gives way to the next one looked at. Its title slants.
+        public var isPreview: Bool
 
-        public init(title: String, isDirty: Bool, isCurrent: Bool) {
+        public init(title: String, isDirty: Bool, isCurrent: Bool, isPreview: Bool = false) {
             self.title = title
             self.isDirty = isDirty
             self.isCurrent = isCurrent
+            self.isPreview = isPreview
         }
     }
 
@@ -170,9 +174,13 @@ public final class TabBarView: NSView {
 
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingMiddle
+            var font = Rice.mono(11.5, weight: item.isCurrent ? .medium : .regular)
+            // A file only being looked at: its name slants.
+            if item.isPreview { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
             let title = NSAttributedString(string: item.title, attributes: [
-                .font: Rice.mono(11.5, weight: item.isCurrent ? .medium : .regular),
-                .foregroundColor: color, .paragraphStyle: style,
+                .font: font, .foregroundColor: color, .paragraphStyle: style,
+                // For a font with no slanted face of its own.
+                .obliqueness: item.isPreview && !font.fontDescriptor.symbolicTraits.contains(.italic) ? 0.18 : 0,
             ])
             let textEnd = (closes == .zero ? frame.maxX : closes.minX) - 6
             let height = title.size().height

@@ -38,6 +38,10 @@ public final class WindowTab {
     /// task's output. Such a tab is never asked about, kept as a draft,
     /// or made part of a session.
     public var isScratch = false
+    /// Whether the file is only being looked at, from a search's
+    /// results: the next file looked at takes this tab's place. Opening
+    /// it on purpose, or typing in it, makes it stay.
+    public var isPreview = false
 
     public var id: DocumentID { document.id }
 

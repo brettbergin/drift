@@ -31,6 +31,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     public var onChange: ((EditorView) -> Void)?
     /// Called when this view takes the keyboard.
     public var onFocus: ((EditorView) -> Void)?
+    /// Called when Escape is pressed with only one cursor. True if
+    /// whoever listens used the key.
+    public var onEscape: ((EditorView) -> Bool)?
     /// Whether to fade this view while it does not have the keyboard, as
     /// Ghostty fades an unfocused split. For one pane among several.
     public var fadesWhenUnfocused = false {
@@ -1518,6 +1521,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         case "insertBacktab:":
             perform { try document.outdent() }
         case "cancelOperation:":
+            // With several cursors, Escape goes back to one. With one,
+            // it is the window's to use first: to put a bar away.
+            if (document.state?.cursors ?? 1) <= 1, onEscape?(self) == true { break }
             perform { try document.keepPrimaryCursor() }
         case "selectAll:":
             perform { try document.selectAll() }

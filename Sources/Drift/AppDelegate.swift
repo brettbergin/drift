@@ -646,6 +646,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
+        // What one window picks out in the text, or pins, every window
+        // on the same engine shows.
+        controller.onHighlightChange = { [weak self, weak controller] in
+            for other in self?.editors ?? [] where other !== controller {
+                other.highlightsChangedElsewhere()
+            }
+        }
         // What is gone from the disk is not offered.
         controller.recents = { [weak self] in self?.recentItems.existing() ?? RecentItems() }
         controller.onOpenPath = { [weak self] path in self?.open(path: path) }

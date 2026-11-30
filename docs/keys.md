@@ -68,6 +68,14 @@ terminal split an editor.
 | `edit.paste` | Paste | `cmd+v` |
 | `edit.select_all` | Select All | `cmd+a` |
 | `edit.toggle_comment` | Toggle Comment: comment out the cursors' lines the language's way, or bring them back | `cmd+/` |
+| `find.show` | Find...: a bar under the panes to look for text in the document; what is selected on one line is what it looks for. Return goes to the next match, Shift+Return to the one before, Escape puts the bar away | `cmd+f` |
+| `find.replace` | Find and Replace...: the find bar with a second row, to replace the selected match or all of them | `cmd+opt+f` |
+| `find.next` | Find Next: the next match of what was last looked for, with the bar up or not | `cmd+g` |
+| `find.previous` | Find Previous | `cmd+shift+g` |
+| `find.use_selection` | Use Selection for Find: what is selected becomes what Find Next looks for, without showing the bar | `cmd+e` |
+| `find.in_files` | Find in Files...: search the folder, in a panel where its tree was; the arrows go through the results and show each in the editor, Return opens one, and Replace All asks before it writes | `cmd+shift+f` |
+| `pin.add` | Pin Selection: keep what is selected (or, from the find bar or the search panel, what that is looking for) picked out in every file, in a color of its own; up to eight at once. Clicking a pin's chip in the status line lets go of it | `cmd+shift+h` |
+| `pin.clear` | Clear Pins: let go of every pin | |
 | `selection.select_next_occurrence` | Select Next Occurrence | `cmd+opt+e` |
 | `selection.add_cursor_above` | Add Cursor Above | `ctrl+shift+up` |
 | `selection.add_cursor_below` | Add Cursor Below | `ctrl+shift+down` |
@@ -86,7 +94,8 @@ terminal split an editor.
 | `pane.equalize` | Equalize Panes | `cmd+ctrl+=` |
 | `pane.zoom` | Zoom Pane | `cmd+shift+return` |
 | `view.soft_wrap` | Soft Wrap: lines too long for the pane go on over more rows | `ctrl+shift+cmd+l` |
-| `view.sidebar` | Sidebar: show or hide the folder's tree, in a window opened on a folder | `cmd+b` |
+| `view.sidebar` | Sidebar: show or hide what is down the left of a window opened on a folder: its tree, or the search panel | `cmd+b` |
+| `view.files` | Show Files: the folder's tree, where the search panel was, with the keyboard in it | `cmd+shift+e` |
 | `view.language` | Set Language...: put the file in a language whatever it is called, or back to Automatic | |
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
 | `go.file` | Go to File...: a list of the folder's files that narrows as you type some of a path; what git ignores is left out | `cmd+p` |

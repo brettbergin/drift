@@ -110,6 +110,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// How wide the sidebar is.
     public static let sidebarWidth: CGFloat = 240
 
+    /// What is down the left side of a window on a folder.
+    public enum SideMode: Sendable {
+        /// The folder's tree.
+        case files
+        /// The search of the folder.
+        case search
+    }
+
+    /// What is down the side, while the sidebar shows.
+    public private(set) var sideMode = SideMode.files
+    /// The search of the folder, with the panel that asks for it and
+    /// lists what it finds (see EditorWindowController+Search.swift).
+    public let search = FolderSearchController(theme: .standard)
+    /// The search panel: in the tree's place while a search is wanted.
+    public var searchPanel: SearchPanelView { search.panel }
+    /// How wide the side is while it holds the search panel: a line
+    /// of a result needs more room than a file's name.
+    public static let searchWidth: CGFloat = 340
+
     /// How wide the sidebar is now: nothing while it is hidden.
     private var sidebarWidthNow: NSLayoutConstraint?
     /// Whether the sidebar is wanted. It shows only while there is a
@@ -137,6 +156,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         profile = nil
         loadProfile(tries: 100)
+        search.workspace = workspace
         layOutSidebar()
         revealed = nil
         refresh()
@@ -172,18 +192,54 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// gives the panes the room if not.
     private func layOutSidebar() {
         let shows = workspace != nil && wantsSidebar
-        sidebar.isHidden = !shows
-        sidebarWidthNow?.constant = shows ? Self.sidebarWidth : 0
+        sidebar.isHidden = !(shows && sideMode == .files)
+        searchPanel.isHidden = !(shows && sideMode == .search)
+        sidebarWidthNow?.constant = shows ? (sideMode == .search ? Self.searchWidth : Self.sidebarWidth) : 0
+    }
+
+    /// Puts `mode` down the side, and shows the side if it was hidden.
+    func showSide(_ mode: SideMode) {
+        sideMode = mode
+        wantsSidebar = true
+        layOutSidebar()
+        onStateChange?()
+    }
+
+    /// Whether the keyboard is somewhere in the side: the tree, the
+    /// search panel's list, or one of its fields.
+    private var keyboardIsInSide: Bool {
+        guard let view = window?.firstResponder as? NSView else { return false }
+        return view.isDescendant(of: sidebar) || view.isDescendant(of: searchPanel)
     }
 
     /// Hides the sidebar, or brings it back.
     @objc public func toggleSidebar(_: Any?) {
+        let hadKeyboard = keyboardIsInSide
         wantsSidebar.toggle()
         layOutSidebar()
-        if sidebar.isHidden, window?.firstResponder === fileTree {
+        if !wantsSidebar, hadKeyboard {
             window?.makeFirstResponder(editor)
         }
+        // What the search panel was picking out goes and comes with it.
+        restoreHighlight()
         onStateChange?()
+    }
+
+    /// Brings every view of the documents in `ids` up to date: their
+    /// files were written by something other than a save here, and the
+    /// engine has read them again.
+    func documentsWereReloaded(_ ids: [DocumentID]) {
+        let reloaded = Set(ids)
+        for views in paneViews.values {
+            for (id, view) in views where reloaded.contains(id) {
+                view.documentChangedInAnotherView()
+            }
+        }
+        for tab in tabs where reloaded.contains(tab.id) {
+            tab.info = (try? tab.document.info()) ?? tab.info
+            tab.askedAboutDiskChange = false
+        }
+        refresh()
     }
 
     /// Reads the folder again: something in it has changed.
@@ -234,6 +290,34 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
     private let status = NSTextField(labelWithString: "")
+
+    // Find in a document: what is done with these is in
+    // EditorWindowController+Find.swift.
+
+    /// The find bar, under the panes while something is being looked
+    /// for in a document.
+    public let findBar = FindBarView(theme: .standard)
+    /// How tall the find bar is: nothing while it is hidden.
+    var findBarHeight: NSLayoutConstraint?
+    /// What the find bar is looking for, and how that went.
+    var find = DocumentFind()
+    /// The document the last find was asked of: what the bar says is
+    /// about that one.
+    var foundIn: DocumentID?
+    /// Called when what is picked out in every document's text has
+    /// changed, so that other windows can show it too.
+    public var onHighlightChange: (() -> Void)?
+    /// The pins, as chips at the left of the status line (see
+    /// EditorWindowController+Pins.swift).
+    public let pinBar = PinBarView(theme: .standard)
+
+    /// Draws every pane again: what is picked out in the text changed.
+    public func redrawEditors() {
+        for views in paneViews.values {
+            for view in views.values { view.needsDisplay = true }
+        }
+    }
+
     /// Offers an update, at the left of the status line, while there is
     /// one. Hidden otherwise.
     let updateButton = NSButton(title: "", target: nil, action: nil)
@@ -301,7 +385,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sidebar.autohidesScrollers = true
         sidebar.scrollerStyle = .overlay
         sidebar.isHidden = true
-        for view in [sidebar, tabBar, grid, status, updateButton] {
+        findBar.theme = theme
+        findBar.isHidden = true
+        let searchPanel = search.panel
+        searchPanel.theme = theme
+        searchPanel.isHidden = true
+        pinBar.theme = theme
+        for view in [sidebar, searchPanel, tabBar, grid, findBar, status, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -309,6 +399,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         self.sidebarWidthNow = sidebarWidthNow
         let tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 0)
         self.tabBarHeight = tabBarHeight
+        let findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
+        self.findBarHeight = findBarHeight
         NSLayoutConstraint.activate([
             // Below the transparent title bar: the tabs, when there are
             // any to show, and then the panes.
@@ -319,18 +411,33 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             sidebar.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             sidebar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             sidebarWidthNow,
+            // The search panel, when it is wanted, exactly where the
+            // tree is.
+            searchPanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            searchPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            searchPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            searchPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             tabBarHeight,
             grid.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-            grid.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
+            // Under the panes, the find bar when it is wanted.
+            grid.bottomAnchor.constraint(equalTo: findBar.topAnchor),
+            findBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            findBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            findBar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
+            findBarHeight,
             updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
             updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            // The status text starts after the button, which takes no
-            // room while it is hidden.
-            status.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12),
+            // The pins come after the button, and the status text after
+            // the pins; the button takes no room while it is hidden, nor
+            // do the pins while there are none.
+            pinBar.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12),
+            pinBar.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            pinBar.heightAnchor.constraint(equalToConstant: 16),
+            status.leadingAnchor.constraint(equalTo: pinBar.trailingAnchor, constant: 12),
             status.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12),
             status.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -6),
         ])
@@ -354,6 +461,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             guard let self, tabs.indices.contains(index) else { return }
             close(tabs[index])
         }
+        wireFindBar()
+        wireSearch()
+        wirePins()
         refresh()
     }
 
@@ -364,7 +474,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) })
         let current = currentTab
         tabBar.items = zip(tabs, titles).map { tab, title in
-            TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab === current)
+            TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab === current, isPreview: tab.isPreview)
         }
         let shows = tabs.count > 1
         if tabBar.isHidden == shows {
@@ -398,6 +508,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
             tabBar.theme = newValue
             fileTree.theme = newValue
+            findBar.theme = newValue
+            searchPanel.theme = newValue
+            pinBar.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
         }
@@ -423,6 +536,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func adopt(_ pane: EditorView) {
         pane.onChange = { [weak self] view in self?.paneChanged(view) }
         pane.onFocus = { [weak self] view in self?.paneTookFocus(view) }
+        pane.onEscape = { [weak self] _ in
+            // Escape in the text puts the find bar away.
+            guard let self, !findBar.isHidden else { return false }
+            hideFind(nil)
+            return true
+        }
     }
 
     /// Only one pane among several fades when it loses the keyboard.
@@ -752,8 +871,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return running[currentTab.id] != nil
         case #selector(toggleSidebar(_:)):
             // There is a sidebar to show only on a folder.
-            item.state = workspace != nil && !sidebar.isHidden ? .on : .off
+            item.state = workspace != nil && wantsSidebar ? .on : .off
             return workspace != nil
+        case #selector(showFindInFiles(_:)), #selector(showFiles(_:)):
+            // And only a folder to search.
+            return workspace != nil
+        case #selector(clearPins(_:)):
+            return !pinBar.pins.isEmpty
         case #selector(toggleSoftWrap(_:)):
             // Checked while the window wraps.
             item.state = wrapsLines ? .on : .off
@@ -769,6 +893,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func refresh() {
         guard let window, let info = try? editorDocument.info() else { return }
         lastInfo = info
+        // A file that was only being looked at, once typed in, is open
+        // to stay.
+        if info.dirty { currentTab.isPreview = false }
         onStateChange?()
         window.title = currentTab.title
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
@@ -776,6 +903,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         status.stringValue = Self.statusLine(info)
         reloadTabBar()
         revealCurrent()
+        updateFindLabel()
         onTabsChange?()
     }
 
@@ -1353,6 +1481,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func windowWillClose(_: Notification) {
         for entry in running.values { stop(entry) }
         running = [:]
+        // What this window was picking out is no longer wanted.
+        search.stop()
+        if !findBar.isHidden || showsSearch { try? editorDocument.session.clearHighlight(slot: 0) }
         // Closing a document closes every pane's view of it.
         for tab in tabs {
             try? tab.document.close()

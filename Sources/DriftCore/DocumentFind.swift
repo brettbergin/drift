@@ -1,0 +1,144 @@
+import Foundation
+
+/// What a find bar is looking for in a document, and how that went: the
+/// pattern and its options, what replaces a match, and the few words
+/// that say where the search stands.
+///
+/// The engine does the looking. This keeps what was asked, asks, and
+/// turns the answer into something to show; nothing here throws, since
+/// a pattern half typed is not an error to anyone.
+public struct DocumentFind: Equatable, Sendable {
+    /// The text, or the regular expression.
+    public var pattern = ""
+    /// Whether `pattern` is a regular expression.
+    public var regex = false
+    /// Whether a capital is different from its small letter.
+    public var caseSensitive = false
+    /// Whether a match must not be part of a longer word.
+    public var wholeWord = false
+    /// What a match becomes when it is replaced.
+    public var replacement = ""
+    /// What the last find found. Nil before there has been one, and
+    /// with nothing to look for.
+    public private(set) var result: FindResult?
+    /// Why the pattern cannot be looked for, when it cannot.
+    public private(set) var problem: String?
+    /// The engine's word for why, when the engine had one.
+    private var problemCode: String?
+    /// How many matches the last Replace All replaced, until the next
+    /// find.
+    private var replacedAll: Int?
+
+    public init() {}
+
+    /// What is being looked for, as the engine takes it.
+    public var query: SearchQuery {
+        SearchQuery(pattern: pattern, regex: regex, caseSensitive: caseSensitive, wholeWord: wholeWord)
+    }
+
+    /// Where the search stands, in a few words: "3 of 17", "No
+    /// matches", "5 replaced", "Bad pattern". Empty with nothing to
+    /// look for.
+    public var label: String {
+        if pattern.isEmpty { return "" }
+        if problem != nil {
+            switch problemCode {
+            case "bad_pattern": return "Bad pattern"
+            case "too_large": return "Too large to search"
+            default: return "Could not search"
+            }
+        }
+        guard let result else { return "" }
+        if let replacedAll, replacedAll > 0 { return "\(replacedAll) replaced" }
+        if result.count == 0 { return "No matches" }
+        if result.index > 0 { return "\(result.index) of \(result.count)" }
+        return "\(result.count) match\(result.count == 1 ? "" : "es")"
+    }
+
+    /// Takes in that the engine refused a find.
+    mutating func failed(_ error: EngineError) {
+        result = nil
+        if case let .command(code, message) = error {
+            problem = message
+            problemCode = code
+        } else {
+            problem = "\(error)"
+            problemCode = nil
+        }
+    }
+
+    /// Runs one of the engine's finds and keeps what it said.
+    private mutating func ask(_ find: () throws(EngineError) -> FindResult) {
+        replacedAll = nil
+        do {
+            result = try find()
+            problem = nil
+            problemCode = nil
+        } catch {
+            failed(error)
+        }
+    }
+
+    /// The pattern or an option has changed: picks its matches out in
+    /// every document, and selects the first from where the selection
+    /// starts, so that a match stays put while its pattern grows.
+    public mutating func update(in document: EditorDocument) {
+        guard !pattern.isEmpty else {
+            result = nil
+            problem = nil
+            problemCode = nil
+            replacedAll = nil
+            end(in: document.session)
+            return
+        }
+        let query = query
+        // A pattern that cannot be looked for picks nothing out.
+        if (try? document.session.setHighlight(query, slot: 0)) == nil {
+            end(in: document.session)
+        }
+        ask { () throws(EngineError) in try document.find(query, incremental: true) }
+    }
+
+    /// Selects the next match after the selection, or with `backward`
+    /// the one before it, going round at the ends.
+    public mutating func next(in document: EditorDocument, backward: Bool = false) {
+        guard !pattern.isEmpty else { return }
+        let query = query
+        ask { () throws(EngineError) in try document.find(query, backward: backward) }
+    }
+
+    /// Replaces the selected match and selects the next. With no match
+    /// selected, it only selects the next.
+    public mutating func replace(in document: EditorDocument) {
+        guard !pattern.isEmpty else { return }
+        let (query, replacement) = (query, replacement)
+        ask { () throws(EngineError) in try document.replace(query, with: replacement) }
+    }
+
+    /// Replaces every match in the document, in one step to undo.
+    public mutating func replaceAll(in document: EditorDocument) {
+        guard !pattern.isEmpty else { return }
+        let (query, replacement) = (query, replacement)
+        ask { () throws(EngineError) in try document.replace(query, with: replacement, all: true) }
+        replacedAll = result?.replaced
+    }
+
+    /// Takes what is selected as what to look for: one selection, on
+    /// one line, with something in it. False, with nothing changed, for
+    /// anything else. As a regular expression it is still that text and
+    /// no more.
+    @discardableResult
+    public mutating func seed(from selected: [String]) -> Bool {
+        guard selected.count == 1, let text = selected.first, !text.isEmpty,
+              !text.contains(where: \.isNewline)
+        else { return false }
+        pattern = regex ? NSRegularExpression.escapedPattern(for: text) : text
+        return true
+    }
+
+    /// Stops picking the matches out. What was typed is kept, so Find
+    /// Next still knows what to look for.
+    public func end(in session: EngineSession) {
+        try? session.clearHighlight(slot: 0)
+    }
+}

@@ -3,15 +3,18 @@
 A native macOS IDE with a Rust engine and a Swift (AppKit) shell, built
 from scratch: no Electron, no webview, no borrowed editor component.
 
-Status: the editor core (M1), self-update (M2), syntax (M3), and the
-workspace (M4) are built. drift opens, edits, and saves real files:
+Status: the editor core (M1), self-update (M2), syntax (M3), the
+workspace (M4), and search (M5) are built. drift opens, edits, and
+saves real files:
 multiple cursors, undo, input methods, files in any common encoding,
 tabs, and windows split into panes with Ghostty's split keys.
 Seventeen languages are colored from language packs, and the editor
 comments, indents, selects, matches brackets, and lists symbols by
 what the language says. A window opens on a folder: its tree, a file
-finder, what kind of project it is, and its tasks. There is no search
-across files yet; that is M5. The build plan is
+finder, what kind of project it is, and its tasks. Find works in a
+document and across the folder, with replace in both and pins that
+keep a term picked out everywhere. There is no language server and no
+git yet; those are M7 and M8. The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 
@@ -41,6 +44,14 @@ closed, so git can use drift as its editor:
 ```bash
 git config --global core.editor "drift --wait"
 ```
+
+Cmd+F finds in the document and Cmd+Shift+F in the folder, in a panel
+where the tree was (Cmd+Shift+E brings the tree back). The arrows go
+through the results and show each one; Return opens it. Type in the
+replace field to see what every match would become; Replace All asks
+before it writes. Cmd+Shift+H pins what is selected, so that it stays
+picked out in every file in a color of its own: pin three names and
+follow them through the code.
 
 Every menu command has a name and a key you can change in
 `~/.config/drift/keys.toml`; see [docs/keys.md](docs/keys.md).

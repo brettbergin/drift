@@ -9,8 +9,11 @@ built but for folding: seventeen languages are colored from packs, and
 the editor comments, indents, selects, matches brackets, and lists
 symbols by what the language says. M4 is built: a window opens on a
 folder, with its tree, tabs, a file finder, the project it is, and its
-tasks; what it owes is under M4 in section 9. Spike reports are in
-[spikes/](spikes/).
+tasks; what it owes is under M4 in section 9. M5 is built: find in a
+document, a search of the folder that lists as it finds, replace across
+files that shows what it would do and asks, and pins; what it owes is
+under M5. That is the daily-driver threshold, except for what M1 to M5
+still owe. Spike reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -368,6 +371,15 @@ Adding a feature is the main thing this layout is built for:
 - Filters (case, word, regex, globs, file types), replace across files
   with a preview, results fully keyboard driven.
 
+As built: tier 1 only. Section 8 has the numbers, which leave tier 2
+with nothing to do: a gigabyte is searched whole in a tenth of a
+second, so there is no index to keep current. The files are read, not
+mapped: a file is only looked at once per search, and what is open and
+unsaved is searched as it is in the editor. What is being looked for
+is one highlight for the whole engine (slot 0) and the pins are eight
+more (slots 1 to 8), each a kind of mark a viewport's lines carry, so
+every pane of every window draws them from the same place.
+
 ### 7.6 Navigation and LSP (M7)
 
 - **Symbol index:** tree-sitter tag queries give definitions and
@@ -547,6 +559,13 @@ made-up paths shaped like a large checkout's: a key takes 4 to 5 ms at
 the median and 6 to 7 ms at worst, against 16. It reads each path once
 and splits the list across threads; one thread and a table for each
 path took 36 and 129 ms.
+
+And the search of a folder to its two limits, over a made-up checkout
+of 16,000 files and 1.05 GB that the first run writes under
+`build/bench/search`: the first results come in 4 to 5 ms, against 50,
+and all of it is searched in about 90 ms, against a second. That is
+with the files in the system's cache, which after the first search of
+a folder they are; a cold disk is not measured.
 
 ## 9. Milestones
 
@@ -816,9 +835,61 @@ Still owed:
   only in tests), and a build writing thousands of files into a folder
   that is open.
 
-**M5 - Global search.** Section 7.5.
-Exit: search budgets pass on a large fixture checkout; pinned highlights
-persist across files; replace-all previews before writing.
+**M5 - Global search.** Section 7.5. Built; the exit is met: `make
+bench` holds the search to both its limits on a 1 GB fixture, a pin is
+drawn in every document the engine has open, and Replace All lists
+what each match would become and asks before it writes.
+
+Done, each with tests written first:
+- The search itself, in the engine (`drift-workspace`): streamed in
+  the order of the folder's files, on several threads, a new one
+  calling the last off. Case, whole words, regular expressions, globs
+  to keep to or leave out. What git ignores and what is not text are
+  left out; open, unsaved text is searched as it is.
+- Find in a document (Cmd+F): a bar under the panes. Typing selects
+  the first match from the caret and picks all of them out; Return,
+  Cmd+G, and Cmd+Shift+G step and go round; the bar says which of how
+  many. Find and Replace (Cmd+Option+F) adds a row that replaces one
+  match or all of them, all in one step to undo. Use Selection for
+  Find (Cmd+E) and Find Next work with the bar away.
+- Find in Files (Cmd+Shift+F): a panel where the folder's tree was;
+  Show Files (Cmd+Shift+E) brings the tree back. Results list as they
+  are found, a row for each file and each match, with the match
+  picked out. The arrows go through them and each is shown in the
+  editor with the keyboard staying in the list; a file only looked at
+  gives way to the next, and Return, a second click, or typing in it
+  makes it stay.
+- Replace across files: with something in the replace field every
+  result shows what it would become, struck through beside its
+  replacement. Replace All says how many results in how many files,
+  asks, writes each file in one step, and says what happened. A file
+  open with unsaved changes is left alone and named; one open and
+  unchanged is read again.
+- Pins (Cmd+Shift+H): what is selected, or from the find bar or the
+  search panel what that is looking for, stays picked out in every
+  file in a color of its own, eight at once. Each has a chip in the
+  status line; clicking it lets go of the pin.
+
+Still owed:
+- **Pins do not outlive the app.** The session does not record them,
+  nor which of the tree and the search panel a window showed.
+- **One thing is looked for at a time, in the whole app.** The find
+  bar and the search panel, in any window, share one highlight: the
+  one typed in last has it.
+- **A replace across files cannot be undone from drift**, only by git
+  or by hand, and it is all of the results or none: a result or a file
+  cannot be left out of it, except by a glob.
+- **A match never crosses lines**, in a document or across a folder,
+  and a find cannot be kept to the selection.
+- **Results go stale.** They are as the files were when the search
+  ran, until what is asked for changes; there is no history of
+  searches.
+- **A document over 64 MB is not searched by the find bar**, which
+  says so: finding copies the text out whole. The search of a folder
+  has no such limit.
+- **Not tried:** a real checkout of a gigabyte in the app (the search
+  is measured on a made-up one, by itself), a cold disk, and a list
+  of twenty thousand results, which is where a search stops.
 
 **M6 - Quick Look and Quick Edit.** Section 7.9, built on spike 1.
 Exit: space bar on a supported file in Finder shows a highlighted
