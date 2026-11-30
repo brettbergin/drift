@@ -18,6 +18,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
 
         NSApp.mainMenu = MainMenu.build()
+        let options = CommandLine.arguments
+        func option(_ flag: String) -> String? {
+            options.firstIndex(of: flag).flatMap { $0 + 1 < options.count ? options[$0 + 1] : nil }
+        }
+
+        // M0 spike (docs/spikes/update.md). A release stamped as broken
+        // stands in for a version that cannot start.
+        if Bundle.main.infoDictionary?["DriftSpikeFailOnLaunch"] as? Bool == true {
+            fail("drift: this build is marked as failing on launch (update spike)")
+        }
+        if let feed = option("--update-from").flatMap(URL.init(string:)), let key = option("--update-key") {
+            UpdateSpike.run(feed: feed, publicKey: key, resultFile: option("--update-result"))
+        }
 
         // M0 spike: `Drift --spike-render <file> [--report <json>]` opens
         // the render spike instead of the main window. With --report it
@@ -35,6 +48,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         listenForQuickEditRequests()
         SpikeProbe.emit("app", "launched")
+
+        // After an update, tell the helper this version started: it is
+        // waiting to decide between keeping it and rolling back.
+        if let health = option("--confirm-update"),
+           let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            try? Data(version.utf8).write(to: URL(fileURLWithPath: health), options: .atomic)
+        }
 
         if CommandLine.arguments.contains("--smoke") {
             // One turn of the run loop, so the window is really on screen.

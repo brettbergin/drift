@@ -62,7 +62,9 @@ smoke:
 
 # Make drift the space-bar preview in Finder for the types it claims (and
 # undo that). Affects this Mac, not just this checkout; see Scripts/register.sh.
+# Ordinary builds leave the Quick Look extension out, so they never do this.
 register:
+	DRIFT_QUICKLOOK=1 Scripts/bundle.sh debug
 	Scripts/register.sh
 
 unregister:

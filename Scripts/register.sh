@@ -18,8 +18,14 @@ QL="$APP/Contents/PlugIns/DriftQuickLook.appex"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister
 
 if ((REMOVE)); then
-  pluginkit -r "$QL" || true
-  "$LSREGISTER" -u "$APP" || true
+  # Remove every copy macOS knows of, not only this one: a build that has
+  # been moved or rebuilt can leave its own record behind.
+  pluginkit -m -v -i com.brettbergin.drift.quicklook | awk -F'\t' '/\.appex$/ {print $NF}' | while read -r known; do
+    pluginkit -r "$known" || true
+    "$LSREGISTER" -u "${known%/Contents/PlugIns/*}" || true
+  done
+  pluginkit -r "$QL" 2>/dev/null || true
+  "$LSREGISTER" -u "$APP" 2>/dev/null || true
   if pluginkit -m -i com.brettbergin.drift.quicklook | grep -q drift; then
     echo "register.sh: the extension is still registered (another copy of the app?):" >&2
     pluginkit -m -v -i com.brettbergin.drift.quicklook >&2
@@ -27,6 +33,10 @@ if ((REMOVE)); then
   fi
   echo "Unregistered $APP"
 else
+  if [[ ! -d $QL ]]; then
+    echo "register.sh: $APP has no Quick Look extension; build it with DRIFT_QUICKLOOK=1 (make register does)" >&2
+    exit 1
+  fi
   "$LSREGISTER" -f -R "$APP"
   pluginkit -a "$QL"
   pluginkit -m -v -i com.brettbergin.drift.quicklook

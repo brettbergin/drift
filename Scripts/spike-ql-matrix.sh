@@ -3,6 +3,8 @@
 # Quick Look extension was the one asked to draw it. The extension posts a
 # probe message each time macOS hands it a file (Scripts/spike-listen.swift
 # prints them); no message means macOS gave the file to something else.
+# Needs the extension registered first (make register); undo it afterwards
+# (make unregister).
 # Usage: Scripts/spike-ql-matrix.sh <file>...     (QL_WAIT=seconds per file)
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -5,6 +5,8 @@
 #   DRIFT_APP=path        assemble there instead of build/drift.app
 #   DRIFT_VERSION=x.y.z   stamp this version instead of the engine's
 #                         (release tooling and update tests)
+#   DRIFT_QUICKLOOK=1     include the Quick Look extension (see below)
+#   DRIFT_SIGN_IDENTITY   codesign identity; ad hoc when unset
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,17 +26,35 @@ stamp() { sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" "$1" >"$2"
 stamp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/Drift" "$APP/Contents/MacOS/Drift"
 
-# The Quick Look preview extension: the SwiftPM executable wrapped in an
-# .appex by hand, since SwiftPM has no app extension product.
-QL="$APP/Contents/PlugIns/DriftQuickLook.appex"
-mkdir -p "$QL/Contents/MacOS"
-stamp Resources/QuickLook/Info.plist "$QL/Contents/Info.plist"
-cp "$BIN/DriftQuickLook" "$QL/Contents/MacOS/DriftQuickLook"
+# Update tests need a release that cannot start (docs/spikes/update.md).
+if [[ ${DRIFT_FAIL_ON_LAUNCH:-} == 1 ]]; then
+  plutil -insert DriftSpikeFailOnLaunch -bool true "$APP/Contents/Info.plist"
+fi
+
+# The helper that swaps the bundle during an update.
+mkdir -p "$APP/Contents/Helpers"
+cp "$BIN/drift-updater" "$APP/Contents/Helpers/drift-updater"
 
 # Signing, inside out. Ad hoc ("-") by default: Apple Silicon runs nothing
-# unsigned. The extension carries its sandbox entitlements in its own
-# signature, so the app is signed without --deep, which would strip them.
+# unsigned.
 IDENTITY="${DRIFT_SIGN_IDENTITY:--}"
-codesign --force --sign "$IDENTITY" --entitlements Resources/QuickLook/QuickLook.entitlements "$QL" >/dev/null
+
+# The Quick Look preview extension: the SwiftPM executable wrapped in an
+# .appex by hand, since SwiftPM has no app extension product. It carries
+# its sandbox entitlements in its own signature, so the app is signed
+# without --deep, which would strip them.
+#
+# Left out unless DRIFT_QUICKLOOK=1. macOS registers an app's extension as
+# soon as the app runs, which would make every dev build this Mac's
+# space-bar preview for source files, and until M6 the preview is a spike.
+if [[ ${DRIFT_QUICKLOOK:-} == 1 ]]; then
+  QL="$APP/Contents/PlugIns/DriftQuickLook.appex"
+  mkdir -p "$QL/Contents/MacOS"
+  stamp Resources/QuickLook/Info.plist "$QL/Contents/Info.plist"
+  cp "$BIN/DriftQuickLook" "$QL/Contents/MacOS/DriftQuickLook"
+  codesign --force --sign "$IDENTITY" --entitlements Resources/QuickLook/QuickLook.entitlements "$QL" >/dev/null
+fi
+
+codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-updater" >/dev/null
 codesign --force --sign "$IDENTITY" "$APP" >/dev/null
 echo "Built $APP ($VERSION build $BUILD, $CONFIG)"

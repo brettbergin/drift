@@ -100,7 +100,12 @@ asked to draw it.
 9. **Preview time.** 0.3 to 3.2 ms to read and show these tiny files; the
    first call in a fresh extension process is the slow one. The 100 ms
    budget for a 1 MB file was not tested: there is no highlighter yet.
-10. **System log.** Nothing drift's processes wrote with `os_log` or
+10. **Running the app registers the extension.** macOS registered a dev
+    build's extension as soon as the app ran, even started from a
+    terminal, making it this Mac's previewer for the claimed types.
+    Ordinary builds therefore leave the extension out; `make register`
+    builds with it and registers it, `make unregister` removes every copy.
+11. **System log.** Nothing drift's processes wrote with `os_log` or
     `NSLog` appeared in `log show` or `log stream` on this Mac. The cause
     is unknown (`log config` needs root). The spike used notification
     probes instead (`SpikeProbe`). Check logging before M1 relies on it.
@@ -115,14 +120,14 @@ asked to draw it.
   exception) before this ships.
 - `SpikeProbe` broadcasts what the extension is doing. It is off except
   for the spike's fixture folder and must be removed in M6.
-- Registering the dev build makes it this Mac's previewer for the claimed
-  types. The spike unregisters it when done (`make unregister`).
+- A registered build is this Mac's previewer for the claimed types. The
+  spike leaves none registered, and ordinary builds cannot register one
+  (finding 10).
 
 ## Not tested
 
 - Any other Mac, or a downloaded build under Gatekeeper.
 - Every type in Finder itself (only `.rs` and `.c`; the rest via qlmanage).
-- Whether the extension stays registered after a self-update (spike 3).
 - A keyboard route through Finder: with drift as the default app for a
   type, the panel's own "Open with" button would name drift, and Finder's
   Open command should work while the panel is up. Expected, not run.

@@ -32,6 +32,13 @@ let package = Package(
             dependencies: ["DriftCore", "DriftUI"],
             path: "Sources/Drift"
         ),
+        // Swaps the app bundle during an update, after the app has quit.
+        .executableTarget(
+            name: "drift-updater",
+            dependencies: ["DriftCore"],
+            path: "Sources/drift-updater",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         // The Quick Look preview extension. An app extension has no main():
         // the system's NSExtensionMain is its entry point. Scripts/bundle.sh
         // wraps the binary in an .appex, which SwiftPM cannot produce.
