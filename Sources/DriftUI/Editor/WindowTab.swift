@@ -1,0 +1,60 @@
+import AppKit
+import DriftCore
+
+/// A document open in a window: one tab.
+///
+/// A window's panes show its tabs' documents. A pane that shows one has
+/// a view on it with cursors of its own, and keeps that view while it
+/// shows another, so coming back finds the caret and the scroll where
+/// they were.
+@MainActor
+public final class WindowTab {
+    /// The document, through its first view. A document always has
+    /// this view, whether or not a pane is using it.
+    public let document: EditorDocument
+    /// What the document last said about itself, as of the last time it
+    /// was the one being looked at.
+    public internal(set) var info: DocumentInfo?
+    /// The name of the draft the document's text is kept in between
+    /// runs while it has never been saved (see `SessionKeeper`). A tab
+    /// brought back from a session is given the name it had.
+    public var draftName = SessionStore.newDraftName()
+    /// Whether the window has already asked what to do about this
+    /// document having changed on disk under unsaved changes.
+    var askedAboutDiskChange = false
+    /// The pane view that shows the document through `document` itself.
+    /// Any other pane showing it has a view of its own.
+    weak var holder: EditorView?
+
+    init(document: EditorDocument) {
+        self.document = document
+        info = try? document.info()
+    }
+
+    public var id: DocumentID { document.id }
+
+    /// The document's name: its file's, or "untitled".
+    public var title: String { info?.name ?? "untitled" }
+
+    /// Whether the document has unsaved changes.
+    public var isDirty: Bool { info?.dirty ?? false }
+
+    /// The document's file, if it has one.
+    public var path: String? { info?.path }
+
+    /// Whether the document has never been saved and has text in it:
+    /// what a session keeps as a draft.
+    public var isUntitledWithText: Bool {
+        guard let info else { return false }
+        return info.path == nil && info.length > 0
+    }
+
+    /// The text to keep as this tab's draft, and the revision it is at.
+    /// Nil for a file and for an empty document.
+    public func draft() -> (text: String, revision: UInt64)? {
+        guard isUntitledWithText, let info,
+              let text = try? document.text(in: TextRange(start: 0, end: info.length))
+        else { return nil }
+        return (text, info.revision)
+    }
+}

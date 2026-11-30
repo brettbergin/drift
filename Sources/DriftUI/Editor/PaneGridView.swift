@@ -88,6 +88,18 @@ public final class PaneGridView: NSView {
         return heir
     }
 
+    /// Shows `view` in `pane` in place of the view that was there,
+    /// where that one was.
+    public func replace(_ pane: PaneLayout.Pane, with view: NSView) {
+        guard let old = views[pane], old !== view else { return }
+        view.frame = old.frame
+        view.isHidden = old.isHidden
+        views[pane] = view
+        addSubview(view, positioned: .below, relativeTo: nil)
+        old.removeFromSuperview()
+        needsLayout = true
+    }
+
     /// Gives `pane` the whole grid, or gives it back.
     public func toggleZoom(_ pane: PaneLayout.Pane) {
         let start = shownFrames()

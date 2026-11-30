@@ -156,14 +156,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         let store = sessionStore
         let session = store?.load()?.restorable { name in store?.hasDraft(named: name) ?? false }
         for saved in session?.windows ?? [] {
+            var controller: EditorWindowController?
             if let path = saved.path {
-                open(path: path)?.restore(saved)
+                controller = openWindow(path: path)
             } else if let name = saved.draft, let text = store?.readDraft(named: name) {
                 // A document that was never saved: its text, unsaved
                 // still, and kept from here on under the same name.
-                guard let controller = openUntitled(text: text) else { continue }
-                controller.draftName = name
-                controller.restore(saved)
+                controller = openUntitled(text: text)
+                controller?.draftName = name
+            }
+            // The window's other tabs, each a file or a draft.
+            controller?.restore(saved) { [self] tab in
+                guard let engine = self.session else { return nil }
+                if let path = tab.path {
+                    guard let document = try? EditorDocument.open(path: path, in: engine) else { return nil }
+                    // A file that is open in another window stays there.
+                    let elsewhere = editors.contains { other in
+                        other !== controller && other.tabs.contains { $0.id == document.id }
+                    }
+                    return elsewhere ? nil : document
+                }
+                guard let name = tab.draft, let text = store?.readDraft(named: name) else { return nil }
+                return try? EditorDocument.untitled(in: engine, text: text)
             }
         }
         if editors.isEmpty { openUntitled() }
@@ -368,10 +382,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // Only once the drafts are on disk: if they could not be written,
         // every unsaved document is asked about, as it used to be.
         let keepsDrafts = saveSession()
-        for editor in editors {
-            guard let window = editor.window else { continue }
-            if keepsDrafts, !editor.isTransient, editor.isUntitledWithText { continue }
-            if !editor.windowShouldClose(window) {
+        for editor in editors where editor.window != nil {
+            if !editor.mayCloseEveryTab(keepingDrafts: keepsDrafts && !editor.isTransient) {
                 // If this quit was to install an update, that is off too.
                 updates?.quitWasCalledOff()
                 return .terminateCancel
@@ -494,9 +506,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         for url in panel.urls { open(path: url.path) }
     }
 
-    /// Opens the file at `path` in a window, or brings its window forward
-    /// if it is already open. `forWaiter` is for `drift --wait`, whose
-    /// windows do not make this run's windows the session to remember.
+    /// Opens the file at `path`: as a tab in the window in front, or,
+    /// if it is already open somewhere, by showing it there. With no
+    /// window to open it in, in a new one. `forWaiter` is for `drift
+    /// --wait`: its file gets a window of its own, so that closing the
+    /// window says the waiting is over, and such windows do not make
+    /// this run's windows the session to remember.
     @discardableResult
     private func open(path: String, forWaiter: Bool = false) -> EditorWindowController? {
         guard launched, let session else {
@@ -506,26 +521,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         if !forWaiter { keepsSession = true }
         do {
             let document = try EditorDocument.open(path: path, in: session)
-            if let existing = editors.first(where: { $0.editorDocument.id == document.id }) {
+            if let existing = editors.first(where: { window in window.tabs.contains { $0.id == document.id } }) {
+                existing.open(document)
                 existing.window?.makeKeyAndOrderFront(nil)
                 return existing
             }
-            // A new window replaces an untouched empty one, as it does in
-            // most editors.
-            let blank = editors.count == 1 ? editors.first.flatMap(untouched) : nil
-            let controller = show(document)
-            blank?.close()
-            return controller
+            if !forWaiter, let front = frontEditor() {
+                // A file takes the place of an untouched empty document,
+                // as it does in most editors.
+                let blank = front.tabs.count == 1 ? untouched(front.tabs[0]) : nil
+                front.open(document)
+                if let blank { front.close(blank) }
+                front.window?.makeKeyAndOrderFront(nil)
+                scheduleSessionSave()
+                return front
+            }
+            return show(document)
         } catch {
             report(error, doing: "open \((path as NSString).lastPathComponent)")
             return nil
         }
     }
 
-    /// `editor` if it shows a never-saved document with nothing in it.
-    private func untouched(_ editor: EditorWindowController) -> EditorWindowController? {
-        guard let info = try? editor.editorDocument.info(), info.path == nil, !info.dirty, info.length == 0 else { return nil }
-        return editor
+    /// A window of its own on the file at `path`, as a saved session
+    /// brings one back. Nil if the file cannot be opened or is already
+    /// open in a window.
+    private func openWindow(path: String) -> EditorWindowController? {
+        guard let session, let document = try? EditorDocument.open(path: path, in: session) else { return nil }
+        if editors.contains(where: { window in window.tabs.contains { $0.id == document.id } }) { return nil }
+        keepsSession = true
+        return show(document)
+    }
+
+    /// The editor window a new file opens in: the one with the
+    /// keyboard, or failing that the one opened last. Not a window that
+    /// someone is waiting on.
+    private func frontEditor() -> EditorWindowController? {
+        let usual = editors.filter { !$0.isTransient }
+        return usual.first { $0.window?.isKeyWindow == true } ?? usual.first { $0.window?.isMainWindow == true }
+            ?? usual.last
+    }
+
+    /// `tab` if it is a never-saved document with nothing in it.
+    private func untouched(_ tab: WindowTab) -> WindowTab? {
+        guard let info = try? tab.document.info(), info.path == nil, !info.dirty, info.length == 0 else { return nil }
+        return tab
     }
 
     @discardableResult

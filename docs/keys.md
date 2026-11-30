@@ -52,11 +52,13 @@ terminal split an editor.
 | `app.hide_others` | Hide Others | `cmd+opt+h` |
 | `app.quit` | Quit drift | `cmd+q` |
 | `file.new` | New | `cmd+n` |
+| `file.new_tab` | New Tab: an empty document in a tab of the window in front | `cmd+t` |
 | `file.open` | Open... | `cmd+o` |
 | `file.save` | Save | `cmd+s` |
 | `file.save_as` | Save As... | `cmd+shift+s` |
 | `file.revert` | Revert to Saved | |
-| `file.close` | Close the pane, or the window when it is the last | `cmd+w` |
+| `file.close` | Close: the pane with the keyboard when the window is split, otherwise the tab that is showing; the last tab goes with the window | `cmd+w` |
+| `file.close_tab` | Close Tab: the tab that is showing, whatever the panes | |
 | `file.close_window` | Close Window | `cmd+shift+w` |
 | `edit.undo` | Undo | `cmd+z` |
 | `edit.redo` | Redo | `cmd+shift+z` |
@@ -90,6 +92,8 @@ terminal split an editor.
 | `go.matching_bracket` | Go to Matching Bracket: each cursor by a bracket goes to just before its partner | `cmd+shift+\` |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
+| `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |
+| `tab.previous` | Show Previous Tab | `cmd+shift+[` |
 
 Keys that are not menu commands (the arrows, Return, Delete, and the
 rest of what a Mac text field does) follow the system's key bindings,

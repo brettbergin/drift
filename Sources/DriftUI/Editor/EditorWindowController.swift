@@ -1,14 +1,16 @@
 import AppKit
 import DriftCore
 
-/// One editor window: glass, the document in one or more panes, and a
+/// One editor window: glass, its documents in one or more panes, and a
 /// slim status line.
 ///
-/// It owns the document's life on disk: save, save as, revert, the "save
-/// changes?" question on close, and noticing when the file changed
-/// underneath it. It also owns the panes: splitting, closing, moving the
-/// keyboard between them, and keeping every pane current with what the
-/// others type. The menus' actions reach it through the responder chain.
+/// A window has tabs, one for each document open in it, and panes, each
+/// showing one of them. It owns each document's life on disk: save, save
+/// as, revert, the "save changes?" question on close, and noticing when
+/// the file changed underneath it. It also owns the panes: splitting,
+/// closing, moving the keyboard between them, and keeping every pane
+/// current with what the others type. The menus' actions reach it
+/// through the responder chain.
 @MainActor
 public final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     /// The pane with the keyboard: the one commands, the status line, and
@@ -16,36 +18,76 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public private(set) var editor: EditorView
     /// The panes and the dividers between them.
     public let grid: PaneGridView
+    /// The document the pane with the keyboard shows, through that
+    /// pane's view of it.
     public var editorDocument: EditorDocument { editor.document }
-    /// Called once, when the window has closed and the document with it.
+    /// The documents open in this window, in the order of their tabs.
+    /// Never empty while the window is open.
+    public private(set) var tabs: [WindowTab]
+    /// For each pane, the view it has on each document it has shown.
+    /// One of them is the one it shows now.
+    private var paneViews: [PaneLayout.Pane: [DocumentID: EditorView]] = [:]
+    /// Called once, when the window has closed and its documents with it.
     public var onClose: ((EditorWindowController) -> Void)?
     /// Called when anything a saved session records has changed: a
-    /// caret, the file, the panes, or the window's place.
+    /// caret, a file, the tabs, the panes, or the window's place.
     public var onStateChange: (() -> Void)?
-    private var lastInfo: DocumentInfo?
-    /// The name of the draft this window's text is kept in between runs
-    /// while its document has never been saved (see `SessionKeeper`). A
-    /// window brought back from a session is given the name it had.
-    public var draftName = SessionStore.newDraftName()
+    /// Called when the tabs, or what one of them says, have changed.
+    var onTabsChange: (() -> Void)?
 
-    /// Whether this window shows a document that has never been saved
-    /// and has text in it: what a session keeps as a draft.
-    public var isUntitledWithText: Bool {
-        guard let info = lastInfo else { return false }
-        return info.path == nil && info.length > 0
+    /// The tab of the document the pane with the keyboard shows.
+    public var currentTab: WindowTab {
+        tabs.first { $0.id == editor.document.id } ?? tabs[0]
     }
 
-    /// The text to keep as this window's draft, and the revision it is
-    /// at. Nil for a file's window and for an empty document.
+    private var lastInfo: DocumentInfo? {
+        get { currentTab.info }
+        set { currentTab.info = newValue }
+    }
+
+    /// The draft name of the document being shown (see `WindowTab`).
+    public var draftName: String {
+        get { currentTab.draftName }
+        set { currentTab.draftName = newValue }
+    }
+
+    /// Whether the document being shown has never been saved and has
+    /// text in it: what a session keeps as a draft.
+    public var isUntitledWithText: Bool { currentTab.isUntitledWithText }
+
+    /// The text to keep as the draft of the document being shown, and
+    /// the revision it is at. Nil for a file and for an empty document.
     public func draft() -> (text: String, revision: UInt64)? {
-        guard isUntitledWithText, let info = lastInfo,
-              let text = try? editorDocument.text(in: TextRange(start: 0, end: info.length))
-        else { return nil }
-        return (text, info.revision)
+        currentTab.draft()
     }
 
-    /// The revision of the document's text, as last reported.
+    /// The revision of the shown document's text, as last reported.
     public var textRevision: UInt64? { lastInfo?.revision }
+
+    /// What to do about a document with unsaved changes that is about
+    /// to close.
+    public enum SaveAnswer: Sendable {
+        case save
+        case discard
+        case cancel
+    }
+
+    /// Asks what to do about the document `info` describes, which has
+    /// unsaved changes and is about to close. An alert, unless a test
+    /// answers for it.
+    public var askToSave: (DocumentInfo) -> SaveAnswer = { info in
+        let alert = NSAlert()
+        alert.messageText = "Save changes to \"\(info.name)\"?"
+        alert.informativeText = "Your changes will be lost if you do not save them."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don't Save")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .save
+        case .alertThirdButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
 
     /// Whether this window was opened for something that is waiting for
     /// it to close (`drift --wait`, as git runs its editor). Such a
@@ -54,6 +96,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
+    /// The tabs across the top, while there is more than one document.
+    public let tabBar = TabBarView(theme: .standard)
+    /// How tall the tab bar is: nothing while it is hidden.
+    private var tabBarHeight: NSLayoutConstraint?
     private let status = NSTextField(labelWithString: "")
     /// Offers an update, at the left of the status line, while there is
     /// one. Hidden otherwise.
@@ -76,11 +122,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// What the status line says.
     var statusText: String { status.stringValue }
-    private var askedAboutDiskChange = false
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
         editor = EditorView(document: document, theme: theme)
         grid = PaneGridView(first: editor)
+        tabs = [WindowTab(document: document)]
         grid.dividerColor = theme.divider
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
@@ -112,13 +158,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         updateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        for view in [grid, status, updateButton] {
+        tabBar.theme = theme
+        tabBar.isHidden = true
+        for view in [tabBar, grid, status, updateButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
+        let tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 0)
+        self.tabBarHeight = tabBarHeight
         NSLayoutConstraint.activate([
-            // Below the transparent title bar.
-            grid.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
+            // Below the transparent title bar: the tabs, when there are
+            // any to show, and then the panes.
+            tabBar.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            tabBarHeight,
+            grid.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             grid.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
@@ -136,11 +191,37 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.center()
         window.initialFirstResponder = editor
         adopt(editor)
+        tabs[0].holder = editor
+        paneViews[0] = [document.id: editor]
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
         status.textColor = theme.statusText
         updateButton.target = self
         updateButton.action = #selector(updatePressed(_:))
+        tabBar.onSelect = { [weak self] index in
+            guard let self, tabs.indices.contains(index) else { return }
+            select(tabs[index])
+        }
+        tabBar.onClose = { [weak self] index in
+            guard let self, tabs.indices.contains(index) else { return }
+            close(tabs[index])
+        }
         refresh()
+    }
+
+    /// Brings the tab bar up to date with the tabs: what each is
+    /// called, which have unsaved changes, and which one is shown. The
+    /// bar is there only while there is more than one tab.
+    private func reloadTabBar() {
+        let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) })
+        let current = currentTab
+        tabBar.items = zip(tabs, titles).map { tab, title in
+            TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab === current)
+        }
+        let shows = tabs.count > 1
+        if tabBar.isHidden == shows {
+            tabBar.isHidden = !shows
+            tabBarHeight?.constant = shows ? TabBarView.height : 0
+        }
     }
 
     @objc private func updatePressed(_: Any?) {
@@ -162,7 +243,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public var theme: EditorTheme {
         get { editor.theme }
         set {
-            for pane in editors { pane.theme = newValue }
+            // The views that are not showing just now, too.
+            for views in paneViews.values {
+                for view in views.values { view.theme = newValue }
+            }
+            tabBar.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
         }
@@ -200,10 +285,164 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What one pane types, the others show. Each asks the engine
         // where its own cursors were carried to.
         let revision = view.document.state?.revision
-        for other in editors where other !== view && other.document.state?.revision != revision {
+        for other in editors where other !== view && other.document.id == view.document.id
+            && other.document.state?.revision != revision {
             other.documentChangedInAnotherView()
         }
         refresh()
+    }
+
+    // MARK: Tabs
+
+    private func tab(of view: EditorView) -> WindowTab? {
+        tabs.first { $0.id == view.document.id }
+    }
+
+    /// Opens `document` as a tab after the current one and shows it in
+    /// the pane with the keyboard. A document that is already a tab is
+    /// shown, and nothing is added.
+    @discardableResult
+    public func open(_ document: EditorDocument) -> WindowTab {
+        if let existing = tabs.first(where: { $0.id == document.id }) {
+            select(existing)
+            return existing
+        }
+        let tab = WindowTab(document: document)
+        let current = tabs.firstIndex { $0 === currentTab } ?? tabs.count - 1
+        tabs.insert(tab, at: current + 1)
+        select(tab)
+        return tab
+    }
+
+    /// Shows `tab`'s document in the pane with the keyboard.
+    public func select(_ tab: WindowTab) {
+        guard tabs.contains(where: { $0 === tab }), let pane = grid.pane(of: editor) else { return }
+        show(tab, in: pane)
+        refresh()
+        onStateChange?()
+    }
+
+    /// A new, empty document in a tab of its own, shown in the pane
+    /// with the keyboard.
+    @objc public func newTab(_: Any?) {
+        do {
+            open(try EditorDocument.untitled(in: editorDocument.session))
+        } catch {
+            show(error, doing: "make a tab in")
+        }
+    }
+
+    /// Closes the tab that is showing, whatever the panes.
+    @objc public func closeTab(_: Any?) {
+        close(currentTab)
+    }
+
+    @objc public func selectNextTab(_: Any?) {
+        step(by: 1)
+    }
+
+    @objc public func selectPreviousTab(_: Any?) {
+        step(by: -1)
+    }
+
+    private func step(by count: Int) {
+        guard tabs.count > 1, let current = tabs.firstIndex(where: { $0 === currentTab }) else { return }
+        select(tabs[(current + count + tabs.count) % tabs.count])
+    }
+
+    /// Shows `tab` in `pane`, through the view that pane had on it
+    /// before, or a new one.
+    private func show(_ tab: WindowTab, in pane: PaneLayout.Pane) {
+        guard let showing = grid.view(for: pane) as? EditorView, showing.document.id != tab.id else { return }
+        let view: EditorView
+        if let kept = paneViews[pane]?[tab.id] {
+            view = kept
+            // What was typed there while this pane looked elsewhere.
+            view.documentChangedInAnotherView()
+        } else {
+            guard let made = makeView(of: tab) else { return }
+            view = made
+            paneViews[pane, default: [:]][tab.id] = view
+        }
+        let hadKeyboard = showing === editor
+        grid.replace(pane, with: view)
+        if hadKeyboard {
+            editor = view
+            window?.makeFirstResponder(view)
+        }
+        updateFading()
+    }
+
+    /// A view for a pane to show `tab` through: the document's first
+    /// view if no pane is using it, or else a new one.
+    private func makeView(of tab: WindowTab) -> EditorView? {
+        let document: EditorDocument
+        if tab.holder == nil {
+            document = tab.document
+        } else {
+            do {
+                document = try tab.document.openView()
+            } catch {
+                show(error, doing: "show")
+                return nil
+            }
+        }
+        let view = EditorView(document: document, theme: theme)
+        view.wrapsLines = wrapsLines
+        adopt(view)
+        if document === tab.document { tab.holder = view }
+        return view
+    }
+
+    /// Lets go of a view a pane had on a document: the engine's view
+    /// goes with it, unless it is the document's first.
+    private func discard(_ view: EditorView) {
+        view.onChange = nil
+        view.onFocus = nil
+        if tab(of: view)?.document !== view.document {
+            try? view.document.closeView()
+        }
+    }
+
+    /// Closes `tab`: asks first if its document has unsaved changes,
+    /// then shows the tab beside it wherever it was showing. Closing
+    /// the only tab closes the window. False if it stays open.
+    @discardableResult
+    public func close(_ tab: WindowTab) -> Bool {
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return false }
+        guard tabs.count > 1 else {
+            guard let window, windowShouldClose(window) else { return false }
+            window.close()
+            return true
+        }
+        guard mayClose(tab) else { return false }
+        let heir = index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
+        for pane in grid.arrangement.panes where (grid.view(for: pane) as? EditorView)?.document.id == tab.id {
+            show(heir, in: pane)
+        }
+        for pane in Array(paneViews.keys) {
+            if let view = paneViews[pane]?.removeValue(forKey: tab.id) {
+                view.onChange = nil
+                view.onFocus = nil
+            }
+        }
+        // Closing the document closes every view of it.
+        try? tab.document.close()
+        tabs.remove(at: index)
+        refresh()
+        onStateChange?()
+        return true
+    }
+
+    /// Whether `tab` may close: yes if it has nothing unsaved, and
+    /// otherwise what the person says.
+    private func mayClose(_ tab: WindowTab) -> Bool {
+        guard let info = try? tab.document.info(), info.dirty else { return true }
+        switch askToSave(info) {
+        case .save: return save(tab)
+        case .discard: return true
+        case .cancel: return false
+        }
     }
 
     private func paneTookFocus(_ view: EditorView) {
@@ -230,12 +469,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let new = EditorView(document: document, theme: theme)
         new.wrapsLines = wrapsLines
         new.scrollOffset = editor.scrollOffset
-        guard grid.split(pane, toward: direction, adding: new) != nil else {
+        guard let added = grid.split(pane, toward: direction, adding: new) else {
             // The window is as split as it gets.
             try? document.closeView()
             NSSound.beep()
             return nil
         }
+        paneViews[added] = [document.id: new]
         adopt(new)
         updateFading()
         window?.makeFirstResponder(new)
@@ -251,19 +491,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         split(toward: .down)
     }
 
-    /// Closes the pane with the keyboard. The document stays open in the
-    /// others; the last pane goes with the window.
+    /// Closes the pane with the keyboard; its documents stay open as
+    /// tabs. With only one pane, closes the tab it shows, and the last
+    /// tab goes with the window.
     @objc public func closePane(_: Any?) {
         guard editors.count > 1, let pane = grid.pane(of: editor) else {
-            guard let window else { return }
-            if windowShouldClose(window) { window.close() }
+            close(currentTab)
             return
         }
-        let closing = editor
         guard let heir = grid.close(pane), let next = grid.view(for: heir) as? EditorView else { return }
-        closing.onChange = nil
-        closing.onFocus = nil
-        try? closing.document.closeView()
+        for view in (paneViews.removeValue(forKey: pane) ?? [:]).values {
+            discard(view)
+        }
         editor = next
         updateFading()
         window?.makeFirstResponder(next)
@@ -321,11 +560,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     /// Whether this window's panes wrap lines too long for them. One
-    /// switch for the window: every pane shows the same document.
+    /// switch for the window.
     public var wrapsLines = false {
         didSet {
             guard wrapsLines != oldValue else { return }
-            for pane in editors { pane.wrapsLines = wrapsLines }
+            for views in paneViews.values {
+                for view in views.values { view.wrapsLines = wrapsLines }
+            }
             onStateChange?()
         }
     }
@@ -353,6 +594,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(resizePaneUp(_:)), #selector(resizePaneDown(_:)), #selector(equalizePanes(_:)),
              #selector(zoomPane(_:)):
             return editors.count > 1
+        case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
+            return tabs.count > 1
         case #selector(toggleSoftWrap(_:)):
             // Checked while the window wraps.
             item.state = wrapsLines ? .on : .off
@@ -373,6 +616,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = info.dirty
         status.stringValue = Self.statusLine(info)
+        reloadTabBar()
+        onTabsChange?()
     }
 
     /// "Ln 12, Col 4   2 cursors   Spaces: 4   UTF-8   LF"
@@ -452,7 +697,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             show(error, doing: "change the language of")
             return
         }
-        for pane in editors {
+        for pane in editors where pane.document.id == editorDocument.id {
             pane.documentChangedInAnotherView()
         }
         refresh()
@@ -499,38 +744,77 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         Session.Point(x: offset.x, y: offset.y)
     }
 
-    /// This window as a saved session records it: by its file's path,
-    /// or, for a document that has never been saved, by the name of its
-    /// draft. Nil for a transient window, and for an untitled document
-    /// with nothing in it, which there is nothing to bring back of.
+    /// The tabs a saved session can bring back, in their order, each
+    /// as the session names it: a file by its path, a document that was
+    /// never saved by the name of its draft. One with no file and no
+    /// text is not among them: there is nothing to bring back of it.
+    private func savableTabs() -> [(tab: WindowTab, saved: Session.Tab)] {
+        tabs.compactMap { tab in
+            // Asked fresh: a tab that is not showing may have been
+            // saved or typed in through another pane since it was.
+            tab.info = (try? tab.document.info()) ?? tab.info
+            if let path = tab.path { return (tab, Session.Tab(path: path)) }
+            return tab.isUntitledWithText ? (tab, Session.Tab(draft: tab.draftName)) : nil
+        }
+    }
+
+    /// The text of every tab that was never saved, to keep as its
+    /// draft: the draft's name, the text, and the revision it is at.
+    public func drafts() -> [(name: String, text: String, revision: UInt64)] {
+        savableTabs().compactMap { entry in
+            guard entry.saved.draft != nil, let draft = entry.tab.draft() else { return nil }
+            return (entry.tab.draftName, draft.text, draft.revision)
+        }
+    }
+
+    /// This window as a saved session records it: its documents, each
+    /// by its file's path or, if it was never saved, by the name of its
+    /// draft; which of them each pane shows; and where the window is.
+    /// Nil for a transient window, and for one with nothing but an
+    /// untitled document with nothing in it.
     public func sessionWindow() -> Session.Window? {
-        guard !isTransient, let window, let info = lastInfo, info.path != nil || info.length > 0 else { return nil }
+        guard !isTransient, let window else { return nil }
+        let savable = savableTabs()
+        // The document showing stands for the window; if there is
+        // nothing to bring back of that one, the first tab that has.
+        guard let own = savable.first(where: { $0.tab === currentTab }) ?? savable.first else { return nil }
+        let showsOwn = own.tab === currentTab
+        let several = savable.count > 1
         let frame = window.frame
         let panes = editors
         var split: Session.Split?
         if panes.count > 1, let focus = panes.firstIndex(where: { $0 === editor }) {
             split = Session.Split(
                 layout: grid.arrangement,
-                panes: panes.map { Session.Pane(caret: $0.caret, scroll: Self.point($0.scrollOffset)) },
+                panes: panes.map { pane in
+                    Session.Pane(
+                        caret: pane.caret, scroll: Self.point(pane.scrollOffset),
+                        tab: several ? savable.firstIndex { $0.tab.id == pane.document.id } : nil
+                    )
+                },
                 focus: focus
             )
         }
         let place = Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
-        let scroll = Self.point(editor.scrollOffset)
-        guard let path = info.path else {
-            return Session.Window(
-                draft: draftName, frame: place, caret: editor.caret, scroll: scroll, split: split, wrap: wrapsLines
+        let caret = showsOwn ? editor.caret : TextPosition(line: 0, column: 0)
+        let scroll = showsOwn ? Self.point(editor.scrollOffset) : Session.Point(x: 0, y: 0)
+        var saved = if let path = own.saved.path {
+            Session.Window(path: path, frame: place, caret: caret, scroll: scroll, split: split, wrap: wrapsLines)
+        } else {
+            Session.Window(
+                draft: own.tab.draftName, frame: place, caret: caret, scroll: scroll, split: split, wrap: wrapsLines
             )
         }
-        return Session.Window(
-            path: path, frame: place, caret: editor.caret, scroll: scroll, split: split, wrap: wrapsLines
-        )
+        if several { saved.tabs = savable.map(\.saved) }
+        return saved
     }
 
-    /// Puts the window, its panes, and each pane's caret and scroll
-    /// position back where a saved session had them, as far as that
-    /// still makes sense.
-    public func restore(_ saved: Session.Window) {
+    /// Puts the window, its tabs, its panes, and each pane's caret and
+    /// scroll position back where a saved session had them, as far as
+    /// that still makes sense. The window is on the document the saved
+    /// one names as its own; `open` opens each of its other tabs, and
+    /// answers nil for one that cannot be opened, which is left out.
+    public func restore(_ saved: Session.Window, opening open: (Session.Tab) -> EditorDocument? = { _ in nil }) {
         let frame = NSRect(x: saved.frame.x, y: saved.frame.y, width: saved.frame.width, height: saved.frame.height)
         // Only onto a screen that is still there.
         if saved.frame.isUsable, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
@@ -539,8 +823,34 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // Before the panes are placed: where a pane is scrolled to is
         // read by how its lines are shown.
         wrapsLines = saved.wrap
-        if let split = saved.split, restore(split) { return }
+
+        // The tabs, in the order they were in. Which saved tab each is.
+        var restored: [Int: WindowTab] = [:]
+        if !saved.tabs.isEmpty {
+            let own = currentTab
+            let ownPlace = saved.tabs.firstIndex { $0.path == saved.path && $0.draft == saved.draft }
+            var ordered: [WindowTab] = []
+            for (index, entry) in saved.tabs.enumerated() {
+                if index == ownPlace {
+                    restored[index] = own
+                    ordered.append(own)
+                    continue
+                }
+                guard let document = open(entry),
+                      !ordered.contains(where: { $0.id == document.id }), document.id != own.id
+                else { continue }
+                let tab = WindowTab(document: document)
+                if let draft = entry.draft { tab.draftName = draft }
+                restored[index] = tab
+                ordered.append(tab)
+            }
+            if !ordered.contains(where: { $0 === own }) { ordered.insert(own, at: 0) }
+            tabs = ordered
+        }
+
+        if let split = saved.split, restore(split, tabs: restored) { return }
         place(editor, caret: saved.caret, scroll: saved.scroll)
+        refresh()
     }
 
     private func place(_ pane: EditorView, caret: TextPosition, scroll: Session.Point) {
@@ -549,9 +859,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         pane.scrollOffset = CGPoint(x: scroll.x, y: scroll.y)
     }
 
-    /// Splits a window that is still one pane the way `split` says.
-    /// False, with the window left as one pane, if that cannot be done.
-    private func restore(_ split: Session.Split) -> Bool {
+    /// Splits a window that is still one pane the way `split` says,
+    /// with each pane on the tab it showed: `tabs` has the tab for each
+    /// number a saved pane can name. False, with the window left as one
+    /// pane, if that cannot be done.
+    private func restore(_ split: Session.Split, tabs restored: [Int: WindowTab] = [:]) -> Bool {
         guard split.isUsable, editors.count == 1 else { return false }
         // This window's pane, and a new view of the document for each of
         // the others.
@@ -566,14 +878,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return false
         }
         for pane in panes.dropFirst() { adopt(pane) }
+        paneViews = [:]
+        for pane in panes {
+            if let place = grid.pane(of: pane) { paneViews[place] = [pane.document.id: pane] }
+        }
         updateFading()
+        // Each pane on its own tab. A pane whose tab did not come back
+        // stays on the window's own document.
+        for (pane, saved) in zip(panes, split.panes) {
+            guard let tab = saved.tab.flatMap({ restored[$0] }), let place = grid.pane(of: pane) else { continue }
+            show(tab, in: place)
+        }
         // Sizes first: a scroll position only means something in a pane
         // that has its size.
         window?.layoutIfNeeded()
-        for (pane, saved) in zip(panes, split.panes) {
+        let shown = editors
+        for (pane, saved) in zip(shown, split.panes) {
             place(pane, caret: saved.caret, scroll: saved.scroll)
         }
-        editor = panes[split.focus]
+        if shown.indices.contains(split.focus) { editor = shown[split.focus] }
         window?.makeFirstResponder(editor)
         refresh()
         return true
@@ -589,36 +912,52 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     // MARK: Saving
 
-    /// Saves to the document's file, asking where if it has none. Returns
-    /// whether it was saved.
+    /// Saves the shown document to its file, asking where if it has
+    /// none. Returns whether it was saved.
     @discardableResult
     public func save() -> Bool {
-        guard let info = try? editorDocument.info() else { return false }
-        return info.path == nil ? saveAs() : write(to: nil)
+        save(currentTab)
     }
 
-    /// Asks for a file and saves there. Returns whether it was saved.
+    /// Saves `tab`'s document to its file, asking where if it has none.
+    @discardableResult
+    func save(_ tab: WindowTab) -> Bool {
+        guard let info = try? tab.document.info() else { return false }
+        return info.path == nil ? saveAs(tab) : write(tab, to: nil)
+    }
+
+    /// Asks for a file and saves the shown document there. Returns
+    /// whether it was saved.
     @discardableResult
     public func saveAs() -> Bool {
+        saveAs(currentTab)
+    }
+
+    private func saveAs(_ tab: WindowTab) -> Bool {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
-        if let info = try? editorDocument.info() {
+        if let info = try? tab.document.info() {
             panel.nameFieldStringValue = info.name
             if let path = info.path {
                 panel.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
             }
         }
         guard panel.runModal() == .OK, let url = panel.url else { return false }
-        return write(to: url.path)
+        return write(tab, to: url.path)
     }
 
-    /// Writes the document to `path`, or to its own file when nil, and
-    /// says so if it cannot.
+    /// Writes the shown document to `path`, or to its own file when
+    /// nil, and says so if it cannot.
     @discardableResult
     public func write(to path: String?) -> Bool {
+        write(currentTab, to: path)
+    }
+
+    private func write(_ tab: WindowTab, to path: String?) -> Bool {
         do {
-            try editorDocument.save(to: path)
-            askedAboutDiskChange = false
+            try tab.document.save(to: path)
+            tab.askedAboutDiskChange = false
+            tab.info = try? tab.document.info()
             refresh()
             return true
         } catch {
@@ -639,8 +978,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     @objc public func revertDocumentToSaved(_: Any?) {
         do {
             try editorDocument.reload()
-            askedAboutDiskChange = false
-            for pane in editors where pane !== editor {
+            currentTab.askedAboutDiskChange = false
+            for pane in editors where pane !== editor && pane.document.id == editorDocument.id {
                 pane.documentChangedInAnotherView()
             }
             editor.documentDidChangeElsewhere()
@@ -664,24 +1003,29 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     // MARK: Closing
 
+    /// Asks about each document with unsaved changes, in the order of
+    /// the tabs. Any Cancel keeps the window open.
     public func windowShouldClose(_: NSWindow) -> Bool {
-        guard (try? editorDocument.info())?.dirty == true else { return true }
-        let alert = NSAlert()
-        alert.messageText = "Save changes to \"\(window?.title ?? "this document")\"?"
-        alert.informativeText = "Your changes will be lost if you do not save them."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Don't Save")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return save()
-        case .alertThirdButtonReturn: return true
-        default: return false
+        mayCloseEveryTab(keepingDrafts: false)
+    }
+
+    /// Whether every tab may close. With `keepingDrafts`, a document
+    /// that was never saved is not asked about: its text is being kept
+    /// as a draft, and comes back with the session.
+    public func mayCloseEveryTab(keepingDrafts: Bool) -> Bool {
+        for tab in tabs {
+            tab.info = (try? tab.document.info()) ?? tab.info
+            if keepingDrafts, tab.isUntitledWithText { continue }
+            guard mayClose(tab) else { return false }
         }
+        return true
     }
 
     public func windowWillClose(_: Notification) {
-        // Closing the document closes every pane's view of it.
-        try? editorDocument.close()
+        // Closing a document closes every pane's view of it.
+        for tab in tabs {
+            try? tab.document.close()
+        }
         onClose?(self)
         onClose = nil
     }
@@ -695,8 +1039,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             revertDocumentToSaved(nil)
             return
         }
-        guard !askedAboutDiskChange else { return }
-        askedAboutDiskChange = true
+        guard !currentTab.askedAboutDiskChange else { return }
+        currentTab.askedAboutDiskChange = true
         let alert = NSAlert()
         alert.messageText = "\"\(info.name)\" changed on disk."
         alert.informativeText = "You also have unsaved changes here. Reloading discards them."

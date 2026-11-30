@@ -28,13 +28,18 @@ public final class SessionKeeper {
         var drafts: Set<String> = []
         for controller in windows {
             guard let window = controller.sessionWindow() else { continue }
-            if let name = window.draft {
-                if written[name] != controller.textRevision || !store.hasDraft(named: name) {
-                    guard let draft = controller.draft() else { continue }
-                    try store.writeDraft(draft.text, named: name)
-                    written[name] = draft.revision
+            // Every tab that was never saved, showing or not.
+            let named = Set(([window.draft] + window.tabs.map(\.draft)).compactMap(\.self))
+            let kept = controller.drafts().filter { named.contains($0.name) }
+            // A draft that cannot be read is not named in the session:
+            // the window is left out, as it was when it had one document.
+            guard kept.count == named.count else { continue }
+            for draft in kept {
+                if written[draft.name] != draft.revision || !store.hasDraft(named: draft.name) {
+                    try store.writeDraft(draft.text, named: draft.name)
+                    written[draft.name] = draft.revision
                 }
-                drafts.insert(name)
+                drafts.insert(draft.name)
             }
             saved.append(window)
         }

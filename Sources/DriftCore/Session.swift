@@ -5,7 +5,9 @@ import Foundation
 ///
 /// A window shows a file, remembered by its path, or a document that was
 /// never saved, whose text is kept in a draft file beside the session
-/// (see `SessionStore`) and remembered by that file's name.
+/// (see `SessionStore`) and remembered by that file's name. A window
+/// with several documents open remembers each as a tab, and a window
+/// opened on a folder remembers the folder.
 public struct Session: Codable, Equatable, Sendable {
     /// A window's place on screen, in AppKit's screen coordinates.
     public struct Frame: Codable, Equatable, Sendable {
@@ -46,10 +48,55 @@ public struct Session: Codable, Equatable, Sendable {
         public var caret: TextPosition
         /// How far its text was scrolled, in points.
         public var scroll: Point
+        /// Which of the window's tabs it showed, counted from 0. Nil
+        /// for the window's own document, which is all a window from
+        /// before tabs has.
+        public var tab: Int?
 
-        public init(caret: TextPosition, scroll: Point) {
+        public init(caret: TextPosition, scroll: Point, tab: Int? = nil) {
             self.caret = caret
             self.scroll = scroll
+            self.tab = tab
+        }
+    }
+
+    /// One document open in a window: a file, by its path, or a
+    /// document that was never saved, by the name of its draft.
+    public struct Tab: Codable, Equatable, Sendable {
+        public var path: String?
+        public var draft: String?
+
+        public init(path: String) {
+            self.path = path
+            draft = nil
+        }
+
+        public init(draft: String) {
+            path = nil
+            self.draft = draft
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case path
+            case draft
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            if let path = try container.decodeIfPresent(String.self, forKey: .path) {
+                self.path = path
+                draft = nil
+            } else {
+                // The name is used as a file's: only a plain one will do.
+                let name = try container.decode(String.self, forKey: .draft)
+                guard SessionStore.isDraftName(name) else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .draft, in: container, debugDescription: "not the name of a draft"
+                    )
+                }
+                path = nil
+                draft = name
+            }
         }
     }
 
@@ -76,12 +123,13 @@ public struct Session: Codable, Equatable, Sendable {
 
     /// One editor window.
     public struct Window: Codable, Equatable, Sendable {
-        /// The absolute path of the file it showed. Nil for a document
-        /// that was never saved.
+        /// The absolute path of the file it showed, in the pane with
+        /// the keyboard. Nil for a document that was never saved.
         public var path: String?
         /// For a document that was never saved: the name of the draft
         /// that holds its text, in the store's drafts folder. Nil for a
-        /// file's window.
+        /// file's window. A window on a folder may have neither a path
+        /// nor a draft: nothing was open in it.
         public var draft: String?
         public var frame: Frame
         /// Where the primary caret was.
@@ -92,6 +140,12 @@ public struct Session: Codable, Equatable, Sendable {
         public var split: Split?
         /// Whether its lines were wrapped to the width of their pane.
         public var wrap: Bool
+        /// Every document open in the window, in the order of its tabs,
+        /// when there was more than one; the document `path` or `draft`
+        /// names is among them. Empty for a window of one document.
+        public var tabs: [Tab] = []
+        /// The folder the window was opened on, if it was.
+        public var folder: String?
 
         public init(
             path: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil, wrap: Bool = false
@@ -127,13 +181,22 @@ public struct Session: Codable, Equatable, Sendable {
             case scroll
             case split
             case wrap
+            case tabs
+            case folder
         }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            // A folder that cannot be read costs the folder, not the
+            // window, unless the folder is all the window had.
+            folder = (try? container.decodeIfPresent(String.self, forKey: .folder)) ?? nil
             if let path = try container.decodeIfPresent(String.self, forKey: .path) {
                 // A file's window, whatever else it says.
                 self.path = path
+                draft = nil
+            } else if folder != nil, !container.contains(.draft) {
+                // A window on a folder with nothing open in it.
+                path = nil
                 draft = nil
             } else {
                 // The name is used as a file's: only a plain one will do.
@@ -146,6 +209,10 @@ public struct Session: Codable, Equatable, Sendable {
                 path = nil
                 draft = name
             }
+            // Tabs that cannot be read cost the tabs, not the window:
+            // it comes back with the one document it names itself.
+            let known = ((try? container.decodeIfPresent([Tab].self, forKey: .tabs)) ?? nil) ?? []
+            tabs = known
             frame = try container.decode(Frame.self, forKey: .frame)
             caret = try container.decode(TextPosition.self, forKey: .caret)
             scroll = try container.decode(Point.self, forKey: .scroll)
@@ -153,6 +220,11 @@ public struct Session: Codable, Equatable, Sendable {
             // the split, not the window.
             let saved = (try? container.decodeIfPresent(Split.self, forKey: .split)) ?? nil
             split = saved.flatMap { $0.isUsable ? $0 : nil }
+            // A pane cannot show a tab the window does not have.
+            if var split, split.panes.contains(where: { $0.tab.map { !known.indices.contains($0) } ?? false }) {
+                for index in split.panes.indices { split.panes[index].tab = nil }
+                self.split = split
+            }
             // A session from before windows could wrap has no answer, and
             // nonsense for an answer costs the answer, not the window.
             wrap = ((try? container.decodeIfPresent(Bool.self, forKey: .wrap)) ?? nil) ?? false
@@ -172,11 +244,20 @@ public struct Session: Codable, Equatable, Sendable {
     /// A window on a document that was never saved can be brought back
     /// while its draft is still there, which `draftExists` answers for a
     /// draft's name (`SessionStore.hasDraft`); each draft once.
+    ///
+    /// A window with tabs keeps the ones that can be brought back; a
+    /// pane that showed one that cannot shows the window's own document
+    /// instead, and if that one is gone the first tab left takes its
+    /// place. A window with nothing left to show comes back only if it
+    /// was on a folder that is still there. A folder that is gone is
+    /// forgotten.
     public func restorable(draftExists: (String) -> Bool = { _ in false }) -> Session {
         var seen = Set<String>()
-        return Session(windows: windows.filter { window in
-            guard let path = window.path else {
-                guard let draft = window.draft, SessionStore.isDraftName(draft), draftExists(draft) else { return false }
+        /// Whether the document `path` or `draft` names can be brought
+        /// back, and has not been already.
+        func usable(path: String?, draft: String?) -> Bool {
+            guard let path else {
+                guard let draft, SessionStore.isDraftName(draft), draftExists(draft) else { return false }
                 // A path starts with a slash, so the two cannot collide.
                 return seen.insert("draft " + draft).inserted
             }
@@ -186,6 +267,62 @@ public struct Session: Codable, Equatable, Sendable {
                   !isDirectory.boolValue
             else { return false }
             return seen.insert(path).inserted
+        }
+        func isFolder(_ path: String) -> Bool {
+            var isDirectory: ObjCBool = false
+            return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                && isDirectory.boolValue
+        }
+        return Session(windows: windows.compactMap { saved in
+            var window = saved
+            if let folder = window.folder, !isFolder(folder) { window.folder = nil }
+            /// The window with nothing open in it, if it may be that.
+            func empty() -> Window? {
+                guard window.folder != nil else { return nil }
+                window.path = nil
+                window.draft = nil
+                window.tabs = []
+                window.split = nil
+                window.caret = TextPosition(line: 0, column: 0)
+                window.scroll = Point(x: 0, y: 0)
+                return window
+            }
+            guard !window.tabs.isEmpty else {
+                if window.path == nil, window.draft == nil { return empty() }
+                return usable(path: window.path, draft: window.draft) ? window : empty()
+            }
+            // The tabs that can come back, and where each has moved to.
+            var kept: [Tab] = []
+            var moved: [Int: Int] = [:]
+            for (index, tab) in window.tabs.enumerated() where usable(path: tab.path, draft: tab.draft) {
+                moved[index] = kept.count
+                kept.append(tab)
+            }
+            guard let first = kept.first else { return empty() }
+            if !kept.contains(where: { $0.path == window.path && $0.draft == window.draft }) {
+                // What was showing is gone: the first tab left shows,
+                // from its top.
+                window.path = first.path
+                window.draft = first.draft
+                window.caret = TextPosition(line: 0, column: 0)
+                window.scroll = Point(x: 0, y: 0)
+            }
+            if var split = window.split {
+                for index in split.panes.indices {
+                    split.panes[index].tab = split.panes[index].tab.flatMap { moved[$0] }
+                }
+                window.split = split
+            }
+            window.tabs = kept
+            if kept.count == 1 {
+                // A window of one document, as it would have been saved.
+                window.tabs = []
+                if var split = window.split {
+                    for index in split.panes.indices { split.panes[index].tab = nil }
+                    window.split = split
+                }
+            }
+            return window
         })
     }
 }

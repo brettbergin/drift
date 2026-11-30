@@ -55,6 +55,7 @@ public enum MainMenu {
         ("File", [
             // The app delegate's; these are AppKit's own names for them.
             ShellCommand("file.new", "New", #selector(NSDocumentController.newDocument(_:)), "cmd+n"),
+            ShellCommand("file.new_tab", "New Tab", #selector(EditorWindowController.newTab(_:)), "cmd+t"),
             ShellCommand("file.open", "Open...", #selector(NSDocumentController.openDocument(_:)), "cmd+o"),
             nil,
             ShellCommand("file.save", "Save", #selector(EditorWindowController.saveDocument(_:)), "cmd+s"),
@@ -63,6 +64,7 @@ public enum MainMenu {
             nil,
             // The pane with the keyboard, or the window when it is the last.
             ShellCommand("file.close", "Close", #selector(EditorWindowController.closePane(_:)), "cmd+w"),
+            ShellCommand("file.close_tab", "Close Tab", #selector(EditorWindowController.closeTab(_:))),
             ShellCommand("file.close_window", "Close Window", #selector(NSWindow.performClose(_:)), "cmd+shift+w"),
         ]),
         ("Edit", [
@@ -113,6 +115,9 @@ public enum MainMenu {
         ("Window", [
             ShellCommand("window.minimize", "Minimize", #selector(NSWindow.performMiniaturize(_:)), "cmd+m"),
             ShellCommand("window.zoom", "Zoom", #selector(NSWindow.performZoom(_:))),
+            nil,
+            ShellCommand("tab.next", "Show Next Tab", #selector(EditorWindowController.selectNextTab(_:)), "cmd+shift+]"),
+            ShellCommand("tab.previous", "Show Previous Tab", #selector(EditorWindowController.selectPreviousTab(_:)), "cmd+shift+["),
         ]),
     ]
 
