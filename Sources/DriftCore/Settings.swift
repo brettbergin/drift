@@ -1,0 +1,80 @@
+import Foundation
+
+/// drift's own settings: what `~/.config/drift/config.toml` says, over
+/// what drift does when the file says nothing.
+///
+///     [editor]
+///     soft_wrap = true
+///
+/// The look is not here (it comes from the Ghostty config) and neither
+/// are keys (`keys.toml`). A mistake in the file is reported with its
+/// line and changes nothing else.
+///
+/// Adding a setting: a property, a line in `all`, a case in
+/// `init(file:)`, and a row in docs/config.md, which a test holds to
+/// `all`.
+public struct Settings: Equatable, Sendable {
+    /// A setting as the file and the documentation name it.
+    public struct Setting: Equatable, Sendable {
+        /// Its table and key, joined with a dot: `editor.soft_wrap`.
+        public let name: String
+        /// What it decides, in a few words.
+        public let summary: String
+        /// Its value when the file is silent, as the file would write it.
+        public let standard: String
+    }
+
+    public struct Diagnostic: Equatable, Sendable {
+        /// The line of the config file.
+        public var line: Int
+        public var message: String
+    }
+
+    /// Every setting there is.
+    public static let all: [Setting] = [
+        Setting(name: "editor.soft_wrap", summary: "whether a window wraps lines too long for its panes", standard: "false"),
+    ]
+
+    /// `editor.soft_wrap`: whether a window you open wraps lines too
+    /// long for its panes.
+    public var softWrap = false
+
+    /// What is wrong with the file, in the order of its lines.
+    public private(set) var diagnostics: [Diagnostic] = []
+
+    /// What drift does with no config file.
+    public init() {}
+
+    /// The settings `file` gives, over the standard ones. Nil is no file.
+    public init(file: TOMLDocument?) {
+        guard let file else { return }
+        var problems = file.diagnostics.map { Diagnostic(line: $0.line, message: $0.message) }
+        for entry in file.entries {
+            switch entry.path {
+            case "editor.soft_wrap":
+                if case let .boolean(value) = entry.value {
+                    softWrap = value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "editor.soft_wrap is true or false, without quotes"
+                    ))
+                }
+            default:
+                problems.append(Diagnostic(line: entry.line, message: "there is no setting named \(entry.path)"))
+            }
+        }
+        diagnostics = problems.sorted { $0.line < $1.line }
+    }
+}
+
+extension DriftConfigLocation {
+    /// The settings file.
+    public var config: URL { directory.appendingPathComponent("config.toml") }
+
+    /// The settings file, read. Nil if there is none or it cannot be
+    /// read as text.
+    public func readConfig() -> TOMLDocument? {
+        guard let data = try? Data(contentsOf: config), let text = String(data: data, encoding: .utf8) else { return nil }
+        return TOMLDocument.parse(text)
+    }
+}

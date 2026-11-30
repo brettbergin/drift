@@ -37,6 +37,10 @@ staged last and does not notice Rust changes. Rust comes from rustup
   `Sources/DriftUI/Commands/MainMenu.swift` with an id and a default
   key, and to the table in `docs/keys.md`; a test compares the two. The
   palette and the keys file pick it up from there.
+- **A setting is a line in a list.** Add one to `Settings`
+  (`Sources/DriftCore/Settings.swift`): a property, an entry in `all`,
+  a case where the file is read, and a row in `docs/config.md`; a test
+  compares the last two.
 - **Keep logic out of AppKit.** Anything testable lives in `DriftCore`
   (Swift) or the engine (Rust); `DriftUI` and `Drift` stay thin.
 - **One version.** `engine/Cargo.toml` `[workspace.package]` is the only

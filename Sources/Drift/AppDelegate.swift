@@ -37,8 +37,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Which key each command has: drift's defaults with the keys file
     /// on top. The menus are built from it.
     private var keymap: Keymap?
-    /// Watches the keys file's folder, so saving it rebinds at once.
+    /// Watches the folder of drift's own config files, so saving the keys
+    /// file rebinds at once and saving the settings applies them at once.
     private var keysWatcher: DirectoryWatcher?
+    /// What config.toml says, over drift's standard settings.
+    private var settings = Settings()
     private var watchedKeysDirectory: URL?
     private var appearanceObserver: NSKeyValueObservation?
 
@@ -72,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
         reloadKeys()
+        reloadSettings()
         reloadTheme()
         // Light and dark each have their own scheme.
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
@@ -143,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard launched else { return }
         reloadTheme()
         reloadKeys()
+        reloadSettings()
     }
 
     func applicationWillTerminate(_: Notification) {
@@ -209,8 +214,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if folder != watchedKeysDirectory {
             watchedKeysDirectory = folder
             keysWatcher = DirectoryWatcher(directories: [folder]) { [weak self] in
-                MainActor.assumeIsolated { self?.reloadKeys() }
+                MainActor.assumeIsolated {
+                    self?.reloadKeys()
+                    self?.reloadSettings()
+                }
             }
+        }
+    }
+
+    /// Reads config.toml again. Called at launch, when its folder
+    /// changes, and when drift becomes active.
+    ///
+    /// A window opened from here on starts as the settings say. A
+    /// setting that has changed also switches the windows that are open,
+    /// so that saving the file shows at once; a window's own switch (View
+    /// > Soft Wrap) still changes that window alone afterwards.
+    private func reloadSettings() {
+        let location = DriftConfigLocation.locate()
+        let settings = Settings(file: location.readConfig())
+        guard settings != self.settings else { return }
+        for diagnostic in settings.diagnostics {
+            FileHandle.standardError.write(
+                Data("drift: \(location.config.path):\(diagnostic.line): \(diagnostic.message)\n".utf8)
+            )
+        }
+        let before = self.settings
+        self.settings = settings
+        if settings.softWrap != before.softWrap {
+            for editor in editors { editor.wrapsLines = settings.softWrap }
         }
     }
 
@@ -391,6 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     private func show(_ document: EditorDocument) -> EditorWindowController {
         let controller = EditorWindowController(document: document, theme: theme)
+        // A window from a saved session is then put back as it was.
+        controller.wrapsLines = settings.softWrap
         controller.onClose = { [weak self] closed in
             guard let self else { return }
             editors.removeAll { $0 === closed }

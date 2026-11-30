@@ -35,7 +35,8 @@ add_cursor_above = ""
   nothing else: the other lines still apply.
 
 The file is TOML, of which drift reads tables, dotted keys, strings,
-numbers, booleans, and arrays.
+numbers, booleans, and arrays. Settings that are not keys are in
+`config.toml`, beside it; see [config.md](config.md).
 
 ## Commands and their default keys
 

@@ -1,0 +1,178 @@
+import Foundation
+import Testing
+@testable import DriftCore
+
+/// drift's own settings: what `~/.config/drift/config.toml` says, over
+/// what drift does when the file says nothing.
+@Suite("Settings")
+struct SettingsTests {
+    private func settings(_ file: String) -> Settings {
+        Settings(file: TOMLDocument.parse(file))
+    }
+
+    @Test("With no file, lines are not wrapped")
+    func noFile() {
+        let settings = Settings(file: nil)
+        #expect(!settings.softWrap)
+        #expect(settings.diagnostics.isEmpty)
+        #expect(settings == Settings())
+    }
+
+    @Test("An empty file changes nothing")
+    func emptyFile() {
+        #expect(settings("") == Settings())
+        #expect(settings("# nothing yet\n\n[editor]\n") == Settings())
+    }
+
+    @Test("The file says whether a window wraps, under a table or as a dotted key")
+    func softWrap() {
+        #expect(settings("[editor]\nsoft_wrap = true\n").softWrap)
+        #expect(settings("editor.soft_wrap = true").softWrap)
+        #expect(!settings("[editor]\nsoft_wrap = false\n").softWrap)
+        #expect(settings("[editor]\nsoft_wrap = true\n").diagnostics.isEmpty)
+    }
+
+    @Test("Settings that say the same are equal, however the file was written")
+    func equality() {
+        #expect(settings("[editor]\nsoft_wrap = true") == settings("# mine\neditor.soft_wrap = true"))
+        #expect(settings("[editor]\nsoft_wrap = true") != settings("[editor]\nsoft_wrap = false"))
+        #expect(settings("[editor]\nsoft_wrap = false") == Settings())
+    }
+
+    @Test("A value of the wrong kind is reported with its line and leaves the setting as it was")
+    func wrongKind() throws {
+        for value in [#""yes""#, "1", #"["true"]"#] {
+            let settings = settings("[editor]\nsoft_wrap = \(value)\n")
+            #expect(!settings.softWrap, "\(value)")
+            try #require(settings.diagnostics.count == 1, "\(value)")
+            #expect(settings.diagnostics[0].line == 2)
+            #expect(settings.diagnostics[0].message.contains("editor.soft_wrap"))
+            #expect(settings.diagnostics[0].message.contains("true or false"))
+        }
+    }
+
+    @Test("A name drift does not know is reported with its line, and the rest still applies")
+    func unknownName() throws {
+        let settings = settings("""
+        [editor]
+        softwrap = true
+        soft_wrap = true
+
+        [window]
+        tabs = false
+        """)
+        #expect(settings.softWrap)
+        #expect(settings.diagnostics.map(\.line) == [2, 6])
+        try #require(settings.diagnostics.count == 2)
+        #expect(settings.diagnostics[0].message.contains("editor.softwrap"))
+        #expect(settings.diagnostics[1].message.contains("window.tabs"))
+    }
+
+    @Test("What is not TOML is reported with its line, and the rest still applies")
+    func notTOML() throws {
+        let settings = settings("""
+        this line is not toml
+        [editor]
+        soft_wrap = true
+        """)
+        #expect(settings.softWrap)
+        #expect(settings.diagnostics.map(\.line) == [1])
+    }
+
+    @Test("A setting written twice keeps the first, and the second says so")
+    func twice() throws {
+        let settings = settings("""
+        [editor]
+        soft_wrap = true
+        soft_wrap = false
+        """)
+        #expect(settings.softWrap)
+        #expect(settings.diagnostics.map(\.line) == [3])
+    }
+
+    @Test("Mistakes are listed in the order of their lines")
+    func order() {
+        let settings = settings("""
+        [editor]
+        nope = 1
+        soft_wrap = "on"
+        this line is not toml
+        also.nope = 2
+        """)
+        #expect(settings.diagnostics.map(\.line) == [2, 3, 4, 5])
+    }
+
+    @Test("Every setting has a name of its own under a table, a description, and a value for when the file is silent")
+    func list() throws {
+        let all = Settings.all
+        #expect(!all.isEmpty)
+        #expect(Set(all.map(\.name)).count == all.count)
+        for setting in all {
+            #expect(setting.name.wholeMatch(of: /[a-z]+(\.[a-z_]+)+/) != nil, "\(setting.name)")
+            #expect(!setting.summary.isEmpty)
+            #expect(!setting.standard.isEmpty)
+        }
+        let wrap = try #require(all.first { $0.name == "editor.soft_wrap" })
+        #expect(wrap.standard == "false")
+    }
+
+    @Test("Every setting written out at its standard value is a file with nothing to report that changes nothing")
+    func standardFile() {
+        let file = Settings.all.map { "\($0.name) = \($0.standard)" }.joined(separator: "\n")
+        #expect(settings(file) == Settings())
+    }
+
+    @Test("docs/config.md lists every setting with its standard value, and nothing else")
+    func documented() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/config.md")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        // Table rows: | `name` | what it does | `standard` |
+        var documented: [String: String] = [:]
+        for line in text.split(separator: "\n") where line.hasPrefix("| `") {
+            let cells = line.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            try #require(cells.count == 5, "\(line)")
+            documented[cells[1].trimmingCharacters(in: ["`"])] = cells[3].trimmingCharacters(in: ["`"])
+        }
+        let actual = Dictionary(uniqueKeysWithValues: Settings.all.map { ($0.name, $0.standard) })
+        #expect(documented == actual)
+    }
+}
+
+/// Where the settings file is.
+@Suite("The config file's place")
+struct ConfigFileLocationTests {
+    private let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
+
+    @Test("config.toml, beside keys.toml")
+    func place() {
+        let location = DriftConfigLocation.locate(environment: [:], homeDirectory: home)
+        #expect(location.config.path == "/Users/me/.config/drift/config.toml")
+        let moved = DriftConfigLocation.locate(environment: ["DRIFT_CONFIG_DIR": "/tmp/drift-config"], homeDirectory: home)
+        #expect(moved.config.path == "/tmp/drift-config/config.toml")
+    }
+
+    @Test("Reading a config file that is not there is no file, not an error")
+    func missingFile() {
+        let location = DriftConfigLocation.locate(
+            environment: ["DRIFT_CONFIG_DIR": "/nonexistent/drift-\(UUID().uuidString)"], homeDirectory: home
+        )
+        #expect(location.readConfig() == nil)
+        #expect(Settings(file: location.readConfig()) == Settings())
+    }
+
+    @Test("Reading a config file that is there gives its settings")
+    func readsFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("drift-config-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("[editor]\nsoft_wrap = true\n".utf8).write(to: directory.appendingPathComponent("config.toml"))
+        // The keys file is another file, and is not read as settings.
+        try Data("pane.split_right = \"cmd+k\"\n".utf8).write(to: directory.appendingPathComponent("keys.toml"))
+        let location = DriftConfigLocation.locate(environment: ["DRIFT_CONFIG_DIR": directory.path], homeDirectory: home)
+        let settings = Settings(file: location.readConfig())
+        #expect(settings.softWrap)
+        #expect(settings.diagnostics.isEmpty)
+    }
+}

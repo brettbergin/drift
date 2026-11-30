@@ -257,7 +257,8 @@ Adding a feature is the main thing this layout is built for:
   Xcode's keys instead: Cmd+Option+E selects the next occurrence and
   Control+Shift+Up/Down add a cursor above or below.
 - **Soft wrap:** a switch on each window (View > Soft Wrap,
-  Control+Shift+Cmd+L as in Xcode). A line too long for its pane goes on
+  Control+Shift+Cmd+L as in Xcode), which a new window starts with as
+  `editor.soft_wrap` in config.toml says. A line too long for its pane goes on
   over more rows, broken between words where it can be, with the rows
   after the first under the line's own indentation. The file is not
   changed. Rows are the shell's business: only it can measure text, so
@@ -290,7 +291,8 @@ Adding a feature is the main thing this layout is built for:
   `unfocused-split-opacity` says, and the line between panes is
   `split-divider-color` (a faint line in the text color when unset).
 - **Config:** `~/.config/drift/` (config.toml, keys.toml, theme.toml).
-  keys.toml exists; see [keys.md](keys.md).
+  keys.toml and config.toml exist; see [keys.md](keys.md) and
+  [config.md](config.md).
 
 ### 7.3 Syntax (M3)
 
@@ -558,15 +560,19 @@ Done, each with tests written first:
   delete to the start or end of the line, and the scroll bar, whose
   thumb passes a long line as fast as a short one.
 
+- `~/.config/drift/config.toml`, drift's own settings, read the way
+  the keys file is and applied the moment it is saved.
+  [config.md](config.md) lists them, and a test holds that list to the
+  code. The first is `editor.soft_wrap`: whether a window you open
+  wraps. Changing it switches the windows that are open too; a window's
+  own switch still changes that window alone, and a window from the
+  saved session comes back as it was.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
   the window's one document.
-- **`config.toml` and `theme.toml`.** Soft wrap is the first thing
-  that wants a setting: whether a new window wraps. Today it is a
-  switch on each window, off until you turn it on and remembered with
-  the window in the session. `theme.toml` arrives with syntax colors,
-  in M3.
+- **`theme.toml`**, which arrives with syntax colors, in M3.
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one.
 - **Why drift's log lines do not reach the system log** on this Mac.

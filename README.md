@@ -36,7 +36,14 @@ Every menu command has a name and a key you can change in
 `~/.config/drift/keys.toml`; see [docs/keys.md](docs/keys.md).
 
 View > Soft Wrap (Control+Shift+Cmd+L) wraps a window's long lines to
-the width of each pane.
+the width of each pane. To have every window you open start that way,
+put this in `~/.config/drift/config.toml`; see
+[docs/config.md](docs/config.md):
+
+```toml
+[editor]
+soft_wrap = true
+```
 
 ## What it is for
 

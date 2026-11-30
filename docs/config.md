@@ -1,0 +1,28 @@
+# Settings
+
+drift's own settings go in `~/.config/drift/config.toml`, beside
+`keys.toml`. There is no need for the file: without it, or without a
+line in it, a setting has the value in the table below.
+(`$XDG_CONFIG_HOME/drift` is used when that is set, and
+`DRIFT_CONFIG_DIR` names the folder outright.)
+
+```toml
+[editor]
+soft_wrap = true
+```
+
+- drift reads the file again the moment you save it. A setting you
+  change takes effect at once, in every open window.
+- A mistake is reported on standard error with its line and changes
+  nothing else: the other lines still apply.
+- The look (font, colors, padding, cursor) is not here. It comes from
+  your Ghostty config. Keys are in `keys.toml`; see [keys.md](keys.md).
+
+The file is TOML, of which drift reads tables, dotted keys, strings,
+numbers, booleans, and arrays.
+
+## Every setting
+
+| Setting | Does | Without it |
+|---|---|---|
+| `editor.soft_wrap` | Whether a window wraps lines too long for its panes. A window you open starts this way; View > Soft Wrap then switches that window alone, and a window that comes back from your last session comes back as it was. | `false` |
