@@ -864,15 +864,22 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     /// Where the primary caret is drawn, in view coordinates.
     public func caretRect() -> NSRect {
+        rect(at: caret)
+    }
+
+    /// Where a caret at `position` is drawn, in view coordinates.
+    private func rect(at position: TextPosition) -> NSRect {
         if wrapsLines {
-            let x = wrappedLine(caret.line)?.x(of: Int(clamping: caret.column)) ?? 0
+            let column = Int(clamping: position.column)
+            let wrapped = wrappedLine(position.line)
+            let x = wrapped?.x(of: column) ?? 0
             // Out of sight is just past the edge it is beyond.
-            let y = rowTop(line: caret.line, row: caretRow)
-                ?? (caret.line < anchor.line ? -2 * lineHeight : bounds.height + lineHeight)
+            let y = rowTop(line: position.line, row: wrapped?.rows.row(of: column) ?? 0)
+                ?? (position.line < anchor.line ? -2 * lineHeight : bounds.height + lineHeight)
             return NSRect(x: textOrigin.x + x, y: y, width: 2, height: lineHeight)
         }
-        let x = lineOffset(of: caret.column, onLine: caret.line)
-        return NSRect(x: textOrigin.x + x - scroll.x, y: top(of: caret.line), width: 2, height: lineHeight)
+        let x = lineOffset(of: position.column, onLine: position.line)
+        return NSRect(x: textOrigin.x + x - scroll.x, y: top(of: position.line), width: 2, height: lineHeight)
     }
 
     /// Scrolls just far enough that the primary caret is on screen.
@@ -1553,11 +1560,29 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         []
     }
 
-    /// Where an input method should put its candidate window: at the
-    /// caret. (Asking about any other range answers the same.)
+    /// Where the text an input method asks about is drawn, on screen. It
+    /// puts its candidates there.
+    ///
+    /// It asks about what it is composing, which is on one line, and the
+    /// answer is that text's place: its start, as wide as the part of it
+    /// on the same row. Asked about anything else, the answer is the
+    /// caret.
     public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-        actualRange?.pointee = range
-        let inWindow = convert(caretRect(), to: nil)
+        var rect = caretRect()
+        var answered = range
+        if let marked, let markedOnLine, range.location != NSNotFound,
+           range.location >= marked.location, range.location <= marked.location + marked.length {
+            let start = markedOnLine.start + UInt64(range.location - marked.location)
+            let end = min(start + UInt64(range.length), markedOnLine.end)
+            rect = self.rect(at: TextPosition(line: markedOnLine.line, column: start))
+            let far = self.rect(at: TextPosition(line: markedOnLine.line, column: end))
+            if far.minY == rect.minY, far.minX > rect.minX {
+                rect.size.width = far.minX - rect.minX
+            }
+            answered = NSRange(location: range.location, length: Int(end - start))
+        }
+        actualRange?.pointee = answered
+        let inWindow = convert(rect, to: nil)
         return window?.convertToScreen(inWindow) ?? inWindow
     }
 

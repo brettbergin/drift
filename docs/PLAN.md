@@ -635,7 +635,19 @@ Still owed before M1 is finished:
   the window's one document.
 - **`theme.toml`**, which arrives with syntax colors, in M3.
 - **An input method tried for real.** Composition is tested by making
-  the calls an input method makes, not by typing with one.
+  the calls an input method makes, not by typing with one, and that is
+  still so. The system only composes for the app in front, from real
+  keys: sent to a drift in the background, Option+E then E arrives
+  already composed (a key with no text, then an "e" with an acute to
+  insert), and in a test process a made-up Option+E marks nothing. So
+  it takes the screen, or you. In a running drift: press Option+E then
+  E (an accent should show underlined, then become the letter); hold E
+  and pick an accent; press Control+Cmd+Space and pick an emoji; and
+  type with a Japanese or Chinese input method if you use one (this
+  Mac has none enabled). One thing was put right meanwhile: an input
+  method that asks where its text is drawn is told where that text
+  starts, not where the caret has got to, which is where it hangs its
+  candidates.
 - **Large files:** a load reads the whole file into memory (0.6 s for
   1 GB), and the window is not up until it has.
 

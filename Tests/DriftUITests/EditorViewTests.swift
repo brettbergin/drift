@@ -219,6 +219,37 @@ struct EditorViewTests {
         #expect(view.validAttributesForMarkedText().isEmpty)
     }
 
+    @Test("An input method is told where the text it asks about is drawn")
+    func whereComposedTextIs() throws {
+        // An input method puts its candidates under the text it is
+        // working on, which starts where the caret was and not where the
+        // caret has got to.
+        let view = try editor("xx")
+        try place(view, line: 0, column: 2)
+        let before = view.caretRect()
+        view.setMarkedText("abcd", selectedRange: NSRange(location: 4, length: 0), replacementRange: noRange)
+        let after = view.caretRect()
+        try #require(after.minX > before.minX)
+
+        var actual = NSRange()
+        let whole = view.firstRect(forCharacterRange: NSRange(location: 2, length: 4), actualRange: &actual)
+        let end = view.firstRect(forCharacterRange: NSRange(location: 6, length: 0), actualRange: nil)
+        #expect(actual == NSRange(location: 2, length: 4))
+        #expect(abs((end.minX - whole.minX) - (after.minX - before.minX)) < 0.01, "it starts where the composed text starts")
+        #expect(abs(whole.width - (after.minX - before.minX)) < 0.01, "and is as wide as the text asked about")
+        #expect(whole.height == end.height)
+        #expect(whole.minY == end.minY)
+
+        let second = view.firstRect(forCharacterRange: NSRange(location: 3, length: 1), actualRange: nil)
+        #expect(second.minX > whole.minX)
+        #expect(second.maxX < end.minX)
+
+        // With nothing being composed, the answer is the caret.
+        view.insertText("abcd", replacementRange: noRange)
+        let caret = view.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
+        #expect(abs(caret.minX - end.minX) < 0.01)
+    }
+
     // MARK: Clipboard
 
     @Test("Copy, cut, and paste")
