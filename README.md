@@ -3,9 +3,11 @@
 A native macOS IDE with a Rust engine and a Swift (AppKit) shell, built
 from scratch: no Electron, no webview, no borrowed editor component.
 
-Status: M0, the skeleton and three spikes. `make run` opens a glass window
-that shows the engine's version. There is no editor yet. The build plan is
-[docs/PLAN.md](docs/PLAN.md).
+Status: M0 is done. The skeleton builds and three spikes are answered:
+Quick Look, the render loop, and self-update all work, self-signed, on the
+one Mac they were tried on ([docs/spikes](docs/spikes)). `make run` opens
+a glass window that shows the engine's version. There is no editor yet;
+that is M1. The build plan is [docs/PLAN.md](docs/PLAN.md).
 
 ## Build and run
 
@@ -42,7 +44,16 @@ first and stages `libdrift.a` where the Swift package links it.
 - `Sources/CDrift`: the C header for that ABI.
 - `Sources/DriftCore`: AppKit-free Swift with unit tests.
 - `Sources/DriftUI`, `Sources/Drift`: the AppKit views and the app.
+- `Sources/drift-updater`: the helper that swaps the app bundle during an
+  update.
+- `Sources/DriftQuickLook`: the Finder space-bar preview. Ordinary builds
+  leave it out; `make register` builds with it and makes drift this Mac's
+  previewer for source files, `make unregister` undoes that.
 - `Scripts/bundle.sh`: assembles `build/drift.app` and stamps its version
   from the engine's.
+
+Code marked "M0 spike" (`drift-spike-text`, `Sources/DriftUI/Spike`, the
+`Scripts/spike-*` helpers) exists to reproduce the spike reports and is
+removed as M1, M2, and M6 replace it.
 
 The name: ice drifts, and so does data through a program.

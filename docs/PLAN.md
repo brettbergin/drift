@@ -1,6 +1,7 @@
 # drift build plan
 
-Status: draft for approval, 2026-11-29. Nothing is built yet.
+Status: M0 is done (2026-11-29): the skeleton builds and the three spikes
+are answered. M1 is next. Spike reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -30,14 +31,21 @@ The build is eleven milestones. Each one ends with something you can use:
 M1 to M5 is the daily-driver threshold. After M5, M6/M7/M8 do not depend
 on each other and can be built in parallel in separate worktrees.
 
-Three things could change the plan, so M0 tests them before anything else
-is built (section 9):
+Three things could have changed the plan, so M0 tested them first. All
+three came out workable on this Mac:
 
-1. Quick Look. macOS lets an extension draw the space-bar preview, but
-   not edit in it, and it will not let us take over some file types.
-2. The render loop. Whether CoreText is fast enough or we need Metal.
-3. Unsigned distribution. Whether a self-signed build can load its Quick
-   Look extension and replace itself on update.
+1. **Quick Look** ([report](spikes/quick-look.md)). A self-signed
+   extension draws the space-bar preview in Finder for every source type
+   it names; macOS keeps plain text and HTML. The preview cannot open the
+   app or take key presses, so the hand-off design changed (section 7.9).
+2. **The render loop** ([report](spikes/render.md)). CoreText is fast
+   enough: about 1 ms a frame against an 8.3 ms budget, on a 1 GB file
+   too. No Metal renderer in M1.
+3. **Unsigned distribution** ([report](spikes/update.md)). A self-signed
+   build updates itself, refuses bad archives, and rolls back a release
+   that will not start. Its Quick Look extension follows the update.
+
+None of this has been tried on another Mac or over a real download.
 
 ## 2. Decisions
 
@@ -171,7 +179,8 @@ drift/
       tests/
   packs/                   language packs: data, no code
     python/  typescript/  swift/  ...
-      language.toml        globs, comment tokens, LSP command, project markers
+      language.toml        globs, comment tokens, LSP command, project markers,
+                           macOS type identifiers (for Quick Look)
       queries/             highlights, locals, injections, tags (.scm)
       flow.toml            source and sink catalog
   Sources/
@@ -217,9 +226,10 @@ Adding a feature is the main thing this layout is built for:
 - **Editing:** multi-cursor, undo tree, atomic save, encoding and line
   ending detection, external-change detection.
 - **View:** custom NSView. CoreText shapes each visible line (ligatures,
-  font fallback, emoji); lines are cached by revision. A renderer
-  protocol sits between layout and drawing so Metal can replace CoreText
-  if spike 2 says so.
+  font fallback, emoji); lines are cached by revision. Spike 2 measured
+  this at about 1 ms a frame, so M1 uses CoreText. A renderer protocol
+  still sits between layout and drawing, in case a slower Mac or a larger
+  display needs Metal later.
 - **Input:** full NSTextInputClient (IME, dead keys, marked text). This is
   where custom editors usually fail, so it is in M1, not later.
 - **Shell:** splits and tabs, command palette, keymap file, session
@@ -347,21 +357,35 @@ Adding a feature is the main thing this layout is built for:
 
 ### 7.9 Quick Look and Quick Edit (M6)
 
+Revised after spike 1 ([report](spikes/quick-look.md)).
+
 - A Quick Look preview extension draws the space-bar preview with the
-  same highlighter and renderer as the editor.
+  same highlighter and renderer as the editor. It works self-signed.
 - macOS does not support editing inside the preview: the extension is
-  sandboxed with read-only access to the file. So the preview hands off:
-  Edit (a button, and a key if the spike shows the extension receives
-  keys) opens **Quick Edit**, a small glass window on the same file.
-  Cmd+S saves, Esc closes, Cmd+Return opens the file's project in the
-  full IDE.
-- Known limits, measured in spike 1: `.ts` belongs to a system video
-  type; the system may keep some types (plain text, HTML) for itself;
-  extensions macOS does not know need type declarations in our
-  Info.plist.
-- If the spike shows the hand-off is too slow or too limited, the
-  fallback is an opt-in mode where drift takes Space in Finder directly
-  (needs Accessibility permission), plus a Finder Services entry.
+  sandboxed with read-only access to the file. So the preview hands off
+  to **Quick Edit**, a small glass window on the same file. Cmd+S saves,
+  Esc closes, Cmd+Return opens the file's project in the full IDE.
+- **Hand-off.** The sandbox will not let the preview open the app. The
+  Edit button posts a notification instead, and a running drift had its
+  window up 6 to 10 ms later. So drift needs to be running: either a
+  small always-on agent (a login item) or the user starts drift first.
+- **Keyboard.** The preview does not receive key presses; Finder keeps
+  them. The keyboard route is Finder's own Open: single files opened from
+  Finder land in Quick Edit, so with drift as the default app for a type,
+  the panel's "Open with" does the hand-off. Not yet verified.
+- **Types.** macOS matches the extension's type list exactly, so the list
+  is generated from the language packs, which also declare types macOS
+  lacks (`.rs`, `.go`). macOS keeps plain text and HTML for itself.
+- **Two choices to make.** `.ts` is typed as video by macOS; drift can
+  claim it, and then also gets real `.ts` videos. Files with no extension
+  (Dockerfile, Makefile) can be claimed only by claiming every untyped
+  file, text or binary.
+- **Dev builds leave the extension out.** macOS registers an app's
+  extension as soon as the app runs. Until M6 only `make register` builds
+  and registers it.
+- If Quick Edit without a click or a second key matters more than staying
+  inside what macOS sanctions, the fallback is still an opt-in mode where
+  drift takes Space in Finder directly (needs Accessibility permission).
 
 ### 7.10 Updates (M2)
 
@@ -376,6 +400,11 @@ Adding a feature is the main thing this layout is built for:
   relaunches, and restores the session. If the new version fails to
   start, it puts the old one back.
 - A private repo works through a token in the Keychain.
+- Spike 3 ([report](spikes/update.md)) ran this flow end to end against a
+  local feed, self-signed, including refusal of tampered archives and
+  rollback. The decisions and the swap are already `DriftCore` types with
+  tests. Still to do in M2: HTTPS and GitHub Releases, the key compiled
+  in, recovery from a swap interrupted halfway, and the button itself.
 
 ## 8. Performance budgets
 
@@ -395,12 +424,24 @@ M1 on they are benchmarks that fail `make check` when they regress.
 | Quick Look preview, file up to 1 MB              | 100 ms             |
 | Git status refresh                               | never blocks typing |
 
+What M0 measured, on an M5 Max, with no real editor or highlighting yet,
+so these are floors, not results:
+
+| Operation                               | Measured                      |
+|-----------------------------------------|-------------------------------|
+| Launch to a usable window (empty app)   | about 110 ms                  |
+| Keystroke to drawn                      | 1.6 ms p99                    |
+| Scrolling, draw time per frame          | 1.3 ms p99, 1 frame dropped in 3,836 |
+| Open a 1 GB file, first frame           | 55 ms                         |
+| Quick Look hand-off to a window         | 6 to 10 ms (app running)      |
+
 ## 9. Milestones
 
 Each milestone is delivered as small pull requests. Exit criteria are
 behaviors, written as tests before the code (section 10).
 
-**M0 - Skeleton and three spikes.**
+**M0 - Skeleton and three spikes.** Done 2026-11-29; see section 1 and
+[spikes/](spikes/). What it set out to do:
 Install Rust. Cargo workspace, Package.swift, Makefile, bundle script,
 AGENTS.md, CI file. Then:
 1. *Quick Look spike:* an extension assembled by script and signed
@@ -413,6 +454,11 @@ AGENTS.md, CI file. Then:
    release feed, with signature check and rollback.
 Exit: `make run` opens a glass window showing text from Rust; three
 reports with numbers in `docs/spikes/`; this plan updated with results.
+
+Left over for M1: remove the spike code (`drift-spike-text`, the
+`drift_spike_*` entry points, `Sources/DriftUI/Spike`), turn the render
+benchmark into `make check` gates, and find out why drift's log lines do
+not reach the system log on this Mac.
 
 **M1 - Editor core and the rice.** Section 7.1 and 7.2.
 Exit: you can edit real files all day in drift: open, type (including
@@ -491,11 +537,12 @@ panel to a running drift without rebuilding it.
 
 | Risk                                                     | What we do about it                                   |
 |----------------------------------------------------------|-------------------------------------------------------|
-| Quick Look cannot edit, and cannot claim every file type | Spike first; hand-off design; opt-in Finder Space mode as fallback |
+| Quick Look cannot edit, take keys, or open the app       | Measured in spike 1; hand-off by notification to a running drift; opt-in Finder Space mode as fallback |
 | A custom text engine is a lot of surface (IME, emoji, fallback fonts, accessibility) | CoreText does shaping; IME is in M1; right-to-left and VoiceOver editing are deferred, not designed out |
 | Two toolchains and an FFI seam                           | Narrow seam, generated protocol types, engine tested alone in CI |
 | Call resolution in Python and TypeScript is imprecise    | Every hop labeled with how it was resolved; fixtures with known answers; never presented as proof |
-| No Apple Developer ID                                    | Spike checks the extension loads and updates work self-signed; other Macs may need a one-time approval; a Developer ID removes this risk |
+| No Apple Developer ID                                    | Spikes 1 and 3 passed self-signed on this Mac; other Macs and real downloads are untested and may need a one-time approval; a Developer ID removes this risk |
+| The numbers come from one very fast Mac                  | M1 turns the spike's benchmark into gates with headroom; re-measure on any slower Mac you use |
 | Language servers must be installed per language          | Packs declare the install command; the symbol index covers the gap |
 | Size of the whole build                                  | Every milestone is usable on its own; M1-M5 is the point where drift replaces your editor |
 
@@ -508,6 +555,15 @@ panel to a running drift without rebuilding it.
 3. Do you want vim keys? The command system allows it; it is not planned.
 4. Does work need Ruby or anything else not on this Mac? That sets pack
    and catalog priority after Python and TypeScript.
+
+Raised by the spikes, needed by M6:
+
+5. Should drift take `.ts` previews away from the system's video
+   previewer? Real `.ts` videos would then come to drift too.
+6. Should drift preview files with no extension? It can only claim all of
+   them, text and binary alike.
+7. May drift keep a small agent running in the background so the preview's
+   Edit button always has something to hand the file to?
 
 ## 13. How we work in this repo
 

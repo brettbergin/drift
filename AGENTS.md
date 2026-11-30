@@ -15,6 +15,7 @@ milestone you are in.
 | `make run`   | Debug build of `build/drift.app`, opened                         |
 | `make smoke` | Launch the built app, check its window, exit (needs a GUI login) |
 | `make fmt`   | Apply rustfmt                                                    |
+| `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
 
 Always build through make. Bare `swift build` links whatever engine was
 staged last and does not notice Rust changes. Rust comes from rustup
@@ -36,6 +37,15 @@ staged last and does not notice Rust changes. Rust comes from rustup
 - **One version.** `engine/Cargo.toml` `[workspace.package]` is the only
   place the version is written; `Scripts/bundle.sh` stamps it into the app.
 - **Docs are plain ASCII**, conclusion first.
+- **Running the app changes this Mac if it carries the Quick Look
+  extension.** macOS registers the extension as soon as the app runs.
+  Ordinary builds leave it out; only build with `DRIFT_QUICKLOOK=1` (or
+  `make register`) on purpose, and run `make unregister` afterwards.
+- **Do not trust the system log.** On the Mac M0 was built on, `os_log`
+  and `NSLog` output from drift never appeared in `log show`. Until that
+  is understood, observe through return values, files, or `SpikeProbe`.
+- **Spike code is temporary.** Anything marked "M0 spike" is there to
+  reproduce a report in `docs/spikes/`; replace it, do not build on it.
 
 ## Workflow
 
