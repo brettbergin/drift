@@ -421,4 +421,35 @@ struct RowMotionTests {
         #expect(RowMotion.rowEnd(of: at(0, 22), in: grid) == at(0, 25))
         #expect(RowMotion.rowEnd(of: at(1, 0), in: grid) == at(1, 6))
     }
+
+    @Test("A step goes to the row asked for, and is nothing when there is no such row")
+    func steps() throws {
+        let down = try #require(RowMotion.step(from: at(0, 3), by: 1, goal: nil, in: grid))
+        #expect(down.position == at(0, 13))
+        #expect(down.goal == 3)
+        let across = try #require(RowMotion.step(from: at(0, 23), by: 1, goal: 8, in: grid))
+        #expect(across.position == at(1, 6), "as far as the row goes toward where it is aiming")
+        #expect(across.goal == 8)
+        #expect(RowMotion.step(from: at(1, 3), by: -3, goal: nil, in: grid)?.position == at(0, 3))
+        #expect(RowMotion.step(from: at(0, 3), by: 0, goal: nil, in: grid)?.position == at(0, 3))
+
+        #expect(RowMotion.step(from: at(0, 3), by: -1, goal: nil, in: grid) == nil, "above the first row")
+        #expect(RowMotion.step(from: at(1, 2), by: 1, goal: nil, in: grid) == nil, "below the last")
+        #expect(RowMotion.step(from: at(0, 13), by: 3, goal: nil, in: grid) == nil)
+        #expect(RowMotion.step(from: at(1, 2), by: -4, goal: nil, in: grid) == nil)
+    }
+
+    @Test("The columns of the row a position is on")
+    func columnsOfARow() {
+        func columns(_ position: TextPosition) -> [Int] {
+            let found = RowMotion.rowColumns(at: position, in: grid)
+            return [Int(found.line), found.columns.lowerBound, found.columns.upperBound]
+        }
+        #expect(columns(at(0, 13)) == [0, 10, 20])
+        #expect(columns(at(0, 10)) == [0, 10, 20], "a row's start is on that row")
+        #expect(columns(at(0, 9)) == [0, 0, 10])
+        #expect(columns(at(0, 25)) == [0, 20, 25])
+        #expect(columns(at(1, 0)) == [1, 0, 6])
+        #expect(columns(at(9, 99)) == [1, 0, 6], "outside the text is the nearest place inside")
+    }
 }

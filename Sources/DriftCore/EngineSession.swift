@@ -159,6 +159,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case docText = "doc.text"
     case editBeginGroup = "edit.begin_group"
     case editDelete = "edit.delete"
+    case editDeleteTo = "edit.delete_to"
     case editEndGroup = "edit.end_group"
     case editIndent = "edit.indent"
     case editInsert = "edit.insert"

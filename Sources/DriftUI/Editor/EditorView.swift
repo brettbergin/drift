@@ -275,7 +275,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// each goes on this view's rows, and puts them there.
     private func move(_ move: RowMove, extend: Bool) {
         guard let list = try? document.cursors() else { return }
-        let geometry = Rows(lineCount: lines) { [unowned self] line in self.wrappedLine(line) }
+        let geometry = rowGeometry
         let aims = rowGoals?.count == list.cursors.count ? rowGoals : nil
         var goals: [Double] = []
         let moved = list.cursors.enumerated().map { index, cursor -> TextCursor in
@@ -301,6 +301,43 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         // Cursors that met became one, and then nobody knows whose aim is
         // whose.
         rowGoals = goals.count == change.cursors ? goals : nil
+    }
+
+    /// What `RowMotion` asks about this view's rows.
+    private var rowGeometry: Rows {
+        Rows(lineCount: lines) { [unowned self] line in self.wrappedLine(line) }
+    }
+
+    /// Adds a caret on the row below the last cursor (`direction` 1) or
+    /// above the first (-1), as far across as that cursor is aiming: the
+    /// engine's rule for lines, by rows. With no such row, nothing.
+    private func addCursor(rows direction: Int) {
+        guard let list = try? document.cursors(), !list.cursors.isEmpty else { return }
+        let geometry = rowGeometry
+        let index = direction < 0 ? 0 : list.cursors.count - 1
+        let aims = rowGoals?.count == list.cursors.count ? rowGoals : nil
+        guard let step = RowMotion.step(
+            from: list.cursors[index].head, by: direction < 0 ? -1 : 1, goal: aims?[index], in: geometry
+        ) else { return }
+        // Every cursor's aim, with the new one's where the new one goes.
+        var goals = aims ?? list.cursors.map { geometry.x(of: Int(clamping: $0.head.column), on: $0.head.line) }
+        goals.insert(step.goal, at: direction < 0 ? 0 : goals.count)
+        let cursors = list.cursors + [TextCursor(at: step.position)]
+        guard let change = perform({ try document.setCursors(cursors, primary: cursors.count - 1) }) else { return }
+        rowGoals = goals.count == change.cursors ? goals : nil
+    }
+
+    /// Deletes from every caret to the start (`backward`) or end of the
+    /// row it is on. The engine does the deleting, by its own rules; the
+    /// view says where each row starts and ends.
+    private func deleteToRowEdge(backward: Bool) {
+        guard let list = try? document.cursors() else { return }
+        let geometry = rowGeometry
+        let places = list.cursors.map { cursor -> TextPosition in
+            let row = RowMotion.rowColumns(at: cursor.head, in: geometry)
+            return TextPosition(line: row.line, column: UInt64(backward ? row.columns.lowerBound : row.columns.upperBound))
+        }
+        perform { try document.delete(to: places, backward: backward) }
     }
 
     // MARK: Drawing state
@@ -990,11 +1027,22 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         "deleteToEndOfLine:": .toLineEnd, "deleteToEndOfParagraph:": .toLineEnd,
     ]
 
+    /// The deletions that go to the ends of a row when the text is
+    /// wrapped, and whether they delete backward. The paragraph ones are
+    /// not here: a paragraph is the whole line.
+    private static let rowDeletions: [String: Bool] = [
+        "deleteToBeginningOfLine:": true, "deleteToEndOfLine:": false,
+    ]
+
     /// The standard key-binding commands (`moveLeft:`, `deleteBackward:`,
     /// `insertNewline:`, and the rest), mapped onto engine commands. One
     /// that has no meaning here is ignored.
     override public func doCommand(by selector: Selector) {
         let name = NSStringFromSelector(selector)
+        if wrapsLines, let backward = Self.rowDeletions[name] {
+            deleteToRowEdge(backward: backward)
+            return
+        }
         if let deletion = Self.deletions[name] {
             perform { try document.delete(deletion) }
             return
@@ -1073,11 +1121,19 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     @objc public func addCursorAbove(_: Any?) {
-        perform { try document.addCursorVertically(-1) }
+        if wrapsLines {
+            addCursor(rows: -1)
+        } else {
+            perform { try document.addCursorVertically(-1) }
+        }
     }
 
     @objc public func addCursorBelow(_: Any?) {
-        perform { try document.addCursorVertically(1) }
+        if wrapsLines {
+            addCursor(rows: 1)
+        } else {
+            perform { try document.addCursorVertically(1) }
+        }
     }
 
     // MARK: NSTextInputClient

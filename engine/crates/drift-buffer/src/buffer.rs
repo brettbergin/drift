@@ -732,7 +732,7 @@ impl Buffer {
             .items()
             .iter()
             .all(Selection::is_empty);
-        let mut ranges: Vec<Range<usize>> = self
+        let ranges: Vec<Range<usize>> = self
             .selections()
             .items()
             .iter()
@@ -764,6 +764,51 @@ impl Buffer {
                     }
                 }
             })
+            .collect();
+        let kind = match deletion {
+            Deletion::Backward if all_carets => EditKind::DeletingBackward,
+            Deletion::Forward if all_carets => EditKind::DeletingForward,
+            _ => EditKind::Other,
+        };
+        self.delete_ranges(ranges, kind);
+    }
+
+    /// Deletes from each caret to the place given for it in `places`,
+    /// which has one byte offset for each cursor, in order. A cursor with
+    /// a selection deletes the selection instead, and a caret already at
+    /// its place deletes one character, backward or forward: what
+    /// deleting to the start or end of a line does, with the caller
+    /// saying where that is. For a row of a wrapped line, which only the
+    /// shell can measure.
+    pub fn delete_to(&mut self, places: &[usize], backward: bool) {
+        let text = &self.text;
+        let ranges: Vec<Range<usize>> = self
+            .selections()
+            .items()
+            .iter()
+            .zip(places)
+            .map(|(item, &place)| {
+                if !item.is_empty() {
+                    return item.range();
+                }
+                let at = item.head;
+                let place = text.floor_char_boundary(place.min(text.len_bytes()));
+                if place != at {
+                    place.min(at)..place.max(at)
+                } else if backward {
+                    prev_grapheme(text, at)..at
+                } else {
+                    at..next_grapheme(text, at)
+                }
+            })
+            .collect();
+        self.delete_ranges(ranges, EditKind::Other);
+    }
+
+    /// Deletes `ranges` as one change, leaving a caret where each was.
+    fn delete_ranges(&mut self, ranges: Vec<Range<usize>>, kind: EditKind) {
+        let mut ranges: Vec<Range<usize>> = ranges
+            .into_iter()
             .filter(|range| !range.is_empty())
             .collect();
         // Neighbouring cursors can reach for the same text.
@@ -775,11 +820,6 @@ impl Buffer {
                 _ => merged.push(range),
             }
         }
-        let kind = match deletion {
-            Deletion::Backward if all_carets => EditKind::DeletingBackward,
-            Deletion::Forward if all_carets => EditKind::DeletingForward,
-            _ => EditKind::Other,
-        };
         let edits = merged
             .into_iter()
             .map(|range| Edit {

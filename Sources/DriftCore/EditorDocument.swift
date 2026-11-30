@@ -150,6 +150,13 @@ public final class EditorDocument {
         let primary: Int
     }
 
+    private struct DeleteTo: Encodable {
+        let doc: DocumentID
+        let view: ViewID
+        let to: [TextPosition]
+        let direction: String
+    }
+
     private struct Direction: Encodable {
         let doc: DocumentID
         let view: ViewID
@@ -225,6 +232,20 @@ public final class EditorDocument {
     @discardableResult
     public func delete(_ what: Deletion) throws(EngineError) -> DocumentChange {
         try change(.editDelete, Delete(doc: id, view: view, what: what))
+    }
+
+    /// Deletes from each caret to the place given for it: one for each
+    /// cursor, in the order `cursors()` lists them. A cursor with a
+    /// selection deletes that instead, and a caret already at its place
+    /// deletes one character, backward or forward. How the editor
+    /// deletes to the start or end of a row of a wrapped line, which
+    /// only it can measure.
+    @discardableResult
+    public func delete(to places: [TextPosition], backward: Bool) throws(EngineError) -> DocumentChange {
+        try change(
+            .editDeleteTo,
+            DeleteTo(doc: id, view: view, to: places, direction: backward ? "backward" : "forward")
+        )
     }
 
     @discardableResult

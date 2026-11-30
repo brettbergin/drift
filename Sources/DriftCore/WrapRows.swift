@@ -303,18 +303,16 @@ public enum RowMotion {
         return (line, min(Int(clamping: position.column), rows.length), rows)
     }
 
-    /// `rows` down from `position` (up, if negative), as near to `goal`
-    /// across as the row it lands on allows. `goal` is how far across the
-    /// caret is aiming to be, from an earlier move up or down; without
-    /// one it is where the caret is drawn now. The answer carries the
-    /// goal for the next move.
-    ///
-    /// Up from the first row is the start of the text and down from the
-    /// last is its end, as with unwrapped lines.
-    public static func vertical(
+    /// The place `rows` rows down from `position` (up, if negative), as
+    /// near to `goal` across as the row it lands on allows; nil when the
+    /// text has no such row. `goal` is how far across the caret is aiming
+    /// to be, from an earlier move up or down; without one it is where
+    /// the caret is drawn now. The answer carries the goal for the next
+    /// move.
+    public static func step(
         from position: TextPosition, by rows: Int, goal: Double?, in geometry: some RowGeometry
-    ) -> (position: TextPosition, goal: Double) {
-        guard geometry.lineCount > 0 else { return (TextPosition(line: 0, column: 0), goal ?? 0) }
+    ) -> (position: TextPosition, goal: Double)? {
+        guard geometry.lineCount > 0 else { return nil }
         let lastLine = geometry.lineCount - 1
         var (line, column, layout) = place(position, in: geometry)
         let goal = goal ?? geometry.x(of: column, on: line)
@@ -328,7 +326,7 @@ public enum RowMotion {
                 layout = geometry.rows(of: line)
                 row = 0
             } else {
-                return (TextPosition(line: line, column: UInt64(layout.length)), goal)
+                return nil
             }
             left -= 1
         }
@@ -340,12 +338,38 @@ public enum RowMotion {
                 layout = geometry.rows(of: line)
                 row = layout.count - 1
             } else {
-                return (TextPosition(line: 0, column: 0), goal)
+                return nil
             }
             left += 1
         }
         column = geometry.column(nearest: goal, on: line, row: row)
         return (TextPosition(line: line, column: UInt64(column)), goal)
+    }
+
+    /// Where a caret goes when it moves `rows` rows down (up, if
+    /// negative): `step`, except that up from the first row is the start
+    /// of the text and down from the last is its end, as with unwrapped
+    /// lines. The goal is kept either way.
+    public static func vertical(
+        from position: TextPosition, by rows: Int, goal: Double?, in geometry: some RowGeometry
+    ) -> (position: TextPosition, goal: Double) {
+        guard geometry.lineCount > 0 else { return (TextPosition(line: 0, column: 0), goal ?? 0) }
+        if let step = step(from: position, by: rows, goal: goal, in: geometry) { return step }
+        let (line, column, _) = place(position, in: geometry)
+        let goal = goal ?? geometry.x(of: column, on: line)
+        guard rows > 0 else { return (TextPosition(line: 0, column: 0), goal) }
+        let lastLine = geometry.lineCount - 1
+        return (TextPosition(line: lastLine, column: UInt64(geometry.rows(of: lastLine).length)), goal)
+    }
+
+    /// The row `position` is on: its line, and its columns from its
+    /// start to the start of the next row, or to the end of the line.
+    public static func rowColumns(
+        at position: TextPosition, in geometry: some RowGeometry
+    ) -> (line: UInt64, columns: Range<Int>) {
+        guard geometry.lineCount > 0 else { return (0, 0..<0) }
+        let (line, column, layout) = place(position, in: geometry)
+        return (line, layout.columns(of: layout.row(of: column)))
     }
 
     /// The start of the row `position` is on. On a line's first row that

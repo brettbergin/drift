@@ -411,6 +411,56 @@ fn edit_paste(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     edit(engine, &target, |buffer| buffer.paste(&text))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DirectionArg {
+    Backward,
+    Forward,
+}
+
+#[derive(Deserialize)]
+struct DeleteToArgs {
+    #[serde(flatten)]
+    target: Target,
+    /// Where each cursor's deletion stops, in the order of `cursor.list`.
+    to: Vec<PlaceArg>,
+    /// Which way a caret already at its place deletes a character.
+    direction: DirectionArg,
+}
+
+/// Deletes from each caret to the place named for it. The shell names
+/// the places it alone can measure: the start or end of a row of a
+/// wrapped line. Otherwise it is `edit.delete`: a cursor with a
+/// selection deletes that, a caret already at its place deletes one
+/// character in `direction`, and it is one step to undo.
+fn edit_delete_to(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DeleteToArgs {
+        target,
+        to,
+        direction,
+    } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    let cursors = document.selections(view).len();
+    if to.len() != cursors {
+        return Err(CommandError::new(
+            "bad_arguments",
+            format!(
+                "to: {} places for {cursors} cursors; each cursor needs one",
+                to.len()
+            ),
+        ));
+    }
+    with_document(engine, &target, |document| {
+        let places: Vec<usize> = to
+            .iter()
+            .map(|place| document.offset_at(place.line, place.column))
+            .collect();
+        document
+            .buffer
+            .delete_to(&places, matches!(direction, DirectionArg::Backward));
+    })
+}
+
 fn edit_newline(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     edit(engine, &target, Buffer::newline)
@@ -784,6 +834,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "edit.delete",
         title: "Delete",
         run: edit_delete,
+    },
+    CommandSpec {
+        name: "edit.delete_to",
+        title: "Delete to a Place",
+        run: edit_delete_to,
     },
     CommandSpec {
         name: "edit.end_group",
