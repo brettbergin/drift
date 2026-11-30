@@ -1,0 +1,12 @@
+# Package settings.
+title = "drift"
+count = 3
+ratio = 0.5
+enabled = true
+
+[package]
+name = 'drift'
+tags = ["editor", "native"]
+
+[[bin]]
+path = "src/main.rs"

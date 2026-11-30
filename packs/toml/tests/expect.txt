@@ -1,0 +1,10 @@
+comment: # Package settings.
+property: title
+string: "drift"
+number: 3
+number: 0.5
+constant: true
+type: package
+property: name
+string: 'drift'
+string: "src/main.rs"

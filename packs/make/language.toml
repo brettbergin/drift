@@ -1,0 +1,16 @@
+name = "make"
+title = "Make"
+
+[detect]
+extensions = ["mk", "mak", "make"]
+filenames = ["Makefile", "makefile", "GNUmakefile", "BSDmakefile"]
+prefixes = ["Makefile."]
+modes = ["make", "makefile"]
+
+[comment]
+line = "#"
+
+[grammar]
+source = "https://github.com/tree-sitter-grammars/tree-sitter-make"
+# v1.1.1
+rev = "5e9e8f8ff3387b0edcaa90f46ddf3629f4cfeb1d"

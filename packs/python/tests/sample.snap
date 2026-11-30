@@ -1,0 +1,60 @@
+import os
+^^^^^^ keyword
+       ^^ variable
+from typing import Optional
+^^^^ keyword
+     ^^^^^^ variable
+            ^^^^^^ keyword
+                   ^^^^^^^^ type
+
+MAX_SIZE = 42
+^^^^^^^^ constant
+         ^ operator
+           ^^ number
+
+class Greeter:
+^^^^^ keyword
+      ^^^^^^^ type
+    """Says hello."""
+    ^^^^^^^^^^^^^^^^^ string
+
+    def greet(self, name: str) -> Optional[str]:
+    ^^^ keyword
+        ^^^^^ function
+              ^^^^ variable
+                    ^^^^ variable
+                          ^^^ type
+                               ^^ operator
+                                  ^^^^^^^^ type
+                                           ^^^ type
+        # be polite
+        ^^^^^^^^^^^ comment
+        if name is None:
+        ^^ keyword
+           ^^^^ variable
+                ^^ operator
+                   ^^^^ constant
+            return None
+            ^^^^^^ keyword
+                   ^^^^ constant
+        return f"hello {name}\n" + os.path.join("a", 'b')
+        ^^^^^^ keyword
+               ^^^^^^^^ string
+                       ^ operator
+                        ^^^^ variable
+                            ^ operator
+                             ^^ escape
+                               ^ string
+                                 ^ operator
+                                   ^^ variable
+                                      ^^^^ property
+                                           ^^^^ function
+                                                ^^^ string
+                                                     ^^^ string
+
+print(len("x"), 3.14, True)
+^^^^^ function
+      ^^^ function
+          ^^^ string
+                ^^^^ number
+                      ^^^^ constant

@@ -83,10 +83,13 @@ modes = ["make", "makefile"]
 const TSX: &str = r##"
 name = "tsx"
 title = "TSX"
-inherits = ["javascript"]
 
 [detect]
 extensions = ["tsx"]
+
+[queries]
+highlights = ["javascript/highlights.scm", "javascript/highlights-jsx.scm", "typescript/highlights.scm"]
+tags = ["typescript/tags.scm"]
 
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-typescript"
@@ -132,10 +135,24 @@ fn what_a_pack_leaves_out_has_a_sensible_value() {
         "a pack can be detection and comments alone"
     );
     assert_eq!(c.comment.block, Some(("/*".to_string(), "*/".to_string())));
-    assert!(c.inherits.is_empty());
     assert!(c.indent.after.is_empty());
+    assert!(!c.hidden);
+    // A pack's queries are its own files of the usual names, unless it
+    // lists others: its own, or another pack's as "pack/file".
+    assert_eq!(c.queries.highlights, vec!["highlights.scm".to_string()]);
+    assert_eq!(c.queries.injections, vec!["injections.scm".to_string()]);
+    assert_eq!(c.queries.tags, vec!["tags.scm".to_string()]);
     let tsx = packs.pack("tsx").unwrap();
-    assert_eq!(tsx.inherits, vec!["javascript".to_string()]);
+    assert_eq!(
+        tsx.queries.highlights,
+        vec![
+            "javascript/highlights.scm".to_string(),
+            "javascript/highlights-jsx.scm".to_string(),
+            "typescript/highlights.scm".to_string(),
+        ]
+    );
+    assert_eq!(tsx.queries.tags, vec!["typescript/tags.scm".to_string()]);
+    assert_eq!(tsx.queries.injections, vec!["injections.scm".to_string()]);
     assert_eq!(tsx.grammar.as_ref().unwrap().path, "tsx");
     assert_eq!(tsx.grammar.as_ref().unwrap().symbol, "tree_sitter_tsx");
 }
@@ -188,6 +205,57 @@ fn a_file_is_known_by_its_name() {
         None,
         "names are exact"
     );
+}
+
+#[test]
+fn a_file_is_known_by_how_its_name_begins() {
+    let docker = r##"
+name = "dockerfile"
+title = "Dockerfile"
+
+[detect]
+filenames = ["Dockerfile"]
+prefixes = ["Dockerfile."]
+"##;
+    let folder = Folder::new(&[("python", PYTHON), ("dockerfile", docker)]);
+    let (packs, problems) = folder.packs();
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(
+        detected(&packs, "/app/Dockerfile", ""),
+        Some("dockerfile".into())
+    );
+    assert_eq!(
+        detected(&packs, "/app/Dockerfile.dev", ""),
+        Some("dockerfile".into())
+    );
+    assert_eq!(
+        detected(&packs, "/app/Dockerfile.py", ""),
+        Some("dockerfile".into()),
+        "the name says more than the extension"
+    );
+    assert_eq!(detected(&packs, "/app/MyDockerfile.dev", ""), None);
+    assert_eq!(
+        detected(&packs, "/app/Dockerfile", "#!/usr/bin/python\n"),
+        Some("dockerfile".into())
+    );
+}
+
+#[test]
+fn a_pack_can_be_one_that_no_file_is_by_itself() {
+    let inline = "name = \"markdown_inline\"\nhidden = true\n";
+    let folder = Folder::new(&[("python", PYTHON), ("markdown_inline", inline)]);
+    let (packs, problems) = folder.packs();
+    assert_eq!(problems, Vec::<String>::new());
+    assert!(packs.pack("markdown_inline").unwrap().hidden);
+    assert!(!packs.pack("python").unwrap().hidden);
+    // It is still a pack, for another to bring in; it is not offered.
+    assert_eq!(packs.names(), vec!["markdown_inline", "python"]);
+    let offered: Vec<&str> = packs
+        .offered()
+        .iter()
+        .map(|pack| pack.name.as_str())
+        .collect();
+    assert_eq!(offered, vec!["python"]);
 }
 
 #[test]

@@ -1,0 +1,27 @@
+# Build the app.
+^^^^^^^^^^^^^^^^ comment
+FROM rust:1.90 AS build
+^^^^ keyword
+         ^ operator
+               ^^ keyword
+ARG VERSION=0.1.0
+^^^ keyword
+ENV PATH="/app/bin:$PATH"
+^^^ keyword
+         ^^^^^^^^^^ string
+                   ^ operator
+                    ^^^^ constant
+                        ^ string
+WORKDIR /app
+^^^^^^^ keyword
+COPY --from=build /src/target /app
+^^^^ keyword
+RUN cargo build --release && \
+^^^ keyword
+    strip target/release/drift
+EXPOSE 8080
+^^^^^^ keyword
+CMD ["drift", "--serve"]
+^^^ keyword
+     ^^^^^^^ string
+              ^^^^^^^^^ string

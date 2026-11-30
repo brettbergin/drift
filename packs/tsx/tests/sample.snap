@@ -1,0 +1,71 @@
+import React from "react";
+^^^^^^ keyword
+       ^^^^^ type
+             ^^^^ keyword
+                  ^^^^^^^ string
+                         ^ punctuation
+
+interface Props {
+^^^^^^^^^ keyword
+          ^^^^^ type
+                ^ punctuation
+  title: string;
+  ^^^^^ property
+         ^^^^^^ type
+               ^ punctuation
+}
+^ punctuation
+
+// A heading.
+^^^^^^^^^^^^^ comment
+export function Heading({ title }: Props): JSX.Element {
+^^^^^^ keyword
+       ^^^^^^^^ keyword
+                ^^^^^^^ function
+                       ^^ punctuation
+                                ^ punctuation
+                                   ^^^^^ type
+                                        ^ punctuation
+                                           ^^^ constant
+                                              ^ punctuation
+                                               ^^^^^^^ type
+                                                       ^ punctuation
+  const count: number = 3;
+  ^^^^^ keyword
+        ^^^^^ variable
+               ^^^^^^ type
+                      ^ operator
+                        ^ number
+                         ^ punctuation
+  return (
+  ^^^^^^ keyword
+         ^ punctuation
+    <h1 className="big" onClick={() => alert(title)}>
+    ^ punctuation
+     ^^ tag
+        ^^^^^^^^^ attribute
+                 ^ operator
+                  ^^^^^ string
+                        ^^^^^^^ attribute
+                               ^ operator
+                                ^^^ punctuation
+                                    ^^ operator
+                                       ^^^^^ function
+                                            ^ punctuation
+                                             ^^^^^ variable
+                                                  ^^^ punctuation
+      {title} {count}
+      ^ punctuation
+       ^^^^^ variable
+            ^ punctuation
+              ^ punctuation
+               ^^^^^ variable
+                    ^ punctuation
+    </h1>
+    ^^ punctuation
+      ^^ tag
+        ^ punctuation
+  );
+  ^^ punctuation
+}
+^ punctuation

@@ -1,0 +1,73 @@
+/* The page. */
+^^^^^^^^^^^^^^^ comment
+@import url("base.css");
+^^^^^^^ keyword
+        ^^^ function
+           ^ punctuation
+            ^^^^^^^^^^ string
+                      ^^ punctuation
+
+:root {
+^ punctuation
+ ^^^^ attribute
+      ^ punctuation
+  --accent: #89b4fa;
+  ^^^^^^^^ property
+          ^ punctuation
+            ^ punctuation
+             ^^^^^^ string
+                   ^ punctuation
+}
+^ punctuation
+
+body > .lead:hover {
+^^^^ tag
+     ^ operator
+       ^ punctuation
+        ^^^^ property
+            ^ punctuation
+             ^^^^^ attribute
+                   ^ punctuation
+  color: var(--accent);
+  ^^^^^ property
+       ^ punctuation
+         ^^^ function
+            ^ punctuation
+             ^^^^^^^^ variable
+                     ^^ punctuation
+  margin: 0 auto 1.5em;
+  ^^^^^^ property
+        ^ punctuation
+          ^ number
+                 ^^^ number
+                    ^^ type
+                      ^ punctuation
+  font-family: "JetBrains Mono", monospace;
+  ^^^^^^^^^^^ property
+             ^ punctuation
+               ^^^^^^^^^^^^^^^^ string
+                               ^ punctuation
+                                          ^ punctuation
+}
+^ punctuation
+
+@media (min-width: 600px) {
+^^^^^^ keyword
+       ^ punctuation
+        ^^^^^^^^^ property
+                 ^ punctuation
+                   ^^^ number
+                      ^^ type
+                        ^ punctuation
+                          ^ punctuation
+  #main { display: grid !important; }
+  ^ punctuation
+   ^^^^ property
+        ^ punctuation
+          ^^^^^^^ property
+                 ^ punctuation
+                        ^^^^^^^^^^ keyword
+                                  ^ punctuation
+                                    ^ punctuation
+}
+^ punctuation

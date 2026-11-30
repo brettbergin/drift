@@ -1,0 +1,14 @@
+name = "html"
+title = "HTML"
+
+[detect]
+extensions = ["html", "htm", "xhtml"]
+first_line = ["<!DOCTYPE html", "<!doctype html", "<html"]
+
+[comment]
+block = ["<!--", "-->"]
+
+[grammar]
+source = "https://github.com/tree-sitter/tree-sitter-html"
+# v0.23.2
+rev = "5a5ca8551a179998360b4a4ca2c0f366a35acc03"

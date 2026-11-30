@@ -1,0 +1,61 @@
+#!/bin/bash
+^^^^^^^^^^^ comment
+# Build everything.
+^^^^^^^^^^^^^^^^^^^ comment
+set -euo pipefail
+^^^ function
+    ^^^^ constant
+
+NAME="drift"
+^^^^ property
+     ^^^^^^^ string
+count=3
+^^^^^ property
+
+build() {
+^^^^^ function
+  local target="$1"
+        ^^^^^^ property
+               ^ string
+                ^ operator
+                 ^ property
+                  ^ string
+  if [[ -z $target ]]; then
+  ^^ keyword
+           ^ operator
+            ^^^^^^ property
+                       ^^^^ keyword
+    echo "no target" >&2
+    ^^^^ function
+         ^^^^^^^^^^^ string
+    return 1
+    ^^^^^^ function
+  fi
+  ^^ keyword
+  for file in *.c; do
+  ^^^ keyword
+      ^^^^ property
+           ^^ keyword
+                   ^^ keyword
+    cc -o "${file%.c}" "$file"
+    ^^ function
+       ^^ constant
+          ^ string
+             ^^^^ property
+                     ^ string
+                       ^ string
+                        ^ operator
+                         ^^^^ property
+                             ^ string
+  done
+  ^^^^ keyword
+}
+
+build "$NAME" && echo done
+^^^^^ function
+      ^ string
+       ^ operator
+        ^^^^ property
+            ^ string
+              ^^ operator
+                 ^^^^ function

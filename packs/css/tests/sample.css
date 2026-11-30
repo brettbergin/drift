@@ -1,0 +1,16 @@
+/* The page. */
+@import url("base.css");
+
+:root {
+  --accent: #89b4fa;
+}
+
+body > .lead:hover {
+  color: var(--accent);
+  margin: 0 auto 1.5em;
+  font-family: "JetBrains Mono", monospace;
+}
+
+@media (min-width: 600px) {
+  #main { display: grid !important; }
+}

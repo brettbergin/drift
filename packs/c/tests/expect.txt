@@ -1,0 +1,26 @@
+comment: /* A greeter. */
+comment: // Say it.
+keyword: #include
+keyword: #define
+keyword: typedef
+keyword: struct
+keyword: const
+keyword: static
+keyword: for
+keyword: return
+string: <stdio.h>
+string: "greet.h"
+string: "drift"
+number: 42
+number: 3.14
+type: int
+type: char
+type: greeter_t
+type: double
+function: static int {{greet}}(
+function: printf
+function: main
+constant: MAX_SIZE
+constant: NULL
+escape: \n
+property: name

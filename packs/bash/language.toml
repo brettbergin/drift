@@ -1,0 +1,16 @@
+name = "bash"
+title = "Shell"
+
+[detect]
+extensions = ["sh", "bash", "zsh", "ksh", "command"]
+filenames = [".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".zshenv", ".profile", "PKGBUILD"]
+interpreters = ["sh", "bash", "zsh", "dash", "ksh"]
+modes = ["sh", "bash", "shell", "zsh", "shell-script"]
+
+[comment]
+line = "#"
+
+[grammar]
+source = "https://github.com/tree-sitter/tree-sitter-bash"
+# v0.25.1
+rev = "a06c2e4415e9bc0346c6b86d401879ffb44058f7"

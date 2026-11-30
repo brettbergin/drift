@@ -1,0 +1,13 @@
+name = "css"
+title = "CSS"
+
+[detect]
+extensions = ["css"]
+
+[comment]
+block = ["/*", "*/"]
+
+[grammar]
+source = "https://github.com/tree-sitter/tree-sitter-css"
+# v0.25.0
+rev = "dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f"

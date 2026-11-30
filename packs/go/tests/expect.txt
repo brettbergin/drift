@@ -1,0 +1,26 @@
+comment: // Package greet says hello.
+keyword: package
+keyword: import
+keyword: const
+keyword: type
+keyword: struct
+keyword: func
+keyword: if
+keyword: return
+keyword: var
+string: "fmt"
+number: 42
+number: 3.14
+type: Greeter
+type: Name {{string}}
+type: int
+type: error
+type: float64
+function: ) {{Greet}}(
+function: Sprintf
+function: main
+function: Println
+constant: nil
+constant: true
+escape: \n
+property: Name

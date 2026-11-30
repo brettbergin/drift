@@ -1,0 +1,20 @@
+comment: // A point in the plane.
+keyword: interface
+keyword: type
+keyword: enum
+keyword: export
+keyword: function
+keyword: readonly
+keyword: abstract
+keyword: implements
+keyword: private
+keyword: return
+type: Point
+type: number
+type: Maybe
+type: string
+function: distance
+function: sqrt
+string: "shape"
+number: 10
+property: x

@@ -1,0 +1,44 @@
+# Package settings.
+^^^^^^^^^^^^^^^^^^^ comment
+title = "drift"
+^^^^^ property
+      ^ operator
+        ^^^^^^^ string
+count = 3
+^^^^^ property
+      ^ operator
+        ^ number
+ratio = 0.5
+^^^^^ property
+      ^ operator
+        ^^^ number
+enabled = true
+^^^^^^^ property
+        ^ operator
+          ^^^^ constant
+
+[package]
+^ punctuation
+ ^^^^^^^ type
+        ^ punctuation
+name = 'drift'
+^^^^ property
+     ^ operator
+       ^^^^^^^ string
+tags = ["editor", "native"]
+^^^^ property
+     ^ operator
+       ^ punctuation
+        ^^^^^^^^ string
+                ^ punctuation
+                  ^^^^^^^^ string
+                          ^ punctuation
+
+[[bin]]
+^^ punctuation
+  ^^^ type
+     ^^ punctuation
+path = "src/main.rs"
+^^^^ property
+     ^ operator
+       ^^^^^^^^^^^^^ string

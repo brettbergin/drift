@@ -1,0 +1,13 @@
+comment: # Build everything.
+keyword: {{if}} [[
+keyword: then
+keyword: fi
+keyword: for
+keyword: do
+keyword: done
+string: "drift"
+string: "no target"
+function: build
+function: echo
+property: NAME
+operator: &&

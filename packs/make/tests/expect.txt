@@ -1,0 +1,8 @@
+comment: # Build drift.
+constant: CC
+operator: :=
+operator: +=
+function: wildcard
+keyword: ifeq
+keyword: endif
+keyword: include

@@ -1,0 +1,27 @@
+comment: // Greets people.
+keyword: import
+keyword: const
+keyword: class
+keyword: return
+keyword: async
+keyword: function
+keyword: await
+string: "node:fs/promises"
+number: 42
+number: 3.14
+constant: MAX_SIZE
+constant: null
+constant: true
+function: greet
+function: main
+function: log
+property: suffix
+property: length
+type: Greeter
+escape: \n
+string: `hello
+string: /ab+c/g
+tag: div
+attribute: className
+string: "app"
+operator: ===

@@ -1,0 +1,15 @@
+name = "markdown"
+title = "Markdown"
+
+[detect]
+extensions = ["md", "markdown", "mdown"]
+modes = ["markdown", "md"]
+
+[comment]
+block = ["<!--", "-->"]
+
+[grammar]
+source = "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
+# v0.5.4
+rev = "41ff24a6c775492c543b09228aeb98d1cd2b3a0f"
+path = "tree-sitter-markdown"

@@ -1,0 +1,21 @@
+name = "typescript"
+title = "TypeScript"
+
+[detect]
+extensions = ["ts", "mts", "cts"]
+interpreters = ["ts-node", "tsx"]
+modes = ["typescript", "ts"]
+
+[comment]
+line = "//"
+block = ["/*", "*/"]
+
+[queries]
+highlights = ["javascript/highlights.scm", "highlights.scm"]
+injections = ["javascript/injections.scm"]
+
+[grammar]
+source = "https://github.com/tree-sitter/tree-sitter-typescript"
+# v0.23.2
+rev = "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"
+path = "typescript"

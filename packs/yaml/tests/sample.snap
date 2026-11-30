@@ -1,0 +1,45 @@
+# Deployment settings.
+^^^^^^^^^^^^^^^^^^^^^^ comment
+name: drift
+^^^^ property
+    ^ punctuation
+      ^^^^^ string
+version: 3
+^^^^^^^ property
+       ^ punctuation
+         ^ number
+ratio: 0.5
+^^^^^ property
+     ^ punctuation
+       ^^^ number
+enabled: true
+^^^^^^^ property
+       ^ punctuation
+         ^^^^ constant
+missing: null
+^^^^^^^ property
+       ^ punctuation
+         ^^^^ constant
+tags:
+^^^^ property
+    ^ punctuation
+  - editor
+  ^ punctuation
+    ^^^^^^ string
+  - "native app"
+  ^ punctuation
+    ^^^^^^^^^^^^ string
+anchors: &base
+^^^^^^^ property
+       ^ punctuation
+         ^ operator
+          ^^^^ constant
+  key: value
+  ^^^ property
+     ^ punctuation
+       ^^^^^ string
+copy: *base
+^^^^ property
+    ^ punctuation
+      ^ operator
+       ^^^^ constant

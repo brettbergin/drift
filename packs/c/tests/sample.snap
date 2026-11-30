@@ -1,0 +1,110 @@
+/* A greeter. */
+^^^^^^^^^^^^^^^^ comment
+#include <stdio.h>
+^^^^^^^^ keyword
+         ^^^^^^^^^ string
+#include "greet.h"
+^^^^^^^^ keyword
+         ^^^^^^^^^ string
+
+#define MAX_SIZE 42
+^^^^^^^ keyword
+        ^^^^^^^^ constant
+                 ^^ number
+
+typedef struct {
+^^^^^^^ keyword
+        ^^^^^^ keyword
+    const char *name;
+    ^^^^^ keyword
+          ^^^^ type
+               ^ operator
+                ^^^^ property
+                    ^ punctuation
+    int times;
+    ^^^ type
+        ^^^^^ property
+             ^ punctuation
+} greeter_t;
+  ^^^^^^^^^ type
+           ^ punctuation
+
+static int greet(const greeter_t *g) {
+^^^^^^ keyword
+       ^^^ type
+           ^^^^^ function
+                 ^^^^^ keyword
+                       ^^^^^^^^^ type
+                                 ^ operator
+                                  ^ variable
+    // Say it.
+    ^^^^^^^^^^ comment
+    for (int i = 0; i < g->times; i++) {
+    ^^^ keyword
+         ^^^ type
+             ^ variable
+               ^ operator
+                 ^ number
+                  ^ punctuation
+                    ^ variable
+                      ^ operator
+                        ^ variable
+                         ^^ operator
+                           ^^^^^ property
+                                ^ punctuation
+                                  ^ variable
+                                   ^^ operator
+        printf("hello %s\n", g->name);
+        ^^^^^^ function
+               ^^^^^^^^^ string
+                        ^^ escape
+                          ^ string
+                             ^ variable
+                              ^^ operator
+                                ^^^^ property
+                                     ^ punctuation
+    }
+    return g->times > 0 ? 1 : 0;
+    ^^^^^^ keyword
+           ^ variable
+            ^^ operator
+              ^^^^^ property
+                    ^ operator
+                      ^ number
+                          ^ number
+                              ^ number
+                               ^ punctuation
+}
+
+int main(void) {
+^^^ type
+    ^^^^ function
+         ^^^^ type
+    greeter_t g = {"drift", 3};
+    ^^^^^^^^^ type
+              ^ variable
+                ^ operator
+                   ^^^^^^^ string
+                            ^ number
+                              ^ punctuation
+    double ratio = 3.14;
+    ^^^^^^ type
+           ^^^^^ variable
+                 ^ operator
+                   ^^^^ number
+                       ^ punctuation
+    return greet(&g) && ratio > 0 && NULL == 0;
+    ^^^^^^ keyword
+           ^^^^^ function
+                 ^ operator
+                  ^ variable
+                     ^^ operator
+                        ^^^^^ variable
+                              ^ operator
+                                ^ number
+                                  ^^ operator
+                                     ^^^^ constant
+                                          ^^ operator
+                                             ^ number
+                                              ^ punctuation
+}

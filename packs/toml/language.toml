@@ -1,0 +1,14 @@
+name = "toml"
+title = "TOML"
+
+[detect]
+extensions = ["toml"]
+filenames = ["Cargo.lock", "poetry.lock", "uv.lock", "Pipfile"]
+
+[comment]
+line = "#"
+
+[grammar]
+source = "https://github.com/tree-sitter-grammars/tree-sitter-toml"
+# v0.7.0
+rev = "64b56832c2cffe41758f28e05c756a3a98d16f41"

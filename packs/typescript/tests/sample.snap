@@ -1,0 +1,111 @@
+// A point in the plane.
+^^^^^^^^^^^^^^^^^^^^^^^^ comment
+interface Point {
+^^^^^^^^^ keyword
+          ^^^^^ type
+                ^ punctuation
+  x: number;
+  ^ property
+     ^^^^^^ type
+           ^ punctuation
+  readonly y: number;
+  ^^^^^^^^ keyword
+           ^ property
+              ^^^^^^ type
+                    ^ punctuation
+}
+^ punctuation
+
+type Maybe<T> = T | undefined;
+^^^^ keyword
+     ^^^^^ type
+          ^ operator
+           ^ type
+            ^ operator
+              ^ operator
+                ^ type
+                  ^ operator
+                    ^^^^^^^^^ constant
+                             ^ punctuation
+
+enum Color { Red, Green }
+^^^^ keyword
+     ^^^^^ type
+           ^ punctuation
+             ^^^ property
+                ^ punctuation
+                  ^^^^^ property
+                        ^ punctuation
+
+export function distance(a: Point, b: Point): number {
+^^^^^^ keyword
+       ^^^^^^^^ keyword
+                ^^^^^^^^ function
+                        ^ punctuation
+                         ^ variable
+                            ^^^^^ type
+                                 ^ punctuation
+                                   ^ variable
+                                      ^^^^^ type
+                                           ^ punctuation
+                                              ^^^^^^ type
+                                                     ^ punctuation
+  const dx: number = a.x - b.x;
+  ^^^^^ keyword
+        ^^ variable
+            ^^^^^^ type
+                   ^ operator
+                     ^ variable
+                      ^ punctuation
+                       ^ property
+                         ^ operator
+                           ^ variable
+                            ^ punctuation
+                             ^ property
+                              ^ punctuation
+  return Math.sqrt(dx * dx);
+  ^^^^^^ keyword
+         ^^^^ type
+             ^ punctuation
+              ^^^^ function
+                  ^ punctuation
+                   ^^ variable
+                      ^ operator
+                        ^^ variable
+                          ^^ punctuation
+}
+^ punctuation
+
+abstract class Shape implements Named {
+^^^^^^^^ keyword
+         ^^^^^ keyword
+               ^^^^^ type
+                     ^^^^^^^^^^ keyword
+                                ^^^^^ type
+                                      ^ punctuation
+  private name: string = "shape";
+  ^^^^^^^ keyword
+          ^^^^ property
+                ^^^^^^ type
+                       ^ operator
+                         ^^^^^^^ string
+                                ^ punctuation
+  constructor(public sides: number) {}
+  ^^^^^^^^^^^ function
+             ^ punctuation
+              ^^^^^^ keyword
+                     ^^^^^ variable
+                            ^^^^^^ type
+                                  ^ punctuation
+                                    ^^ punctuation
+}
+^ punctuation
+
+const limit = 10 as const;
+^^^^^ keyword
+      ^^^^^ variable
+            ^ operator
+              ^^ number
+                 ^^ keyword
+                    ^^^^^ keyword
+                         ^ punctuation

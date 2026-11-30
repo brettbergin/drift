@@ -1,0 +1,41 @@
+# Drift
+^ operator
+  ^^^^^ heading
+
+A *fast* editor with **native** panes and `code`.
+  ^ punctuation
+   ^^^^ emphasis
+       ^ punctuation
+                     ^^ punctuation
+                       ^^^^^^ strong
+                             ^^ punctuation
+                                          ^ punctuation
+                                           ^^^^ string
+                                               ^ punctuation
+
+See [the plan](docs/PLAN.md) for more.
+    ^ punctuation
+     ^^^^^^^^ link
+             ^^ punctuation
+               ^^^^^^^^^^^^ link
+                           ^ punctuation
+
+- one
+^^ operator
+- two
+^^ operator
+
+> quoted
+^^ operator
+
+```python
+^^^ punctuation
+   ^^^^^^ string
+def greet():
+^^^ keyword
+    ^^^^^ function
+    return "hi"
+    ^^^^^^ keyword
+           ^^^^ string
+```
+^^^ punctuation

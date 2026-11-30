@@ -1,0 +1,11 @@
+name = "json"
+title = "JSON"
+
+[detect]
+extensions = ["json", "jsonc", "geojson", "webmanifest"]
+filenames = [".prettierrc", ".eslintrc", ".babelrc", "composer.lock", "Pipfile.lock", "flake.lock"]
+
+[grammar]
+source = "https://github.com/tree-sitter/tree-sitter-json"
+# v0.24.8
+rev = "ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24"

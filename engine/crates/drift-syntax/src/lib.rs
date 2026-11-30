@@ -7,7 +7,7 @@ mod pack;
 mod role;
 mod syntax;
 
-pub use pack::{Comment, Detect, Grammar, Indent, Pack, Packs};
+pub use pack::{Comment, Detect, Grammar, Indent, Pack, Packs, Queries};
 pub use role::Role;
 pub use syntax::{Language, Languages, Span, Syntax, parse_apart};
 pub use tree_sitter::Tree;

@@ -1,0 +1,20 @@
+keyword: import
+keyword: from
+keyword: class
+keyword: def
+keyword: if
+keyword: return
+constant: MAX_SIZE
+number: 42
+number: 3.14
+string: """Says hello."""
+comment: # be polite
+function: greet
+function: print
+function: join
+constant: None
+constant: True
+type: str
+type: Greeter
+operator: is
+escape: \n

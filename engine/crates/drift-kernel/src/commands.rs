@@ -783,7 +783,7 @@ fn syntax_languages(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
     let languages = engine.languages.get_mut();
     let listed: Vec<Value> = languages
         .packs()
-        .all()
+        .offered()
         .iter()
         .map(|pack| json!({"name": pack.name, "title": pack.title}))
         .collect();

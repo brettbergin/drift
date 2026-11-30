@@ -1,0 +1,21 @@
+name = "tsx"
+title = "TSX"
+
+[detect]
+extensions = ["tsx"]
+modes = ["tsx", "typescriptreact"]
+
+[comment]
+line = "//"
+block = ["/*", "*/"]
+
+[queries]
+highlights = ["javascript/highlights.scm", "javascript/highlights-jsx.scm", "typescript/highlights.scm"]
+injections = ["javascript/injections.scm"]
+tags = ["typescript/tags.scm"]
+
+[grammar]
+source = "https://github.com/tree-sitter/tree-sitter-typescript"
+# v0.23.2
+rev = "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"
+path = "tsx"

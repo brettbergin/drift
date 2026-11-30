@@ -1,0 +1,101 @@
+import Foundation
+^^^^^^ keyword
+       ^^^^^^^^^^ variable
+
+/// A point in the plane.
+^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+struct Point: Equatable {
+^^^^^^ keyword
+       ^^^^^ type
+            ^ punctuation
+              ^^^^^^^^^ type
+                        ^ punctuation
+    var x: Double
+    ^^^ keyword
+        ^ property
+         ^ punctuation
+           ^^^^^^ type
+    let y = 2.5
+    ^^^ keyword
+        ^ property
+          ^ operator
+            ^^^ number
+
+    func distance(to other: Point) -> Double {
+    ^^^^ keyword
+         ^^^^^^^^ function
+                 ^ punctuation
+                  ^^ variable
+                     ^^^^^ variable
+                          ^ punctuation
+                            ^^^^^ type
+                                 ^ punctuation
+                                   ^^ operator
+                                      ^^^^^^ type
+                                             ^ punctuation
+        // Pythagoras.
+        ^^^^^^^^^^^^^^ comment
+        guard other != self else { return 0 }
+        ^^^^^ keyword
+              ^^^^^ variable
+                    ^^ operator
+                       ^^^^ variable
+                            ^^^^ keyword
+                                 ^ punctuation
+                                   ^^^^^^ keyword
+                                          ^ number
+                                            ^ punctuation
+        return sqrt(x * x + y * y)
+        ^^^^^^ keyword
+               ^^^^ function
+                   ^ punctuation
+                    ^ variable
+                      ^ operator
+                        ^ variable
+                          ^ operator
+                            ^ variable
+                              ^ operator
+                                ^ variable
+                                 ^ punctuation
+    }
+    ^ punctuation
+}
+^ punctuation
+
+enum Color { case red, green }
+^^^^ keyword
+     ^^^^^ type
+           ^ punctuation
+             ^^^^ keyword
+                  ^^^ variable
+                     ^ punctuation
+                       ^^^^^ variable
+                             ^ punctuation
+
+let label = "origin \(Point(x: 0, y: 0))"
+^^^ keyword
+    ^^^^^ variable
+          ^ operator
+            ^^^^^^^^ string
+                    ^^ operator
+                      ^^^^^ function
+                           ^ punctuation
+                            ^ property
+                             ^ punctuation
+                               ^ number
+                                ^ punctuation
+                                  ^ property
+                                   ^ punctuation
+                                     ^ number
+                                      ^ punctuation
+                                       ^ operator
+                                        ^ string
+print(label, true, nil)
+^^^^^ function
+     ^ punctuation
+      ^^^^^ variable
+           ^ punctuation
+             ^^^^ constant
+                 ^ punctuation
+                   ^^^ constant
+                      ^ punctuation

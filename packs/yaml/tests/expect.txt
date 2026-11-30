@@ -1,0 +1,9 @@
+comment: # Deployment settings.
+property: name
+string: drift
+number: 3
+number: 0.5
+constant: true
+constant: null
+string: "native app"
+property: key

@@ -1,0 +1,117 @@
+//! A greeter.
+^^^^^^^^^^^^^^ comment
+use std::collections::HashMap;
+^^^ keyword
+       ^^ punctuation
+                    ^^ punctuation
+                      ^^^^^^^ type
+                             ^ punctuation
+
+const MAX_SIZE: usize = 42;
+^^^^^ keyword
+      ^^^^^^^^ constant
+              ^ punctuation
+                ^^^^^ type
+                        ^^ number
+                          ^ punctuation
+
+/// Says hello.
+^^^^^^^^^^^^^^^ comment
+pub struct Greeter {
+^^^ keyword
+    ^^^^^^ keyword
+           ^^^^^^^ type
+                   ^ punctuation
+    name: String,
+    ^^^^ property
+        ^ punctuation
+          ^^^^^^ type
+                ^ punctuation
+}
+^ punctuation
+
+impl Greeter {
+^^^^ keyword
+     ^^^^^^^ type
+             ^ punctuation
+    pub fn greet(&self, times: u32) -> Option<String> {
+    ^^^ keyword
+        ^^ keyword
+           ^^^^^ function
+                ^ punctuation
+                 ^ operator
+                  ^^^^ variable
+                      ^ punctuation
+                        ^^^^^ variable
+                             ^ punctuation
+                               ^^^ type
+                                  ^ punctuation
+                                       ^^^^^^ type
+                                             ^ punctuation
+                                              ^^^^^^ type
+                                                    ^ punctuation
+                                                      ^ punctuation
+        if times == 0 {
+        ^^ keyword
+                    ^ number
+                      ^ punctuation
+            return None;
+            ^^^^^^ keyword
+                   ^^^^ type
+                       ^ punctuation
+        }
+        ^ punctuation
+        let text = format!("hello {}\n", self.name);
+        ^^^ keyword
+                   ^^^^^^^ function
+                          ^ punctuation
+                           ^^^^^^^^^ string
+                                    ^^ escape
+                                      ^ string
+                                       ^ punctuation
+                                         ^^^^ variable
+                                             ^ punctuation
+                                              ^^^^ property
+                                                  ^^ punctuation
+        Some(text.repeat(times as usize))
+        ^^^^ function
+            ^ punctuation
+                 ^ punctuation
+                  ^^^^^^ function
+                        ^ punctuation
+                               ^^ keyword
+                                  ^^^^^ type
+                                       ^^ punctuation
+    }
+    ^ punctuation
+}
+^ punctuation
+
+fn main() {
+^^ keyword
+   ^^^^ function
+       ^^ punctuation
+          ^ punctuation
+    let lookup: HashMap<&str, f64> = HashMap::new();
+    ^^^ keyword
+              ^ punctuation
+                ^^^^^^^ type
+                       ^ punctuation
+                        ^ operator
+                         ^^^ type
+                            ^ punctuation
+                              ^^^ type
+                                 ^ punctuation
+                                     ^^^^^^^ type
+                                            ^^ punctuation
+                                              ^^^ function
+                                                 ^^^ punctuation
+    println!("{}", 3.14);
+    ^^^^^^^^ function
+            ^ punctuation
+             ^^^^ string
+                 ^ punctuation
+                   ^^^^ number
+                       ^^ punctuation
+}
+^ punctuation

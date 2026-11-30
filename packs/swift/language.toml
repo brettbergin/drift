@@ -1,0 +1,14 @@
+name = "swift"
+title = "Swift"
+
+[detect]
+extensions = ["swift"]
+
+[comment]
+line = "//"
+block = ["/*", "*/"]
+
+[grammar]
+source = "https://github.com/alex-pinkus/tree-sitter-swift"
+# 0.7.4-with-generated-files: the tag that carries the generated parser
+rev = "82bb3a533e0801fd2bbaa11dc49676e10bf41948"

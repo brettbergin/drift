@@ -6,9 +6,32 @@ changed one, the file says so at its top. The grammars themselves are
 not in this repository: `make grammars` fetches each at its pinned
 commit and builds it.
 
-| Pack | Repository | License | Copyright |
-|---|---|---|---|
-| python | https://github.com/tree-sitter/tree-sitter-python | MIT | (c) 2016 Max Brunsfeld |
+Every one of these repositories is under the MIT License, below.
+
+| Pack | Repository | Copyright |
+|---|---|---|
+| bash | https://github.com/tree-sitter/tree-sitter-bash | (c) 2017 Max Brunsfeld |
+| c | https://github.com/tree-sitter/tree-sitter-c | (c) 2014 Max Brunsfeld |
+| css | https://github.com/tree-sitter/tree-sitter-css | (c) 2018 Max Brunsfeld |
+| dockerfile | https://github.com/camdencheek/tree-sitter-dockerfile | (c) 2021 Camden Cheek |
+| go | https://github.com/tree-sitter/tree-sitter-go | (c) 2014 Max Brunsfeld |
+| html | https://github.com/tree-sitter/tree-sitter-html | (c) 2014 Max Brunsfeld |
+| javascript | https://github.com/tree-sitter/tree-sitter-javascript | (c) 2014 Max Brunsfeld |
+| json | https://github.com/tree-sitter/tree-sitter-json | (c) 2014 Max Brunsfeld |
+| make | https://github.com/tree-sitter-grammars/tree-sitter-make | (c) 2021 Alexandre A. Muller |
+| markdown, markdown_inline | https://github.com/tree-sitter-grammars/tree-sitter-markdown | (c) 2021 Matthias Deiml |
+| python | https://github.com/tree-sitter/tree-sitter-python | (c) 2016 Max Brunsfeld |
+| rust | https://github.com/tree-sitter/tree-sitter-rust | (c) 2017 Maxim Sokolov |
+| swift | https://github.com/alex-pinkus/tree-sitter-swift | (c) 2021 alex-pinkus |
+| toml | https://github.com/tree-sitter-grammars/tree-sitter-toml | (c) Ika |
+| typescript, tsx | https://github.com/tree-sitter/tree-sitter-typescript | (c) 2017 Max Brunsfeld |
+| yaml | https://github.com/tree-sitter-grammars/tree-sitter-yaml | (c) 2024 tree-sitter-grammars contributors, (c) 2019-2021 Ika |
+
+The Markdown queries say at their top that they came to that
+repository from nvim-treesitter
+(https://github.com/nvim-treesitter/nvim-treesitter), which is under
+the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).
 
 ## The MIT License
 

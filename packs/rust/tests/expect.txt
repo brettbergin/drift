@@ -1,0 +1,28 @@
+comment: //! A greeter.
+comment: /// Says hello.
+keyword: use
+keyword: const
+keyword: pub
+keyword: struct
+keyword: impl
+keyword: fn
+keyword: if
+keyword: return
+keyword: let
+keyword: times {{as}} usize
+type: HashMap
+type: usize
+type: Greeter
+type: String
+type: u32
+type: Option
+constant: MAX_SIZE
+number: 42
+number: 3.14
+function: pub fn {{greet}}(
+function: repeat
+function: main
+function: format
+string: "{}"
+escape: \n
+property: name

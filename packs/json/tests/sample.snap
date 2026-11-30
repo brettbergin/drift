@@ -1,0 +1,27 @@
+{
+  "name": "drift",
+  ^^^^^^ property
+          ^^^^^^^ string
+  "version": 3,
+  ^^^^^^^^^ property
+             ^ number
+  "ratio": 0.5,
+  ^^^^^^^ property
+           ^^^ number
+  "tags": ["editor", "native"],
+  ^^^^^^ property
+           ^^^^^^^^ string
+                     ^^^^^^^^ string
+  "private": true,
+  ^^^^^^^^^ property
+             ^^^^ constant
+  "license": null,
+  ^^^^^^^^^ property
+             ^^^^ constant
+  "nested": { "key": "value\n" }
+  ^^^^^^^^ property
+              ^^^^^ property
+                     ^^^^^^ string
+                           ^^ escape
+                             ^ string
+}

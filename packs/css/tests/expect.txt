@@ -1,0 +1,12 @@
+comment: /* The page. */
+keyword: @import
+keyword: @media
+string: "base.css"
+string: "JetBrains Mono"
+property: color
+property: margin
+property: display
+number: 1.5
+tag: body
+function: var
+keyword: !important

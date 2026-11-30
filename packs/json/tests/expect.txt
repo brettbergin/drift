@@ -1,0 +1,9 @@
+property: "name"
+string: "drift"
+number: 3
+number: 0.5
+string: "editor"
+constant: true
+constant: null
+property: "key"
+escape: \n

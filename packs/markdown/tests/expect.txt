@@ -1,0 +1,8 @@
+heading: Drift
+emphasis: fast
+strong: native
+string: code
+link: docs/PLAN.md
+keyword: def
+function: greet
+string: "hi"

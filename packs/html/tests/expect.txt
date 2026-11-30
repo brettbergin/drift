@@ -1,0 +1,11 @@
+tag: <{{html}} lang
+tag: title
+tag: <{{p}} class
+attribute: lang
+attribute: class
+string: "en"
+string: "lead"
+comment: <!-- The page. -->
+property: color
+keyword: const
+string: "hi"

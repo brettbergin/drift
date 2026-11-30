@@ -72,9 +72,12 @@ pub struct Pack {
     pub name: String,
     /// What a person calls it.
     pub title: String,
-    /// Packs whose queries come before this one's (TSX builds on
-    /// JavaScript's).
-    pub inherits: Vec<String>,
+    /// Whether no file is this by itself: a pack another brings in (the
+    /// half of Markdown that is inside a paragraph). Not offered in a
+    /// list of languages.
+    pub hidden: bool,
+    /// Which files its queries are read from.
+    pub queries: Queries,
     /// How to tell a file is in this language.
     pub detect: Detect,
     /// How it writes comments.
@@ -88,6 +91,21 @@ pub struct Pack {
     pub root: PathBuf,
 }
 
+/// The files a pack's queries are read from, each list in order. A name
+/// is a file in the pack's own `queries` folder; `pack/name` is one in
+/// another pack's, which is how TSX is JavaScript's patterns, then
+/// JSX's, then TypeScript's. Where two patterns take the same node the
+/// later one wins, so what is listed later overrides.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Queries {
+    /// What each piece of text is. `highlights.scm` unless listed.
+    pub highlights: Vec<String>,
+    /// Where another language starts. `injections.scm` unless listed.
+    pub injections: Vec<String>,
+    /// What a file defines. `tags.scm` unless listed.
+    pub tags: Vec<String>,
+}
+
 /// How to tell a file is in a language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detect {
@@ -95,6 +113,9 @@ pub struct Detect {
     pub extensions: Vec<String>,
     /// Whole file names, exactly.
     pub filenames: Vec<String>,
+    /// Ways such a file's name can begin: `Dockerfile.` for
+    /// `Dockerfile.dev`.
+    pub prefixes: Vec<String>,
     /// Programs a `#!` line can name.
     pub interpreters: Vec<String>,
     /// What a vim or emacs modeline can call the language, in lower
@@ -104,13 +125,23 @@ pub struct Detect {
     pub first_line: Vec<String>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueriesFile {
+    highlights: Option<Vec<String>>,
+    injections: Option<Vec<String>>,
+    tags: Option<Vec<String>>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PackFile {
     name: String,
     title: Option<String>,
     #[serde(default)]
-    inherits: Vec<String>,
+    hidden: bool,
+    #[serde(default)]
+    queries: QueriesFile,
     #[serde(default)]
     detect: DetectFile,
     #[serde(default)]
@@ -127,6 +158,8 @@ struct DetectFile {
     extensions: Vec<String>,
     #[serde(default)]
     filenames: Vec<String>,
+    #[serde(default)]
+    prefixes: Vec<String>,
     #[serde(default)]
     interpreters: Vec<String>,
     modes: Option<Vec<String>>,
@@ -168,10 +201,25 @@ impl Pack {
         let lower = |list: Vec<String>| list.into_iter().map(|item| item.to_lowercase()).collect();
         Ok(Self {
             title: file.title.unwrap_or_else(|| file.name.clone()),
-            inherits: file.inherits,
+            hidden: file.hidden,
+            queries: Queries {
+                highlights: file
+                    .queries
+                    .highlights
+                    .unwrap_or_else(|| vec!["highlights.scm".to_string()]),
+                injections: file
+                    .queries
+                    .injections
+                    .unwrap_or_else(|| vec!["injections.scm".to_string()]),
+                tags: file
+                    .queries
+                    .tags
+                    .unwrap_or_else(|| vec!["tags.scm".to_string()]),
+            },
             detect: Detect {
                 extensions: lower(file.detect.extensions),
                 filenames: file.detect.filenames,
+                prefixes: file.detect.prefixes,
                 interpreters: file.detect.interpreters,
                 modes: lower(file.detect.modes.unwrap_or_else(|| vec![file.name.clone()])),
                 first_line: file.detect.first_line,
@@ -264,6 +312,12 @@ impl Packs {
         &self.packs
     }
 
+    /// The packs a person can choose from: every one that is not hidden.
+    #[must_use]
+    pub fn offered(&self) -> Vec<&Pack> {
+        self.packs.iter().filter(|pack| !pack.hidden).collect()
+    }
+
     /// Where the built grammar of `pack` is.
     #[must_use]
     pub fn grammar_file(&self, pack: &Pack) -> PathBuf {
@@ -277,8 +331,9 @@ impl Packs {
 
     /// The language of a file at `path` that begins with `start`.
     ///
-    /// Its name says most: a whole name a pack lists, then its
-    /// extension. Failing those, how it begins: a `#!` line, a vim or
+    /// Its name says most: a whole name a pack lists, then how the name
+    /// begins, then its extension. Failing those, how the text begins: a
+    /// `#!` line, a vim or
     /// emacs modeline in its first lines, or a beginning a pack lists.
     #[must_use]
     pub fn detect(&self, path: Option<&Path>, start: &str) -> Option<&Pack> {
@@ -289,6 +344,14 @@ impl Packs {
             if let Some(pack) =
                 self.find(|detect| detect.filenames.iter().any(|known| known == name))
             {
+                return Some(pack);
+            }
+            if let Some(pack) = self.find(|detect| {
+                detect
+                    .prefixes
+                    .iter()
+                    .any(|known| !known.is_empty() && name.starts_with(known.as_str()))
+            }) {
                 return Some(pack);
             }
             // Every extension the name has, longest first: `a.d.ts` is

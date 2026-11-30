@@ -84,22 +84,40 @@ impl Language {
         self.tags.as_ref()
     }
 
-    /// One of the pack's queries: the same file from every pack it
-    /// inherits from, then its own. Empty if none of them has it.
-    fn query_text(packs: &Packs, pack: &Pack, file: &str, depth: usize) -> String {
+    /// One of the pack's queries: the text of every file it lists for
+    /// it, in order. A name is a file of the pack's own, and `pack/name`
+    /// one of another pack's. The file a pack has by default (the one
+    /// named `usual`) may be missing; any other that is listed and is
+    /// not there is a mistake in the pack.
+    fn query_text(
+        packs: &Packs,
+        pack: &Pack,
+        files: &[String],
+        usual: &str,
+    ) -> Result<String, String> {
         let mut text = String::new();
-        if depth < 4 {
-            for inherited in &pack.inherits {
-                if let Some(parent) = packs.pack(inherited) {
-                    text.push_str(&Self::query_text(packs, parent, file, depth + 1));
+        for file in files {
+            let path = match file.split_once('/') {
+                Some((other, name)) => match packs.pack(other) {
+                    Some(other) => other.root.join("queries").join(name),
+                    None => {
+                        return Err(format!(
+                            "queries: there is no pack named {other} for {file}"
+                        ));
+                    }
+                },
+                None => pack.root.join("queries").join(file),
+            };
+            match fs::read_to_string(&path) {
+                Ok(part) => {
+                    text.push_str(&part);
                     text.push('\n');
                 }
+                Err(_) if file == usual => {}
+                Err(_) => return Err(format!("queries: there is no {file}")),
             }
         }
-        if let Ok(own) = fs::read_to_string(pack.root.join("queries").join(file)) {
-            text.push_str(&own);
-        }
-        text
+        Ok(text)
     }
 
     /// Loads `pack`: its grammar from the library `drift-grammars` built,
@@ -117,17 +135,17 @@ impl Language {
         }
         let grammar =
             grammar::load(&library, &source.symbol).map_err(|why| format!("its grammar: {why}"))?;
-        let compile = |file: &str| -> Result<Option<Query>, String> {
-            let text = Self::query_text(packs, pack, file, 0);
+        let compile = |files: &[String], usual: &str| -> Result<Option<Query>, String> {
+            let text = Self::query_text(packs, pack, files, usual)?;
             if text.trim().is_empty() {
                 return Ok(None);
             }
             Query::new(&grammar, &text)
                 .map(Some)
-                .map_err(|error| format!("queries/{file}: {error}"))
+                .map_err(|error| format!("queries ({}): {error}", files.join(", ")))
         };
 
-        let highlights = match compile("highlights.scm")? {
+        let highlights = match compile(&pack.queries.highlights, "highlights.scm")? {
             Some(query) => query,
             // A pack with a grammar and no colors still parses.
             None => Query::new(&grammar, "").map_err(|error| error.to_string())?,
@@ -141,7 +159,7 @@ impl Language {
             })
             .collect();
 
-        let injections = compile("injections.scm")?.and_then(|query| {
+        let injections = compile(&pack.queries.injections, "injections.scm")?.and_then(|query| {
             let content = query.capture_index_for_name("injection.content")?;
             let language = query.capture_index_for_name("injection.language");
             let mut fixed = Vec::new();
@@ -169,7 +187,7 @@ impl Language {
             })
         });
 
-        let tags = compile("tags.scm")?;
+        let tags = compile(&pack.queries.tags, "tags.scm")?;
         Ok(Some(Self {
             name: pack.name.clone(),
             grammar,
@@ -560,11 +578,11 @@ impl Syntax {
             let Some(tree) = tree else {
                 continue;
             };
-            // What the outer language made of this text gives way to
-            // what the inner one makes of it.
-            for part in &ranges {
-                paint.fill(part.start_byte..part.end_byte, Role::Plain);
-            }
+            // The inner language paints over what the outer one made of
+            // this text, and where it paints nothing the outer color
+            // stays: a heading is still a heading around its emphasis.
+            // A pack that wants the text under an injection clean says
+            // so with `@none` (Markdown does, for a code block).
             let within = start.max(range.start)..end.min(range.end);
             if within.start < within.end {
                 self.paint(&inner, &tree, text, within, languages, depth + 1, paint);
@@ -574,15 +592,18 @@ impl Syntax {
 }
 
 /// The parts of `node` that are text in another language: all of it, or
-/// all of it but its children (which belong to the language around it).
+/// all of it but its named children, which belong to the language
+/// around it. Tokens the outer grammar happens to cut the text at (the
+/// brackets and quotes Markdown finds in a code block) are not named,
+/// and stay in.
 fn content_ranges(node: Node, include_children: bool) -> Vec<tree_sitter::Range> {
-    if include_children || node.child_count() == 0 {
+    if include_children || node.named_child_count() == 0 {
         return vec![node.range()];
     }
     let mut ranges = Vec::new();
     let mut at = (node.start_byte(), node.start_position());
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
+    for child in node.named_children(&mut cursor) {
         if child.start_byte() > at.0 {
             ranges.push(tree_sitter::Range {
                 start_byte: at.0,

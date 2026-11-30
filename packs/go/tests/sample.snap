@@ -1,0 +1,82 @@
+// Package greet says hello.
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+package greet
+^^^^^^^ keyword
+
+import (
+^^^^^^ keyword
+	"fmt"
+ ^^^^^ string
+	"strings"
+ ^^^^^^^^^ string
+)
+
+const MaxSize = 42
+^^^^^ keyword
+      ^^^^^^^ variable
+              ^ operator
+                ^^ number
+
+type Greeter struct {
+^^^^ keyword
+     ^^^^^^^ type
+             ^^^^^^ keyword
+	Name string
+ ^^^^ property
+      ^^^^^^ type
+}
+
+func (g *Greeter) Greet(times int) (string, error) {
+^^^^ keyword
+      ^ variable
+        ^ operator
+         ^^^^^^^ type
+                  ^^^^^ function
+                        ^^^^^ variable
+                              ^^^ type
+                                    ^^^^^^ type
+                                            ^^^^^ type
+	if times == 0 {
+ ^^ keyword
+    ^^^^^ variable
+          ^^ operator
+             ^ number
+		return "", nil
+  ^^^^^^ keyword
+         ^^ string
+             ^^^ constant
+	}
+	text := fmt.Sprintf("hello %s\n", g.Name)
+ ^^^^ variable
+      ^^ operator
+         ^^^ variable
+             ^^^^^^^ function
+                     ^^^^^^^^^ string
+                              ^^ escape
+                                ^ string
+                                   ^ variable
+                                     ^^^^ property
+	return strings.Repeat(text, times), nil
+ ^^^^^^ keyword
+        ^^^^^^^ variable
+                ^^^^^^ function
+                       ^^^^ variable
+                             ^^^^^ variable
+                                     ^^^ constant
+}
+
+func main() {
+^^^^ keyword
+     ^^^^ function
+	var ratio float64 = 3.14
+ ^^^ keyword
+     ^^^^^ variable
+           ^^^^^^^ type
+                   ^ operator
+                     ^^^^ number
+	fmt.Println(ratio, true)
+ ^^^ variable
+     ^^^^^^^ function
+             ^^^^^ variable
+                    ^^^^ constant
+}

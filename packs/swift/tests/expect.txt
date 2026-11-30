@@ -1,0 +1,21 @@
+keyword: import
+keyword: struct
+keyword: var
+keyword: let
+keyword: func
+keyword: guard
+keyword: return
+keyword: enum
+keyword: case
+comment: /// A point in the plane.
+comment: // Pythagoras.
+type: Point
+type: Equatable
+type: Double
+number: 2.5
+function: distance
+function: sqrt
+function: print
+string: "origin
+constant: true
+constant: nil

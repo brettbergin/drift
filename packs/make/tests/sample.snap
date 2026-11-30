@@ -1,0 +1,67 @@
+# Build drift.
+^^^^^^^^^^^^^^ comment
+CC := clang
+^^ constant
+   ^^ operator
+      ^^^^^ string
+CFLAGS += -O2 -Wall
+^^^^^^ constant
+       ^^ operator
+          ^^^^^^^^^ string
+SOURCES = $(wildcard src/*.c)
+^^^^^^^ constant
+        ^ operator
+          ^ operator
+           ^ punctuation
+            ^^^^^^^^ function
+                    ^^^^^^^^ string
+                            ^ punctuation
+
+.PHONY: all clean
+^^^^^^ constant
+      ^ punctuation
+
+all: drift
+^^^ constant
+   ^ punctuation
+
+drift: $(SOURCES)
+     ^ punctuation
+       ^ operator
+        ^ punctuation
+         ^^^^^^^ constant
+                ^ punctuation
+	$(CC) $(CFLAGS) -o $@ $^
+ ^ operator
+  ^ punctuation
+   ^^ constant
+     ^ punctuation
+       ^ operator
+        ^ punctuation
+         ^^^^^^ constant
+               ^ punctuation
+                    ^^ operator
+                       ^^ operator
+
+clean:
+^^^^^ constant
+     ^ punctuation
+	rm -f drift
+
+ifeq ($(DEBUG),1)
+^^^^ keyword
+     ^ punctuation
+      ^ operator
+       ^ punctuation
+        ^^^^^ constant
+             ^^ punctuation
+                ^ punctuation
+CFLAGS += -g
+^^^^^^ constant
+       ^^ operator
+          ^^ string
+endif
+^^^^^ keyword
+
+include extra.mk
+^^^^^^^ keyword

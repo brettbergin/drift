@@ -1,0 +1,17 @@
+keyword: import
+keyword: interface
+keyword: export
+keyword: function
+keyword: return
+keyword: const
+string: "react"
+string: "big"
+type: Props
+type: string
+type: number
+comment: // A heading.
+function: Heading
+function: alert
+tag: h1
+attribute: className
+number: 3

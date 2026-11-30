@@ -1,0 +1,16 @@
+name = "dockerfile"
+title = "Dockerfile"
+
+[detect]
+extensions = ["dockerfile"]
+filenames = ["Dockerfile", "Containerfile"]
+prefixes = ["Dockerfile.", "Containerfile."]
+modes = ["dockerfile", "docker"]
+
+[comment]
+line = "#"
+
+[grammar]
+source = "https://github.com/camdencheek/tree-sitter-dockerfile"
+# v0.2.0
+rev = "868e44ce378deb68aac902a9db68ff82d2299dd0"

@@ -1,0 +1,12 @@
+comment: # Build the app.
+keyword: FROM
+keyword: AS
+keyword: ARG
+keyword: ENV
+keyword: WORKDIR
+keyword: COPY
+keyword: RUN
+keyword: EXPOSE
+keyword: CMD
+string: "drift"
+string: "/app/bin:

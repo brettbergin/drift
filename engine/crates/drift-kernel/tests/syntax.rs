@@ -480,6 +480,43 @@ fn the_languages_there_are_can_be_listed() {
         .find(|language| language["name"] == json!("python"))
         .expect("python is listed");
     assert_eq!(python["title"], json!("Python"));
+    // A pack that no file is by itself is not offered.
+    let names: Vec<&str> = listed["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|language| language["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"markdown"));
+    assert!(!names.contains(&"markdown_inline"), "{names:?}");
+}
+
+#[test]
+fn a_language_inside_another_is_colored_as_itself() {
+    let mut engine = engine();
+    let file = Scratch::new(
+        "notes.md",
+        "# Title\n\n```python\nimport os\n```\n\nSome *text*.\n",
+    );
+    let view = file.open(&mut engine);
+    let lines = colors(&engine, view, 7);
+    assert_eq!(
+        named(&lines[0]),
+        vec![("#", "operator"), ("Title", "heading")]
+    );
+    assert_eq!(
+        named(&lines[3]),
+        vec![("import", "keyword"), ("os", "variable")],
+        "the code in the fence is Python"
+    );
+    assert_eq!(
+        named(&lines[6]),
+        vec![
+            ("*", "punctuation"),
+            ("text", "emphasis"),
+            ("*", "punctuation")
+        ]
+    );
 }
 
 #[test]

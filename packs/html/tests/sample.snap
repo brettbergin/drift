@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+^^^^^^^^^^^^^^ constant
+              ^ punctuation
+<html lang="en">
+^ punctuation
+ ^^^^ tag
+      ^^^^ attribute
+           ^^^^ string
+               ^ punctuation
+  <head>
+  ^ punctuation
+   ^^^^ tag
+       ^ punctuation
+    <title>Drift</title>
+    ^ punctuation
+     ^^^^^ tag
+          ^ punctuation
+                ^^ punctuation
+                  ^^^^^ tag
+                       ^ punctuation
+    <style>
+    ^ punctuation
+     ^^^^^ tag
+          ^ punctuation
+      body { color: red; }
+      ^^^^ tag
+           ^ punctuation
+             ^^^^^ property
+                  ^ punctuation
+                       ^ punctuation
+                         ^ punctuation
+    </style>
+    ^^ punctuation
+      ^^^^^ tag
+           ^ punctuation
+  </head>
+  ^^ punctuation
+    ^^^^ tag
+        ^ punctuation
+  <body>
+  ^ punctuation
+   ^^^^ tag
+       ^ punctuation
+    <!-- The page. -->
+    ^^^^^^^^^^^^^^^^^^ comment
+    <p class="lead">Hello &amp; welcome</p>
+    ^ punctuation
+     ^ tag
+       ^^^^^ attribute
+             ^^^^^^ string
+                   ^ punctuation
+                                       ^^ punctuation
+                                         ^ tag
+                                          ^ punctuation
+    <script>
+    ^ punctuation
+     ^^^^^^ tag
+           ^ punctuation
+      const greeting = "hi";
+      ^^^^^ keyword
+            ^^^^^^^^ variable
+                     ^ operator
+                       ^^^^ string
+                           ^ punctuation
+    </script>
+    ^^ punctuation
+      ^^^^^^ tag
+            ^ punctuation
+  </body>
+  ^^ punctuation
+    ^^^^ tag
+        ^ punctuation
+</html>
+^^ punctuation
+  ^^^^ tag
+      ^ punctuation

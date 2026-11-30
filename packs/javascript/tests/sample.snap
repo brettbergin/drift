@@ -1,0 +1,111 @@
+// Greets people.
+^^^^^^^^^^^^^^^^^ comment
+import { readFile } from "node:fs/promises";
+^^^^^^ keyword
+       ^ punctuation
+         ^^^^^^^^ variable
+                  ^ punctuation
+                    ^^^^ keyword
+                         ^^^^^^^^^^^^^^^^^^ string
+                                           ^ punctuation
+
+const MAX_SIZE = 42;
+^^^^^ keyword
+      ^^^^^^^^ constant
+               ^ operator
+                 ^^ number
+                   ^ punctuation
+
+class Greeter extends Base {
+^^^^^ keyword
+      ^^^^^^^ type
+              ^^^^^^^ keyword
+                      ^^^^ type
+                           ^ punctuation
+  greet(name) {
+  ^^^^^ function
+       ^ punctuation
+        ^^^^ variable
+            ^ punctuation
+              ^ punctuation
+    if (name === null) {
+    ^^ keyword
+       ^ punctuation
+        ^^^^ variable
+             ^^^ operator
+                 ^^^^ constant
+                     ^ punctuation
+                       ^ punctuation
+      return undefined;
+      ^^^^^^ keyword
+             ^^^^^^^^^ constant
+                      ^ punctuation
+    }
+    ^ punctuation
+    return `hello ${name}\n` + this.suffix;
+    ^^^^^^ keyword
+           ^^^^^^^ string
+                  ^^ operator
+                    ^^^^ variable
+                        ^ operator
+                         ^^ escape
+                           ^ string
+                             ^ operator
+                               ^^^^ variable
+                                   ^ punctuation
+                                    ^^^^^^ property
+                                          ^ punctuation
+  }
+  ^ punctuation
+}
+^ punctuation
+
+async function main() {
+^^^^^ keyword
+      ^^^^^^^^ keyword
+               ^^^^ function
+                   ^^ punctuation
+                      ^ punctuation
+  const text = await readFile("a.txt", "utf8");
+  ^^^^^ keyword
+        ^^^^ variable
+             ^ operator
+               ^^^^^ keyword
+                     ^^^^^^^^ function
+                             ^ punctuation
+                              ^^^^^^^ string
+                                     ^ punctuation
+                                       ^^^^^^ string
+                                             ^^ punctuation
+  console.log(text.length, 3.14, true, /ab+c/g);
+  ^^^^^^^ variable
+         ^ punctuation
+          ^^^ function
+             ^ punctuation
+              ^^^^ variable
+                  ^ punctuation
+                   ^^^^^^ property
+                         ^ punctuation
+                           ^^^^ number
+                               ^ punctuation
+                                 ^^^^ constant
+                                     ^ punctuation
+                                       ^^^^^^^ string
+                                              ^^ punctuation
+}
+^ punctuation
+
+const view = <div className="app">{text}</div>;
+^^^^^ keyword
+      ^^^^ variable
+           ^ operator
+             ^ punctuation
+              ^^^ tag
+                  ^^^^^^^^^ attribute
+                           ^ operator
+                            ^^^^^ string
+                                 ^^ punctuation
+                                   ^^^^ variable
+                                       ^^^ punctuation
+                                          ^^^ tag
+                                             ^^ punctuation
