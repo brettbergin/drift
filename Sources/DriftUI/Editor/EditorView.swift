@@ -116,7 +116,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     private func themeDidChange() {
         font = theme.font as CTFont
         let natural = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
-        lineHeight = (natural * (1 + theme.lineSpacing)).rounded()
+        lineHeight = (natural * (1 + theme.lineSpacing)).rounded() + theme.lineExtra.rounded()
         ascent = (CTFontGetAscent(font) + (lineHeight - natural) / 2).rounded()
         characterWidth = NSAttributedString(string: "0", attributes: [.font: theme.font]).size().width
         shaped.removeAll()

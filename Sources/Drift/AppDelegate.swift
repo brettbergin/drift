@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingFiles: [String] = []
     private var launched = false
     private var quickEditObserver: NSObjectProtocol?
+    /// The look every window uses, from the Ghostty config.
+    private var theme = EditorTheme.standard
+    private var appearanceObserver: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_: Notification) {
         let options = CommandLine.arguments
@@ -36,6 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
         NSApp.mainMenu = MainMenu.build()
+        theme = .fromGhosttyConfig()
+        // Light and dark each have their own scheme.
+        appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.reloadTheme() }
+        }
         launched = true
 
         let files = pendingFiles + Self.filesNamed(in: options)
@@ -61,6 +69,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
         true
+    }
+
+    /// Coming back to drift is when a config edited elsewhere takes effect.
+    func applicationDidBecomeActive(_: Notification) {
+        guard launched else { return }
+        reloadTheme()
+    }
+
+    private func reloadTheme() {
+        theme = .fromGhosttyConfig()
+        for editor in editors { editor.theme = theme }
     }
 
     /// Quitting asks each window with unsaved changes, in turn. Any Cancel
@@ -163,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func show(_ document: EditorDocument) -> EditorWindowController {
-        let controller = EditorWindowController(document: document)
+        let controller = EditorWindowController(document: document, theme: theme)
         controller.onClose = { [weak self] closed in
             self?.editors.removeAll { $0 === closed }
         }

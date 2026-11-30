@@ -1,4 +1,5 @@
 import AppKit
+import DriftCore
 
 /// The font and colors of an editor.
 ///
@@ -11,6 +12,8 @@ public struct EditorTheme {
     /// Extra line height as a fraction of the font's own (Ghostty's
     /// adjust-cell-height).
     public var lineSpacing: CGFloat
+    /// Extra line height in points, on top of `lineSpacing`.
+    public var lineExtra: CGFloat = 0
     /// Space between the view's edge and its content (Ghostty's
     /// window-padding-x and -y).
     public var padding: CGPoint
@@ -23,6 +26,8 @@ public struct EditorTheme {
     public var caret: NSColor
     /// The underline under text an input method is still composing.
     public var marked: NSColor
+    /// The status line under the editor.
+    public var statusText: NSColor = Rice.subtext
 
     public static let standard = EditorTheme(
         font: Rice.mono(14),
@@ -37,4 +42,89 @@ public struct EditorTheme {
         caret: Rice.focus,
         marked: Rice.subtext
     )
+}
+
+extension NSColor {
+    /// An sRGB color from a config color.
+    convenience init(_ color: DriftCore.RGBColor) {
+        self.init(
+            srgbRed: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255,
+            alpha: CGFloat(color.alpha) / 255
+        )
+    }
+}
+
+extension EditorTheme {
+    /// The editor's look for what the Ghostty config resolved to, in dark
+    /// or light mode.
+    ///
+    /// Font, line height, and padding always come from the config. Colors
+    /// come from the scheme for the mode, or from the other mode's scheme
+    /// if that is the only one; with no scheme at all drift keeps its own
+    /// colors.
+    public init(appearance: GhosttyAppearance, dark: Bool) {
+        self = .standard
+        font = Self.font(families: appearance.fontFamilies, size: CGFloat(appearance.fontSize))
+        switch appearance.cellHeightAdjustment {
+        case let .percent(percent):
+            lineSpacing = CGFloat(percent) / 100
+            lineExtra = 0
+        case let .pixels(pixels):
+            // Ghostty counts device pixels; a Retina point is two.
+            lineSpacing = 0
+            lineExtra = CGFloat(pixels) / 2
+        }
+        padding = CGPoint(x: appearance.windowPadding.left, y: appearance.windowPadding.top)
+
+        let preferred = dark ? appearance.dark : appearance.light
+        guard let scheme = preferred ?? appearance.dark ?? appearance.light else { return }
+        let opacity = CGFloat(min(max(appearance.backgroundOpacity, 0), 1))
+        background = NSColor(scheme.background).withAlphaComponent(opacity)
+        text = NSColor(scheme.foreground)
+        lineNumber = NSColor(scheme.color(for: .overlay))
+        currentLineNumber = NSColor(scheme.color(for: .text))
+        currentLine = text.withAlphaComponent(0.05)
+        // Ghostty's default selection is the foreground color with the
+        // text redrawn in the background color. drift does not recolor
+        // selected text, so that pair would hide it.
+        selection = scheme.selectionBackground == scheme.foreground
+            ? NSColor(scheme.color(for: .focus)).withAlphaComponent(0.32)
+            : NSColor(scheme.selectionBackground)
+        caret = NSColor(scheme.cursor)
+        marked = NSColor(scheme.color(for: .subtext))
+        statusText = NSColor(scheme.color(for: .subtext))
+    }
+
+    /// The first of `families` that is installed, else the system's
+    /// monospaced font.
+    static func font(families: [String], size: CGFloat) -> NSFont {
+        for family in families {
+            if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size)
+                ?? NSFont(name: family, size: size) {
+                return font
+            }
+        }
+        return .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+}
+
+extension EditorTheme {
+    /// The look your Ghostty config asks for, read now, for the mode the
+    /// app is showing. Without a Ghostty config it is `standard`.
+    ///
+    /// Anything in the config drift could not use is written to standard
+    /// error, once per load, and otherwise ignored.
+    public static func fromGhosttyConfig(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> EditorTheme {
+        let location = GhosttyConfigLocation.locate(environment: environment, homeDirectory: homeDirectory)
+        guard !location.entryFiles.isEmpty else { return .standard }
+        let resolution = GhosttyAppearance.load(from: location)
+        for diagnostic in resolution.diagnostics {
+            FileHandle.standardError.write(Data("drift: Ghostty config: \(diagnostic.description)\n".utf8))
+        }
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return EditorTheme(appearance: resolution.appearance, dark: dark)
+    }
 }

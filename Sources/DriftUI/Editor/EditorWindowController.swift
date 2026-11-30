@@ -64,7 +64,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         window.center()
         window.initialFirstResponder = editor
         editor.onChange = { [weak self] _ in self?.refresh() }
+        status.textColor = theme.statusText
         refresh()
+    }
+
+    /// The look of the editor and the status line. Set it to restyle the
+    /// window, for instance after the Ghostty config changed.
+    public var theme: EditorTheme {
+        get { editor.theme }
+        set {
+            editor.theme = newValue
+            status.textColor = newValue.statusText
+        }
     }
 
     @available(*, unavailable)
