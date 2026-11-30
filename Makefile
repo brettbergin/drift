@@ -25,7 +25,7 @@ LINKED_LIB := build/engine/libdrift.a
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
-.PHONY: engine build test app debug run smoke register unregister fmt lint check clean
+.PHONY: engine build test app debug run smoke install uninstall register unregister fmt lint check clean
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -60,6 +60,22 @@ run: debug
 smoke:
 	build/drift.app/Contents/MacOS/Drift --smoke
 
+# Installs the release app into /Applications and the `drift` launcher into
+# ~/.local/bin.
+PREFIX_APP ?= /Applications
+PREFIX_BIN ?= $(HOME)/.local/bin
+
+install: app
+	@if pgrep -xq Drift; then echo "drift is running: quit it (Cmd+Q) and run make install again" >&2; exit 1; fi
+	rm -rf "$(PREFIX_APP)/drift.app"
+	cp -R build/drift.app "$(PREFIX_APP)/drift.app"
+	mkdir -p "$(PREFIX_BIN)"
+	install -m 0755 Scripts/drift "$(PREFIX_BIN)/drift"
+	@echo "Installed $(PREFIX_APP)/drift.app and $(PREFIX_BIN)/drift"
+
+uninstall:
+	rm -rf "$(PREFIX_APP)/drift.app" "$(PREFIX_BIN)/drift"
+
 # Make drift the space-bar preview in Finder for the types it claims (and
 # undo that). Affects this Mac, not just this checkout; see Scripts/register.sh.
 # Ordinary builds leave the Quick Look extension out, so they never do this.
@@ -76,7 +92,7 @@ fmt:
 lint:
 	$(CARGO) fmt $(CARGO_FLAGS) --all -- --check
 	$(CARGO) clippy $(CARGO_FLAGS) --workspace --all-targets -- -D warnings
-	shellcheck Scripts/*.sh
+	shellcheck Scripts/*.sh Scripts/drift
 
 check: lint test app smoke
 

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# drift: open files in drift from the terminal.
+#
+#   drift             bring drift forward, starting it if needed
+#   drift file...     open each file in its own window
+#
+# It opens the installed app by path (DRIFT_APP overrides it), since a dev
+# build in build/ has the same name. `make install` puts this in
+# ~/.local/bin.
+set -euo pipefail
+
+APP="${DRIFT_APP:-/Applications/drift.app}"
+
+usage() {
+  sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+files=()
+for argument in "$@"; do
+  case "$argument" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    -*)
+      echo "drift: unknown option $argument" >&2
+      exit 64
+      ;;
+    *)
+      if [[ -d $argument ]]; then
+        echo "drift: $argument is a folder; opening folders arrives with M4" >&2
+        exit 64
+      fi
+      if [[ ! -f $argument ]]; then
+        echo "drift: $argument does not exist" >&2
+        exit 66
+      fi
+      files+=("$argument")
+      ;;
+  esac
+done
+
+if [[ ! -d $APP ]]; then
+  echo "drift: $APP is not installed; run make install in the drift repository" >&2
+  exit 69
+fi
+
+if ((${#files[@]})); then
+  open -a "$APP" "${files[@]}"
+else
+  open -a "$APP"
+fi

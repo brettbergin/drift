@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingFiles: [String] = []
     private var launched = false
     private var quickEditObserver: NSObjectProtocol?
+    /// Where the open files and their windows are remembered between
+    /// runs. Nil when this run must not touch it (the smoke check).
+    private var sessionStore: SessionStore?
+    private var sessionSave: Timer?
     /// The look every window uses, from the Ghostty config.
     private var theme = EditorTheme.standard
     private var appearanceObserver: NSKeyValueObservation?
@@ -46,8 +50,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         launched = true
 
+        if !options.contains("--smoke") {
+            sessionStore = .standard()
+        }
         let files = pendingFiles + Self.filesNamed(in: options)
         pendingFiles = []
+        if files.isEmpty {
+            // Nothing asked for: carry on where the last run left off.
+            for saved in sessionStore?.load()?.restorable().windows ?? [] {
+                open(path: saved.path)?.restore(saved)
+            }
+        }
         for file in files { open(path: file) }
         if editors.isEmpty { newDocument(nil) }
         NSApp.activate()
@@ -75,6 +88,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_: Notification) {
         guard launched else { return }
         reloadTheme()
+    }
+
+    func applicationWillTerminate(_: Notification) {
+        saveSession()
+    }
+
+    /// Saves the session soon. Carets move constantly; the file is written
+    /// at most twice a second.
+    private func scheduleSessionSave() {
+        guard sessionStore != nil, sessionSave == nil else { return }
+        sessionSave = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveSession() }
+        }
+    }
+
+    private func saveSession() {
+        sessionSave?.invalidate()
+        sessionSave = nil
+        guard let sessionStore, launched else { return }
+        // Back to front, so restoring in order leaves the same window on top.
+        let order = Array(NSApp.orderedWindows.reversed())
+        let windows = editors
+            .sorted { first, second in
+                let a = first.window.flatMap { order.firstIndex(of: $0) } ?? 0
+                let b = second.window.flatMap { order.firstIndex(of: $0) } ?? 0
+                return a < b
+            }
+            .compactMap { $0.sessionWindow() }
+        do {
+            try sessionStore.save(Session(windows: windows))
+        } catch {
+            FileHandle.standardError.write(Data("drift: could not save the session: \(error)\n".utf8))
+        }
     }
 
     private func reloadTheme() {
@@ -185,13 +231,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = EditorWindowController(document: document, theme: theme)
         controller.onClose = { [weak self] closed in
             self?.editors.removeAll { $0 === closed }
+            self?.scheduleSessionSave()
         }
+        controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
         if let front = editors.last?.window {
             // Each new window steps down and right from the last.
             controller.window?.setFrameTopLeftPoint(NSPoint(x: front.frame.minX + 28, y: front.frame.maxY - 28))
         }
         editors.append(controller)
         controller.showWindow(nil)
+        scheduleSessionSave()
         return controller
     }
 

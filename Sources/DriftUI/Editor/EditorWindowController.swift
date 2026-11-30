@@ -13,6 +13,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     public var editorDocument: EditorDocument { editor.document }
     /// Called once, when the window has closed and the document with it.
     public var onClose: ((EditorWindowController) -> Void)?
+    /// Called when anything a saved session records has changed: the
+    /// caret, the file, or the window's place.
+    public var onStateChange: (() -> Void)?
+    private var lastInfo: DocumentInfo?
 
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
@@ -88,6 +92,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Updates the title, the edited dot, and the status line.
     public func refresh() {
         guard let window, let info = try? editorDocument.info() else { return }
+        lastInfo = info
+        onStateChange?()
         window.title = info.name
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = info.dirty
@@ -108,6 +114,42 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if info.binary { parts.append("binary") }
         if info.disk == "missing" { parts.append("deleted on disk") }
         return parts.joined(separator: "   ")
+    }
+
+    // MARK: Sessions
+
+    /// This window as a saved session records it. Nil for a document that
+    /// has never been saved: there is nothing to reopen.
+    public func sessionWindow() -> Session.Window? {
+        guard let window, let path = lastInfo?.path else { return nil }
+        let frame = window.frame
+        return Session.Window(
+            path: path,
+            frame: Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
+            caret: editor.caret,
+            scroll: Session.Point(x: editor.scrollOffset.x, y: editor.scrollOffset.y)
+        )
+    }
+
+    /// Puts the window, the caret, and the scroll position back where a
+    /// saved session had them, as far as that still makes sense.
+    public func restore(_ saved: Session.Window) {
+        let frame = NSRect(x: saved.frame.x, y: saved.frame.y, width: saved.frame.width, height: saved.frame.height)
+        // Only onto a screen that is still there.
+        if saved.frame.isUsable, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
+            window?.setFrame(frame, display: false)
+        }
+        _ = try? editorDocument.setCursor(saved.caret)
+        editor.documentDidChangeElsewhere()
+        editor.scrollOffset = CGPoint(x: saved.scroll.x, y: saved.scroll.y)
+    }
+
+    public func windowDidMove(_: Notification) {
+        onStateChange?()
+    }
+
+    public func windowDidResize(_: Notification) {
+        onStateChange?()
     }
 
     // MARK: Saving
