@@ -7,6 +7,7 @@ name = "drift-buffer"
 version = "0.0.1"
 dependencies = [
  "drift-rope",
+ "memchr",
  "unicode-segmentation",
 ]
 

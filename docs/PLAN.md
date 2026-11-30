@@ -482,12 +482,15 @@ throwaway spike; M1's are the real editor, through the full input path
 | Scrolling, draw time per frame, p99   | 1.3 ms        | 1.0 ms                 |
 | Jump anywhere, draw time, p99         | 9.0 ms        | 7.1 ms                 |
 | Open a 5 MB file                      | -             | 5.5 ms                 |
-| Open a 1 GB file, first frame         | 55 ms         | 930 ms                 |
+| Open a 1 GB file, first frame         | 55 ms         | 610 ms                 |
 | Quick Look hand-off to a window       | 6 to 10 ms    | not re-measured        |
 
 The 1 GB figure got worse on purpose: the spike mapped the file and drew
 from the mapping; the editor reads it into the rope, which is what makes
-it editable. It is inside the 1 s budget, with nothing to spare.
+it editable. It was 930 ms at first, with nothing to spare under the 1 s
+budget. It is 610 ms since the load stopped copying the text a second
+time and looking at every byte for line endings; what is left is mostly
+building the rope (about 350 ms), a million small pieces of it.
 
 `make bench` runs twice, the second time with soft wrap on in a window
 narrow enough that most lines of its file take two rows or more, and
@@ -600,8 +603,9 @@ Still owed before M1 is finished:
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one.
 - **Why drift's log lines do not reach the system log** on this Mac.
-- **Large files:** a load reads the whole file (0.9 s for 1 GB, and that
-  much memory). Lines over 16 KB are cut when drawn.
+- **Large files:** a load reads the whole file into memory (0.6 s for
+  1 GB), and the window is not up until it has. Lines over 16 KB are cut
+  when drawn.
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it

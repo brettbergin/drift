@@ -127,10 +127,18 @@ const UTF16_BE_BOM: &[u8] = &[0xFE, 0xFF];
 /// Turns a file's bytes into text, noting how to turn it back.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> Decoded {
+    decode_owned(bytes.to_vec())
+}
+
+/// As [`decode`], taking the bytes: text that is already UTF-8, which
+/// most is, becomes the document's text without being copied.
+#[must_use]
+pub fn decode_owned(bytes: Vec<u8>) -> Decoded {
+    let starts_with_nul = bytes.iter().take(8192).any(|&byte| byte == 0);
     let (text, encoding) = decode_text(bytes);
     let is_binary = match encoding {
         Encoding::Utf16Le | Encoding::Utf16Be => text.contains('\0'),
-        _ => bytes.iter().take(8192).any(|&byte| byte == 0),
+        _ => starts_with_nul,
     };
     let (text, line_ending) = normalize_line_endings(text);
     Decoded {
@@ -143,10 +151,13 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     }
 }
 
-fn decode_text(bytes: &[u8]) -> (String, Encoding) {
+fn decode_text(mut bytes: Vec<u8>) -> (String, Encoding) {
     if let Some(rest) = bytes.strip_prefix(UTF8_BOM) {
-        if let Ok(text) = std::str::from_utf8(rest) {
-            return (text.to_owned(), Encoding::Utf8Bom);
+        if std::str::from_utf8(rest).is_ok() {
+            bytes.drain(..UTF8_BOM.len());
+            // Checked just above; the fallback keeps this total.
+            let text = String::from_utf8(bytes).unwrap_or_default();
+            return (text, Encoding::Utf8Bom);
         }
     } else if let Some(text) = bytes
         .strip_prefix(UTF16_LE_BOM)
@@ -158,8 +169,12 @@ fn decode_text(bytes: &[u8]) -> (String, Encoding) {
         .and_then(|rest| decode_utf16(rest, u16::from_be_bytes))
     {
         return (text, Encoding::Utf16Be);
-    } else if let Ok(text) = std::str::from_utf8(bytes) {
-        return (text.to_owned(), Encoding::Utf8);
+    } else {
+        // The common case: the bytes are the text, as they are.
+        match String::from_utf8(bytes) {
+            Ok(text) => return (text, Encoding::Utf8),
+            Err(not_utf8) => bytes = not_utf8.into_bytes(),
+        }
     }
     // Every byte is a Latin-1 character, so nothing is lost.
     (
@@ -184,13 +199,13 @@ fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
 fn normalize_line_endings(text: String) -> (String, LineEnding) {
     let bytes = text.as_bytes();
     let (mut crlf, mut lf) = (0usize, 0usize);
-    for (index, &byte) in bytes.iter().enumerate() {
-        if byte == b'\n' {
-            if index > 0 && bytes[index - 1] == b'\r' {
-                crlf += 1;
-            } else {
-                lf += 1;
-            }
+    // From line break to line break, not byte by byte: a large file is
+    // mostly not line breaks.
+    for index in memchr::memchr_iter(b'\n', bytes) {
+        if index > 0 && bytes[index - 1] == b'\r' {
+            crlf += 1;
+        } else {
+            lf += 1;
         }
     }
     match (crlf, lf) {
@@ -243,7 +258,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     // Stamp first: if the file changes while it is being read, the stamp
     // is the older one and the change is still noticed.
     let stamp = FileStamp::of(&fs::metadata(path)?);
-    let decoded = decode(&fs::read(path)?);
+    let decoded = decode_owned(fs::read(path)?);
     Ok(Loaded {
         text: Rope::from(decoded.text.as_str()),
         format: decoded.format,
