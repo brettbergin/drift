@@ -33,11 +33,17 @@ public struct Settings: Equatable, Sendable {
     /// Every setting there is.
     public static let all: [Setting] = [
         Setting(name: "editor.soft_wrap", summary: "whether a window wraps lines too long for its panes", standard: "false"),
+        Setting(name: "updates.check", summary: "whether drift asks for a newer release by itself", standard: "true"),
     ]
 
     /// `editor.soft_wrap`: whether a window you open wraps lines too
     /// long for its panes.
     public var softWrap = false
+
+    /// `updates.check`: whether drift asks its feed for a newer release
+    /// by itself, at launch and once a day. Check for Updates still asks
+    /// when this is off.
+    public var checksForUpdates = true
 
     /// What is wrong with the file, in the order of its lines.
     public private(set) var diagnostics: [Diagnostic] = []
@@ -57,6 +63,14 @@ public struct Settings: Equatable, Sendable {
                 } else {
                     problems.append(Diagnostic(
                         line: entry.line, message: "editor.soft_wrap is true or false, without quotes"
+                    ))
+                }
+            case "updates.check":
+                if case let .boolean(value) = entry.value {
+                    checksForUpdates = value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "updates.check is true or false, without quotes"
                     ))
                 }
             default:

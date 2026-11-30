@@ -24,6 +24,12 @@ public struct ShellCommand {
     }
 }
 
+/// What the menus ask of the app delegate, which this module cannot
+/// see: only the names matter here.
+@MainActor @objc public protocol AppActions {
+    func checkForUpdates(_ sender: Any?)
+}
+
 /// The menu bar, built in code (there is no nib), and the commands in it.
 ///
 /// Panes have the keys Ghostty uses for splits (Cmd+D, Cmd+Shift+D,
@@ -38,6 +44,8 @@ public enum MainMenu {
     private static let menus: [(title: String, items: [ShellCommand?])] = [
         ("drift", [
             ShellCommand("app.about", "About drift", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            // The app delegate's.
+            ShellCommand("app.check_for_updates", "Check for Updates...", #selector(AppActions.checkForUpdates(_:))),
             nil,
             ShellCommand("app.hide", "Hide drift", #selector(NSApplication.hide(_:)), "cmd+h"),
             ShellCommand("app.hide_others", "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "cmd+opt+h"),

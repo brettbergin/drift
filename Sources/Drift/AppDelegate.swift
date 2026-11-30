@@ -3,7 +3,7 @@ import DriftCore
 import DriftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// The one engine every window's document lives in.
     private var session: EngineSession?
     private var editors: [EditorWindowController] = []
@@ -45,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var keysWatcher: DirectoryWatcher?
     /// What config.toml says, over drift's standard settings.
     private var settings = Settings()
+    /// Looks for newer releases and installs one when asked. Nil in a
+    /// run that is only a check (the smoke check, a benchmark).
+    private var updates: UpdateController?
     private var watchedKeysDirectory: URL?
     private var appearanceObserver: NSKeyValueObservation?
 
@@ -60,13 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             options.firstIndex(of: flag).flatMap { $0 + 1 < options.count ? options[$0 + 1] : nil }
         }
 
-        // M0 spike (docs/spikes/update.md). A release stamped as broken
-        // stands in for a version that cannot start.
-        if Bundle.main.infoDictionary?["DriftSpikeFailOnLaunch"] as? Bool == true {
-            fail("drift: this build is marked as failing on launch (update spike)")
-        }
-        if let feed = option("--update-from").flatMap(URL.init(string:)), let key = option("--update-key") {
-            UpdateSpike.run(feed: feed, publicKey: key, resultFile: option("--update-result"))
+        // For scripts: update now, with no window (Scripts/check-update.sh).
+        if options.contains("--update-now") {
+            UpdateController.runNow(resultFile: option("--update-result"))
+            return
         }
 
         // Nothing else may call the engine until this succeeds: it checks
@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !options.contains("--smoke") {
             sessionStore = .standard()
+            startUpdates(options)
         }
         let files = pendingFiles + Self.filesNamed(in: options)
         let waits = pendingWaits
@@ -136,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let health = option("--confirm-update"),
            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             try? Data(version.utf8).write(to: URL(fileURLWithPath: health), options: .atomic)
+            DriftLog.note("updated: this is drift \(version)", category: "update")
         }
 
         if options.contains("--smoke") {
@@ -273,6 +275,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settings.softWrap != before.softWrap {
             for editor in editors { editor.wrapsLines = settings.softWrap }
         }
+        updates?.asksByItself = settings.checksForUpdates
+    }
+
+    // MARK: Updates
+
+    private func startUpdates(_ options: [String]) {
+        let updates = UpdateController(sessionFile: sessionStore?.file)
+        updates.asksByItself = settings.checksForUpdates
+        updates.onChange = { [weak self] in
+            guard let self else { return }
+            for editor in editors { editor.updateLabel = self.updates?.notice?.label }
+        }
+        self.updates = updates
+        updates.start()
+        // Once the windows are up: what the helper said of the update
+        // that started this drift, if one did and it did not take.
+        DispatchQueue.main.async { updates.report(launchOptions: options) }
+    }
+
+    /// drift > Check for Updates.
+    @objc func checkForUpdates(_: Any?) {
+        let updates = updates ?? UpdateController(sessionFile: sessionStore?.file)
+        self.updates = updates
+        updates.checkNow(over: NSApp.keyWindow)
     }
 
     /// Reads the Ghostty config again and restyles every window if what
@@ -305,7 +331,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for editor in editors {
             guard let window = editor.window else { continue }
             if keepsDrafts, !editor.isTransient, editor.isUntitledWithText { continue }
-            if !editor.windowShouldClose(window) { return .terminateCancel }
+            if !editor.windowShouldClose(window) {
+                // If this quit was to install an update, that is off too.
+                updates?.quitWasCalledOff()
+                return .terminateCancel
+            }
         }
         return .terminateNow
     }
@@ -316,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// argument that is an existing file and not a flag or a flag's value.
     static func filesNamed(in arguments: [String]) -> [String] {
         let flagsWithValues: Set<String> = [
-            "--update-from", "--update-key", "--update-result", "--confirm-update", "--benchmark", "--report", "--at",
+            "--update-result", "--confirm-update", "--benchmark", "--report", "--at",
         ]
         var files: [String] = []
         var skipNext = true // the program's own path
@@ -472,6 +502,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
+        controller.updateLabel = updates?.notice?.label
+        controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }
         if let front = editors.last?.window {
             // Each new window steps down and right from the last.
             controller.window?.setFrameTopLeftPoint(NSPoint(x: front.frame.minX + 28, y: front.frame.maxY - 28))

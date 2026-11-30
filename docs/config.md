@@ -26,4 +26,5 @@ numbers, booleans, and arrays.
 
 | Setting | Does | Without it |
 |---|---|---|
+| `updates.check` | Whether drift asks for a newer release by itself, when it starts and once a day. With `false` it asks only when you choose drift > Check for Updates. A build that was not made as a release never asks. | `true` |
 | `editor.soft_wrap` | Whether a window wraps lines too long for its panes. A window you open starts this way; View > Soft Wrap then switches that window alone, and a window that comes back from your last session comes back as it was. | `false` |

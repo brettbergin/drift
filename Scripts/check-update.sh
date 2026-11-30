@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# M0 spike (docs/spikes/update.md): real self-update round trips against a
-# local feed. It installs drift 0.0.1 into build/update-spike, publishes
-# signed releases beside it, and checks that the installed app:
+# Real self-update round trips against a local feed. It installs drift
+# 0.0.1 into build/update-check, puts signed releases beside it, and
+# checks that the installed app:
 #
 #   A  updates itself to a newer signed release
 #   B  refuses an archive that was changed after signing
@@ -11,23 +11,31 @@
 #   F  updates when it was started through LaunchServices (as from Finder)
 #   G  never installs an older release
 #
-# Windows open and close while it runs. Nothing outside build/ is changed,
-# except that the test copy's Quick Look extension is registered for the
-# duration (to see whether it survives an update) and removed at the end.
-# Usage: Scripts/spike-update.sh
+# The builds are release builds carrying a key made here and thrown away,
+# and a feed that is a file. They update the way the button does, started
+# from the command line (`Drift --update-now`).
+#
+# Windows open and close while it runs. Nothing outside build/ is
+# changed: the test apps keep their session and read their config there
+# too, and the last check is that your own drift's were left alone.
+# Usage: Scripts/check-update.sh   (or: make check-update)
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-# Every build here carries the Quick Look extension, to see whether macOS
-# keeps up with it across an update.
-export DRIFT_QUICKLOOK=1
-
-WORK="$(pwd)/build/update-spike"
+WORK="$(pwd)/build/update-check"
 APP="$WORK/installed/drift.app"
 FEED="$WORK/feed"
 RESULT="$WORK/result"
 rm -rf "$WORK"
 mkdir -p "$FEED" "$WORK/installed"
+
+# Where the test apps keep their session and look for their config. The
+# updater's helper hands both on to the app it starts.
+export DRIFT_SESSION_FILE="$WORK/state/session.json"
+export DRIFT_CONFIG_DIR="$WORK/config"
+OWN="$HOME/Library/Application Support/drift"
+own_state() { find "$OWN" -exec stat -f '%N %m %z' {} + 2>/dev/null | cksum; }
+OWN_BEFORE="$(own_state)"
 
 failures=0
 check() { # check <what> <actual> <expected>
@@ -41,6 +49,8 @@ check() { # check <what> <actual> <expected>
 
 installed_version() { plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist"; }
 
+scratch_folders() { find "$WORK/installed" -maxdepth 1 -name '.drift-update-*' | wc -l | tr -d ' '; }
+
 quit_installed() {
   pkill -f "$APP/Contents/MacOS/Drift" 2>/dev/null
   for _ in $(seq 1 40); do
@@ -49,24 +59,38 @@ quit_installed() {
   done
 }
 
-# release <version> [fail]: build that version, zip it, sign the zip.
+# build <version> <app>: a release build of that version that updates
+# from this script's feed with this script's key.
+build() {
+  DRIFT_APP="$2" DRIFT_VERSION="$1" DRIFT_UPDATE_FEED="file://$FEED/drift.json" DRIFT_UPDATE_KEY="$PUBLIC" \
+    DRIFT_UPDATE_TEST_FEED=1 Scripts/bundle.sh release >/dev/null || exit 1
+}
+
+# release <version> [broken]: build that version, zip it, sign the zip.
+# A broken one has a program that exits at once in place of drift.
 release() {
   local version="$1" out="$WORK/release-$1/drift.app"
-  DRIFT_APP="$out" DRIFT_VERSION="$version" DRIFT_FAIL_ON_LAUNCH="${2:-}" Scripts/bundle.sh release >/dev/null || exit 1
+  build "$version" "$out"
+  if [[ ${2:-} == broken ]]; then
+    cp /usr/bin/false "$out/Contents/MacOS/Drift"
+    codesign --force --sign - "$out" >/dev/null 2>&1 || exit 1
+  fi
   ditto -c -k --keepParent "$out" "$FEED/drift-$version.zip"
   manifest "$version" "$FEED/drift-$version.zip" "$WORK/signing.key" >"$FEED/manifest-$version.json"
 }
 
-# manifest <version> <zip> <key>: a feed that offers the zip as that version.
+# manifest <version> <zip> <key>: a manifest that offers the zip as that version.
 manifest() {
-  printf '{"version": "%s", "archive": "file://%s", "signature": "%s", "notes": "spike"}\n' \
-    "$1" "$2" "$(swift Scripts/sign-update.swift sign "$3" "$2")"
+  swift Scripts/sign-update.swift manifest "$1" "file://$2" "$(swift Scripts/sign-update.swift sign "$3" "$2")"
 }
 
-# update <feed file>: run the installed app's updater; sets $code and $said.
+# offer <manifest>: make it what the feed says.
+offer() { cp "$1" "$FEED/drift.json"; }
+
+# update: run the installed app's updater; sets $code and $said.
 update() {
   rm -f "$RESULT"
-  said="$("$APP/Contents/MacOS/Drift" --update-from "file://$1" --update-key "$PUBLIC" --update-result "$RESULT" 2>&1)"
+  said="$("$APP/Contents/MacOS/Drift" --update-now --update-result "$RESULT" 2>/dev/null)"
   code=$?
 }
 
@@ -82,74 +106,85 @@ outcome() {
 echo "Building and signing releases..."
 PUBLIC="$(swift Scripts/sign-update.swift keygen "$WORK/signing.key")" || exit 1
 swift Scripts/sign-update.swift keygen "$WORK/other.key" >/dev/null || exit 1
-DRIFT_APP="$APP" Scripts/bundle.sh release >/dev/null || exit 1
+build 0.0.1 "$APP"
 release 0.0.2
-release 0.0.3 1
+release 0.0.3 broken
 release 0.0.4
-Scripts/register.sh "$APP" >/dev/null
 
 echo "A. A newer signed release"
 check "installed before" "$(installed_version)" "0.0.1"
-update "$FEED/manifest-0.0.2.json"
+offer "$FEED/manifest-0.0.2.json"
+update
+check "updater said" "$said" "update: installing 0.0.2 over 0.0.1"
 check "updater exit" "$code" "0"
 check "helper outcome" "$(outcome)" "updated 0.0.2"
 check "installed after" "$(installed_version)" "0.0.2"
 check "new version is running" "$(pgrep -f "$APP/Contents/MacOS/Drift" >/dev/null && echo yes || echo no)" "yes"
 check "code signature of installed app" "$(codesign --verify --deep --strict "$APP" 2>&1 && echo valid)" "valid"
-check "scratch folders left behind" "$(find "$WORK/installed" -maxdepth 1 -name '.drift-update-*' | wc -l | tr -d ' ')" "0"
-echo "  note  quarantine attribute on installed app: $(xattr -p com.apple.quarantine "$APP" 2>/dev/null || echo none)"
-echo "  note  Quick Look extension as macOS sees it: $(pluginkit -m -v -i com.brettbergin.drift.quicklook | head -1 | sed 's/^ *//')"
+check "scratch folders left behind" "$(scratch_folders)" "0"
 quit_installed
 
 echo "B. An archive changed after signing"
 cp "$FEED/drift-0.0.4.zip" "$FEED/tampered.zip"
 printf 'X' | dd of="$FEED/tampered.zip" bs=1 seek=4096 conv=notrunc 2>/dev/null
 sed "s|drift-0.0.4.zip|tampered.zip|" "$FEED/manifest-0.0.4.json" >"$FEED/manifest-tampered.json"
-update "$FEED/manifest-tampered.json"
+offer "$FEED/manifest-tampered.json"
+update
 check "updater exit" "$code" "20"
-check "updater said" "$said" "update: refused, the archive's signature is not valid"
+check "updater said" "$said" "update: The update was refused: its signature is not valid."
 check "installed after" "$(installed_version)" "0.0.2"
+check "scratch folders left behind" "$(scratch_folders)" "0"
 
 echo "C. An archive signed with another key"
 manifest 0.0.4 "$FEED/drift-0.0.4.zip" "$WORK/other.key" >"$FEED/manifest-otherkey.json"
-update "$FEED/manifest-otherkey.json"
+offer "$FEED/manifest-otherkey.json"
+update
 check "updater exit" "$code" "20"
+check "updater said" "$said" "update: The update was refused: its signature is not valid."
 check "installed after" "$(installed_version)" "0.0.2"
 
 echo "D. An archive that is not the version the feed claims"
 manifest 0.0.9 "$FEED/drift-0.0.4.zip" "$WORK/signing.key" >"$FEED/manifest-mislabeled.json"
-update "$FEED/manifest-mislabeled.json"
-check "updater exit" "$code" "21"
-check "updater said" "$said" "update: refused, the unpacked app is not drift 0.0.9"
+offer "$FEED/manifest-mislabeled.json"
+update
+check "updater exit" "$code" "20"
+check "updater said" "$said" "update: The update was refused: the unpacked app is not drift 0.0.9."
 check "installed after" "$(installed_version)" "0.0.2"
-check "scratch folders left behind" "$(find "$WORK/installed" -maxdepth 1 -name '.drift-update-*' | wc -l | tr -d ' ')" "0"
+check "scratch folders left behind" "$(scratch_folders)" "0"
 
 echo "E. A release that cannot start"
-update "$FEED/manifest-0.0.3.json"
+offer "$FEED/manifest-0.0.3.json"
+update
 check "updater exit" "$code" "0"
 check "helper outcome" "$(outcome)" "rolled-back"
 check "installed after" "$(installed_version)" "0.0.2"
 sleep 1
 check "old version is running again" "$(pgrep -f "$APP/Contents/MacOS/Drift" >/dev/null && echo yes || echo no)" "yes"
+check "scratch folders left behind" "$(scratch_folders)" "0"
 quit_installed
 
 echo "F. Started through LaunchServices"
+offer "$FEED/manifest-0.0.4.json"
 rm -f "$RESULT"
-open -n "$APP" --args --update-from "file://$FEED/manifest-0.0.4.json" --update-key "$PUBLIC" --update-result "$RESULT"
+open -n --env "DRIFT_SESSION_FILE=$DRIFT_SESSION_FILE" --env "DRIFT_CONFIG_DIR=$DRIFT_CONFIG_DIR" \
+  "$APP" --args --update-now --update-result "$RESULT"
 check "helper outcome" "$(outcome)" "updated 0.0.4"
 check "installed after" "$(installed_version)" "0.0.4"
-echo "  note  Quick Look extension as macOS sees it: $(pluginkit -m -v -i com.brettbergin.drift.quicklook | head -1 | sed 's/^ *//')"
 quit_installed
 
 echo "G. An older release"
-update "$FEED/manifest-0.0.2.json"
+offer "$FEED/manifest-0.0.2.json"
+update
 check "updater exit" "$code" "10"
-check "updater said" "$said" "update: up to date (installed 0.0.4, offered 0.0.2)"
+check "updater said" "$said" "update: up to date (installed 0.0.4)"
 check "installed after" "$(installed_version)" "0.0.4"
 
 quit_installed
-Scripts/register.sh --remove "$APP" >/dev/null
 rm -f "$WORK/signing.key" "$WORK/other.key"
+
+echo "Your own drift"
+check "its session and settings were left alone" "$(own_state)" "$OWN_BEFORE"
+check "the test apps kept theirs under build/" "$([[ -f $WORK/state/updates.json ]] && echo yes || echo no)" "yes"
 
 if ((failures)); then
   echo "$failures check(s) failed"

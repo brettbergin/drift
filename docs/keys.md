@@ -47,6 +47,7 @@ terminal split an editor.
 | Command | Does | Default key |
 |---|---|---|
 | `app.about` | About drift | |
+| `app.check_for_updates` | Check for Updates... | |
 | `app.hide` | Hide drift | `cmd+h` |
 | `app.hide_others` | Hide Others | `cmd+opt+h` |
 | `app.quit` | Quit drift | `cmd+q` |

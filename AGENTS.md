@@ -17,6 +17,8 @@ milestone you are in.
 | `make fmt`   | Apply rustfmt                                                    |
 | `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped) |
 | `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
+| `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
+| `make release` | Build and sign a release into `dist/`; publishes nothing (see `docs/releasing.md`) |
 | `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
 
 Always build through make. Bare `swift build` links whatever engine was
@@ -63,6 +65,11 @@ staged last and does not notice Rust changes. Rust comes from rustup
   does not keep debug lines; and the app's process is `Drift`, with a
   capital. Each of these makes a line look as if it never arrived, which
   is what M0 saw (`docs/spikes/quick-look.md`, finding 11).
+- **Only the owner publishes.** `make publish` puts a release on
+  GitHub, where every installed drift picks it up, and `make
+  release-key` makes the key releases are signed with. Do not run
+  either; write the change, run `make check-update`, and say what is
+  ready.
 - **Spike code is temporary.** Anything marked "M0 spike" is there to
   reproduce a report in `docs/spikes/`; replace it, do not build on it.
 

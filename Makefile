@@ -25,7 +25,8 @@ LINKED_LIB := build/engine/libdrift.a
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
-.PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean
+.PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
+	release release-key publish check-update
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -101,6 +102,23 @@ register:
 
 unregister:
 	Scripts/register.sh --remove
+
+# A release, built into dist/ and signed with your release key. Nothing
+# leaves this Mac until `make publish`, which asks first. `make
+# release-key` makes the key, once.
+release:
+	Scripts/release.sh
+
+release-key:
+	Scripts/release-key.sh
+
+publish:
+	Scripts/publish.sh
+
+# Real self-updates against a local feed: installs, refusals, and a
+# rollback. Builds four release apps under build/; windows open and close.
+check-update:
+	Scripts/check-update.sh
 
 fmt:
 	$(CARGO) fmt $(CARGO_FLAGS) --all

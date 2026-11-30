@@ -3,7 +3,9 @@
 Status (2026-11-30): M0 is done. M1 is most of the way: drift opens,
 edits, and saves real files, looks like your Ghostty, and passes its
 typing and scrolling limits. What M1 still owes is listed under M1 in
-section 9. Spike reports are in [spikes/](spikes/).
+section 9. M2 is built and updates itself against a local feed; it has
+never met a real release, because nothing has been published. Spike
+reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -436,22 +438,44 @@ Revised after spike 1 ([report](spikes/quick-look.md)).
 
 ### 7.10 Updates (M2)
 
+How to cut a release is in [releasing.md](releasing.md).
+
 - `make release` builds, signs the bundle, zips it, signs the zip with an
-  Ed25519 key you hold (Keychain, never the repo), and publishes a GitHub
-  Release.
-- The app checks the latest release on launch and daily. When there is a
-  newer version an **Update** button appears with the release notes.
-- Click: download, verify the Ed25519 signature against the public key
-  compiled into the app, verify the bundle's code signature, refuse
-  downgrades, then `drift-updater` waits for exit, swaps the bundle,
-  relaunches, and restores the session. If the new version fails to
-  start, it puts the old one back.
-- A private repo works through a token in the Keychain.
-- Spike 3 ([report](spikes/update.md)) ran this flow end to end against a
-  local feed, self-signed, including refusal of tampered archives and
-  rollback. The decisions and the swap are already `DriftCore` types with
-  tests. Still to do in M2: HTTPS and GitHub Releases, the key compiled
-  in, recovery from a swap interrupted halfway, and the button itself.
+  Ed25519 key you hold (Keychain, never the repo), and writes the
+  manifest that announces it, all into `dist/`. `make publish` puts it
+  on GitHub Releases, and asks first. `make release-key` makes the key,
+  once.
+- The app asks for the latest release on launch and daily
+  (`updates.check` in config.toml turns that off). When there is a
+  newer version an **Update** button appears in the status line of
+  every window; pressing it shows the release notes and Install and
+  Relaunch. drift > Check for Updates asks at once.
+- Install: download, verify the Ed25519 signature against the public key
+  the app carries, unpack beside the app, verify the bundle's code
+  signature and that it is drift at the version the feed said, then
+  `drift-updater` waits for exit, swaps the bundle, relaunches, and the
+  session comes back. If the new version fails to start, it puts the
+  old one back.
+- The feed is `github:brettbergin/drift`: GitHub's API for the latest
+  release, whose assets are the zip and `drift.json`. That is the way
+  that also works for a private repo, with a token in the Keychain. The
+  token goes to `api.github.com` only and is dropped when GitHub sends
+  a download on to its storage; an update never leaves https.
+- The feed and the public key are stamped into a release build's
+  Info.plist by `Scripts/bundle.sh`, under the bundle's signature, as
+  Sparkle does it. (The plan said "compiled in". This is as hard to
+  change in an installed app, and it lets the update tests build an
+  app that trusts a key of their own without a test-only code path.)
+  A debug build carries neither and never updates, and neither does a
+  release built before there is a key.
+- The swap cannot be interrupted halfway: the two bundles change places
+  in one step (`renamex_np` with `RENAME_SWAP`), so the installed path
+  always holds a whole app, the old one or the new. What a crash or a
+  quit that was called off can leave is a scratch folder beside the
+  app; drift removes those at launch once they are ten minutes old.
+- Spike 3 ([report](spikes/update.md)) proved the flow. Its seven round
+  trips are now `make check-update`, run against release builds that
+  update the way the button does.
 
 ## 8. Performance budgets
 
@@ -655,10 +679,32 @@ Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
 looks like your Ghostty. Budgets for launch, typing, and scrolling pass.
 
-**M2 - Releases and the Update button.** Section 7.10.
+**M2 - Releases and the Update button.** Section 7.10. Built; the exit
+is met against a local feed and waits on a real release.
 Exit: a tagged release appears as an Update button in the running app
 and installs itself; a deliberately broken release rolls back. Every
 later milestone reaches you through this button.
+
+Done, each with tests written first: the feed (a manifest's address or
+a GitHub repository), the client for both, the rule for redirects, the
+daily schedule and its record, the model behind the button, staging,
+the cleanup of what an unfinished update leaves, the notice a window
+shows, the button, `updates.check`, and Check for Updates. The spike's
+command-line flags and its code are gone.
+
+Still owed, and all of it is yours to do or to say:
+- **A release key** (`make release-key`) and **a first release**
+  (`make release`, `make publish`). Until then no build made the
+  usual way asks for updates. The button has been pressed for real
+  once, in a test build looking at a feed that is a file: it showed
+  the notes, installed 0.0.2 over 0.0.1, and drift came back as 0.0.2
+  with its window.
+- **The GitHub repository.** There is no remote. Whether it is public
+  or private (question 2 in section 12) changes nothing in the code.
+- **Not tried:** a download over https, GitHub's own answers, a token,
+  Gatekeeper's quarantine on a downloaded build, another Mac.
+- **Not built:** a progress bar for the download (the button says
+  "Installing"), and skipping a version.
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,

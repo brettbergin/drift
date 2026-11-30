@@ -7,6 +7,11 @@
 #                         (release tooling and update tests)
 #   DRIFT_QUICKLOOK=1     include the Quick Look extension (see below)
 #   DRIFT_SIGN_IDENTITY   codesign identity; ad hoc when unset
+#   DRIFT_UPDATE_FEED     where a release asks for updates
+#                         (default github:brettbergin/drift)
+#   DRIFT_UPDATE_KEY      the public key its updates must be signed with
+#                         (default: what Resources/update-key.txt holds)
+#   DRIFT_UPDATE_TEST_FEED=1  the feed may be a file (update tests only)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,9 +31,22 @@ stamp() { sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" "$1" >"$2"
 stamp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/Drift" "$APP/Contents/MacOS/Drift"
 
-# Update tests need a release that cannot start (docs/spikes/update.md).
-if [[ ${DRIFT_FAIL_ON_LAUNCH:-} == 1 ]]; then
-  plutil -insert DriftSpikeFailOnLaunch -bool true "$APP/Contents/Info.plist"
+# What a release needs in order to update itself: where to ask, and the
+# public half of the key its updates are signed with. A debug build
+# carries neither and never updates, and neither does a release built
+# before there is a key (make release-key).
+if [[ $CONFIG == release ]]; then
+  UPDATE_KEY="${DRIFT_UPDATE_KEY:-}"
+  if [[ -z $UPDATE_KEY && -f Resources/update-key.txt ]]; then
+    UPDATE_KEY="$(tr -d '[:space:]' <Resources/update-key.txt)"
+  fi
+  if [[ -n $UPDATE_KEY ]]; then
+    plutil -insert DriftUpdateFeed -string "${DRIFT_UPDATE_FEED:-github:brettbergin/drift}" "$APP/Contents/Info.plist"
+    plutil -insert DriftUpdateKey -string "$UPDATE_KEY" "$APP/Contents/Info.plist"
+    if [[ ${DRIFT_UPDATE_TEST_FEED:-} == 1 ]]; then
+      plutil -insert DriftUpdateTestFeed -bool true "$APP/Contents/Info.plist"
+    fi
+  fi
 fi
 
 # The helpers: one swaps the bundle during an update, one is what

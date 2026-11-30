@@ -55,6 +55,24 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
     private let status = NSTextField(labelWithString: "")
+    /// Offers an update, at the left of the status line, while there is
+    /// one. Hidden otherwise.
+    let updateButton = NSButton(title: "", target: nil, action: nil)
+
+    /// What the update button says. Nil, the usual case, hides it.
+    public var updateLabel: String? {
+        didSet {
+            updateButton.title = updateLabel ?? ""
+            updateButton.isHidden = updateLabel == nil
+            styleUpdateButton()
+        }
+    }
+
+    /// The update button was pressed.
+    public var onUpdate: (() -> Void)?
+
+    /// Where the status text is, in the window's content.
+    var statusFrame: NSRect { status.frame }
     private var askedAboutDiskChange = false
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
@@ -84,7 +102,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         status.alignment = .right
         status.lineBreakMode = .byTruncatingHead
 
-        for view in [grid, status] {
+        updateButton.isBordered = false
+        updateButton.isHidden = true
+        updateButton.font = Rice.mono(11, weight: .medium)
+        updateButton.setContentHuggingPriority(.required, for: .horizontal)
+        updateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        for view in [grid, status, updateButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -94,7 +119,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             grid.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             grid.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
-            status.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
+            updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
+            updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            // The status text starts after the button, which takes no
+            // room while it is hidden.
+            status.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12),
             status.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12),
             status.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -6),
         ])
@@ -106,7 +135,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         adopt(editor)
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
         status.textColor = theme.statusText
+        updateButton.target = self
+        updateButton.action = #selector(updatePressed(_:))
         refresh()
+    }
+
+    @objc private func updatePressed(_: Any?) {
+        onUpdate?()
+    }
+
+    /// The button's words in the accent color: the one thing in the
+    /// status line that can be pressed.
+    private func styleUpdateButton() {
+        updateButton.attributedTitle = NSAttributedString(
+            string: updateButton.title,
+            attributes: [.foregroundColor: Rice.focus, .font: Rice.mono(11, weight: .medium)]
+        )
     }
 
     /// The look of the panes, the dividers, and the status line. Set it

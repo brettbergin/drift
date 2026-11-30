@@ -25,4 +25,42 @@ struct EditorWindowTests {
         controller.isTransient = true
         #expect(controller.sessionWindow() == nil)
     }
+
+    @Test("A window offers an update while there is one, in its status line")
+    func updateButton() throws {
+        _ = NSApplication.shared
+        let controller = EditorWindowController(document: try EditorDocument.untitled(in: EngineSession()))
+        #expect(controller.updateButton.isHidden, "nothing to offer, nothing shown")
+
+        var pressed = 0
+        controller.onUpdate = { pressed += 1 }
+        controller.updateLabel = "Update to 0.2.0"
+        #expect(!controller.updateButton.isHidden)
+        #expect(controller.updateButton.title == "Update to 0.2.0")
+        controller.window?.layoutIfNeeded()
+        let button = controller.updateButton.frame
+        #expect(button.width > 0)
+        #expect(button.minX >= 12, "at the left, where the status text is not")
+        #expect(button.maxY < controller.grid.frame.minY + 1, "below the panes")
+
+        controller.updateButton.performClick(nil)
+        #expect(pressed == 1)
+
+        controller.updateLabel = "Installing 0.2.0..."
+        #expect(controller.updateButton.title == "Installing 0.2.0...")
+
+        controller.updateLabel = nil
+        #expect(controller.updateButton.isHidden)
+    }
+
+    @Test("The status text gives way to the update button rather than run under it")
+    func statusBesideTheButton() throws {
+        _ = NSApplication.shared
+        let controller = EditorWindowController(
+            document: try EditorDocument.untitled(in: EngineSession()), contentSize: NSSize(width: 420, height: 240)
+        )
+        controller.updateLabel = "Update to 0.2.0"
+        controller.window?.layoutIfNeeded()
+        #expect(controller.statusFrame.minX >= controller.updateButton.frame.maxX)
+    }
 }

@@ -1,0 +1,91 @@
+# Releasing
+
+A release is a signed zip of the app on GitHub Releases, with a small
+manifest beside it. A running drift asks for the newest one when it
+starts and once a day, and offers it as an Update button in the status
+line of every window. Nothing is published until you run `make publish`
+and answer its question.
+
+## Once: the release key
+
+```bash
+make release-key
+```
+
+This makes an Ed25519 key. The private half goes into your login
+Keychain ("drift release key") and nowhere else. The public half goes
+into `Resources/update-key.txt`; commit it. Every release build carries
+the public half and installs only what the private half signed.
+
+If the private half is lost, no installed drift accepts another update
+and each one has to be replaced by hand. Keep the Keychain backed up.
+
+## Each release
+
+1. Set the version in `engine/Cargo.toml` (`[workspace.package]`). It
+   must be greater than the last release: drift never installs an equal
+   or older version.
+2. Optionally write `docs/releases/<version>.md`. It is what the Update
+   button shows.
+3. Commit, then:
+
+```bash
+make check
+```
+
+```bash
+make check-update
+```
+
+```bash
+make release
+```
+
+```bash
+make publish
+```
+
+`make release` builds `dist/drift-<version>.zip` and `dist/drift.json`
+from the commit you are on and refuses a working tree with changes.
+`make publish` creates the GitHub release `v<version>` with both files,
+using `gh`. Installed copies see it within a day, or at once with
+drift > Check for Updates.
+
+## What an installed drift does
+
+1. Asks the feed (`github:brettbergin/drift`: GitHub's API for the
+   latest release) for `drift.json`: the version, the archive, the
+   archive's signature, the notes.
+2. Stops unless the version is newer than its own.
+3. On Install and Relaunch: downloads the archive and checks its
+   signature against the key it carries. Nothing is unpacked before
+   that passes.
+4. Unpacks beside the installed app and checks the result: one app, its
+   code signature intact, drift, at the version the feed said.
+5. Starts a helper and quits. The helper exchanges the two bundles in
+   one step, starts the new one, and waits ten seconds for it to say it
+   is up. If it does not, the old bundle is put back and started.
+
+`updates.check = false` in `config.toml` stops drift from asking by
+itself; Check for Updates still works. A debug build, and a release
+built before there is a key, never updates.
+
+## A private repository
+
+The feed goes through GitHub's API, so a private repository works with
+a token that can read its releases:
+
+```bash
+security add-generic-password -s com.brettbergin.drift.update-token -a github -w
+```
+
+drift sends the token to `api.github.com` and nowhere else; it is
+dropped when GitHub redirects a download to its storage.
+
+## Not yet tried
+
+- A real release: there is no GitHub remote yet. Every round trip so far
+  is `make check-update`, against a feed that is a file.
+- A private repository and its token, beyond tests against a scripted
+  server.
+- A download marked by Gatekeeper's quarantine, and any other Mac.

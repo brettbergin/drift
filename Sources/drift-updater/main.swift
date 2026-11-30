@@ -1,4 +1,4 @@
-// M0 spike (docs/spikes/update.md): the helper that replaces the app.
+// The helper that replaces the app during an update.
 //
 // The app cannot replace its own bundle while it runs, so it copies this
 // helper out of the bundle, starts it, and quits. The helper waits for the
@@ -55,7 +55,16 @@ func finish(_ outcome: String, code: Int32) -> Never {
 func launch(_ app: URL, arguments: [String]) {
     let open = Process()
     open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    open.arguments = ["-n", app.path, "--args"] + arguments
+    // LaunchServices starts an app with its own environment, not ours.
+    // What says where drift keeps its session and reads its config goes
+    // along, so that the drift that comes back is the one that left.
+    var options = ["-n"]
+    for name in ["DRIFT_SESSION_FILE", "DRIFT_CONFIG_DIR", "XDG_CONFIG_HOME"] {
+        if let value = ProcessInfo.processInfo.environment[name], !value.isEmpty {
+            options += ["--env", "\(name)=\(value)"]
+        }
+    }
+    open.arguments = options + [app.path, "--args"] + arguments
     try? open.run()
     open.waitUntilExit()
 }
@@ -70,8 +79,10 @@ func running(at url: URL) -> [NSRunningApplication] {
 // Our own session, so nothing that ends the app's process group ends us.
 setsid()
 
-// 1. Wait for the app to be gone.
-let deadline = Date().addingTimeInterval(15)
+// 1. Wait for the app to be gone. It may first ask about unsaved
+// changes, so this is patient; a quit that is cancelled ends the wait
+// from the app's side (it stops this helper).
+let deadline = Date().addingTimeInterval(300)
 while kill(appPID, 0) == 0, Date() < deadline {
     usleep(50000)
 }

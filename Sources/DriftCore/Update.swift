@@ -104,13 +104,36 @@ public struct BundleSwap: Equatable, Sendable {
         self.backup = backup
     }
 
-    /// Moves `current` to `backup` and `staged` to `current`. On any error
-    /// `current` is left as it was.
+    /// Puts `staged` at `current` and the old `current` at `backup`. On
+    /// any error `current` is left as it was.
+    ///
+    /// The two bundles change places in one step, so there is no moment
+    /// at which nothing is installed: a crash or a power cut leaves
+    /// either the old app there or the new one, whole.
     public func install() throws(SwapError) {
         let files = FileManager.default
         guard files.fileExists(atPath: staged.path) else { throw .stagedMissing }
         guard files.fileExists(atPath: current.path) else { throw .currentMissing }
         guard !files.fileExists(atPath: backup.path) else { throw .backupInTheWay }
+        guard renamex_np(staged.path, current.path, UInt32(RENAME_SWAP)) == 0 else {
+            let reason = errno
+            guard reason == ENOTSUP else { throw .moveFailed(String(cString: strerror(reason))) }
+            // A volume that cannot exchange two folders: two renames,
+            // with a moment between them.
+            try installInTwoSteps()
+            return
+        }
+        // `staged` now holds the old app.
+        do {
+            try files.moveItem(at: staged, to: backup)
+        } catch {
+            _ = renamex_np(staged.path, current.path, UInt32(RENAME_SWAP))
+            throw .moveFailed(error.localizedDescription)
+        }
+    }
+
+    private func installInTwoSteps() throws(SwapError) {
+        let files = FileManager.default
         do {
             try files.moveItem(at: current, to: backup)
         } catch {

@@ -121,8 +121,11 @@ struct MainMenuTests {
     @Test("Every command's action is one something in the app answers")
     func actions() {
         // New and Open are the app delegate's, which is not in this
-        // target; they are AppKit's own selector names.
-        let delegates: Set<String> = ["newDocument:", "openDocument:"]
+        // target; they are AppKit's own selector names. What else it
+        // answers is in `AppActions`, which it conforms to.
+        let delegates: Set<String> = [
+            "newDocument:", "openDocument:", NSStringFromSelector(#selector(AppActions.checkForUpdates(_:))),
+        ]
         let answerers: [AnyClass] = [EditorWindowController.self, EditorView.self, NSApplication.self, NSWindow.self]
         for command in MainMenu.commands {
             let name = NSStringFromSelector(command.action)

@@ -86,8 +86,9 @@ soft_wrap = true
 - `Scripts/bundle.sh`: assembles `build/drift.app` and stamps its version
   from the engine's.
 
-Code marked "M0 spike" (the update flags in `Sources/Drift/UpdateSpike.swift`,
-the Quick Look preview, the `Scripts/spike-*` helpers) exists to reproduce
-the spike reports and is replaced in M2 and M6.
+Code marked "M0 spike" (the Quick Look preview, the `Scripts/spike-*`
+helpers) exists to reproduce the spike reports and is replaced in M6.
+
+Releases and the Update button are in [docs/releasing.md](docs/releasing.md).
 
 The name: ice drifts, and so does data through a program.

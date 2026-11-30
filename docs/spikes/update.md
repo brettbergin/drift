@@ -5,6 +5,13 @@ Run 2026-11-29 on macOS 27.2.1, Apple M5 Max. Code:
 `Sources/drift-updater`, `Scripts/spike-update.sh`,
 `Scripts/sign-update.swift`.
 
+Since M2 the spike's code is gone. The decisions it tested are the
+updater (`Sources/DriftCore/Update*.swift`,
+`Sources/Drift/UpdateController.swift`), and its seven round trips are
+`make check-update` (`Scripts/check-update.sh`). This report is kept as
+what was found at the time; see [releasing.md](../releasing.md) for how
+it works now.
+
 ## Answer
 
 A self-signed drift can replace itself with a newer release, refuses
