@@ -423,6 +423,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             }
         }
 
+        drawScrollBar(in: context)
+
         // Ghostty dims an unfocused split by drawing its background color
         // over it, as strong as unfocused-split-opacity leaves room for.
         if fadesWhenUnfocused, !focused, theme.unfocusedOpacity < 1 {
@@ -489,6 +491,57 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             context.fill(CGRect(x: rect.minX, y: rect.minY, width: 1, height: rect.height))
             context.fill(CGRect(x: rect.maxX - 1, y: rect.minY, width: 1, height: rect.height))
         }
+    }
+
+    // MARK: The scroll bar
+
+    /// The strip at the right edge that belongs to the scroll bar: a
+    /// click there scrolls instead of placing the caret.
+    public static let scrollBarWidth: CGFloat = 12
+    /// Space left above and below the thumb's track.
+    private static let scrollTrackInset: CGFloat = 2
+
+    /// While the thumb is being dragged: how far below the thumb's top
+    /// the pointer took hold.
+    private var thumbGrab: CGFloat?
+
+    private func scrollThumb() -> ScrollThumb? {
+        ScrollThumb(
+            content: contentHeight, visible: bounds.height, offset: scroll.y,
+            track: bounds.height - 2 * Self.scrollTrackInset
+        )
+    }
+
+    /// Where the scroll bar's thumb is drawn, or nil when the whole text
+    /// fits in the view.
+    public func scrollThumbRect() -> NSRect? {
+        guard let thumb = scrollThumb() else { return nil }
+        // A little wider while it is held.
+        let width: CGFloat = thumbGrab == nil ? 5 : 7
+        return NSRect(
+            x: bounds.maxX - width - 3, y: Self.scrollTrackInset + thumb.start, width: width, height: thumb.length
+        )
+    }
+
+    private func drawScrollBar(in context: CGContext) {
+        guard let rect = scrollThumbRect() else { return }
+        context.setFillColor(theme.text.withAlphaComponent(thumbGrab == nil ? 0.25 : 0.45).cgColor)
+        context.addPath(CGPath(roundedRect: rect, cornerWidth: rect.width / 2, cornerHeight: rect.width / 2, transform: nil))
+        context.fillPath()
+    }
+
+    /// Takes a mouse-down in the scroll bar's strip. A press on the
+    /// thumb takes hold of it; a press elsewhere in the track brings the
+    /// thumb to the pointer first. False if the press is not the bar's.
+    private func scrollBarMouseDown(at point: NSPoint) -> Bool {
+        guard point.x >= bounds.maxX - Self.scrollBarWidth, let thumb = scrollThumb() else { return false }
+        let along = point.y - Self.scrollTrackInset
+        if along < thumb.start || along > thumb.start + thumb.length {
+            scrollOffset.y = thumb.offset(forStart: along - thumb.length / 2)
+        }
+        thumbGrab = along - (scrollThumb() ?? thumb).start
+        needsDisplay = true
+        return true
     }
 
     // MARK: Focus and the blinking caret
@@ -752,6 +805,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         // automation parking its pointer) are not, and must not move the
         // caret.
         guard bounds.contains(point) else { return }
+        if scrollBarMouseDown(at: point) { return }
         window?.makeFirstResponder(self)
         if marked != nil { unmarkText() }
         let position = self.position(at: point)
@@ -770,9 +824,27 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override public func mouseDragged(with event: NSEvent) {
-        let position = self.position(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        if let thumbGrab {
+            // The thumb follows the pointer up and down, wherever the
+            // pointer wanders sideways.
+            if let thumb = scrollThumb() {
+                scrollOffset.y = thumb.offset(forStart: point.y - Self.scrollTrackInset - thumbGrab)
+            }
+            return
+        }
+        let position = self.position(at: point)
         guard position != caret else { return }
         perform { try document.setCursor(position, extend: true) }
+    }
+
+    override public func mouseUp(with event: NSEvent) {
+        guard thumbGrab != nil else {
+            super.mouseUp(with: event)
+            return
+        }
+        thumbGrab = nil
+        needsDisplay = true
     }
 
     override public func scrollWheel(with event: NSEvent) {
@@ -781,6 +853,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override public func resetCursorRects() {
-        addCursorRect(bounds, cursor: .iBeam)
+        // The scroll bar's strip is for pointing, the rest for text.
+        let parts = bounds.divided(atDistance: Self.scrollBarWidth, from: .maxXEdge)
+        addCursorRect(parts.remainder, cursor: .iBeam)
+        addCursorRect(parts.slice, cursor: .arrow)
     }
 }
