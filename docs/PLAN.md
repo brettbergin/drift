@@ -278,6 +278,7 @@ Adding a feature is the main thing this layout is built for:
   `unfocused-split-opacity` says, and the line between panes is
   `split-divider-color` (a faint line in the text color when unset).
 - **Config:** `~/.config/drift/` (config.toml, keys.toml, theme.toml).
+  keys.toml exists; see [keys.md](keys.md).
 
 ### 7.3 Syntax (M3)
 
@@ -524,12 +525,19 @@ Done, each with tests written first:
 - The Ghostty config is read again the moment it is saved: drift
   watches the folders of every file the config was read from.
 
+- The keymap. Every menu item is a command with a name
+  (`pane.split_right`), the menus are built from that list, and
+  `~/.config/drift/keys.toml` gives any command any key; saving the
+  file rebinds at once. [keys.md](keys.md) lists the commands. The file
+  is read by drift's own reader for the part of TOML it uses.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
   the window's one document.
-- **Keymap and config files** (`~/.config/drift/keys.toml`,
-  `config.toml`, `theme.toml`). Keys are the system's and the menus'.
+- **`config.toml` and `theme.toml`.** Nothing drift does has a setting
+  yet that the Ghostty config or the keys file does not hold; these
+  arrive with the first thing that needs one (syntax colors, in M3).
 - **Soft wrap.**
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one.

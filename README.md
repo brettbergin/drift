@@ -32,6 +32,9 @@ its window is closed, so git can use drift as its editor:
 git config --global core.editor "drift --wait"
 ```
 
+Every menu command has a name and a key you can change in
+`~/.config/drift/keys.toml`; see [docs/keys.md](docs/keys.md).
+
 ## What it is for
 
 - Open a folder and have the IDE work out what kind of project it is.

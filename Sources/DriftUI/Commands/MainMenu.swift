@@ -1,0 +1,178 @@
+import AppKit
+import DriftCore
+
+/// One thing drift does from a menu, the palette, or a key.
+///
+/// The id is what the keys file names (`pane.split_right`). The action
+/// carries no target: it goes to whoever in the responder chain answers
+/// it, which is the editor for editing, its window controller for saving
+/// and for panes, and the app delegate for new and open.
+@MainActor
+public struct ShellCommand {
+    public let id: String
+    public let title: String
+    public let action: Selector
+    /// The key it has unless the keys file says otherwise, as `KeyChord`
+    /// reads one. Nil for a command with no key of its own.
+    public let key: String?
+
+    init(_ id: String, _ title: String, _ action: Selector, _ key: String? = nil) {
+        self.id = id
+        self.title = title
+        self.action = action
+        self.key = key
+    }
+}
+
+/// The menu bar, built in code (there is no nib), and the commands in it.
+///
+/// Panes have the keys Ghostty uses for splits (Cmd+D, Cmd+Shift+D,
+/// Cmd+Option+arrows, Cmd+Control+arrows, Cmd+Control+=,
+/// Cmd+Shift+Return), so the hands that split a terminal split an
+/// editor. That takes Cmd+D and Cmd+Option+Up/Down from the cursor
+/// commands, which have Xcode's keys instead. All of it is only the
+/// default: `~/.config/drift/keys.toml` gives any command any key.
+@MainActor
+public enum MainMenu {
+    /// A menu's title and its commands; nil is a separator.
+    private static let menus: [(title: String, items: [ShellCommand?])] = [
+        ("drift", [
+            ShellCommand("app.about", "About drift", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            nil,
+            ShellCommand("app.hide", "Hide drift", #selector(NSApplication.hide(_:)), "cmd+h"),
+            ShellCommand("app.hide_others", "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "cmd+opt+h"),
+            nil,
+            ShellCommand("app.quit", "Quit drift", #selector(NSApplication.terminate(_:)), "cmd+q"),
+        ]),
+        ("File", [
+            // The app delegate's; these are AppKit's own names for them.
+            ShellCommand("file.new", "New", #selector(NSDocumentController.newDocument(_:)), "cmd+n"),
+            ShellCommand("file.open", "Open...", #selector(NSDocumentController.openDocument(_:)), "cmd+o"),
+            nil,
+            ShellCommand("file.save", "Save", #selector(EditorWindowController.saveDocument(_:)), "cmd+s"),
+            ShellCommand("file.save_as", "Save As...", #selector(EditorWindowController.saveDocumentAs(_:)), "cmd+shift+s"),
+            ShellCommand("file.revert", "Revert to Saved", #selector(EditorWindowController.revertDocumentToSaved(_:))),
+            nil,
+            // The pane with the keyboard, or the window when it is the last.
+            ShellCommand("file.close", "Close", #selector(EditorWindowController.closePane(_:)), "cmd+w"),
+            ShellCommand("file.close_window", "Close Window", #selector(NSWindow.performClose(_:)), "cmd+shift+w"),
+        ]),
+        ("Edit", [
+            ShellCommand("edit.undo", "Undo", #selector(EditorView.undo(_:)), "cmd+z"),
+            ShellCommand("edit.redo", "Redo", #selector(EditorView.redo(_:)), "cmd+shift+z"),
+            nil,
+            ShellCommand("edit.cut", "Cut", #selector(EditorView.cut(_:)), "cmd+x"),
+            ShellCommand("edit.copy", "Copy", #selector(EditorView.copy(_:)), "cmd+c"),
+            ShellCommand("edit.paste", "Paste", #selector(EditorView.paste(_:)), "cmd+v"),
+            ShellCommand("edit.select_all", "Select All", #selector(NSResponder.selectAll(_:)), "cmd+a"),
+        ]),
+        ("Selection", [
+            ShellCommand("selection.select_next_occurrence", "Select Next Occurrence", #selector(EditorView.selectNextOccurrence(_:)), "cmd+opt+e"),
+            ShellCommand("selection.add_cursor_above", "Add Cursor Above", #selector(EditorView.addCursorAbove(_:)), "ctrl+shift+up"),
+            ShellCommand("selection.add_cursor_below", "Add Cursor Below", #selector(EditorView.addCursorBelow(_:)), "ctrl+shift+down"),
+        ]),
+        ("View", [
+            ShellCommand("pane.split_right", "Split Right", #selector(EditorWindowController.splitRight(_:)), "cmd+d"),
+            ShellCommand("pane.split_down", "Split Down", #selector(EditorWindowController.splitDown(_:)), "cmd+shift+d"),
+            nil,
+            ShellCommand("pane.focus_left", "Focus Pane Left", #selector(EditorWindowController.focusPaneLeft(_:)), "cmd+opt+left"),
+            ShellCommand("pane.focus_right", "Focus Pane Right", #selector(EditorWindowController.focusPaneRight(_:)), "cmd+opt+right"),
+            ShellCommand("pane.focus_up", "Focus Pane Above", #selector(EditorWindowController.focusPaneUp(_:)), "cmd+opt+up"),
+            ShellCommand("pane.focus_down", "Focus Pane Below", #selector(EditorWindowController.focusPaneDown(_:)), "cmd+opt+down"),
+            nil,
+            ShellCommand("pane.divider_left", "Move Divider Left", #selector(EditorWindowController.resizePaneLeft(_:)), "cmd+ctrl+left"),
+            ShellCommand("pane.divider_right", "Move Divider Right", #selector(EditorWindowController.resizePaneRight(_:)), "cmd+ctrl+right"),
+            ShellCommand("pane.divider_up", "Move Divider Up", #selector(EditorWindowController.resizePaneUp(_:)), "cmd+ctrl+up"),
+            ShellCommand("pane.divider_down", "Move Divider Down", #selector(EditorWindowController.resizePaneDown(_:)), "cmd+ctrl+down"),
+            ShellCommand("pane.equalize", "Equalize Panes", #selector(EditorWindowController.equalizePanes(_:)), "cmd+ctrl+="),
+            ShellCommand("pane.zoom", "Zoom Pane", #selector(EditorWindowController.zoomPane(_:)), "cmd+shift+return"),
+        ]),
+        ("Go", [
+            ShellCommand("go.command_palette", "Command Palette...", #selector(EditorWindowController.showCommandPalette(_:)), "cmd+shift+p"),
+            ShellCommand("go.line", "Go to Line...", #selector(EditorWindowController.showGoToLine(_:)), "ctrl+g"),
+        ]),
+        ("Window", [
+            ShellCommand("window.minimize", "Minimize", #selector(NSWindow.performMiniaturize(_:)), "cmd+m"),
+            ShellCommand("window.zoom", "Zoom", #selector(NSWindow.performZoom(_:))),
+        ]),
+    ]
+
+    /// Every command, in menu order.
+    public static let commands: [ShellCommand] = menus.flatMap { $0.items.compactMap(\.self) }
+
+    /// Every command with its default key: what a `Keymap` starts from.
+    public static var keymapDefaults: [Keymap.Default] {
+        commands.map { Keymap.Default(command: $0.id, key: $0.key) }
+    }
+
+    public static func command(_ id: String) -> ShellCommand? {
+        commands.first { $0.id == id }
+    }
+
+    /// The menu bar, with each command on the key `keymap` gives it.
+    public static func build(keymap: Keymap) -> NSMenu {
+        let main = NSMenu()
+        for (title, items) in menus {
+            let menu = NSMenu(title: title)
+            for command in items {
+                guard let command else {
+                    menu.addItem(.separator())
+                    continue
+                }
+                let item = NSMenuItem(title: command.title, action: command.action, keyEquivalent: "")
+                if let chord = keymap.key(for: command.id) {
+                    item.keyEquivalent = chord.menuKeyEquivalent
+                    item.keyEquivalentModifierMask = chord.menuModifierMask
+                }
+                menu.addItem(item)
+            }
+            let holder = NSMenuItem()
+            holder.submenu = menu
+            main.addItem(holder)
+        }
+        return main
+    }
+}
+
+extension KeyChord {
+    /// The key as a menu item's key equivalent.
+    public var menuKeyEquivalent: String {
+        func special(_ key: Int) -> String {
+            String(UnicodeScalar(UInt16(key)).map(Character.init) ?? " ")
+        }
+        switch key {
+        case let .character(character):
+            return String(character)
+        case let .named(named):
+            switch named {
+            case .left: return special(NSLeftArrowFunctionKey)
+            case .right: return special(NSRightArrowFunctionKey)
+            case .up: return special(NSUpArrowFunctionKey)
+            case .down: return special(NSDownArrowFunctionKey)
+            case .return: return "\r"
+            case .tab: return "\t"
+            case .space: return " "
+            case .escape: return "\u{1B}"
+            case .delete: return "\u{8}"
+            case .forwardDelete: return special(NSDeleteFunctionKey)
+            case .home: return special(NSHomeFunctionKey)
+            case .end: return special(NSEndFunctionKey)
+            case .pageUp: return special(NSPageUpFunctionKey)
+            case .pageDown: return special(NSPageDownFunctionKey)
+            case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12:
+                let number = Int(named.rawValue.dropFirst()) ?? 1
+                return special(NSF1FunctionKey + number - 1)
+            }
+        }
+    }
+
+    /// The modifiers as a menu item's modifier mask.
+    public var menuModifierMask: NSEvent.ModifierFlags {
+        var mask: NSEvent.ModifierFlags = []
+        if modifiers.contains(.control) { mask.insert(.control) }
+        if modifiers.contains(.option) { mask.insert(.option) }
+        if modifiers.contains(.shift) { mask.insert(.shift) }
+        if modifiers.contains(.command) { mask.insert(.command) }
+        return mask
+    }
+}

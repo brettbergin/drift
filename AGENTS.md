@@ -33,6 +33,10 @@ staged last and does not notice Rust changes. Rust comes from rustup
   anything else needs a line in that table and a reason.
 - **Tests come first.** Write the contract test, watch it fail on the
   assertion, then implement. Do not change an expectation to get green.
+- **A menu item is a command.** Add one to the list in
+  `Sources/DriftUI/Commands/MainMenu.swift` with an id and a default
+  key, and to the table in `docs/keys.md`; a test compares the two. The
+  palette and the keys file pick it up from there.
 - **Keep logic out of AppKit.** Anything testable lives in `DriftCore`
   (Swift) or the engine (Rust); `DriftUI` and `Drift` stay thin.
 - **One version.** `engine/Cargo.toml` `[workspace.package]` is the only

@@ -1,0 +1,86 @@
+# Keys
+
+Every menu item in drift is a command with a name, and a key you can
+change. Put the changes in `~/.config/drift/keys.toml`; drift reads the
+file again the moment you save it. (`$XDG_CONFIG_HOME/drift` is used when
+that is set, and `DRIFT_CONFIG_DIR` names the folder outright.)
+
+```toml
+# A command and its key.
+file.revert = "cmd+shift+r"
+
+# Or grouped under the part before the dot.
+[pane]
+split_right = "cmd+\\"
+zoom = "f6"
+
+# An empty key leaves a command with none.
+[selection]
+add_cursor_above = ""
+```
+
+- A key is modifiers and one key joined with `+`, in any order:
+  `cmd+shift+d`, `ctrl+g`, `cmd+opt+left`. The modifiers are `cmd`,
+  `ctrl`, `opt`, and `shift` (`command`, `super`, `control`, `option`,
+  and `alt` are read too).
+- The key is a character (`d`, `1`, `=`, `\`, and `plus` for `+`) or one
+  of `left`, `right`, `up`, `down`, `return`, `tab`, `space`, `escape`,
+  `delete`, `forward_delete`, `home`, `end`, `page_up`, `page_down`,
+  `f1` to `f12`.
+- A key must hold `cmd` or `ctrl`, unless it is a function key, so that
+  it cannot take a key you type with.
+- A key you give to one command is taken from the command that had it.
+  The same key for two commands in the file goes to the first.
+- A mistake is reported on standard error with its line and changes
+  nothing else: the other lines still apply.
+
+The file is TOML, of which drift reads tables, dotted keys, strings,
+numbers, booleans, and arrays.
+
+## Commands and their default keys
+
+Panes have the keys Ghostty uses for splits, so the hands that split a
+terminal split an editor.
+
+| Command | Does | Default key |
+|---|---|---|
+| `app.about` | About drift | |
+| `app.hide` | Hide drift | `cmd+h` |
+| `app.hide_others` | Hide Others | `cmd+opt+h` |
+| `app.quit` | Quit drift | `cmd+q` |
+| `file.new` | New | `cmd+n` |
+| `file.open` | Open... | `cmd+o` |
+| `file.save` | Save | `cmd+s` |
+| `file.save_as` | Save As... | `cmd+shift+s` |
+| `file.revert` | Revert to Saved | |
+| `file.close` | Close the pane, or the window when it is the last | `cmd+w` |
+| `file.close_window` | Close Window | `cmd+shift+w` |
+| `edit.undo` | Undo | `cmd+z` |
+| `edit.redo` | Redo | `cmd+shift+z` |
+| `edit.cut` | Cut | `cmd+x` |
+| `edit.copy` | Copy | `cmd+c` |
+| `edit.paste` | Paste | `cmd+v` |
+| `edit.select_all` | Select All | `cmd+a` |
+| `selection.select_next_occurrence` | Select Next Occurrence | `cmd+opt+e` |
+| `selection.add_cursor_above` | Add Cursor Above | `ctrl+shift+up` |
+| `selection.add_cursor_below` | Add Cursor Below | `ctrl+shift+down` |
+| `pane.split_right` | Split Right | `cmd+d` |
+| `pane.split_down` | Split Down | `cmd+shift+d` |
+| `pane.focus_left` | Focus Pane Left | `cmd+opt+left` |
+| `pane.focus_right` | Focus Pane Right | `cmd+opt+right` |
+| `pane.focus_up` | Focus Pane Above | `cmd+opt+up` |
+| `pane.focus_down` | Focus Pane Below | `cmd+opt+down` |
+| `pane.divider_left` | Move Divider Left | `cmd+ctrl+left` |
+| `pane.divider_right` | Move Divider Right | `cmd+ctrl+right` |
+| `pane.divider_up` | Move Divider Up | `cmd+ctrl+up` |
+| `pane.divider_down` | Move Divider Down | `cmd+ctrl+down` |
+| `pane.equalize` | Equalize Panes | `cmd+ctrl+=` |
+| `pane.zoom` | Zoom Pane | `cmd+shift+return` |
+| `go.command_palette` | Command Palette... | `cmd+shift+p` |
+| `go.line` | Go to Line... | `ctrl+g` |
+| `window.minimize` | Minimize | `cmd+m` |
+| `window.zoom` | Zoom | |
+
+Keys that are not menu commands (the arrows, Return, Delete, and the
+rest of what a Mac text field does) follow the system's key bindings,
+including your own `~/Library/KeyBindings/DefaultKeyBinding.dict`.

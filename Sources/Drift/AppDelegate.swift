@@ -34,6 +34,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Watches the config's folders, so saving it restyles drift at once.
     private var configWatcher: DirectoryWatcher?
     private var watchedDirectories: [URL] = []
+    /// Which key each command has: drift's defaults with the keys file
+    /// on top. The menus are built from it.
+    private var keymap: Keymap?
+    /// Watches the keys file's folder, so saving it rebinds at once.
+    private var keysWatcher: DirectoryWatcher?
+    private var watchedKeysDirectory: URL?
     private var appearanceObserver: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -65,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fail("drift: the engine in this build does not match the app (\(error)). Rebuild with make.")
         }
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
-        NSApp.mainMenu = MainMenu.build()
+        reloadKeys()
         reloadTheme()
         // Light and dark each have their own scheme.
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
@@ -136,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_: Notification) {
         guard launched else { return }
         reloadTheme()
+        reloadKeys()
     }
 
     func applicationWillTerminate(_: Notification) {
@@ -171,6 +178,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try sessionStore.save(Session(windows: windows))
         } catch {
             FileHandle.standardError.write(Data("drift: could not save the session: \(error)\n".utf8))
+        }
+    }
+
+    /// Reads the keys file again and rebuilds the menus if any command's
+    /// key has changed. Called at launch, when the file's folder
+    /// changes, and when drift becomes active.
+    private func reloadKeys() {
+        let location = DriftConfigLocation.locate()
+        let keymap = Keymap(defaults: MainMenu.keymapDefaults, file: location.readKeys())
+        if keymap != self.keymap {
+            for diagnostic in keymap.diagnostics {
+                let line = diagnostic.line.map { ":\($0)" } ?? ""
+                FileHandle.standardError.write(Data("drift: \(location.keys.path)\(line): \(diagnostic.message)\n".utf8))
+            }
+            self.keymap = keymap
+            let menu = MainMenu.build(keymap: keymap)
+            NSApp.mainMenu = menu
+            NSApp.windowsMenu = menu.items.first { $0.submenu?.title == "Window" }?.submenu
+        }
+
+        // The file's folder, or until there is one, the nearest folder
+        // above it that exists, where it would be made.
+        var folder = location.directory.standardizedFileURL
+        var isDirectory: ObjCBool = false
+        while !(FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) && isDirectory.boolValue),
+              folder.path != "/" {
+            folder = folder.deletingLastPathComponent()
+        }
+        if folder != watchedKeysDirectory {
+            watchedKeysDirectory = folder
+            keysWatcher = DirectoryWatcher(directories: [folder]) { [weak self] in
+                MainActor.assumeIsolated { self?.reloadKeys() }
+            }
         }
     }
 
