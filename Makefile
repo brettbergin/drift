@@ -25,7 +25,7 @@ LINKED_LIB := build/engine/libdrift.a
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
-.PHONY: engine build test app debug run smoke install uninstall register unregister fmt lint check clean
+.PHONY: engine build test app debug run smoke bench install uninstall register unregister fmt lint check clean
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -59,6 +59,11 @@ run: debug
 # and exits. Needs a logged-in GUI session.
 smoke:
 	build/drift.app/Contents/MacOS/Drift --smoke
+
+# Measures the built app's editor (scrolling, jumping, typing) and fails if
+# it misses a limit. A window scrolls by itself for a few seconds.
+bench:
+	Scripts/bench.sh
 
 # Installs the release app into /Applications and the `drift` launcher into
 # ~/.local/bin.
@@ -94,7 +99,7 @@ lint:
 	$(CARGO) clippy $(CARGO_FLAGS) --workspace --all-targets -- -D warnings
 	shellcheck Scripts/*.sh Scripts/drift
 
-check: lint test app smoke
+check: lint test app smoke bench
 
 clean:
 	$(CARGO) clean $(CARGO_FLAGS)

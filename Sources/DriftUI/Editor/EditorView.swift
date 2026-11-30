@@ -23,6 +23,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     /// Called after anything that changed the document or its cursors.
     public var onChange: ((EditorView) -> Void)?
+    /// For benchmarks: called after each draw with how long it took, in
+    /// milliseconds.
+    public var onDraw: ((Double) -> Void)?
 
     // MARK: Metrics
 
@@ -304,6 +307,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     override public func draw(_: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let started = onDraw == nil ? 0 : DispatchTime.now().uptimeNanoseconds
+        defer {
+            onDraw?(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
+        }
         context.setBlendMode(.copy)
         context.setFillColor(theme.background.cgColor)
         context.fill(bounds)

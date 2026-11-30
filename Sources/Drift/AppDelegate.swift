@@ -50,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         launched = true
 
+        if let file = option("--benchmark"), let report = option("--report") {
+            runBenchmark(file: file, reportPath: report)
+            return
+        }
         if !options.contains("--smoke") {
             sessionStore = .standard()
         }
@@ -143,7 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The files named on the command line (`Drift notes.txt`): every
     /// argument that is an existing file and not a flag or a flag's value.
     static func filesNamed(in arguments: [String]) -> [String] {
-        let flagsWithValues: Set<String> = ["--update-from", "--update-key", "--update-result", "--confirm-update"]
+        let flagsWithValues: Set<String> = [
+            "--update-from", "--update-key", "--update-result", "--confirm-update", "--benchmark", "--report",
+        ]
         var files: [String] = []
         var skipNext = true // the program's own path
         for argument in arguments {
@@ -292,6 +298,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate()
         SpikeProbe.emit("app", "handoff window shown")
+    }
+
+    // MARK: Benchmark
+
+    private var benchmark: EditorBenchmark?
+
+    /// `Drift --benchmark <file> --report <json>`: opens the file, measures
+    /// the editor on it (see EditorBenchmark), writes the report, exits.
+    private func runBenchmark(file: String, reportPath: String) {
+        guard let session else { fail("benchmark: no engine") }
+        let started = DispatchTime.now().uptimeNanoseconds
+        let document: EditorDocument
+        do {
+            document = try EditorDocument.open(path: file, in: session)
+        } catch {
+            fail("benchmark: cannot open \(file): \(error)")
+        }
+        let openMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+        // The same size every time, so the numbers compare.
+        let controller = EditorWindowController(document: document, theme: theme, contentSize: NSSize(width: 1400, height: 900))
+        editors.append(controller)
+        controller.showWindow(nil)
+        NSApp.activate()
+        let info = try? document.info()
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: file)[.size] as? UInt64) ?? 0
+        let benchmark = EditorBenchmark(
+            view: controller.editor, file: (file as NSString).lastPathComponent, bytes: bytes,
+            lines: info?.lines ?? 1, startedAt: started, openMs: openMs
+        ) { report in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            do {
+                try encoder.encode(report).write(to: URL(fileURLWithPath: reportPath))
+            } catch {
+                FileHandle.standardError.write(Data("benchmark: cannot write \(reportPath): \(error)\n".utf8))
+                exit(1)
+            }
+            exit(0)
+        }
+        self.benchmark = benchmark
+        benchmark.start()
     }
 
     // MARK: Smoke check

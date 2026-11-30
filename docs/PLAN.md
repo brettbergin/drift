@@ -1,7 +1,9 @@
 # drift build plan
 
-Status: M0 is done (2026-11-29): the skeleton builds and the three spikes
-are answered. M1 is next. Spike reports are in [spikes/](spikes/).
+Status (2026-11-30): M0 is done. M1 is most of the way: drift opens,
+edits, and saves real files, looks like your Ghostty, and passes its
+typing and scrolling limits. What M1 still owes is listed under M1 in
+section 9. Spike reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -429,16 +431,23 @@ M1 on they are benchmarks that fail `make check` when they regress.
 | Quick Look preview, file up to 1 MB              | 100 ms             |
 | Git status refresh                               | never blocks typing |
 
-What M0 measured, on an M5 Max, with no real editor or highlighting yet,
-so these are floors, not results:
+What has been measured, on an M5 Max at 120 Hz. M0's figures came from a
+throwaway spike; M1's are the real editor, through the full input path
+(`make bench`). There is no highlighting yet, so these are floors.
 
-| Operation                               | Measured                      |
-|-----------------------------------------|-------------------------------|
-| Launch to a usable window (empty app)   | about 110 ms                  |
-| Keystroke to drawn                      | 1.6 ms p99                    |
-| Scrolling, draw time per frame          | 1.3 ms p99, 1 frame dropped in 3,836 |
-| Open a 1 GB file, first frame           | 55 ms                         |
-| Quick Look hand-off to a window         | 6 to 10 ms (app running)      |
+| Operation                             | M0 spike      | M1 editor              |
+|---------------------------------------|---------------|------------------------|
+| Launch to a usable window             | about 110 ms  | not re-measured        |
+| Keystroke to drawn, p99               | 1.6 ms        | 1.8 ms                 |
+| Scrolling, draw time per frame, p99   | 1.3 ms        | 1.0 ms                 |
+| Jump anywhere, draw time, p99         | 9.0 ms        | 7.1 ms                 |
+| Open a 5 MB file                      | -             | 5.5 ms                 |
+| Open a 1 GB file, first frame         | 55 ms         | 930 ms                 |
+| Quick Look hand-off to a window       | 6 to 10 ms    | not re-measured        |
+
+The 1 GB figure got worse on purpose: the spike mapped the file and drew
+from the mapping; the editor reads it into the rope, which is what makes
+it editable. It is inside the 1 s budget, with nothing to spare.
 
 ## 9. Milestones
 
@@ -460,12 +469,42 @@ AGENTS.md, CI file. Then:
 Exit: `make run` opens a glass window showing text from Rust; three
 reports with numbers in `docs/spikes/`; this plan updated with results.
 
-Left over for M1: remove the spike code (`drift-spike-text`, the
-`drift_spike_*` entry points, `Sources/DriftUI/Spike`), turn the render
-benchmark into `make check` gates, and find out why drift's log lines do
-not reach the system log on this Mac.
+**M1 - Editor core and the rice.** Section 7.1 and 7.2. In progress.
 
-**M1 - Editor core and the rice.** Section 7.1 and 7.2.
+Done, each with tests written first:
+- `drift-rope`, `drift-buffer` (cursors, every editing command, undo
+  tree, files in UTF-8/UTF-16/Latin-1 with either line ending, atomic
+  save), `drift-kernel` (documents, named commands, viewport), the C ABI
+  at version 2.
+- The editor view: CoreText drawing, carets and selections, input
+  methods through NSTextInputClient, the standard key bindings, the
+  mouse, following the caret.
+- Windows: open, save, save as, revert, unsaved-changes and
+  changed-on-disk prompts, a status line, a command palette built from
+  the menus, go to line.
+- The look from the Ghostty config: font, size, line height, padding,
+  opacity, both color schemes, selection colors; glass; the palette
+  springs in.
+- Session restore, the `drift` launcher, `make install`.
+- The spike code is gone and its benchmark is a `make check` gate on the
+  real editor.
+
+Still owed before M1 is finished:
+- **Splits.** Two views of one document would share cursors, which live
+  in the buffer. Needs per-view cursors in the engine first.
+- **Keymap and config files** (`~/.config/drift/keys.toml`,
+  `config.toml`, `theme.toml`). Keys are the system's and the menus'.
+- **`drift --wait`**, so git can use drift as its editor.
+- **Soft wrap**, a scroll bar, and block and underline cursor styles.
+- **An input method tried for real.** Composition is tested by making
+  the calls an input method makes, not by typing with one.
+- **Reloading the Ghostty config when it is saved.** Today it reloads
+  when drift becomes active.
+- **Why drift's log lines do not reach the system log** on this Mac.
+- **Large files:** a load reads the whole file (0.9 s for 1 GB, and that
+  much memory). Lines over 16 KB are cut when drawn.
+- Unsaved, untitled documents are not part of a restored session.
+
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
 looks like your Ghostty. Budgets for launch, typing, and scrolling pass.
