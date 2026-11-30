@@ -3,11 +3,15 @@
 A native macOS IDE with a Rust engine and a Swift (AppKit) shell, built
 from scratch: no Electron, no webview, no borrowed editor component.
 
-Status: M1 (the editor core) is under way. drift opens, edits, and saves
-real files: multiple cursors, undo, input methods, files in any common
-encoding, and windows split into panes with Ghostty's split keys. There
-is no syntax color, project view, or search yet; those are M3 to M5. The build plan is [docs/PLAN.md](docs/PLAN.md), and what
-the M0 spikes found is in [docs/spikes](docs/spikes).
+Status: the editor core (M1), self-update (M2), and syntax (M3) are
+built. drift opens, edits, and saves real files: multiple cursors, undo,
+input methods, files in any common encoding, and windows split into
+panes with Ghostty's split keys. Seventeen languages are colored from
+language packs, and the editor comments, indents, selects, matches
+brackets, and lists symbols by what the language says. There is no
+project view or search yet; those are M4 and M5. The build plan is
+[docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
+still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 
 ## Build and run
 
@@ -50,6 +54,11 @@ put this in `~/.config/drift/config.toml`; see
 soft_wrap = true
 ```
 
+A language is a folder of data under `packs/`; adding one needs no
+code ([docs/packs.md](docs/packs.md)). Colors come from your Ghostty
+theme, and `~/.config/drift/theme.toml` changes any of them
+([docs/theme.md](docs/theme.md)).
+
 ## What it is for
 
 - Open a folder and have the IDE work out what kind of project it is.
@@ -70,9 +79,13 @@ soft_wrap = true
     UTF-16 units, and lines.
   - `drift-buffer`: an open document: cursors, editing commands, the undo
     tree, and reading and writing files.
+  - `drift-syntax`: language packs, tree-sitter parsing, and what each
+    piece of the text on screen is.
   - `drift-kernel`: the engine: open documents, named commands, and the
     viewport the shell draws.
   - `drift-ffi`: the C ABI; builds `libdrift.a`.
+- `packs/`: one folder for each language: how to tell its files, its
+  grammar's source, and its queries.
 - `Sources/CDrift`: the C header for that ABI.
 - `Sources/DriftCore`: AppKit-free Swift with unit tests: the engine
   session, the typed document wrapper, update logic.

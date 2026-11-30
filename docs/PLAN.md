@@ -4,8 +4,11 @@ Status (2026-11-30): M0 is done. M1 is most of the way: drift opens,
 edits, and saves real files, looks like your Ghostty, and passes its
 typing and scrolling limits. What M1 still owes is listed under M1 in
 section 9. M2 is built and updates itself against a local feed; it has
-never met a real release, because nothing has been published. Spike
-reports are in [spikes/](spikes/).
+never met a real release, because nothing has been published. M3 is
+built but for folding: seventeen languages are colored from packs, and
+the editor comments, indents, selects, matches brackets, and lists
+symbols by what the language says. Spike reports are in
+[spikes/](spikes/).
 
 ## 1. Summary
 
@@ -316,6 +319,14 @@ Adding a feature is the main thing this layout is built for:
 - Grammars ship as signed dylibs inside the app and load on first use.
 - Also from the syntax tree: indentation, comment toggle, bracket match,
   folding, expand-selection by node, outline.
+- As built: the code is `engine/crates/drift-syntax` (not a folder
+  under `features/`, which does not exist yet), the packs are `packs/`,
+  and [packs.md](packs.md) and [theme.md](theme.md) say how to write a
+  pack and how to recolor a role. A grammar is not a dependency of the
+  engine: a pack pins a commit, `make grammars` fetches and builds it,
+  and the app carries the result. A file under 256 KB is parsed as it
+  is typed in; a larger one on a thread of its own, drawn from the tree
+  before it until the new one lands.
 
 ### 7.4 Workspace and project detection (M4)
 
@@ -657,7 +668,6 @@ Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
   the window's one document.
-- **`theme.toml`**, which arrives with syntax colors, in M3.
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one, and that is
   still so. The system only composes for the app in front, from real
@@ -708,9 +718,41 @@ Still owed, and all of it is yours to do or to say:
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
-Dockerfile, C, Make.
+Dockerfile, C, Make. Built, but for folding; the exit is met.
 Exit: every pack has a highlight snapshot test; an unknown file type
 still gets generic color; adding a pack touches only `packs/`.
+
+Done, each with tests written first:
+- Packs: the seventeen languages above, each a folder of data held to a
+  sample by a list of what a person would say its pieces are and by a
+  snapshot of every color. Languages inside languages (a code block in
+  Markdown, a script in HTML) are colored in place.
+- Detection by file name, extension, `#!` line, modeline, and first
+  line; View > Set Language... overrides it for a document.
+- Colors from the Ghostty theme, nineteen roles, any of them changed in
+  `~/.config/drift/theme.toml` ([theme.md](theme.md)). Text no pack
+  knows gets strings, numbers, comments, and brackets.
+- Parsing that does not hold up typing (section 7.3).
+- Toggle Comment, a Return that indents after what opens a block,
+  Expand and Shrink Selection by what the tree sees.
+- The outline, from each pack's tags query: Go > Go to Symbol...
+  (Cmd+Shift+O) lists what the file defines and goes to it.
+- Bracket matching: the pair by the caret is picked out, and Go to
+  Matching Bracket (Cmd+Shift+\) jumps between them. A viewport's
+  lines carry marks for this (ABI 5), which search will use too.
+
+Still owed:
+- **Folding.** Not started. What to fold is the small part (a node
+  that starts on a line and ends on a later one; indentation for text
+  in no language). The large part is that the view has always drawn
+  consecutive lines: where a line is on screen, what a click hits, how
+  Up and Down move, the scroll bar, and wrapped rows all count lines,
+  and each has to learn to skip hidden ones. It is put after M5 so that
+  the workspace and search come first.
+- **`locals` queries** (telling a parameter from any other name by
+  where it was declared) are not read; the plan's layout lists them.
+- **Not tried:** a grammar that needs a C++ scanner (none of the
+  seventeen does), and the grammars on Linux, where CI builds them.
 
 **M4 - Workspace and project detection.** Section 7.4.
 Exit: for a fixture repo of each kind (uv Python, npm TypeScript, Swift
