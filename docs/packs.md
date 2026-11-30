@@ -11,6 +11,7 @@ packs/python/
     highlights.scm     what each piece of text is
     injections.scm     where another language starts (optional)
     tags.scm           what a file defines (optional)
+    folds.scm          what folds where indentation does not say (optional)
   tests/
     sample.py          a sample, named as such a file would be
     expect.txt         what a person would say its pieces are
@@ -101,6 +102,28 @@ tree does not nest the way the outline should, say the level with a
 number on the end: Markdown's headings are `@definition.heading.1` to
 `.6`. What two patterns both find is what the first says it is, so put
 a method before any function.
+
+## What folds
+
+Any text folds by indentation, with no help from a pack: a line folds
+what is indented under it, up to the next line that is not indented
+further. So most languages need nothing here.
+
+`folds.scm` is for a language where indentation does not say: capture
+as `@fold` each thing that should fold under the line it starts on.
+Markdown's is a section under its heading, and TOML's a table under
+its name:
+
+```
+(section . (atx_heading)) @fold
+```
+
+Capture only things that start with their own heading. A node that
+starts where its first child does, and holds a run of siblings (a
+block of statements, a mapping), would fold the whole run under its
+first member. Blank lines at the end of what is captured stay in view.
+Where a pack and indentation would both fold a line, the pack's is the
+fold.
 
 ## Tests
 

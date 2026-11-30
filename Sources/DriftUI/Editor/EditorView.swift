@@ -91,6 +91,21 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     public private(set) var caret = TextPosition(line: 0, column: 0)
     private var selection = DriftCore.TextRange(start: 0, end: 0)
     private var lines: UInt64 = 1
+    /// Which lines this view shows: all but the ones it has folded
+    /// away. The view scrolls, draws, and takes clicks by rows, counting
+    /// only the lines in view; this turns a line into its row and back.
+    private var folds = FoldMap.none
+    /// How many lines are in view: what there is to scroll through.
+    private var shownLines: UInt64 { folds.shown(of: lines) }
+    /// Whether the pointer is over the margin, where the fold marks
+    /// are: every line that could fold shows its mark while it is.
+    var isPointerInMargin = false {
+        didSet { if isPointerInMargin != oldValue { needsDisplay = true } }
+    }
+
+    /// Where the dots after each folded line were last drawn, by the
+    /// line's number: a click on them unfolds it.
+    private var dotsFrames: [UInt64: CGRect] = [:]
 
     /// Text an input method is composing, as a UTF-16 range of the
     /// document, and where it is on its line for drawing.
@@ -130,7 +145,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         }
     }
 
-    private var contentHeight: CGFloat { 2 * padding.y + CGFloat(lines) * lineHeight }
+    private var contentHeight: CGFloat { 2 * padding.y + CGFloat(shownLines) * lineHeight }
     private var visibleTextWidth: CGFloat { max(0, bounds.width - textOrigin.x - padding.x) }
 
     private var maxScroll: CGPoint {
@@ -168,11 +183,45 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     /// The arithmetic of scrolling wrapped text, over this view's rows.
     private var rowScroll: RowScroll {
+        // Over the lines in view: line `row` of those is whichever
+        // line of the document is on that row.
         RowScroll(
-            lines: lines, viewRows: Double(bounds.height / lineHeight), margin: Double(padding.y / lineHeight)
-        ) { [unowned self] line in
-            self.wrappedLine(line)?.rows.count ?? 1
+            lines: shownLines, viewRows: Double(bounds.height / lineHeight), margin: Double(padding.y / lineHeight)
+        ) { [unowned self] row in
+            self.wrappedLine(self.folds.line(atRow: row))?.rows.count ?? 1
         }
+    }
+
+    /// Takes in which lines are folded away now. Whatever line was at
+    /// the top edge stays there, with more rows above it or fewer.
+    private func setFolds(_ new: FoldMap) {
+        guard new != folds else { return }
+        if wrapsLines {
+            let top = folds.line(atRow: anchor.line)
+            let wasHidden = new.isHidden(top)
+            folds = new
+            // A top line that has itself been folded away gives its
+            // place to the line it is folded under.
+            anchor = rowScroll.clamped(RowAnchor(line: new.row(of: top), rows: wasHidden ? 0 : anchor.rows))
+        } else {
+            let top = folds.line(atRowOffset: Double((scroll.y - padding.y) / lineHeight))
+            folds = new
+            let limit = maxScroll
+            scroll.y = min(max(0, padding.y + CGFloat(new.rowOffset(ofLine: top)) * lineHeight), limit.y)
+        }
+        needsDisplay = true
+    }
+
+    /// `position` with its line counted among the lines in view, which
+    /// is how `rowGeometry` counts them.
+    private func inView(_ position: TextPosition) -> TextPosition {
+        TextPosition(line: folds.row(of: position.line), column: position.column)
+    }
+
+    /// The other way: a place among the lines in view, as a place in
+    /// the document.
+    private func inDocument(_ position: TextPosition) -> TextPosition {
+        TextPosition(line: folds.line(atRow: position.line), column: position.column)
     }
 
     private func wrappingDidChange() {
@@ -258,6 +307,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     private struct RowEstimateKey: Equatable {
         var revision: UInt64
         var columns: Int
+        /// Folded lines take no rows.
+        var folds: FoldMap
     }
 
     /// How long after the text or the width last changed the estimate is
@@ -278,7 +329,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// is still used, being close, and made again a moment later. Nil
     /// when the engine gives none: the document is too large.
     private func estimateForScrollBar() -> RowEstimate? {
-        let wanted = RowEstimateKey(revision: document.state?.revision ?? 0, columns: wrapColumns)
+        let wanted = RowEstimateKey(revision: document.state?.revision ?? 0, columns: wrapColumns, folds: folds)
         guard rowEstimateFor != wanted else { return rowEstimate }
         guard rowEstimateFor != nil else {
             refreshRowEstimate()
@@ -313,7 +364,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let columns = wrapColumns
         let block = max(1, (lines + Self.rowEstimateBlocks - 1) / Self.rowEstimateBlocks)
         rowEstimate = document.session.rowEstimate(view: document.view, columns: columns, block: Int(block))
-        rowEstimateFor = RowEstimateKey(revision: document.state?.revision ?? 0, columns: columns)
+        rowEstimateFor = RowEstimateKey(revision: document.state?.revision ?? 0, columns: columns, folds: folds)
     }
 
     private func forgetRowEstimate() {
@@ -328,7 +379,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// rows too: what the scroll bar measures in.
     private func rowsAbove(_ anchor: RowAnchor, in rows: RowScroll, by estimate: RowEstimate) -> Double {
         let place = rows.offset(of: anchor)
-        return place < rows.margin ? place : rows.margin + estimate.rows(before: place - rows.margin)
+        // The view counts the lines in view; the estimate, the lines of
+        // the document, with none of its rows in a folded one.
+        return place < rows.margin
+            ? place : rows.margin + estimate.rows(before: folds.line(atRowOffset: place - rows.margin))
     }
 
     /// Scrolls to where the thumb's `offset` says, as `scrollThumb`
@@ -340,7 +394,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         }
         let rows = rowScroll
         let above = Double(offset / lineHeight)
-        let place = above < rows.margin ? above : rows.margin + estimate.line(at: above - rows.margin)
+        let place = above < rows.margin
+            ? above : rows.margin + folds.rowOffset(ofLine: estimate.line(at: above - rows.margin))
         scroll(to: rows.anchor(atOffset: place))
     }
 
@@ -397,18 +452,20 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             let head: TextPosition
             switch move {
             case let .rows(count):
-                let step = RowMotion.vertical(from: cursor.head, by: count, goal: aims?[index], in: geometry)
+                let step = RowMotion.vertical(from: inView(cursor.head), by: count, goal: aims?[index], in: geometry)
                 goals.append(step.goal)
-                head = step.position
+                head = inDocument(step.position)
             case let .pages(count):
                 let page = max(1, Int((bounds.height / lineHeight).rounded(.down)) - 1)
-                let step = RowMotion.vertical(from: cursor.head, by: count * page, goal: aims?[index], in: geometry)
+                let step = RowMotion.vertical(
+                    from: inView(cursor.head), by: count * page, goal: aims?[index], in: geometry
+                )
                 goals.append(step.goal)
-                head = step.position
+                head = inDocument(step.position)
             case .rowStart:
-                head = RowMotion.rowStart(of: cursor.head, in: geometry)
+                head = inDocument(RowMotion.rowStart(of: inView(cursor.head), in: geometry))
             case .rowEnd:
-                head = RowMotion.rowEnd(of: cursor.head, in: geometry)
+                head = inDocument(RowMotion.rowEnd(of: inView(cursor.head), in: geometry))
             }
             return TextCursor(anchor: extend ? cursor.anchor : head, head: head)
         }
@@ -418,9 +475,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         rowGoals = goals.count == change.cursors ? goals : nil
     }
 
-    /// What `RowMotion` asks about this view's rows.
+    /// What `RowMotion` asks about this view's rows: of the lines in
+    /// view, so that moving by rows steps over what is folded. A place
+    /// goes in through `inView` and comes back through `inDocument`.
     private var rowGeometry: Rows {
-        Rows(lineCount: lines) { [unowned self] line in self.wrappedLine(line) }
+        Rows(lineCount: shownLines) { [unowned self] row in self.wrappedLine(self.folds.line(atRow: row)) }
     }
 
     /// Adds a caret on the row below the last cursor (`direction` 1) or
@@ -432,12 +491,14 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let index = direction < 0 ? 0 : list.cursors.count - 1
         let aims = rowGoals?.count == list.cursors.count ? rowGoals : nil
         guard let step = RowMotion.step(
-            from: list.cursors[index].head, by: direction < 0 ? -1 : 1, goal: aims?[index], in: geometry
+            from: inView(list.cursors[index].head), by: direction < 0 ? -1 : 1, goal: aims?[index], in: geometry
         ) else { return }
         // Every cursor's aim, with the new one's where the new one goes.
-        var goals = aims ?? list.cursors.map { geometry.x(of: Int(clamping: $0.head.column), on: $0.head.line) }
+        var goals = aims ?? list.cursors.map {
+            geometry.x(of: Int(clamping: $0.head.column), on: folds.row(of: $0.head.line))
+        }
         goals.insert(step.goal, at: direction < 0 ? 0 : goals.count)
-        let cursors = list.cursors + [TextCursor(at: step.position)]
+        let cursors = list.cursors + [TextCursor(at: inDocument(step.position))]
         guard let change = perform({ try document.setCursors(cursors, primary: cursors.count - 1) }) else { return }
         rowGoals = goals.count == change.cursors ? goals : nil
     }
@@ -449,8 +510,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         guard let list = try? document.cursors() else { return }
         let geometry = rowGeometry
         let places = list.cursors.map { cursor -> TextPosition in
-            let row = RowMotion.rowColumns(at: cursor.head, in: geometry)
-            return TextPosition(line: row.line, column: UInt64(backward ? row.columns.lowerBound : row.columns.upperBound))
+            let row = RowMotion.rowColumns(at: inView(cursor.head), in: geometry)
+            return TextPosition(
+                line: folds.line(atRow: row.line),
+                column: UInt64(backward ? row.columns.lowerBound : row.columns.upperBound)
+            )
         }
         perform { try document.delete(to: places, backward: backward) }
     }
@@ -486,6 +550,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             selection = info.selection
             lines = info.lines
         }
+        // A view opened on one that has folds starts with them.
+        folds = (try? document.refresh())?.folds ?? .none
     }
 
     @available(*, unavailable)
@@ -543,13 +609,17 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         }
     }
 
-    private func adopt(_ change: DocumentChange) {
+    /// Takes in what a command answered. With `revealing`, the usual
+    /// case, the view scrolls to the caret; a fold made with the mouse
+    /// leaves the view where the mouse is.
+    private func adopt(_ change: DocumentChange, revealing: Bool = true) {
         caret = change.caret
         selection = change.selection
         lines = change.lines
+        setFolds(change.folds)
         caretOn = true
         rowGoals = nil
-        revealCaret()
+        if revealing { revealCaret() }
         needsDisplay = true
         onChange?(self)
     }
@@ -573,10 +643,15 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let caretTop = wrapsLines ? rowTop(line: caret.line, row: caretRow) ?? -.infinity : top(of: caret.line)
         let caretWasOnScreen = caretTop + lineHeight > 0 && caretTop < bounds.height
         guard let state = try? document.refresh() else { return }
-        let movedBy = CGFloat(state.caret.line) - CGFloat(caret.line)
+        let lineBefore = caret.line
         caret = state.caret
         selection = state.selection
         lines = state.lines
+        // Keeps the line at the top where it is, whatever was folded.
+        setFolds(state.folds)
+        // How many rows the caret's line has moved by, counted the way
+        // the view counts now.
+        let movedBy = CGFloat(folds.row(of: caret.line)) - CGFloat(folds.row(of: lineBefore))
         rowGoals = nil
         if wrapsLines {
             // The same, in lines: the line at the top moves with the
@@ -888,7 +963,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     // MARK: Geometry
 
-    private var firstVisibleLine: UInt64 {
+    /// The first row in view, counting the rows of the lines in view.
+    private var firstVisibleRow: UInt64 {
         UInt64(max(0, ((scroll.y - padding.y) / lineHeight).rounded(.down)))
     }
 
@@ -896,25 +972,28 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         Int((bounds.height / lineHeight).rounded(.up)) + 1
     }
 
+    /// Where the top of unwrapped line `line` is: on its row among the
+    /// lines in view.
     private func top(of line: UInt64) -> CGFloat {
-        padding.y + CGFloat(line) * lineHeight - scroll.y
+        padding.y + CGFloat(folds.row(of: line)) * lineHeight - scroll.y
     }
 
     /// Where the top of row `row` of `line` is in a wrapping view, or nil
     /// when it is more than a view away.
     private func rowTop(line: UInt64, row: Int) -> CGFloat? {
-        rowScroll.distance(to: line, row: row, from: anchor).map { CGFloat($0) * lineHeight }
+        rowScroll.distance(to: folds.row(of: line), row: row, from: anchor).map { CGFloat($0) * lineHeight }
     }
 
     /// The line and column nearest to a point in the view.
     public func position(at point: NSPoint) -> TextPosition {
         if wrapsLines {
             let found = rowScroll.row(at: Double(point.y / lineHeight), from: anchor)
-            let column = wrappedLine(found.line)?.column(nearest: point.x - textOrigin.x, row: found.row) ?? 0
-            return TextPosition(line: found.line, column: UInt64(column))
+            let line = folds.line(atRow: found.line)
+            let column = wrappedLine(line)?.column(nearest: point.x - textOrigin.x, row: found.row) ?? 0
+            return TextPosition(line: line, column: UInt64(column))
         }
         let row = ((point.y + scroll.y - padding.y) / lineHeight).rounded(.down)
-        let line = UInt64(min(max(0, row), CGFloat(lines - 1)))
+        let line = folds.line(atRow: UInt64(min(max(0, row), CGFloat(max(shownLines, 1) - 1))))
         let x = point.x - textOrigin.x + scroll.x
         return TextPosition(line: line, column: lineColumn(at: x, onLine: line))
     }
@@ -932,7 +1011,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             let x = wrapped?.x(of: column) ?? 0
             // Out of sight is just past the edge it is beyond.
             let y = rowTop(line: position.line, row: wrapped?.rows.row(of: column) ?? 0)
-                ?? (position.line < anchor.line ? -2 * lineHeight : bounds.height + lineHeight)
+                ?? (folds.row(of: position.line) < anchor.line ? -2 * lineHeight : bounds.height + lineHeight)
             return NSRect(x: textOrigin.x + x, y: y, width: 2, height: lineHeight)
         }
         let x = lineOffset(of: position.column, onLine: position.line)
@@ -943,11 +1022,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     private func revealCaret() {
         guard bounds.height > 0 else { return }
         if wrapsLines {
-            scroll(to: rowScroll.revealing(line: caret.line, row: caretRow, from: anchor))
+            scroll(to: rowScroll.revealing(line: folds.row(of: caret.line), row: caretRow, from: anchor))
             return
         }
         var target = scroll
-        let lineTop = padding.y + CGFloat(caret.line) * lineHeight
+        let lineTop = padding.y + CGFloat(folds.row(of: caret.line)) * lineHeight
         if lineTop - padding.y < target.y {
             target.y = lineTop - padding.y
         } else if lineTop + lineHeight + padding.y > target.y + bounds.height {
@@ -1029,11 +1108,15 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// Unwrapped: one line to a row, scrolled both ways.
     private func drawLines(in context: CGContext, textArea: CGRect, focused: Bool, plainCaret: Bool) {
         let origin = textOrigin
-        _ = document.session.withViewport(view: document.view, firstLine: firstVisibleLine, count: UInt32(visibleLineCount)) { viewport in
+        dotsFrames.removeAll(keepingCapacity: true)
+        // From the line on the first row in view: the engine hands over
+        // the lines in view from there, leaving out what is folded.
+        let first = folds.line(atRow: firstVisibleRow)
+        _ = document.session.withViewport(view: document.view, firstLine: first, count: UInt32(visibleLineCount)) { viewport in
             if viewport.pending { isWaitingForColors = true }
             for index in 0..<Int(viewport.line_count) {
                 let line = viewport.lines[index]
-                let number = viewport.first_line + UInt64(index)
+                let number = line.number
                 let lineTop = top(of: number)
                 let baseline = lineTop + ascent
                 let isCurrent = number == viewport.primary_line
@@ -1047,6 +1130,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 let labelWidth = CGFloat(CTLineGetTypographicBounds(label, nil, nil, nil))
                 context.textPosition = CGPoint(x: origin.x - characterWidth - labelWidth, y: baseline)
                 CTLineDraw(label, context)
+                drawFoldMark(line.fold, top: lineTop, in: context)
 
                 if line.is_long {
                     drawLongLine(
@@ -1112,6 +1196,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                         )
                     }
                 }
+                if Int32(line.fold) == DRIFT_FOLD_FOLDED {
+                    let end = lineX + CGFloat(CTLineGetTypographicBounds(shapedLine, nil, nil, nil))
+                    drawFoldDots(after: end, top: lineTop, line: number, in: context)
+                }
                 context.restoreGState()
             }
         }
@@ -1122,14 +1210,18 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// and the caret's line is lit across all of its rows.
     private func drawRows(in context: CGContext, textArea: CGRect, focused: Bool, plainCaret: Bool) {
         let origin = textOrigin
+        dotsFrames.removeAll(keepingCapacity: true)
         var top = CGFloat(-anchor.rows) * lineHeight
-        // Every line takes at least a row, so this many lines fill the view.
-        _ = document.session.withViewport(view: document.view, firstLine: anchor.line, count: UInt32(visibleLineCount)) { viewport in
+        // Every line takes at least a row, so this many lines fill the
+        // view. The anchor counts the lines in view; the engine is asked
+        // from the line that is, and leaves out what is folded.
+        let first = folds.line(atRow: anchor.line)
+        _ = document.session.withViewport(view: document.view, firstLine: first, count: UInt32(visibleLineCount)) { viewport in
             if viewport.pending { isWaitingForColors = true }
             for index in 0..<Int(viewport.line_count) {
                 guard top < bounds.height else { break }
                 let line = viewport.lines[index]
-                let number = viewport.first_line + UInt64(index)
+                let number = line.number
                 let layout = wrap(line, number: number)
                 let rows = layout.rows.count
                 let lineTop = top
@@ -1146,6 +1238,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 let labelWidth = CGFloat(CTLineGetTypographicBounds(label, nil, nil, nil))
                 context.textPosition = CGPoint(x: origin.x - characterWidth - labelWidth, y: lineTop + ascent)
                 CTLineDraw(label, context)
+                drawFoldMark(line.fold, top: lineTop, in: context)
 
                 let spans = UnsafeBufferPointer(start: line.spans, count: Int(line.span_count))
                 let carets = UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count))
@@ -1238,10 +1331,133 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                             )
                         }
                     }
+                    if isLastRow, Int32(line.fold) == DRIFT_FOLD_FOLDED {
+                        let end = rowX + CGFloat(CTLineGetTypographicBounds(shapedRow, nil, nil, nil))
+                        drawFoldDots(after: end, top: rowTop, line: number, in: context)
+                    }
                 }
                 context.restoreGState()
             }
         }
+    }
+
+    // MARK: Folds
+
+    /// Where the fold mark of the line on row `row` is, counting the
+    /// lines in view from 0: in the margin, between the line's number
+    /// and its text, beside its first row.
+    func foldMarkFrame(row: Int) -> CGRect {
+        let line = folds.line(atRow: UInt64(max(0, row)))
+        let y = wrapsLines ? rowTop(line: line, row: 0) ?? -lineHeight : top(of: line)
+        return CGRect(x: textOrigin.x - characterWidth, y: y, width: characterWidth, height: lineHeight)
+    }
+
+    /// Where the dots after the folded line on row `row` were last
+    /// drawn. Nil if nothing is folded under that line.
+    func foldDotsFrame(row: Int) -> CGRect? {
+        let line = folds.line(atRow: UInt64(max(0, row)))
+        return isFolded(line) ? dotsFrames[line] : nil
+    }
+
+    /// Whether this view has something folded under `line`.
+    private func isFolded(_ line: UInt64) -> Bool {
+        folds.hidden.contains { $0.lowerBound == line + 1 }
+    }
+
+    /// Draws a line's mark in the margin: an arrow across for a line
+    /// with something folded under it, always; and one down for a line
+    /// that could be folded, while the pointer is in the margin.
+    private func drawFoldMark(_ fold: UInt8, top lineTop: CGFloat, in context: CGContext) {
+        let folded = Int32(fold) == DRIFT_FOLD_FOLDED
+        guard folded || (Int32(fold) == DRIFT_FOLD_CAN && isPointerInMargin) else { return }
+        let center = CGPoint(x: textOrigin.x - characterWidth / 2, y: lineTop + lineHeight / 2)
+        let reach = min(3.5, characterWidth * 0.42)
+        let mark = CGMutablePath()
+        if folded {
+            mark.move(to: CGPoint(x: center.x - reach * 0.55, y: center.y - reach))
+            mark.addLine(to: CGPoint(x: center.x + reach * 0.55, y: center.y))
+            mark.addLine(to: CGPoint(x: center.x - reach * 0.55, y: center.y + reach))
+        } else {
+            mark.move(to: CGPoint(x: center.x - reach, y: center.y - reach * 0.55))
+            mark.addLine(to: CGPoint(x: center.x, y: center.y + reach * 0.55))
+            mark.addLine(to: CGPoint(x: center.x + reach, y: center.y - reach * 0.55))
+        }
+        context.saveGState()
+        context.setStrokeColor(theme.text.withAlphaComponent(folded ? 0.8 : 0.5).cgColor)
+        context.setLineWidth(1.3)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.addPath(mark)
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    /// Draws the dots that stand for what is folded under `line`, after
+    /// the end of its text at `end`, and remembers where: a click on
+    /// them unfolds it.
+    private func drawFoldDots(after end: CGFloat, top rowTop: CGFloat, line: UInt64, in context: CGContext) {
+        let box = CGRect(
+            x: end + characterWidth * 0.75, y: rowTop + lineHeight * 0.2, width: characterWidth * 2.6,
+            height: lineHeight * 0.6
+        )
+        dotsFrames[line] = box
+        context.setFillColor(theme.text.withAlphaComponent(0.14).cgColor)
+        context.addPath(CGPath(roundedRect: box, cornerWidth: 3, cornerHeight: 3, transform: nil))
+        context.fillPath()
+        context.setFillColor(theme.text.withAlphaComponent(0.75).cgColor)
+        let size = max(1.6, characterWidth * 0.2)
+        for index in -1...1 {
+            let x = box.midX + CGFloat(index) * characterWidth * 0.6
+            context.fillEllipse(in: CGRect(x: x - size / 2, y: box.midY - size / 2, width: size, height: size))
+        }
+    }
+
+    /// What a click at `point` does to a fold, if it is on a fold's
+    /// dots or on the mark of a line that folds. False if it is an
+    /// ordinary click.
+    private func foldClick(at point: NSPoint) -> Bool {
+        if let (line, _) = dotsFrames.first(where: { $0.value.insetBy(dx: -2, dy: -2).contains(point) }), isFolded(line) {
+            toggleFold(at: line)
+            return true
+        }
+        guard point.x >= textOrigin.x - characterWidth * 1.5, point.x < textOrigin.x else { return false }
+        let line = position(at: point).line
+        let state = document.session.withViewport(view: document.view, firstLine: line, count: 1) { viewport -> UInt8 in
+            viewport.line_count > 0 && viewport.lines[0].number == line ? viewport.lines[0].fold : 0
+        } ?? 0
+        guard Int32(state) != DRIFT_FOLD_NONE else { return false }
+        toggleFold(at: line)
+        return true
+    }
+
+    /// Folds what `line` starts, or unfolds it, and stays where it is:
+    /// the mouse is where the person is looking, wherever the caret is.
+    private func toggleFold(at line: UInt64) {
+        do {
+            adopt(try document.toggleFold(at: line), revealing: false)
+        } catch {
+            DriftLog.problem("editor command failed: \(error.code)", detail: "\(error)", category: "editor")
+        }
+    }
+
+    /// Puts away what each cursor is in, under the line it starts on.
+    @objc public func fold(_: Any?) {
+        perform { try document.fold() }
+    }
+
+    /// Shows what is folded under each cursor's line.
+    @objc public func unfold(_: Any?) {
+        perform { try document.unfold() }
+    }
+
+    /// Folds everything that can be.
+    @objc public func foldAll(_: Any?) {
+        perform { try document.foldAll() }
+    }
+
+    /// Shows every line.
+    @objc public func unfoldAll(_: Any?) {
+        perform { try document.unfoldAll() }
     }
 
     /// Picks out a bracket: a rounded box behind the cell it is in.
@@ -1739,6 +1955,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         if scrollBarMouseDown(at: point) { return }
         window?.makeFirstResponder(self)
         if marked != nil { unmarkText() }
+        if event.clickCount == 1, foldClick(at: point) { return }
         let position = self.position(at: point)
         if event.modifierFlags.contains(.option) {
             perform { try document.addCursor(position) }
@@ -1776,6 +1993,28 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         }
         thumbGrab = nil
         needsDisplay = true
+    }
+
+    // The margin's fold marks show while the pointer is over it.
+
+    private var marginTracking: NSTrackingArea?
+
+    override public func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let marginTracking { removeTrackingArea(marginTracking) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self
+        )
+        addTrackingArea(area)
+        marginTracking = area
+    }
+
+    override public func mouseMoved(with event: NSEvent) {
+        isPointerInMargin = convert(event.locationInWindow, from: nil).x < textOrigin.x
+    }
+
+    override public func mouseExited(with _: NSEvent) {
+        isPointerInMargin = false
     }
 
     override public func scrollWheel(with event: NSEvent) {

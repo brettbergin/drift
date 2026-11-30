@@ -131,6 +131,18 @@ enum Follow {
     Exactly(Selections),
 }
 
+/// Lines a view has put away under the line before them, as places in
+/// the text, so that the fold follows its text through an edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FoldAnchor {
+    /// Somewhere on the line that stays in view: its end, when the
+    /// fold was made.
+    start: usize,
+    /// The start of the first line after the fold. None for a fold
+    /// that runs to the end of the text.
+    after: Option<usize>,
+}
+
 /// An open document's text and selections.
 ///
 /// A buffer can be looked at through several views at once, as in a split
@@ -141,6 +153,9 @@ pub struct Buffer {
     text: Rope,
     /// The selections of each view. Never empty.
     views: Vec<Selections>,
+    /// The folds of each view, in the order of the text; of two that
+    /// start on the same line, the longer first.
+    folds: Vec<Vec<FoldAnchor>>,
     /// The view commands act on.
     current: usize,
     history: History,
@@ -178,6 +193,7 @@ impl Buffer {
         Self {
             text,
             views: vec![Selections::caret(0)],
+            folds: vec![Vec::new()],
             current: 0,
             history: History::default(),
             revision: 0,
@@ -306,6 +322,8 @@ impl Buffer {
     pub fn add_view(&mut self, like: usize) -> Option<usize> {
         let selections = self.views.get(like)?.clone();
         self.views.push(selections);
+        // And with the same lines folded: a split shows what was there.
+        self.folds.push(self.folds[like].clone());
         Some(self.views.len() - 1)
     }
 
@@ -317,6 +335,7 @@ impl Buffer {
             return false;
         }
         self.views.remove(view);
+        self.folds.remove(view);
         if view < self.current {
             self.current -= 1;
         } else if view == self.current {
@@ -348,13 +367,218 @@ impl Buffer {
     }
 
     /// Carries every view but the current one through `transaction`,
-    /// which has just been applied.
+    /// which has just been applied, and every view's folds.
     fn carry_other_views(&mut self, transaction: &Transaction) {
         for view in 0..self.views.len() {
             if view != self.current {
                 let carried = Self::carried(&self.views[view], transaction);
                 self.views[view] = self.clamped(&carried);
             }
+        }
+        for view in 0..self.folds.len() {
+            if self.folds[view].is_empty() {
+                continue;
+            }
+            // What is typed where a fold starts stays in front of it,
+            // on the line in view; what is typed at the start of the
+            // line after a fold stays on that line.
+            let mut carried: Vec<FoldAnchor> = self.folds[view]
+                .iter()
+                .map(|fold| FoldAnchor {
+                    start: transaction.map(fold.start, Bias::Before),
+                    after: fold.after.map(|after| transaction.map(after, Bias::Before)),
+                })
+                .collect();
+            carried.retain(|fold| self.fold_lines(fold).is_some());
+            self.sort_folds(&mut carried);
+            self.folds[view] = carried;
+        }
+    }
+
+    // MARK: Folds
+
+    /// The lines of a fold: the one it starts on, and the last one that
+    /// goes. None for a fold that no longer hides any line.
+    fn fold_lines(&self, fold: &FoldAnchor) -> Option<(usize, usize)> {
+        let total = self.text.len_lines();
+        let length = self.text.len_bytes();
+        let line = self.text.byte_to_line(fold.start.min(length));
+        let last = match fold.after {
+            Some(after) => self.text.byte_to_line(after.min(length)).checked_sub(1)?,
+            None => total - 1,
+        };
+        (last > line).then_some((line, last))
+    }
+
+    /// Puts `folds` in the order of the text; of two that start on the
+    /// same line, the longer first; and each only once.
+    fn sort_folds(&self, folds: &mut Vec<FoldAnchor>) {
+        let mut keyed: Vec<((usize, usize), FoldAnchor)> = folds
+            .iter()
+            .filter_map(|fold| self.fold_lines(fold).map(|lines| (lines, *fold)))
+            .collect();
+        keyed.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(b.0.1.cmp(&a.0.1)));
+        keyed.dedup_by_key(|(lines, _)| *lines);
+        *folds = keyed.into_iter().map(|(_, fold)| fold).collect();
+    }
+
+    /// The folds of `view`: for each, the line it starts on, which
+    /// stays in view, and the last line that goes. In the order of the
+    /// text; of two that start on the same line, the longer first. A
+    /// view that is not there has none.
+    #[must_use]
+    pub fn folds_of(&self, view: usize) -> Vec<(usize, usize)> {
+        self.folds.get(view).map_or_else(Vec::new, |folds| {
+            folds
+                .iter()
+                .filter_map(|fold| self.fold_lines(fold))
+                .collect()
+        })
+    }
+
+    /// The lines `view` does not show: stretches of them, each its
+    /// first and last line, in order, with none touching the next.
+    #[must_use]
+    pub fn hidden_lines_of(&self, view: usize) -> Vec<(usize, usize)> {
+        let mut hidden: Vec<(usize, usize)> = Vec::new();
+        // In the order of the lines they start on, so each either adds
+        // to the last stretch or starts another.
+        for (line, last) in self.folds_of(view) {
+            match hidden.last_mut() {
+                Some(stretch) if line < stretch.1 + 1 => stretch.1 = stretch.1.max(last),
+                _ => hidden.push((line + 1, last)),
+            }
+        }
+        hidden
+    }
+
+    /// Folds the lines after `line` through `last` away under `line`,
+    /// in the current view. False, with nothing done, if that is no
+    /// lines or they are not all there.
+    pub fn fold(&mut self, line: usize, last: usize) -> bool {
+        let total = self.text.len_lines();
+        if last <= line || last >= total {
+            return false;
+        }
+        let fold = FoldAnchor {
+            start: self.text.line_range(line).end,
+            after: (last + 1 < total).then(|| self.text.line_to_byte(last + 1)),
+        };
+        let mut folds = std::mem::take(&mut self.folds[self.current]);
+        folds.push(fold);
+        self.sort_folds(&mut folds);
+        self.folds[self.current] = folds;
+        true
+    }
+
+    /// Shows what is folded under `line` in the current view. Folds
+    /// inside it stay folded. False if nothing is folded under it.
+    pub fn unfold(&mut self, line: usize) -> bool {
+        self.drop_folds(|(start, _)| start == line)
+    }
+
+    /// Shows `line` in the current view, however many folds hide it.
+    /// False if none does.
+    pub fn unfold_around(&mut self, line: usize) -> bool {
+        self.drop_folds(|(start, last)| start < line && line <= last)
+    }
+
+    /// Shows every line of the current view.
+    pub fn unfold_all(&mut self) {
+        self.folds[self.current].clear();
+    }
+
+    /// Lets go of the current view's folds whose lines `goes` picks.
+    /// Whether there were any.
+    fn drop_folds(&mut self, goes: impl Fn((usize, usize)) -> bool) -> bool {
+        let folds = std::mem::take(&mut self.folds[self.current]);
+        let before = folds.len();
+        let kept: Vec<FoldAnchor> = folds
+            .into_iter()
+            .filter(|fold| self.fold_lines(fold).is_some_and(|lines| !goes(lines)))
+            .collect();
+        let dropped = kept.len() < before;
+        self.folds[self.current] = kept;
+        dropped
+    }
+
+    /// Shows every line of `view` that either end of one of its
+    /// selections is on: a cursor that has landed inside a fold opens
+    /// it, and every fold around that one. Whether anything was opened.
+    pub fn reveal_cursors(&mut self, view: usize) -> bool {
+        let Some(selections) = self.views.get(view) else {
+            return false;
+        };
+        if self.folds[view].is_empty() {
+            return false;
+        }
+        let lines: Vec<usize> = selections
+            .items()
+            .iter()
+            .flat_map(|item| [item.anchor, item.head])
+            .map(|offset| self.text.byte_to_line(offset))
+            .collect();
+        let folds = std::mem::take(&mut self.folds[view]);
+        let before = folds.len();
+        let kept: Vec<FoldAnchor> = folds
+            .into_iter()
+            .filter(|fold| {
+                self.fold_lines(fold).is_some_and(|(start, last)| {
+                    !lines.iter().any(|&line| start < line && line <= last)
+                })
+            })
+            .collect();
+        let opened = kept.len() < before;
+        self.folds[view] = kept;
+        opened
+    }
+
+    /// Moves every cursor of the current view that is inside what is
+    /// folded to the end of the line it is folded under, selecting
+    /// nothing: what folding does to a cursor in what it puts away.
+    pub fn cursors_out_of_hidden(&mut self) {
+        let hidden = self.hidden_lines_of(self.current);
+        if hidden.is_empty() {
+            return;
+        }
+        let moved = self.views[self.current].map(|item| {
+            let inside = [item.head, item.anchor]
+                .into_iter()
+                .find_map(|offset| Self::hidden_around(&hidden, self.text.byte_to_line(offset)));
+            match inside {
+                Some((first, _)) => Selection::caret(self.line_text_range(first - 1).end),
+                None => item,
+            }
+        });
+        self.views[self.current] = self.clamped(&moved);
+        self.history.seal();
+    }
+
+    /// The stretch of hidden lines `line` is in, if it is in one.
+    fn hidden_around(hidden: &[(usize, usize)], line: usize) -> Option<(usize, usize)> {
+        hidden
+            .iter()
+            .copied()
+            .find(|&(first, last)| first <= line && line <= last)
+    }
+
+    /// Where a cursor that `target` would put on a hidden line goes
+    /// instead: going forward, the start of the next line in view, and
+    /// going back, or with no line in view after, the end of the line
+    /// the fold starts on. A `target` in view is where it goes.
+    fn out_of_hidden(&self, target: usize, forward: bool) -> usize {
+        let hidden = self.hidden_lines_of(self.current);
+        if hidden.is_empty() {
+            return target;
+        }
+        let Some((first, last)) = Self::hidden_around(&hidden, self.text.byte_to_line(target))
+        else {
+            return target;
+        };
+        if forward && last + 1 < self.text.len_lines() {
+            self.text.line_to_byte(last + 1)
+        } else {
+            self.line_text_range(first - 1).end
         }
     }
 
@@ -400,6 +624,11 @@ impl Buffer {
         let text = &self.text;
         let head = selection.head;
         let collapse = !extend && !selection.is_empty();
+        // Which way it goes, for stepping over what is folded.
+        let forward = matches!(
+            motion,
+            Motion::Right | Motion::WordRight | Motion::LineEnd | Motion::DocumentEnd
+        );
         let target = match motion {
             Motion::Left if collapse => selection.start(),
             Motion::Right if collapse => selection.end(),
@@ -428,7 +657,35 @@ impl Buffer {
                 return self.vertical(selection, lines.min(isize::MAX as usize) as isize);
             }
         };
-        (target, None)
+        (self.out_of_hidden(target, forward), None)
+    }
+
+    /// The line `lines` lines in view up (negative) or down from
+    /// `line`, stepping over what is folded. None above the first line;
+    /// below the last line in view, the number of lines there are.
+    fn line_in_view(&self, hidden: &[(usize, usize)], line: usize, lines: isize) -> Option<usize> {
+        let total = self.text.len_lines();
+        let mut line = line;
+        for _ in 0..lines.unsigned_abs() {
+            if lines > 0 {
+                let mut next = line + 1;
+                if let Some((_, last)) = Self::hidden_around(hidden, next) {
+                    next = last + 1;
+                }
+                if next >= total {
+                    return Some(total);
+                }
+                line = next;
+            } else {
+                let mut previous = line.checked_sub(1)?;
+                if let Some((first, _)) = Self::hidden_around(hidden, previous) {
+                    // The line a fold starts on is always in view.
+                    previous = first - 1;
+                }
+                line = previous;
+            }
+        }
+        Some(line)
     }
 
     /// `lines` up (negative) or down from the head, in the column the
@@ -439,6 +696,19 @@ impl Buffer {
         let column = selection
             .goal()
             .unwrap_or_else(|| self.column_of(selection.head));
+        let hidden = self.hidden_lines_of(self.current);
+        if !hidden.is_empty() {
+            // Counting only the lines in view.
+            let Some(target) = self.line_in_view(&hidden, line, lines) else {
+                return (0, Some(column));
+            };
+            if target >= text.len_lines() {
+                // Past the last line in view: its end.
+                let end = self.out_of_hidden(text.len_bytes(), true);
+                return (end, Some(column));
+            }
+            return (self.offset_at_column(target, column), Some(column));
+        }
         let Some(target) = line.checked_add_signed(lines) else {
             return (0, Some(column));
         };
@@ -586,7 +856,9 @@ impl Buffer {
         };
         let column = from.goal().unwrap_or_else(|| self.column_of(from.head));
         let line = self.text.byte_to_line(from.head);
-        let Some(target) = line.checked_add_signed(direction.signum()) else {
+        // The next line in view, over whatever is folded.
+        let hidden = self.hidden_lines_of(self.current);
+        let Some(target) = self.line_in_view(&hidden, line, direction.signum()) else {
             return;
         };
         if target >= self.text.len_lines() {

@@ -17,6 +17,159 @@ use crate::{Role, Span};
 /// that has no tree to say where it is.
 pub const BRACKET_SCAN_BYTES: usize = 64 * 1024;
 
+/// A stretch of lines that can be put away: `line` stays in view, and
+/// the lines after it through `last` go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fold {
+    /// The line the fold starts on, which stays in view.
+    pub line: usize,
+    /// The last line that goes.
+    pub last: usize,
+}
+
+/// The most lines looked through for where a fold ends, and for the
+/// fold around a line. A fold longer than this ends there.
+pub const FOLD_SCAN_LINES: usize = 200_000;
+
+/// The most blank lines looked past to see whether the next line with
+/// anything on it is indented further.
+const BLANK_RUN: usize = 512;
+
+/// How far `line` of `text` is indented, in columns, with a tab going
+/// to the next multiple of `tab_width`. None for a line with nothing on
+/// it but spaces and tabs, and for a line past the end.
+fn indent_of(text: &Rope, line: usize, tab_width: usize) -> Option<usize> {
+    if line >= text.len_lines() {
+        return None;
+    }
+    let tab = tab_width.max(1);
+    let mut indent = 0;
+    for chunk in text.chunks(text.line_range(line)) {
+        for byte in chunk.bytes() {
+            match byte {
+                b' ' => indent += 1,
+                b'\t' => indent = (indent / tab + 1) * tab,
+                b'\r' | b'\n' => return None,
+                _ => return Some(indent),
+            }
+        }
+    }
+    None
+}
+
+/// Every fold that starts on one of `lines` of `text`, by indentation,
+/// in the order of the lines.
+///
+/// A line folds if the next line with anything on it is indented
+/// further. What goes is every line after it up to the next line that
+/// is not indented further, less the blank lines at the end: so a
+/// closing brace on a line of its own stays in view, and so does the
+/// gap before whatever comes next. A fold that starts on one of `lines`
+/// is found whole, wherever it ends.
+#[must_use]
+pub fn folds(text: &Rope, lines: Range<usize>, tab_width: usize) -> Vec<Fold> {
+    let total = text.len_lines();
+    let mut found = Vec::new();
+    // The lines a fold could start on that nothing has ended yet, each
+    // indented further than the one before it.
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    // The last line seen that had anything on it.
+    let mut last_text: Option<usize> = None;
+    let close = |header: usize, last_text: Option<usize>, found: &mut Vec<Fold>| {
+        // A line after the header that is still under it was indented
+        // further, or the header would have ended before it.
+        if let Some(last) = last_text.filter(|&last| last > header) {
+            found.push(Fold { line: header, last });
+        }
+    };
+    let stop = lines.end.saturating_add(FOLD_SCAN_LINES).min(total);
+    for line in lines.start.min(stop)..stop {
+        if line >= lines.end && open.is_empty() {
+            break;
+        }
+        let Some(indent) = indent_of(text, line, tab_width) else {
+            continue;
+        };
+        while let Some(&(header, depth)) = open.last() {
+            if indent > depth {
+                break;
+            }
+            open.pop();
+            close(header, last_text, &mut found);
+        }
+        if line < lines.end {
+            open.push((line, indent));
+        }
+        last_text = Some(line);
+    }
+    // What nothing ended runs to the last line with anything on it.
+    while let Some((header, _)) = open.pop() {
+        close(header, last_text, &mut found);
+    }
+    found.sort_by_key(|fold| fold.line);
+    found
+}
+
+/// The lines of `lines` that a fold starts on, by indentation, without
+/// finding where any of them ends: what the marks down the margin of a
+/// screen of lines go by.
+#[must_use]
+pub fn fold_starts(text: &Rope, lines: Range<usize>, tab_width: usize) -> Vec<usize> {
+    let end = lines.end.min(text.len_lines());
+    (lines.start.min(end)..end)
+        .filter(|&line| can_fold(text, line, tab_width))
+        .collect()
+}
+
+/// Whether a fold starts on `line`, by indentation, without finding
+/// where it ends: what a line's mark in the margin goes by.
+#[must_use]
+pub fn can_fold(text: &Rope, line: usize, tab_width: usize) -> bool {
+    let Some(indent) = indent_of(text, line, tab_width) else {
+        return false;
+    };
+    let end = text.len_lines().min(line.saturating_add(1 + BLANK_RUN));
+    (line + 1..end)
+        .find_map(|next| indent_of(text, next, tab_width))
+        .is_some_and(|next| next > indent)
+}
+
+/// The fold that starts on `line`, or else the innermost one that
+/// `line` is one of the lines of, by indentation. None for a line that
+/// is in nothing: at the top level, or the closing line of something.
+#[must_use]
+pub fn fold_around(text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
+    if line >= text.len_lines() {
+        return None;
+    }
+    if let Some(own) = folds(text, line..line + 1, tab_width).first() {
+        return Some(*own);
+    }
+    // Going up: only a line indented less than every line passed so far
+    // can have this line under it.
+    let mut limit = indent_of(text, line, tab_width).unwrap_or(usize::MAX);
+    for above in (line.saturating_sub(FOLD_SCAN_LINES)..line).rev() {
+        if limit == 0 {
+            break;
+        }
+        let Some(indent) = indent_of(text, above, tab_width) else {
+            continue;
+        };
+        if indent >= limit {
+            continue;
+        }
+        limit = indent;
+        let around = folds(text, above..above + 1, tab_width)
+            .first()
+            .copied()
+            .filter(|fold| fold.last >= line);
+        if around.is_some() {
+            return around;
+        }
+    }
+    None
+}
+
 /// The pair the bracket at byte `at` of `text` is one of, in text that
 /// is in no language: where the opening one is and where the closing
 /// one is. Brackets pair by counting, leaving out those that the colors

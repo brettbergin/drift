@@ -48,10 +48,18 @@ pub struct RowEstimate {
 
 impl RowEstimate {
     /// Refills this estimate for `text` wrapped at `columns` characters,
-    /// in blocks of `block` lines, reusing its storage. False, with the
+    /// in blocks of `block` lines, reusing its storage. The lines in
+    /// `hidden` (stretches of them, each its first and last line, in
+    /// order) are folded away and take no rows. False, with the
     /// estimate left empty, when there are no columns or no block to
     /// count in, or the text is larger than [`MAX_ESTIMATE_BYTES`].
-    pub fn fill(&mut self, text: &Rope, columns: u32, block: u32) -> bool {
+    pub fn fill(
+        &mut self,
+        text: &Rope,
+        columns: u32,
+        block: u32,
+        hidden: &[(usize, usize)],
+    ) -> bool {
         self.lines = 0;
         self.block = block;
         self.rows.clear();
@@ -64,10 +72,22 @@ impl RowEstimate {
         let mut indent = 0u32;
         let mut in_indent = true;
         let mut ended_in_cr = false;
-        let finish = |units: u32, indent: u32, ended_in_cr: bool, estimate: &mut Self| {
+        // The stretch of hidden lines the line being counted is in, or
+        // that comes next.
+        let mut stretch = 0;
+        let mut finish = |units: u32, indent: u32, ended_in_cr: bool, estimate: &mut Self| {
             // A carriage return before the break is part of the break.
             let units = units - u32::from(ended_in_cr);
-            let rows = rows(units, indent.min(units), columns);
+            let line = estimate.lines as usize;
+            while stretch < hidden.len() && hidden[stretch].1 < line {
+                stretch += 1;
+            }
+            let folded = stretch < hidden.len() && hidden[stretch].0 <= line;
+            let rows = if folded {
+                0
+            } else {
+                rows(units, indent.min(units), columns)
+            };
             if estimate.lines.is_multiple_of(u64::from(block)) {
                 estimate.rows.push(0);
             }

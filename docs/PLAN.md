@@ -5,8 +5,8 @@ edits, and saves real files, looks like your Ghostty, and passes its
 typing and scrolling limits. What M1 still owes is listed under M1 in
 section 9. M2 is built and updates itself against a local feed; it has
 never met a real release, because nothing has been published. M3 is
-built but for folding: seventeen languages are colored from packs, and
-the editor comments, indents, selects, matches brackets, and lists
+built: seventeen languages are colored from packs, and the editor
+comments, indents, selects, matches brackets, folds, and lists
 symbols by what the language says. M4 is built: a window opens on a
 folder, with its tree, tabs, a file finder, the project it is, and its
 tasks; what it owes is under M4 in section 9. M5 is built: find in a
@@ -749,7 +749,7 @@ Still owed, and all of it is yours to do or to say:
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
-Dockerfile, C, Make. Built, but for folding; the exit is met.
+Dockerfile, C, Make. Built; the exit is met.
 Exit: every pack has a highlight snapshot test; an unknown file type
 still gets generic color; adding a pack touches only `packs/`.
 
@@ -771,15 +771,31 @@ Done, each with tests written first:
 - Bracket matching: the pair by the caret is picked out, and Go to
   Matching Bracket (Cmd+Shift+\) jumps between them. A viewport's
   lines carry marks for this (ABI 5), which search will use too.
+- Folding, done after M5: View > Fold (Cmd+Option+[) puts away what
+  the caret is in, under the line it starts on, and Unfold
+  (Cmd+Option+]) brings it back; Fold All and Unfold All; a mark in
+  the margin, shown while the pointer is there and always for a line
+  with something folded under it, and dots after such a line, both of
+  which take clicks. A fold belongs to a pane, follows its text
+  through every edit and undo, is stepped over by the cursors, and is
+  opened by a caret that lands inside it (a find, a click, Go to
+  Line). The engine keeps folds by view and its viewport leaves the
+  folded lines out, each line saying which it is (ABI 6); the view
+  places, draws, and scrolls by rows of the lines in view.
+- What folds is not what this plan first said. A node that starts on
+  a line and ends on a later one is as often a list of siblings as a
+  thing with a heading (Python's block, YAML's mapping start where
+  their first child does), and no rule about the tree tells the two
+  apart for every grammar. So any text folds by indentation: a line
+  folds what is indented under it, and a closing brace on a line of
+  its own stays in view. Where indentation says nothing, a pack names
+  what folds in `queries/folds.scm`: a Markdown section, a TOML table.
 
 Still owed:
-- **Folding.** Not started. What to fold is the small part (a node
-  that starts on a line and ends on a later one; indentation for text
-  in no language). The large part is that the view has always drawn
-  consecutive lines: where a line is on screen, what a click hits, how
-  Up and Down move, the scroll bar, and wrapped rows all count lines,
-  and each has to learn to skip hidden ones. It is put after M5 so that
-  the workspace and search come first.
+- **Folds are not kept.** A session does not record them, and a file
+  read again from disk comes back unfolded.
+- **Fold on what is already folded does nothing**; it does not go on
+  to fold what is around it.
 - **`locals` queries** (telling a parameter from any other name by
   where it was declared) are not read; the plan's layout lists them.
 - **Not tried:** a grammar that needs a C++ scanner (none of the

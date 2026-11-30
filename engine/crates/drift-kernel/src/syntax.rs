@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use drift_buffer::{Buffer, Changes, TextChange};
 use drift_rope::Rope;
-use drift_syntax::{Language, Languages, Role, Span, Symbol, Syntax, Tree, parse_apart};
+use drift_syntax::{Fold, Language, Languages, Role, Span, Symbol, Syntax, Tree, parse_apart};
 
 /// The most text that is parsed before a file is shown. More than this
 /// is parsed apart, and shown uncolored until that is done.
@@ -225,6 +225,21 @@ impl DocSyntax {
     /// What `text` defines, in the order of the text.
     pub fn outline(&self, text: &Rope) -> Vec<Symbol> {
         self.syntax.outline(text)
+    }
+
+    /// Every fold that starts on one of `lines`.
+    pub fn folds(&self, text: &Rope, lines: Range<usize>, tab_width: usize) -> Vec<Fold> {
+        self.syntax.folds(text, lines, tab_width)
+    }
+
+    /// The lines of `lines` that a fold starts on.
+    pub fn fold_starts(&self, text: &Rope, lines: Range<usize>, tab_width: usize) -> Vec<usize> {
+        self.syntax.fold_starts(text, lines, tab_width)
+    }
+
+    /// The fold that starts on `line`, or the innermost one it is in.
+    pub fn fold_around(&self, text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
+        self.syntax.fold_around(text, line, tab_width)
     }
 
     /// Whether the colors may change without the text changing: a parse

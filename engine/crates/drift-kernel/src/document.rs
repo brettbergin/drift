@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
 use drift_buffer::{Buffer, IndentStyle, Selection, Selections, floor_grapheme};
-use drift_syntax::Languages;
+use drift_syntax::{Fold, Languages, generic};
 use serde_json::{Value, json};
 
 use crate::search::Highlight;
 use crate::syntax::DocSyntax;
-use crate::viewport::{MARK_BRACKET, MARK_FOUND, Viewport};
+use crate::viewport::{FOLD_CAN, FOLD_FOLDED, FOLD_NONE, MARK_BRACKET, MARK_FOUND, Viewport};
 
 /// The file a document is saved to.
 pub struct FileState {
@@ -188,11 +188,79 @@ impl Document {
             Some(syntax) => {
                 // A parse that finished elsewhere is taken in here.
                 syntax.catch_up(text, false);
-                let spans = syntax.highlight(text, viewport.byte_range(), languages);
+                // A stretch of consecutive lines at a time: what is
+                // folded between two lines is not looked at.
+                let mut spans = Vec::new();
+                for run in viewport.byte_runs() {
+                    spans.extend(syntax.highlight(text, run, languages));
+                }
                 viewport.paint(&spans);
                 viewport.pending = syntax.pending();
             }
             None => viewport.paint_generic(),
+        }
+    }
+
+    /// How wide a tab is taken to be when lines are compared by how far
+    /// they are indented.
+    fn tab_width(&self) -> usize {
+        match self.buffer.indent_style() {
+            IndentStyle::Tabs => 4,
+            IndentStyle::Spaces(width) => width.max(1),
+        }
+    }
+
+    /// The fold that starts on `line`, or else the innermost one `line`
+    /// is one of the lines of: by indentation, and as the language's
+    /// pack names things.
+    pub fn fold_around(&self, line: usize) -> Option<Fold> {
+        let (text, tab) = (self.buffer.text(), self.tab_width());
+        match self.syntax.borrow().as_ref() {
+            Some(syntax) => syntax.fold_around(text, line, tab),
+            None => generic::fold_around(text, line, tab),
+        }
+    }
+
+    /// Every fold there could be in the document, in the order of the
+    /// lines they start on.
+    pub fn every_fold(&self) -> Vec<Fold> {
+        let (text, tab) = (self.buffer.text(), self.tab_width());
+        let lines = 0..text.len_lines();
+        match self.syntax.borrow().as_ref() {
+            Some(syntax) => syntax.folds(text, lines, tab),
+            None => generic::folds(text, lines, tab),
+        }
+    }
+
+    /// Says of each of `viewport`'s lines whether a fold starts on it,
+    /// and whether view number `view` has it folded.
+    pub fn mark_folds(&self, viewport: &mut Viewport, view: usize) {
+        let (text, tab) = (self.buffer.text(), self.tab_width());
+        let folded: Vec<usize> = self
+            .buffer
+            .folds_of(view)
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect();
+        let mut starts: Vec<usize> = Vec::new();
+        {
+            let syntax = self.syntax.borrow();
+            for run in viewport.line_runs() {
+                match syntax.as_ref() {
+                    Some(syntax) => starts.extend(syntax.fold_starts(text, run, tab)),
+                    None => starts.extend(generic::fold_starts(text, run, tab)),
+                }
+            }
+        }
+        for line in &mut viewport.lines {
+            let number = line.number as usize;
+            line.fold = if folded.binary_search(&number).is_ok() {
+                FOLD_FOLDED
+            } else if starts.binary_search(&number).is_ok() {
+                FOLD_CAN
+            } else {
+                FOLD_NONE
+            };
         }
     }
 
@@ -340,8 +408,21 @@ impl Document {
 
     /// What every editing and cursor command answers with: enough for the
     /// shell to follow the caret of the view it acted through without
-    /// asking again. `view` is that view's number in the buffer.
-    pub fn change(&self, view: usize, changed: bool) -> Value {
+    /// asking again, and the stretches of lines that view has folded
+    /// away, each its first and last line. `view` is that view's number
+    /// in the buffer.
+    ///
+    /// A cursor of the view that has ended up inside a fold opens it
+    /// first, whatever put it there: so nothing is ever typed, found,
+    /// or selected out of sight.
+    pub fn change(&mut self, view: usize, changed: bool) -> Value {
+        self.buffer.reveal_cursors(view);
+        let hidden: Vec<[usize; 2]> = self
+            .buffer
+            .hidden_lines_of(view)
+            .into_iter()
+            .map(|(first, last)| [first, last])
+            .collect();
         let text = self.buffer.text();
         let selections = self.selections(view);
         let primary = selections.primary();
@@ -354,6 +435,7 @@ impl Document {
             "cursors": selections.len(),
             "caret": self.position(primary.head),
             "selection": {"start": text.byte_to_utf16(primary.start()), "end": text.byte_to_utf16(primary.end())},
+            "hidden": hidden,
         })
     }
 

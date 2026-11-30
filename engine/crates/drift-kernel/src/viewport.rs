@@ -76,10 +76,24 @@ pub const MARK_FOUND: u8 = 1;
 /// How many pins there can be: the slots after slot 0.
 pub const MOST_PINS: u8 = 8;
 
+/// A line no fold starts on ([`ViewLine::fold`]).
+pub const FOLD_NONE: u8 = 0;
+/// A line something could be folded under.
+pub const FOLD_CAN: u8 = 1;
+/// A line the view has folded something under.
+pub const FOLD_FOLDED: u8 = 2;
+
 /// One line of a [`Viewport`], or one slice of a line. Its text, carets,
 /// and selections are read through the viewport.
 #[derive(Clone, Debug, Default)]
 pub struct ViewLine {
+    /// Which line of the document this is, from 0. A viewport leaves
+    /// out the lines its view has folded, so the lines it holds are in
+    /// order but not always one after another.
+    pub number: u64,
+    /// Whether a fold starts here: [`FOLD_NONE`], [`FOLD_CAN`], or
+    /// [`FOLD_FOLDED`]. Always [`FOLD_NONE`] for a slice.
+    pub fold: u8,
     /// Whether the line is longer than [`MAX_LINE_BYTES`]. In a viewport
     /// of lines a long line comes without its text, carets, and
     /// selections, which are asked for in slices
@@ -108,8 +122,9 @@ impl ViewLine {
     }
 }
 
-/// A window of consecutive lines of one document, at one revision; or
-/// one slice of one line.
+/// A window of the lines one view shows of a document, at one revision:
+/// consecutive, but for what the view has folded. Or one slice of one
+/// line.
 #[derive(Clone, Debug, Default)]
 pub struct Viewport {
     /// The document's revision; unchanged means the text is unchanged.
@@ -132,6 +147,8 @@ pub struct Viewport {
     spans: Vec<LineSpan>,
     styles: Vec<LineStyle>,
     marks: Vec<LineMark>,
+    /// The numbers of the lines being filled in; kept for its storage.
+    shown: Vec<usize>,
 }
 
 /// The bytes of `line` without its line ending: a carriage return before
@@ -267,6 +284,44 @@ impl Viewport {
         }
     }
 
+    /// The lines here in stretches that follow one another in the
+    /// document, with nothing folded between them: for each, which of
+    /// `lines` they are.
+    fn runs(&self) -> Vec<Range<usize>> {
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            match runs.last_mut() {
+                Some(run) if self.lines[run.end - 1].number + 1 == line.number => run.end += 1,
+                _ => runs.push(index..index + 1),
+            }
+        }
+        runs
+    }
+
+    /// The bytes of the document the lines here are, a stretch of
+    /// consecutive lines at a time, in order. What is folded between
+    /// two lines is in none of them.
+    #[must_use]
+    pub fn byte_runs(&self) -> Vec<Range<usize>> {
+        self.runs()
+            .into_iter()
+            .map(|run| self.lines[run.start].bytes.start..self.lines[run.end - 1].bytes.end)
+            .collect()
+    }
+
+    /// The numbers of the lines here, a stretch of consecutive lines at
+    /// a time, in order.
+    #[must_use]
+    pub fn line_runs(&self) -> Vec<Range<usize>> {
+        self.runs()
+            .into_iter()
+            .map(|run| {
+                let first = self.lines[run.start].number as usize;
+                first..first + run.len()
+            })
+            .collect()
+    }
+
     /// Colors the lines from `spans`: stretches of the document, in
     /// bytes and in order, and what each is. A long line gets none.
     pub fn paint(&mut self, spans: &[drift_syntax::Span]) {
@@ -358,10 +413,12 @@ impl Viewport {
     }
 
     /// Refills this viewport with `count` lines of `buffer` from
-    /// `first_line`, with the carets and selections of its view number
-    /// `view`, reusing the viewport's storage. A line longer than
-    /// [`MAX_LINE_BYTES`] comes marked long, with its length and nothing
-    /// else.
+    /// `first_line`, as its view number `view` shows them: with that
+    /// view's carets and selections, and without the lines it has
+    /// folded, so the first line here is the first one in view at or
+    /// after `first_line`. Reuses the viewport's storage. A line longer
+    /// than [`MAX_LINE_BYTES`] comes marked long, with its length and
+    /// nothing else.
     pub fn fill(&mut self, buffer: &Buffer, view: usize, first_line: u64, count: u32) {
         let rope = buffer.text();
         let selections = buffer
@@ -370,23 +427,45 @@ impl Viewport {
         self.revision = buffer.revision();
         self.begin(rope, selections, first_line);
 
-        let first = usize::try_from(first_line).unwrap_or(usize::MAX);
-        let last = first.saturating_add(count as usize).min(rope.len_lines());
+        // Which lines: `count` of them, stepping over what is folded.
+        let hidden = buffer.hidden_lines_of(view);
+        let total = rope.len_lines();
+        let mut shown = std::mem::take(&mut self.shown);
+        shown.clear();
+        let mut line = usize::try_from(first_line).unwrap_or(usize::MAX);
+        let mut stretch = 0;
+        while shown.len() < count as usize && line < total {
+            while stretch < hidden.len() && hidden[stretch].1 < line {
+                stretch += 1;
+            }
+            if stretch < hidden.len() && hidden[stretch].0 <= line {
+                line = hidden[stretch].1 + 1;
+                continue;
+            }
+            shown.push(line);
+            line += 1;
+        }
         let items = selections.items();
         // Selections are in order; skip the ones that end above the window.
-        let mut next = match (first..last).next() {
-            Some(line) => {
+        let mut next = match shown.first() {
+            Some(&line) => {
+                self.first_line = line as u64;
                 let window_start = rope.line_to_byte(line);
                 items.partition_point(|item| item.end() < window_start)
             }
-            None => return,
+            None => {
+                self.shown = shown;
+                return;
+            }
         };
 
-        for line in first..last {
+        for &line in &shown {
             let (content, whole) = content_of(rope, line);
             if content.len() > MAX_LINE_BYTES {
                 let length = rope.byte_to_utf16(content.end) - rope.byte_to_utf16(content.start);
                 self.lines.push(ViewLine {
+                    number: line as u64,
+                    fold: FOLD_NONE,
                     long: true,
                     length: length as u64,
                     start: 0,
@@ -403,15 +482,15 @@ impl Viewport {
             for chunk in rope.chunks(content.clone()) {
                 self.text.push_str(chunk);
             }
-            let shown = &self.text[text_start..];
+            let text = &self.text[text_start..];
             // UTF-16 column of a byte offset on this line.
             let column = |offset: usize| -> u32 {
                 let within = offset.clamp(content.start, content.end) - content.start;
-                let mut within = within.min(shown.len());
-                while !shown.is_char_boundary(within) {
+                let mut within = within.min(text.len());
+                while !text.is_char_boundary(within) {
                     within -= 1;
                 }
-                units(&shown[..within]) as u32
+                units(&text[..within]) as u32
             };
 
             let (carets_start, spans_start) = (self.carets.len(), self.spans.len());
@@ -448,8 +527,10 @@ impl Viewport {
             }
 
             self.lines.push(ViewLine {
+                number: line as u64,
+                fold: FOLD_NONE,
                 long: false,
-                length: units(shown) as u64,
+                length: units(text) as u64,
                 start: 0,
                 text: text_start..self.text.len(),
                 carets: carets_start..self.carets.len(),
@@ -459,6 +540,7 @@ impl Viewport {
                 bytes: content.clone(),
             });
         }
+        self.shown = shown;
     }
 
     /// Refills this viewport with one slice of one line of `buffer`: the
@@ -549,6 +631,8 @@ impl Viewport {
         }
 
         self.lines.push(ViewLine {
+            number: line,
+            fold: FOLD_NONE,
             long: content.len() > MAX_LINE_BYTES,
             length: length as u64,
             start: (from_units - line_units) as u64,

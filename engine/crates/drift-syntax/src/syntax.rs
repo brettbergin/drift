@@ -20,6 +20,7 @@ use tree_sitter::{
     StreamingIterator, TextProvider, Tree,
 };
 
+use crate::generic::Fold;
 use crate::{Pack, Packs, Role};
 use crate::{generic, grammar};
 
@@ -130,6 +131,9 @@ pub struct Language {
     paints: Vec<Option<Role>>,
     injections: Option<Injections>,
     tags: Option<Tags>,
+    /// The query that names what folds where indentation does not say,
+    /// and which of its captures is `@fold`.
+    folds: Option<(Query, u32)>,
 }
 
 impl Language {
@@ -249,6 +253,10 @@ impl Language {
         });
 
         let tags = compile(&pack.queries.tags, "tags.scm")?.and_then(Tags::new);
+        let folds = compile(&pack.queries.folds, "folds.scm")?.and_then(|query| {
+            let fold = query.capture_index_for_name("fold")?;
+            Some((query, fold))
+        });
         Ok(Some(Self {
             name: pack.name.clone(),
             grammar,
@@ -256,6 +264,7 @@ impl Language {
             paints,
             injections,
             tags,
+            folds,
         }))
     }
 
@@ -448,6 +457,137 @@ impl Syntax {
                 return Some(found);
             }
             node = node.parent()?;
+        }
+    }
+
+    /// What the pack's folds query names (`@fold`) that touches one of
+    /// `lines`, as folds: each from the line the thing starts on to the
+    /// last line of it with anything on it. In the order of the lines,
+    /// the larger of two that start together. Empty before the first
+    /// parse and for a pack with no folds query.
+    fn named_folds(&self, text: &Rope, lines: Range<usize>) -> Vec<Fold> {
+        let (Some(tree), Some((query, fold))) = (&self.tree, &self.language.folds) else {
+            return Vec::new();
+        };
+        let total = text.len_lines();
+        if lines.start >= total || lines.start >= lines.end {
+            return Vec::new();
+        }
+        let last_line = (lines.end - 1).min(total - 1);
+        let blank = |line: usize| {
+            text.chunks(text.line_range(line))
+                .all(|chunk| chunk.bytes().all(|byte| byte.is_ascii_whitespace()))
+        };
+        let mut found: Vec<Fold> = Vec::new();
+        let mut cursor = QueryCursor::new();
+        cursor.set_byte_range(text.line_to_byte(lines.start)..text.line_range(last_line).end);
+        let mut matches = cursor.matches(query, tree.root_node(), RopeText(text));
+        while let Some(matched) = matches.next() {
+            for capture in matched.captures() {
+                if capture.index != *fold {
+                    continue;
+                }
+                let (start, end) = (capture.node.start_position(), capture.node.end_position());
+                // A thing that ends at the very start of a line does
+                // not have that line in it.
+                let mut last = if end.column == 0 {
+                    end.row.saturating_sub(1)
+                } else {
+                    end.row
+                };
+                last = last.min(total - 1);
+                while last > start.row && blank(last) {
+                    last -= 1;
+                }
+                if last > start.row {
+                    found.push(Fold {
+                        line: start.row,
+                        last,
+                    });
+                }
+            }
+        }
+        // The larger first among those that start together, and then
+        // only that one.
+        found.sort_by(|a, b| a.line.cmp(&b.line).then(b.last.cmp(&a.last)));
+        found.dedup_by_key(|fold| fold.line);
+        found
+    }
+
+    /// Every fold that starts on one of `lines` of `text`, in the order
+    /// of the lines: what the pack names (`queries/folds.scm`), and by
+    /// indentation everything else. Where both would fold a line, the
+    /// pack's is the fold. Before the first parse it is indentation
+    /// alone; after an edit and before the next parse, the pack's part
+    /// comes from the old tree, moved along with the edits.
+    #[must_use]
+    pub fn folds(&self, text: &Rope, lines: Range<usize>, tab_width: usize) -> Vec<Fold> {
+        let mut found = generic::folds(text, lines.clone(), tab_width);
+        for named in self.named_folds(text, lines.clone()) {
+            if !lines.contains(&named.line) {
+                continue;
+            }
+            match found.iter_mut().find(|fold| fold.line == named.line) {
+                Some(fold) => *fold = named,
+                None => found.push(named),
+            }
+        }
+        found.sort_by_key(|fold| fold.line);
+        found
+    }
+
+    /// The lines of `lines` that a fold starts on, in order, without
+    /// finding where the ones that fold by indentation end.
+    #[must_use]
+    pub fn fold_starts(&self, text: &Rope, lines: Range<usize>, tab_width: usize) -> Vec<usize> {
+        let mut starts = generic::fold_starts(text, lines.clone(), tab_width);
+        starts.extend(
+            self.named_folds(text, lines.clone())
+                .iter()
+                .map(|fold| fold.line)
+                .filter(|line| lines.contains(line)),
+        );
+        starts.sort_unstable();
+        starts.dedup();
+        starts
+    }
+
+    /// Whether a fold starts on `line`.
+    #[must_use]
+    pub fn can_fold(&self, text: &Rope, line: usize, tab_width: usize) -> bool {
+        generic::can_fold(text, line, tab_width)
+            || self
+                .named_folds(text, line..line.saturating_add(1))
+                .iter()
+                .any(|fold| fold.line == line)
+    }
+
+    /// The fold that starts on `line`, or else the innermost one that
+    /// `line` is one of the lines of. None for a line that is in
+    /// nothing.
+    #[must_use]
+    pub fn fold_around(&self, text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
+        // Everything the pack names that touches the line: what starts
+        // on it, and what it is inside.
+        let named = self.named_folds(text, line..line.saturating_add(1));
+        if let Some(own) = named.iter().find(|fold| fold.line == line) {
+            return Some(*own);
+        }
+        let by_indent = generic::fold_around(text, line, tab_width);
+        if by_indent.is_some_and(|fold| fold.line == line) {
+            return by_indent;
+        }
+        let around = named
+            .iter()
+            .filter(|fold| fold.line < line && fold.last >= line)
+            .max_by_key(|fold| fold.line)
+            .copied();
+        // The innermost: the one that starts last. The pack's, of two
+        // that start together.
+        match (around, by_indent) {
+            (Some(named), Some(indented)) if indented.line > named.line => Some(indented),
+            (Some(named), _) => Some(named),
+            (None, indented) => indented,
         }
     }
 

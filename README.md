@@ -9,8 +9,8 @@ saves real files:
 multiple cursors, undo, input methods, files in any common encoding,
 tabs, and windows split into panes with Ghostty's split keys.
 Seventeen languages are colored from language packs, and the editor
-comments, indents, selects, matches brackets, and lists symbols by
-what the language says. A window opens on a folder: its tree, a file
+comments, indents, selects, matches brackets, folds, and lists symbols
+by what the language says. A window opens on a folder: its tree, a file
 finder, what kind of project it is, and its tasks. Find works in a
 document and across the folder, with replace in both and pins that
 keep a term picked out everywhere. There is no language server and no

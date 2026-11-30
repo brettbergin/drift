@@ -97,6 +97,10 @@ terminal split an editor.
 | `view.sidebar` | Sidebar: show or hide what is down the left of a window opened on a folder: its tree, or the search panel | `cmd+b` |
 | `view.files` | Show Files: the folder's tree, where the search panel was, with the keyboard in it | `cmd+shift+e` |
 | `view.language` | Set Language...: put the file in a language whatever it is called, or back to Automatic | |
+| `view.fold` | Fold: put away, under the line it starts on, whatever the caret is in: what is indented under a line, a Markdown section, a TOML table. A click on a line's mark in the margin does the same for what that line starts | `cmd+opt+[` |
+| `view.unfold` | Unfold: show what is folded under the caret's line; so does a click on its mark or on the dots after it | `cmd+opt+]` |
+| `view.fold_all` | Fold All: fold everything that can be, at every depth | |
+| `view.unfold_all` | Unfold All: show every line | |
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
 | `go.file` | Go to File...: a list of the folder's files that narrows as you type some of a path; what git ignores is left out | `cmd+p` |
 | `go.line` | Go to Line... | `ctrl+g` |

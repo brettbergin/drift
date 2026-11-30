@@ -117,6 +117,13 @@ public enum MainMenu {
             ShellCommand("view.soft_wrap", "Soft Wrap", #selector(EditorWindowController.toggleSoftWrap(_:)), "ctrl+shift+cmd+l"),
             ShellCommand("view.language", "Set Language...", #selector(EditorWindowController.showSetLanguage(_:))),
             nil,
+            // Xcode's keys for folding are Cmd+Option+Left and Right,
+            // which here move between panes.
+            ShellCommand("view.fold", "Fold", #selector(EditorView.fold(_:)), "cmd+opt+["),
+            ShellCommand("view.unfold", "Unfold", #selector(EditorView.unfold(_:)), "cmd+opt+]"),
+            ShellCommand("view.fold_all", "Fold All", #selector(EditorView.foldAll(_:))),
+            ShellCommand("view.unfold_all", "Unfold All", #selector(EditorView.unfoldAll(_:))),
+            nil,
             ShellCommand("view.sidebar", "Sidebar", #selector(EditorWindowController.toggleSidebar(_:)), "cmd+b"),
             ShellCommand("view.files", "Show Files", #selector(EditorWindowController.showFiles(_:)), "cmd+shift+e"),
         ]),

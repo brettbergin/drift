@@ -212,6 +212,11 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case editUndo = "edit.undo"
     case findNext = "find.next"
     case findReplace = "find.replace"
+    case foldAll = "fold.all"
+    case foldAt = "fold.at"
+    case foldNone = "fold.none"
+    case foldOpen = "fold.open"
+    case foldToggle = "fold.toggle"
     case highlightClear = "highlight.clear"
     case highlightList = "highlight.list"
     case highlightSet = "highlight.set"
@@ -308,6 +313,17 @@ public struct DocumentChange: Decodable, Equatable, Sendable {
     public let caret: TextPosition
     /// The primary selection.
     public let selection: TextRange
+    /// The lines the view has folded away, as stretches of them: each
+    /// its first line and its last.
+    private let hidden: [[UInt64]]
+
+    /// Which of the document's lines the view shows: all of them less
+    /// the ones it has folded away.
+    public var folds: FoldMap {
+        FoldMap(hidden: hidden.compactMap { stretch in
+            stretch.count == 2 && stretch[0] <= stretch[1] ? stretch[0]...stretch[1] : nil
+        })
+    }
 }
 
 /// Everything about a document the shell shows around its text.

@@ -29,8 +29,9 @@ fn engine_version_pointer_is_stable_across_calls() {
 #[test]
 fn abi_version_matches_the_kernel() {
     assert_eq!(drift_abi_version(), drift_kernel::ABI_VERSION);
-    // 5: lines come with their marks.
-    assert_eq!(drift_abi_version(), 5);
+    // 6: a line says which line of the document it is and whether a
+    // fold starts on it, and a viewport leaves out what is folded.
+    assert_eq!(drift_abi_version(), 6);
 }
 
 /// A viewport as read back through its pointers: the header, the text of
@@ -220,6 +221,45 @@ fn the_marks_of_a_line_are_readable_through_pointers() {
             (1, 2, drift_kernel::MARK_BRACKET),
             (3, 4, drift_kernel::MARK_BRACKET)
         ]
+    );
+}
+
+#[test]
+fn a_line_says_which_it_is_and_whether_a_fold_starts_on_it() {
+    let engine = Handle::new();
+    let doc = engine.result("doc.new", json!({"text": "a\n  b\n  c\nd\n"}))["id"]
+        .as_u64()
+        .expect("an id");
+    // The number of each line a viewport of three lines holds, and what
+    // it says of folding there.
+    let lines = || -> Vec<(u64, u8)> {
+        let mut viewport = DriftViewport::default();
+        // SAFETY: a live engine and a viewport to fill.
+        assert!(unsafe { drift_viewport(engine.0, doc, 0, 3, &mut viewport) });
+        (0..viewport.line_count as usize)
+            // SAFETY: `lines` holds `line_count` entries until the next
+            // call on this engine.
+            .map(|index| unsafe { &*viewport.lines.add(index) })
+            .map(|line| (line.number, line.fold))
+            .collect()
+    };
+    assert_eq!(
+        lines(),
+        vec![
+            (0, drift_kernel::FOLD_CAN),
+            (1, drift_kernel::FOLD_NONE),
+            (2, drift_kernel::FOLD_NONE)
+        ]
+    );
+    engine.result("fold.at", json!({"doc": doc, "line": 0}));
+    assert_eq!(
+        lines(),
+        vec![
+            (0, drift_kernel::FOLD_FOLDED),
+            (3, drift_kernel::FOLD_NONE),
+            (4, drift_kernel::FOLD_NONE)
+        ],
+        "what is folded is left out, and the lines after it keep their numbers"
     );
 }
 

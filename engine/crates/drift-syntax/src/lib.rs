@@ -7,6 +7,7 @@ mod pack;
 mod role;
 mod syntax;
 
+pub use generic::Fold;
 pub use pack::{Comment, Detect, Grammar, Indent, Pack, Packs, Queries};
 pub use role::Role;
 pub use syntax::{Language, Languages, Span, Symbol, Syntax, parse_apart};

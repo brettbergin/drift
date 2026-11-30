@@ -20,6 +20,7 @@
 mod commands;
 mod document;
 mod estimate;
+mod fold;
 mod search;
 mod syntax;
 mod viewport;
@@ -38,8 +39,8 @@ pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
 use search::Highlight;
 pub use syntax::PARSE_NOW_BYTES;
 pub use viewport::{
-    LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET, MARK_FOUND, MAX_LINE_BYTES, ViewLine,
-    Viewport,
+    FOLD_CAN, FOLD_FOLDED, FOLD_NONE, LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET,
+    MARK_FOUND, MAX_LINE_BYTES, ViewLine, Viewport,
 };
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.
@@ -65,7 +66,10 @@ pub fn version() -> &'static str {
 /// viewport says whether more colors are on their way.
 /// 5: a line comes with its marks: the bracket by the caret and its
 /// partner.
-pub const ABI_VERSION: u32 = 5;
+/// 6: a line says which line of the document it is and whether a fold
+/// starts on it; a viewport leaves out the lines its view has folded,
+/// so its lines are no longer always one after another.
+pub const ABI_VERSION: u32 = 6;
 
 /// The name of each role a stretch of text can have, by number: what
 /// [`LineStyle::role`] counts in. The shell holds the same list.
@@ -153,6 +157,7 @@ impl Engine {
             .iter()
             .chain(workspace::COMMANDS)
             .chain(search::COMMANDS)
+            .chain(fold::COMMANDS)
         {
             engine.register(*command);
         }
@@ -239,9 +244,10 @@ impl Engine {
     }
 
     /// `count` lines from `first_line` of what the view `view` shows,
-    /// with that view's carets and selections, ready to draw. A
-    /// document's id may be given instead and means its first view. None
-    /// if there is no such view or document.
+    /// with that view's carets and selections, ready to draw: without
+    /// the lines the view has folded, so from the first line in view at
+    /// or after `first_line`. A document's id may be given instead and
+    /// means its first view. None if there is no such view or document.
     #[must_use]
     pub fn viewport(&self, view: u64, first_line: u64, count: u32) -> Option<Viewport> {
         let mut viewport = Viewport::default();
@@ -252,7 +258,8 @@ impl Engine {
     /// An estimate of how many rows the document `view` shows takes when
     /// its lines are wrapped at `columns` characters, summed over blocks
     /// of `block` lines: what a scroll bar goes by, since the shell only
-    /// measures the lines it draws. A document's id may be given instead
+    /// measures the lines it draws. Lines the view has folded take no
+    /// rows. A document's id may be given instead
     /// of a view's. None if there is no such view or document, no columns
     /// or block to count in, or the text is too large to count quickly.
     #[must_use]
@@ -272,7 +279,12 @@ impl Engine {
         estimate: &mut RowEstimate,
     ) -> bool {
         match self.locate(view) {
-            Some((document, _)) => estimate.fill(document.buffer.text(), columns, block),
+            Some((document, view)) => estimate.fill(
+                document.buffer.text(),
+                columns,
+                block,
+                &document.buffer.hidden_lines_of(view),
+            ),
             None => false,
         }
     }
@@ -326,6 +338,7 @@ impl Engine {
                 viewport.fill(&document.buffer, view, first_line, count);
                 document.paint(viewport, &mut self.languages.borrow_mut());
                 document.mark(viewport, view, &self.highlights);
+                document.mark_folds(viewport, view);
                 true
             }
             None => false,

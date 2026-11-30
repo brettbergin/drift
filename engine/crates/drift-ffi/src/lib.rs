@@ -87,6 +87,13 @@ pub struct DriftLine {
     /// The column the text here starts at: 0 for a line of a viewport,
     /// and where a slice starts.
     pub start: u64,
+    /// Which line of the document this is, from 0. A viewport leaves
+    /// out the lines its view has folded, so its lines are in order but
+    /// not always one after another.
+    pub number: u64,
+    /// Whether a fold starts on this line: 0 no, 1 one could, 2 the
+    /// view has one. Always 0 for a slice.
+    pub fold: u8,
 }
 
 impl Default for DriftLine {
@@ -105,6 +112,8 @@ impl Default for DriftLine {
             is_long: false,
             length: 0,
             start: 0,
+            number: 0,
+            fold: 0,
         }
     }
 }
@@ -132,6 +141,8 @@ fn lend(viewport: &Viewport, line: &drift_kernel::ViewLine) -> DriftLine {
         is_long: line.long,
         length: line.length,
         start: line.start,
+        number: line.number,
+        fold: line.fold,
     }
 }
 

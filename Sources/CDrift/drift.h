@@ -97,12 +97,24 @@ typedef struct {
                      // text, carets or spans; ask for them with drift_line_slice
     uint64_t length; // UTF-16 units in the whole line
     uint64_t start;  // the column this text starts at: 0 for a line, a slice's start
+    uint64_t number; // which line of the document this is, from 0
+    uint8_t fold;    // whether a fold starts here: DRIFT_FOLD_NONE, _CAN or _FOLDED;
+                     // always DRIFT_FOLD_NONE for a slice
 } DriftLine;
 
-// A window of consecutive lines of one document, as one view shows it.
+// No fold starts on the line.
+#define DRIFT_FOLD_NONE 0
+// Something could be folded under the line.
+#define DRIFT_FOLD_CAN 1
+// The view has something folded under the line.
+#define DRIFT_FOLD_FOLDED 2
+
+// A window of the lines one view shows of one document: consecutive, but for
+// the lines the view has folded, which are left out. Each line says which
+// line of the document it is.
 typedef struct {
     uint64_t revision;       // unchanged means the text is unchanged
-    uint64_t total_lines;    // lines in the whole document
+    uint64_t total_lines;    // lines in the whole document, folded or not
     uint64_t first_line;     // number of the first line at `lines`
     uint64_t primary_line;   // where the primary caret is, in or out of view
     uint32_t primary_column; // in UTF-16 units
@@ -112,10 +124,11 @@ typedef struct {
                   // document is still being parsed, ask again shortly
 } DriftViewport;
 
-// Fills `out` with `line_count` lines from `first_line` of what the view
-// `view` shows, with that view's carets and selections. A document's id may
-// be given instead and means the document's first view. False if there is no
-// such view or document, or an argument is NULL.
+// Fills `out` with `line_count` lines of what the view `view` shows, with
+// that view's carets and selections, from the first line in view at or after
+// `first_line`: lines the view has folded are stepped over. A document's id
+// may be given instead and means the document's first view. False if there is
+// no such view or document, or an argument is NULL.
 //
 // Everything `out` points to is borrowed: valid until the next
 // drift_viewport on this engine, or a drift_send that changes the document.
@@ -152,7 +165,8 @@ typedef struct {
 // takes when its lines are wrapped at `columns` characters, in blocks of
 // `block` lines. The shell wraps with its font and only measures the lines it
 // draws; this is what its scroll bar goes by for the rest. A line counts by
-// its length in UTF-16 units. A document's id may be given instead of a
+// its length in UTF-16 units, and a line the view has folded takes no rows.
+// A document's id may be given instead of a
 // view's. False if there is no such view or document, `columns` or `block` is
 // zero, an argument is NULL, or the text is too large to count quickly.
 //

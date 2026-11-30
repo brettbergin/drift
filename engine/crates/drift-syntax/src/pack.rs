@@ -104,6 +104,9 @@ pub struct Queries {
     pub injections: Vec<String>,
     /// What a file defines. `tags.scm` unless listed.
     pub tags: Vec<String>,
+    /// What folds where indentation does not say. `folds.scm` unless
+    /// listed.
+    pub folds: Vec<String>,
 }
 
 /// How to tell a file is in a language.
@@ -131,6 +134,7 @@ struct QueriesFile {
     highlights: Option<Vec<String>>,
     injections: Option<Vec<String>>,
     tags: Option<Vec<String>>,
+    folds: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -215,6 +219,10 @@ impl Pack {
                     .queries
                     .tags
                     .unwrap_or_else(|| vec!["tags.scm".to_string()]),
+                folds: file
+                    .queries
+                    .folds
+                    .unwrap_or_else(|| vec!["folds.scm".to_string()]),
             },
             detect: Detect {
                 extensions: lower(file.detect.extensions),

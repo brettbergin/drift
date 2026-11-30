@@ -100,6 +100,13 @@ public final class EditorDocument {
         let view: ViewID
     }
 
+    private struct AtLine: Encodable {
+        let doc: DocumentID
+        let view: ViewID
+        /// Left out, the command goes by where the cursors are.
+        let line: UInt64?
+    }
+
     private struct Text: Encodable {
         let doc: DocumentID
         let view: ViewID
@@ -356,6 +363,49 @@ public final class EditorDocument {
     @discardableResult
     public func selectNextOccurrence() throws(EngineError) -> DocumentChange {
         try change(.cursorSelectNextOccurrence, target)
+    }
+
+    // MARK: Folding
+
+    // Folds are this view's: another pane on the same document folds
+    // for itself. What every command answers says which lines this view
+    // has folded away (`DocumentChange.folds`).
+
+    /// Puts away, under the line it starts on, what `line` starts or
+    /// the innermost thing `line` is in: by indentation, or as the
+    /// language's pack names things. With no line, where each cursor
+    /// is. A cursor in what goes is moved to the end of the line it is
+    /// folded under.
+    @discardableResult
+    public func fold(at line: UInt64? = nil) throws(EngineError) -> DocumentChange {
+        try change(.foldAt, AtLine(doc: id, view: view, line: line))
+    }
+
+    /// Shows what is folded under `line`; or, if `line` is itself
+    /// folded away, shows it. With no line, where each cursor is.
+    @discardableResult
+    public func unfold(at line: UInt64? = nil) throws(EngineError) -> DocumentChange {
+        try change(.foldOpen, AtLine(doc: id, view: view, line: line))
+    }
+
+    /// What a click in a line's margin does: shows what is folded
+    /// under `line`, or else puts away what `line` starts. Nothing for
+    /// a line that starts nothing.
+    @discardableResult
+    public func toggleFold(at line: UInt64) throws(EngineError) -> DocumentChange {
+        try change(.foldToggle, AtLine(doc: id, view: view, line: line))
+    }
+
+    /// Folds everything that can be, at every depth.
+    @discardableResult
+    public func foldAll() throws(EngineError) -> DocumentChange {
+        try change(.foldAll, target)
+    }
+
+    /// Shows every line.
+    @discardableResult
+    public func unfoldAll() throws(EngineError) -> DocumentChange {
+        try change(.foldNone, target)
     }
 
     /// Puts every cursor that is by a bracket just before that
