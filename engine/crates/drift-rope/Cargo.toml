@@ -1,0 +1,13 @@
+[package]
+name = "drift-rope"
+description = "drift's text storage: a persistent rope that counts bytes, UTF-16 units, and lines."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+memchr = "2"
+
+[lints]
+workspace = true

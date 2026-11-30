@@ -15,6 +15,13 @@ name = "drift-kernel"
 version = "0.0.1"
 
 [[package]]
+name = "drift-rope"
+version = "0.0.1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "drift-spike-text"
 version = "0.0.1"
 dependencies = [
