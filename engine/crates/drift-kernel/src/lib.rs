@@ -1,7 +1,10 @@
 //! The drift engine kernel: what the shell talks to and what every feature
 //! builds on.
 //!
-//! - An [`Engine`] owns the open documents.
+//! - An [`Engine`] owns the open documents. Each is seen through one or
+//!   more views, one for each pane showing it, and each view has cursors
+//!   of its own. A command says which view it acts through, or names only
+//!   the document and gets its first view.
 //! - Everything the shell asks of it is a **named command** with JSON
 //!   arguments and a JSON result ([`Engine::run`]). Menus, keys, the
 //!   palette, and tests all go through the same names, and a feature adds
@@ -22,6 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 
+use commands::Target;
 use document::Document;
 pub use viewport::{LineCaret, LineSpan, MAX_LINE_BYTES, ViewLine, Viewport};
 
@@ -46,7 +50,8 @@ pub const ABI_VERSION: u32 = 2;
 #[derive(Debug)]
 pub struct CommandError {
     /// A stable word the shell can switch on: `unknown_command`,
-    /// `bad_arguments`, `no_such_document`, `no_path`, `io`, `bad_request`.
+    /// `bad_arguments`, `no_such_document`, `no_such_view`, `last_view`,
+    /// `no_path`, `io`, `bad_request`.
     pub code: &'static str,
     /// For a person.
     pub message: String,
@@ -78,6 +83,8 @@ pub struct CommandSpec {
 /// Not thread-safe. The shell calls it from one thread.
 pub struct Engine {
     documents: HashMap<u64, Document>,
+    /// The document each open view belongs to.
+    views: HashMap<u64, u64>,
     last_id: u64,
     commands: BTreeMap<&'static str, CommandSpec>,
 }
@@ -94,6 +101,7 @@ impl Engine {
     pub fn new() -> Self {
         let mut engine = Self {
             documents: HashMap::new(),
+            views: HashMap::new(),
             last_id: 0,
             commands: BTreeMap::new(),
         };
@@ -154,30 +162,88 @@ impl Engine {
         .to_string()
     }
 
-    /// `count` lines of document `doc` from `first_line`, ready to draw.
-    /// None if there is no such document.
+    /// `count` lines from `first_line` of what the view `view` shows,
+    /// with that view's carets and selections, ready to draw. A
+    /// document's id may be given instead and means its first view. None
+    /// if there is no such view or document.
     #[must_use]
-    pub fn viewport(&self, doc: u64, first_line: u64, count: u32) -> Option<Viewport> {
+    pub fn viewport(&self, view: u64, first_line: u64, count: u32) -> Option<Viewport> {
         let mut viewport = Viewport::default();
-        self.fill_viewport(doc, first_line, count, &mut viewport)
+        self.fill_viewport(view, first_line, count, &mut viewport)
             .then_some(viewport)
     }
 
     /// As [`Engine::viewport`], into a viewport whose storage is reused.
-    /// False if there is no such document.
+    /// False if there is no such view or document.
     pub fn fill_viewport(
         &self,
-        doc: u64,
+        view: u64,
         first_line: u64,
         count: u32,
         viewport: &mut Viewport,
     ) -> bool {
-        match self.documents.get(&doc) {
-            Some(document) => {
-                viewport.fill(&document.buffer, first_line, count);
+        match self.locate(view) {
+            Some((document, view)) => {
+                viewport.fill(&document.buffer, view, first_line, count);
                 true
             }
             None => false,
+        }
+    }
+
+    /// The document that `id` shows and the number of the view to show
+    /// it through. A view's id is that view; a document's id is the
+    /// document's first view.
+    fn locate(&self, id: u64) -> Option<(&Document, usize)> {
+        if let Some(document) = self.documents.get(&id) {
+            return Some((document, 0));
+        }
+        let document = self.documents.get(self.views.get(&id)?)?;
+        Some((document, document.view_index(id)?))
+    }
+
+    /// The document a command is for and the number of the view it acts
+    /// through.
+    fn target(&mut self, target: &Target) -> Result<(&mut Document, usize), CommandError> {
+        let no_such_view =
+            |view: u64| CommandError::new("no_such_view", format!("there is no open view {view}"));
+        let (doc, view) = match (target.doc, target.view) {
+            (Some(doc), view) => (doc, view),
+            (None, Some(view)) => match self.views.get(&view) {
+                Some(&doc) => (doc, Some(view)),
+                None => return Err(no_such_view(view)),
+            },
+            (None, None) => {
+                return Err(CommandError::new(
+                    "bad_arguments",
+                    "name a document with \"doc\" or a view with \"view\"",
+                ));
+            }
+        };
+        let document = self.document_mut(doc)?;
+        let index = match view {
+            None => 0,
+            Some(view) => document
+                .view_index(view)
+                .ok_or_else(|| no_such_view(view))?,
+        };
+        Ok((document, index))
+    }
+
+    /// Takes in a new document and its views.
+    fn insert(&mut self, document: Document) {
+        for &view in &document.views {
+            self.views.insert(view, document.id);
+        }
+        self.documents.insert(document.id, document);
+    }
+
+    /// Forgets a document and its views.
+    fn remove(&mut self, id: u64) {
+        if let Some(document) = self.documents.remove(&id) {
+            for view in document.views {
+                self.views.remove(&view);
+            }
         }
     }
 

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
-use drift_buffer::{Buffer, IndentStyle};
+use drift_buffer::{Buffer, IndentStyle, Selections};
 use serde_json::{Value, json};
 
 /// The file a document is saved to.
@@ -19,16 +19,21 @@ pub struct FileState {
 pub struct Document {
     pub id: u64,
     pub buffer: Buffer,
+    /// The ids of the document's views, in the order the buffer has them.
+    /// Never empty.
+    pub views: Vec<u64>,
     pub file: Option<FileState>,
     pub format: FileFormat,
     pub is_binary: bool,
 }
 
 impl Document {
-    pub fn untitled(id: u64) -> Self {
+    /// A new, empty document with one view.
+    pub fn untitled(id: u64, view: u64) -> Self {
         Self {
             id,
             buffer: Buffer::new(),
+            views: vec![view],
             file: None,
             format: FileFormat {
                 encoding: Encoding::Utf8,
@@ -40,6 +45,18 @@ impl Document {
 
     pub fn path(&self) -> Option<&Path> {
         self.file.as_ref().map(|file| file.path.as_path())
+    }
+
+    /// Which of the buffer's views has the id `view`.
+    pub fn view_index(&self, view: u64) -> Option<usize> {
+        self.views.iter().position(|&id| id == view)
+    }
+
+    /// The selections of the buffer's view number `view`.
+    pub fn selections(&self, view: usize) -> &Selections {
+        self.buffer
+            .selections_of(view)
+            .unwrap_or_else(|| self.buffer.selections())
     }
 
     /// The byte offset of a line and UTF-16 column. A column past the end
@@ -76,25 +93,30 @@ impl Document {
     }
 
     /// What every editing and cursor command answers with: enough for the
-    /// shell to follow the caret without asking again.
-    pub fn change(&self, changed: bool) -> Value {
+    /// shell to follow the caret of the view it acted through without
+    /// asking again. `view` is that view's number in the buffer.
+    pub fn change(&self, view: usize, changed: bool) -> Value {
         let text = self.buffer.text();
-        let primary = self.buffer.selections().primary();
+        let selections = self.selections(view);
+        let primary = selections.primary();
         json!({
+            "view": self.views.get(view),
             "changed": changed,
             "revision": self.buffer.revision(),
             "lines": text.len_lines(),
             "dirty": self.buffer.is_dirty(),
-            "cursors": self.buffer.selections().len(),
+            "cursors": selections.len(),
             "caret": self.position(primary.head),
             "selection": {"start": text.byte_to_utf16(primary.start()), "end": text.byte_to_utf16(primary.end())},
         })
     }
 
-    /// Everything about the document the shell shows around the text.
-    pub fn info(&self) -> Value {
+    /// Everything about the document the shell shows around the text,
+    /// with the cursors of the buffer's view number `view`.
+    pub fn info(&self, view: usize) -> Value {
         let text = self.buffer.text();
-        let primary = self.buffer.selections().primary();
+        let selections = self.selections(view);
+        let primary = selections.primary();
         let name = self.path().and_then(Path::file_name).map_or_else(
             || "untitled".to_owned(),
             |name| name.to_string_lossy().into_owned(),
@@ -113,6 +135,7 @@ impl Document {
         };
         json!({
             "id": self.id,
+            "view": self.views.get(view),
             "path": self.path().map(|path| path.to_string_lossy().into_owned()),
             "name": name,
             "dirty": self.buffer.is_dirty(),
@@ -135,7 +158,7 @@ impl Document {
             "indent_width": indent_width,
             "binary": self.is_binary,
             "disk": disk,
-            "cursors": self.buffer.selections().len(),
+            "cursors": selections.len(),
             "caret": self.position(primary.head),
             "selection": {"start": text.byte_to_utf16(primary.start()), "end": text.byte_to_utf16(primary.end())},
         })

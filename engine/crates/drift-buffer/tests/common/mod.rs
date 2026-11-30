@@ -54,13 +54,24 @@ pub fn buffer(spec: &str) -> Buffer {
     buffer
 }
 
-/// Renders a buffer back into the notation.
+/// Renders a buffer back into the notation, with the cursors of the view
+/// commands act on.
 #[allow(dead_code)]
 pub fn show(buffer: &Buffer) -> String {
+    render(buffer, buffer.selections())
+}
+
+/// Renders a buffer with the cursors of one of its views.
+#[allow(dead_code)]
+pub fn show_view(buffer: &Buffer, view: usize) -> String {
+    render(buffer, buffer.selections_of(view).expect("the view exists"))
+}
+
+fn render(buffer: &Buffer, selections: &Selections) -> String {
     let mut text = buffer.text().to_string();
     // (offset, order within the offset, marker), inserted from the back.
     let mut marks: Vec<(usize, u8, &str)> = Vec::new();
-    for selection in buffer.selections().items() {
+    for selection in selections.items() {
         if selection.is_empty() {
             marks.push((selection.head, 1, "|"));
         } else if selection.head > selection.anchor {

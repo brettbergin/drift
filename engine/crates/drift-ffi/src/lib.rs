@@ -64,7 +64,7 @@ pub struct DriftLine {
     pub truncated: bool,
 }
 
-/// A window of consecutive lines of one document.
+/// A window of consecutive lines of one document, as one view shows it.
 #[repr(C)]
 pub struct DriftViewport {
     /// The document's revision; unchanged means the text is unchanged.
@@ -162,8 +162,10 @@ pub unsafe extern "C" fn drift_send(
     state.response.as_ptr()
 }
 
-/// Fills `out` with `line_count` lines of document `doc` from `first_line`.
-/// False if there is no such document or an argument is null.
+/// Fills `out` with `line_count` lines from `first_line` of what the view
+/// `view` shows, with that view's carets and selections. A document's id
+/// may be given instead and means the document's first view. False if
+/// there is no such view or document, or an argument is null.
 ///
 /// Everything `out` points to is borrowed from the engine and valid until
 /// the next `drift_viewport` on it, or any `drift_send` that changes the
@@ -176,7 +178,7 @@ pub unsafe extern "C" fn drift_send(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn drift_viewport(
     engine: *mut DriftEngine,
-    doc: u64,
+    view: u64,
     first_line: u64,
     line_count: u32,
     out: *mut DriftViewport,
@@ -191,7 +193,7 @@ pub unsafe extern "C" fn drift_viewport(
     let filled = catch_unwind(AssertUnwindSafe(|| {
         if !state
             .engine
-            .fill_viewport(doc, first_line, line_count, &mut state.viewport)
+            .fill_viewport(view, first_line, line_count, &mut state.viewport)
         {
             return false;
         }

@@ -28,12 +28,24 @@ fn io_error(error: &std::io::Error) -> CommandError {
     CommandError::new("io", error.to_string())
 }
 
+/// Which document a command is for, and through which of its views.
+///
+/// `view` names a view. `doc` alone means that document's first view,
+/// which is all a caller that never splits needs. Given both, the view
+/// must be one of the document's.
+#[derive(Deserialize)]
+pub(crate) struct Target {
+    pub(crate) doc: Option<u64>,
+    pub(crate) view: Option<u64>,
+}
+
 #[derive(Deserialize)]
 struct NoArgs {}
 
 #[derive(Deserialize)]
 struct DocArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
 }
 
 #[derive(Deserialize)]
@@ -43,26 +55,30 @@ struct PathArgs {
 
 #[derive(Deserialize)]
 struct SaveArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     path: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct TextArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     text: String,
 }
 
 #[derive(Deserialize)]
 struct RangeArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     start: u64,
     end: u64,
 }
 
 #[derive(Deserialize)]
 struct ReplaceArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     start: u64,
     end: u64,
     text: String,
@@ -81,7 +97,8 @@ enum DeletionArg {
 
 #[derive(Deserialize)]
 struct DeleteArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     what: DeletionArg,
 }
 
@@ -104,7 +121,8 @@ enum MotionArg {
 
 #[derive(Deserialize)]
 struct MoveArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     motion: MotionArg,
     #[serde(default)]
     extend: bool,
@@ -119,7 +137,8 @@ fn default_page() -> usize {
 
 #[derive(Deserialize)]
 struct PositionArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     line: u64,
     column: u64,
     #[serde(default)]
@@ -128,42 +147,43 @@ struct PositionArgs {
 
 #[derive(Deserialize)]
 struct DirectionArgs {
-    doc: u64,
+    #[serde(flatten)]
+    target: Target,
     direction: i64,
 }
 
-/// Runs `action` on a document's buffer and answers with what changed.
+/// Runs `action` on the cursors of the view `target` names and answers
+/// with what changed.
 fn edit(
     engine: &mut Engine,
-    doc: u64,
+    target: &Target,
     action: impl FnOnce(&mut Buffer),
 ) -> Result<Value, CommandError> {
-    let document = engine.document_mut(doc)?;
-    let before = document.buffer.revision();
-    action(&mut document.buffer);
-    Ok(document.change(document.buffer.revision() != before))
+    with_document(engine, target, |document| action(&mut document.buffer))
 }
 
-/// Runs `action` on a document and answers with what changed.
+/// Runs `action` on a document, with its buffer set to act on the view
+/// `target` names, and answers with what changed.
 fn with_document(
     engine: &mut Engine,
-    doc: u64,
+    target: &Target,
     action: impl FnOnce(&mut Document),
 ) -> Result<Value, CommandError> {
-    let document = engine.document_mut(doc)?;
+    let (document, view) = engine.target(target)?;
+    document.buffer.set_current_view(view);
     let before = document.buffer.revision();
     action(document);
-    Ok(document.change(document.buffer.revision() != before))
+    Ok(document.change(view, document.buffer.revision() != before))
 }
 
 // MARK: Documents
 
 fn doc_new(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     parse::<NoArgs>(args)?;
-    let id = engine.next_id();
-    let document = Document::untitled(id);
-    let info = document.info();
-    engine.documents.insert(id, document);
+    let (id, view) = (engine.next_id(), engine.next_id());
+    let document = Document::untitled(id, view);
+    let info = document.info(0);
+    engine.insert(document);
     Ok(info)
 }
 
@@ -175,13 +195,14 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .values()
         .find(|document| document.path() == Some(path.as_path()))
     {
-        return Ok(open.info());
+        return Ok(open.info(0));
     }
     let loaded = file::load(&path).map_err(|error| io_error(&error))?;
-    let id = engine.next_id();
+    let (id, view) = (engine.next_id(), engine.next_id());
     let document = Document {
         id,
         buffer: Buffer::from_rope(loaded.text),
+        views: vec![view],
         file: Some(FileState {
             path,
             stamp: loaded.stamp,
@@ -189,27 +210,28 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         format: loaded.format,
         is_binary: loaded.is_binary,
     };
-    let info = document.info();
-    engine.documents.insert(id, document);
+    let info = document.info(0);
+    engine.insert(document);
     Ok(info)
 }
 
 fn doc_close(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    engine.document_mut(doc)?;
-    engine.documents.remove(&doc);
+    let DocArgs { target } = parse(args)?;
+    let id = engine.target(&target)?.0.id;
+    engine.remove(id);
     Ok(Value::Null)
 }
 
 fn doc_info(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    Ok(engine.document_mut(doc)?.info())
+    let DocArgs { target } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    Ok(document.info(view))
 }
 
 fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let SaveArgs { doc, path } = parse(args)?;
-    let document = engine.document_mut(doc)?;
-    let target = match (path, document.path()) {
+    let SaveArgs { target, path } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    let file = match (path, document.path()) {
         (Some(path), _) => PathBuf::from(path),
         (None, Some(path)) => path.to_path_buf(),
         (None, None) => {
@@ -219,43 +241,52 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             ));
         }
     };
-    let saved = file::save(&target, document.buffer.text(), document.format)
+    let saved = file::save(&file, document.buffer.text(), document.format)
         .map_err(|error| io_error(&error))?;
     // Canonical now that the file exists, so opening it again finds this
     // document.
-    let path = fs::canonicalize(&target).unwrap_or(target);
+    let path = fs::canonicalize(&file).unwrap_or(file);
     document.file = Some(FileState {
         path,
         stamp: saved.stamp,
     });
     document.format = saved.format;
     document.buffer.mark_saved();
-    Ok(document.info())
+    Ok(document.info(view))
 }
 
 fn doc_reload(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    let document = engine.document_mut(doc)?;
+    let DocArgs { target } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
     let Some(path) = document.path().map(PathBuf::from) else {
         return Err(CommandError::new("no_path", "this document is not a file"));
     };
     let loaded = file::load(&path).map_err(|error| io_error(&error))?;
-    // Keep the caret near where it was.
-    let caret = document.buffer.selections().primary().head;
-    document.buffer = Buffer::from_rope(loaded.text);
-    document.buffer.set_selections(Selections::caret(caret));
+    // Every view keeps its caret near where it was.
+    let carets: Vec<usize> = (0..document.buffer.view_count())
+        .map(|view| document.selections(view).primary().head)
+        .collect();
+    let mut buffer = Buffer::from_rope(loaded.text);
+    for (view, &caret) in carets.iter().enumerate() {
+        if view > 0 {
+            buffer.add_view(0);
+        }
+        buffer.set_current_view(view);
+        buffer.set_selections(Selections::caret(caret));
+    }
+    document.buffer = buffer;
     document.file = Some(FileState {
         path,
         stamp: loaded.stamp,
     });
     document.format = loaded.format;
     document.is_binary = loaded.is_binary;
-    Ok(document.info())
+    Ok(document.info(view))
 }
 
 fn doc_text(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let RangeArgs { doc, start, end } = parse(args)?;
-    let document = engine.document_mut(doc)?;
+    let RangeArgs { target, start, end } = parse(args)?;
+    let (document, _) = engine.target(&target)?;
     let (start, end) = (
         document.offset_at_utf16(start),
         document.offset_at_utf16(end),
@@ -269,29 +300,88 @@ fn doc_text(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 }
 
 fn doc_selected_text(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    Ok(json!(engine.document_mut(doc)?.buffer.selected_text()))
+    let DocArgs { target } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    let text = document.buffer.text();
+    let selected: Vec<String> = document
+        .selections(view)
+        .items()
+        .iter()
+        .map(|item| text.slice_to_string(item.range()))
+        .collect();
+    Ok(json!(selected))
+}
+
+// MARK: Views
+
+#[derive(Deserialize)]
+struct ViewArgs {
+    view: u64,
+}
+
+/// Another view of a document, with its cursors where those of the view
+/// it was opened from are: what a split shows at first.
+fn view_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let id = engine.next_id();
+    let (document, from) = engine.target(&target)?;
+    let Some(view) = document.buffer.add_view(from) else {
+        return Err(CommandError::new(
+            "no_such_view",
+            "the view to open from is gone",
+        ));
+    };
+    document.views.push(id);
+    let (doc, opened) = (document.id, document.change(view, false));
+    engine.views.insert(id, doc);
+    Ok(opened)
+}
+
+/// Closes one view of a document that has others. The document's last
+/// view goes when the document is closed.
+fn view_close(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ViewArgs { view } = parse(args)?;
+    let target = Target {
+        doc: None,
+        view: Some(view),
+    };
+    let (document, index) = engine.target(&target)?;
+    if !document.buffer.remove_view(index) {
+        return Err(CommandError::new(
+            "last_view",
+            "this is the document's only view; close the document instead",
+        ));
+    }
+    document.views.remove(index);
+    engine.views.remove(&view);
+    Ok(Value::Null)
+}
+
+fn view_state(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    Ok(document.change(view, false))
 }
 
 // MARK: Editing
 
 fn edit_insert(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let TextArgs { doc, text } = parse(args)?;
-    edit(engine, doc, |buffer| buffer.insert(&text))
+    let TextArgs { target, text } = parse(args)?;
+    edit(engine, &target, |buffer| buffer.insert(&text))
 }
 
 fn edit_paste(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let TextArgs { doc, text } = parse(args)?;
-    edit(engine, doc, |buffer| buffer.paste(&text))
+    let TextArgs { target, text } = parse(args)?;
+    edit(engine, &target, |buffer| buffer.paste(&text))
 }
 
 fn edit_newline(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::newline)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::newline)
 }
 
 fn edit_delete(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DeleteArgs { doc, what } = parse(args)?;
+    let DeleteArgs { target, what } = parse(args)?;
     let deletion = match what {
         DeletionArg::Backward => Deletion::Backward,
         DeletionArg::Forward => Deletion::Forward,
@@ -300,41 +390,41 @@ fn edit_delete(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         DeletionArg::ToLineStart => Deletion::ToLineStart,
         DeletionArg::ToLineEnd => Deletion::ToLineEnd,
     };
-    edit(engine, doc, |buffer| buffer.delete(deletion))
+    edit(engine, &target, |buffer| buffer.delete(deletion))
 }
 
 fn edit_indent(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::indent)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::indent)
 }
 
 fn edit_outdent(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::outdent)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::outdent)
 }
 
 fn edit_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, |buffer| {
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, |buffer| {
         buffer.undo();
     })
 }
 
 fn edit_redo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, |buffer| {
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, |buffer| {
         buffer.redo();
     })
 }
 
 fn edit_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let ReplaceArgs {
-        doc,
+        target,
         start,
         end,
         text,
     } = parse(args)?;
-    with_document(engine, doc, |document| {
+    with_document(engine, &target, |document| {
         let (start, end) = (
             document.offset_at_utf16(start),
             document.offset_at_utf16(end),
@@ -344,20 +434,20 @@ fn edit_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
 }
 
 fn edit_begin_group(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::begin_undo_group)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::begin_undo_group)
 }
 
 fn edit_end_group(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::end_undo_group)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::end_undo_group)
 }
 
 // MARK: Cursors
 
 fn cursor_move(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let MoveArgs {
-        doc,
+        target,
         motion,
         extend,
         lines,
@@ -376,25 +466,27 @@ fn cursor_move(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         MotionArg::DocumentStart => Motion::DocumentStart,
         MotionArg::DocumentEnd => Motion::DocumentEnd,
     };
-    edit(engine, doc, |buffer| buffer.move_cursors(motion, extend))
+    edit(engine, &target, |buffer| {
+        buffer.move_cursors(motion, extend)
+    })
 }
 
 fn cursor_set(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let PositionArgs {
-        doc,
+        target,
         line,
         column,
         extend,
     } = parse(args)?;
-    with_document(engine, doc, |document| {
+    with_document(engine, &target, |document| {
         let offset = document.offset_at(line, column);
         document.buffer.set_cursor(offset, extend);
     })
 }
 
 fn cursor_set_range(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let RangeArgs { doc, start, end } = parse(args)?;
-    with_document(engine, doc, |document| {
+    let RangeArgs { target, start, end } = parse(args)?;
+    with_document(engine, &target, |document| {
         let (start, end) = (
             document.offset_at_utf16(start),
             document.offset_at_utf16(end),
@@ -407,31 +499,37 @@ fn cursor_set_range(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
 
 fn cursor_add(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let PositionArgs {
-        doc, line, column, ..
+        target,
+        line,
+        column,
+        ..
     } = parse(args)?;
-    with_document(engine, doc, |document| {
+    with_document(engine, &target, |document| {
         let offset = document.offset_at(line, column);
         document.buffer.add_cursor(offset);
     })
 }
 
 fn cursor_add_vertically(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DirectionArgs { doc, direction } = parse(args)?;
-    edit(engine, doc, |buffer| {
+    let DirectionArgs { target, direction } = parse(args)?;
+    edit(engine, &target, |buffer| {
         buffer.add_cursor_vertically(direction.signum() as isize)
     })
 }
 
 fn cursor_select_all(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::select_all)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::select_all)
 }
 
 fn cursor_select_word(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let PositionArgs {
-        doc, line, column, ..
+        target,
+        line,
+        column,
+        ..
     } = parse(args)?;
-    with_document(engine, doc, |document| {
+    with_document(engine, &target, |document| {
         let offset = document.offset_at(line, column);
         document.buffer.select_word_at(offset);
     })
@@ -439,22 +537,25 @@ fn cursor_select_word(engine: &mut Engine, args: Value) -> Result<Value, Command
 
 fn cursor_select_line(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let PositionArgs {
-        doc, line, column, ..
+        target,
+        line,
+        column,
+        ..
     } = parse(args)?;
-    with_document(engine, doc, |document| {
+    with_document(engine, &target, |document| {
         let offset = document.offset_at(line, column);
         document.buffer.select_line_at(offset);
     })
 }
 
 fn cursor_keep_primary(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::keep_primary_selection)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::keep_primary_selection)
 }
 
 fn cursor_select_next_occurrence(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { doc } = parse(args)?;
-    edit(engine, doc, Buffer::select_next_occurrence)
+    let DocArgs { target } = parse(args)?;
+    edit(engine, &target, Buffer::select_next_occurrence)
 }
 
 // MARK: The registry
@@ -620,5 +721,20 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "edit.undo",
         title: "Undo",
         run: edit_undo,
+    },
+    CommandSpec {
+        name: "view.close",
+        title: "Close View",
+        run: view_close,
+    },
+    CommandSpec {
+        name: "view.open",
+        title: "Open Another View",
+        run: view_open,
+    },
+    CommandSpec {
+        name: "view.state",
+        title: "View State",
+        run: view_state,
     },
 ];

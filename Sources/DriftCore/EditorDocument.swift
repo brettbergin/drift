@@ -26,53 +26,91 @@ public enum Motion: String, Encodable, Sendable, CaseIterable {
     case documentEnd = "document_end"
 }
 
-/// One open document in an engine: the typed way to run its commands.
+/// One open document in an engine, seen through one view: the typed way
+/// to run its commands.
+///
+/// A view is a set of cursors. A window split into panes has one of these
+/// for each pane, all on the same document (`id`) and each with its own
+/// `view`; what one types, the others see, and each keeps its own place.
 ///
 /// Each method is one engine command. Editing and cursor methods answer
-/// with a `DocumentChange`, which is also kept in `state`, so a view can
-/// follow the caret without asking again.
+/// with a `DocumentChange`, which is also kept in `state`, so a pane can
+/// follow its caret without asking again.
 public final class EditorDocument {
     public let session: EngineSession
     public let id: DocumentID
-    /// What the last command reported.
+    /// The view whose cursors this object's commands move.
+    public let view: ViewID
+    /// What the last command through this view reported. A change made
+    /// through another view is not in it until `refresh`.
     public private(set) var state: DocumentChange?
 
-    private init(session: EngineSession, id: DocumentID) {
+    private init(session: EngineSession, id: DocumentID, view: ViewID) {
         self.session = session
         self.id = id
+        self.view = view
     }
 
-    /// A new, empty, unsaved document.
+    /// A new, empty, unsaved document, through its first view.
     public static func untitled(in session: EngineSession) throws(EngineError) -> EditorDocument {
         let info: DocumentInfo = try session.run(.docNew)
-        return EditorDocument(session: session, id: info.id)
+        return EditorDocument(session: session, id: info.id, view: info.view)
     }
 
-    /// The document for the file at `path`. Opening a file that is already
-    /// open gives the same document.
+    /// The document for the file at `path`, through its first view.
+    /// Opening a file that is already open gives the same document.
     public static func open(path: String, in session: EngineSession) throws(EngineError) -> EditorDocument {
         let info: DocumentInfo = try session.run(.docOpen, ["path": path])
-        return EditorDocument(session: session, id: info.id)
+        return EditorDocument(session: session, id: info.id, view: info.view)
+    }
+
+    // MARK: Views
+
+    /// Another view of this document, with its cursors where this view's
+    /// are: what a split shows at first.
+    public func openView() throws(EngineError) -> EditorDocument {
+        let opened: DocumentChange = try session.run(.viewOpen, target)
+        let other = EditorDocument(session: session, id: id, view: opened.view)
+        other.state = opened
+        return other
+    }
+
+    /// Closes this view and leaves the document open in its others. The
+    /// engine refuses to close a document's last view (`last_view`):
+    /// close the document instead.
+    public func closeView() throws(EngineError) {
+        let _: Nothing = try session.run(.viewClose, ["view": view])
+    }
+
+    /// Reads where this view's cursors are now. For after a change made
+    /// through another view, which carries these cursors along.
+    @discardableResult
+    public func refresh() throws(EngineError) -> DocumentChange {
+        try change(.viewState, target)
     }
 
     // MARK: Arguments
 
     private struct Target: Encodable {
         let doc: DocumentID
+        let view: ViewID
     }
 
     private struct Text: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let text: String
     }
 
     private struct Delete: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let what: Deletion
     }
 
     private struct Move: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let motion: Motion
         let extend: Bool
         let lines: Int?
@@ -80,6 +118,7 @@ public final class EditorDocument {
 
     private struct Place: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let line: UInt64
         let column: UInt64
         let extend: Bool
@@ -87,12 +126,14 @@ public final class EditorDocument {
 
     private struct Span: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let start: UInt64
         let end: UInt64
     }
 
     private struct Replace: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let start: UInt64
         let end: UInt64
         let text: String
@@ -100,11 +141,13 @@ public final class EditorDocument {
 
     private struct Direction: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let direction: Int
     }
 
     private struct Save: Encodable {
         let doc: DocumentID
+        let view: ViewID
         let path: String?
     }
 
@@ -115,7 +158,7 @@ public final class EditorDocument {
         return change
     }
 
-    private var target: Target { Target(doc: id) }
+    private var target: Target { Target(doc: id, view: view) }
 
     // MARK: The document
 
@@ -127,7 +170,7 @@ public final class EditorDocument {
     /// Writes the document to `path`, or to its own file when nil.
     @discardableResult
     public func save(to path: String? = nil) throws(EngineError) -> DocumentInfo {
-        try session.run(.docSave, Save(doc: id, path: path))
+        try session.run(.docSave, Save(doc: id, view: view, path: path))
     }
 
     /// Reads the file again, dropping unsaved changes and undo history.
@@ -136,13 +179,14 @@ public final class EditorDocument {
         try session.run(.docReload, target)
     }
 
+    /// Closes the document, and with it every view of it.
     public func close() throws(EngineError) {
         let _: Nothing = try session.run(.docClose, target)
     }
 
     /// The text in a UTF-16 range.
     public func text(in range: TextRange) throws(EngineError) -> String {
-        try session.run(.docText, Span(doc: id, start: range.start, end: range.end))
+        try session.run(.docText, Span(doc: id, view: view, start: range.start, end: range.end))
     }
 
     /// The text each cursor has selected, in order.
@@ -154,12 +198,12 @@ public final class EditorDocument {
 
     @discardableResult
     public func insert(_ text: String) throws(EngineError) -> DocumentChange {
-        try change(.editInsert, Text(doc: id, text: text))
+        try change(.editInsert, Text(doc: id, view: view, text: text))
     }
 
     @discardableResult
     public func paste(_ text: String) throws(EngineError) -> DocumentChange {
-        try change(.editPaste, Text(doc: id, text: text))
+        try change(.editPaste, Text(doc: id, view: view, text: text))
     }
 
     @discardableResult
@@ -169,7 +213,7 @@ public final class EditorDocument {
 
     @discardableResult
     public func delete(_ what: Deletion) throws(EngineError) -> DocumentChange {
-        try change(.editDelete, Delete(doc: id, what: what))
+        try change(.editDelete, Delete(doc: id, view: view, what: what))
     }
 
     @discardableResult
@@ -196,7 +240,7 @@ public final class EditorDocument {
     /// methods and other edits that do not come from a cursor.
     @discardableResult
     public func replace(_ range: TextRange, with text: String) throws(EngineError) -> DocumentChange {
-        try change(.editReplace, Replace(doc: id, start: range.start, end: range.end, text: text))
+        try change(.editReplace, Replace(doc: id, view: view, start: range.start, end: range.end, text: text))
     }
 
     /// Everything until `endUndoGroup` undoes as one step.
@@ -214,31 +258,31 @@ public final class EditorDocument {
     /// the page motions.
     @discardableResult
     public func move(_ motion: Motion, extend: Bool = false, pageLines: Int? = nil) throws(EngineError) -> DocumentChange {
-        try change(.cursorMove, Move(doc: id, motion: motion, extend: extend, lines: pageLines))
+        try change(.cursorMove, Move(doc: id, view: view, motion: motion, extend: extend, lines: pageLines))
     }
 
     /// Puts the cursor at a position, as a click does; with `extend`, drags
     /// the selection to it.
     @discardableResult
     public func setCursor(_ position: TextPosition, extend: Bool = false) throws(EngineError) -> DocumentChange {
-        try change(.cursorSet, Place(doc: id, line: position.line, column: position.column, extend: extend))
+        try change(.cursorSet, Place(doc: id, view: view, line: position.line, column: position.column, extend: extend))
     }
 
     @discardableResult
     public func setSelection(_ range: TextRange) throws(EngineError) -> DocumentChange {
-        try change(.cursorSetRange, Span(doc: id, start: range.start, end: range.end))
+        try change(.cursorSetRange, Span(doc: id, view: view, start: range.start, end: range.end))
     }
 
     /// Adds a cursor at a position, or removes the one already there.
     @discardableResult
     public func addCursor(_ position: TextPosition) throws(EngineError) -> DocumentChange {
-        try change(.cursorAdd, Place(doc: id, line: position.line, column: position.column, extend: false))
+        try change(.cursorAdd, Place(doc: id, view: view, line: position.line, column: position.column, extend: false))
     }
 
     /// Adds a cursor on the line below (1) or above (-1).
     @discardableResult
     public func addCursorVertically(_ direction: Int) throws(EngineError) -> DocumentChange {
-        try change(.cursorAddVertically, Direction(doc: id, direction: direction))
+        try change(.cursorAddVertically, Direction(doc: id, view: view, direction: direction))
     }
 
     @discardableResult
@@ -248,12 +292,12 @@ public final class EditorDocument {
 
     @discardableResult
     public func selectWord(at position: TextPosition) throws(EngineError) -> DocumentChange {
-        try change(.cursorSelectWord, Place(doc: id, line: position.line, column: position.column, extend: false))
+        try change(.cursorSelectWord, Place(doc: id, view: view, line: position.line, column: position.column, extend: false))
     }
 
     @discardableResult
     public func selectLine(at position: TextPosition) throws(EngineError) -> DocumentChange {
-        try change(.cursorSelectLine, Place(doc: id, line: position.line, column: position.column, extend: false))
+        try change(.cursorSelectLine, Place(doc: id, view: view, line: position.line, column: position.column, extend: false))
     }
 
     @discardableResult

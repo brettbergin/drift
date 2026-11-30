@@ -27,7 +27,9 @@ const char *drift_engine_version(void);
 // against before calling anything else.
 uint32_t drift_abi_version(void);
 
-// An engine: open documents and the commands that act on them.
+// An engine: open documents and the commands that act on them. A document is
+// seen through one or more views (one for each pane showing it), each with
+// cursors of its own; documents and views have ids from one sequence.
 typedef struct DriftEngine DriftEngine;
 
 // A new engine with no documents, or NULL if it cannot be made. Free it with
@@ -67,7 +69,7 @@ typedef struct {
     bool truncated; // the line was too long to hand over whole
 } DriftLine;
 
-// A window of consecutive lines of one document.
+// A window of consecutive lines of one document, as one view shows it.
 typedef struct {
     uint64_t revision;       // unchanged means the text is unchanged
     uint64_t total_lines;    // lines in the whole document
@@ -78,12 +80,14 @@ typedef struct {
     const DriftLine *lines;
 } DriftViewport;
 
-// Fills `out` with `line_count` lines of document `doc` from `first_line`.
-// False if there is no such document or an argument is NULL.
+// Fills `out` with `line_count` lines from `first_line` of what the view
+// `view` shows, with that view's carets and selections. A document's id may
+// be given instead and means the document's first view. False if there is no
+// such view or document, or an argument is NULL.
 //
 // Everything `out` points to is borrowed: valid until the next
 // drift_viewport on this engine, or a drift_send that changes the document.
-bool drift_viewport(DriftEngine *engine, uint64_t doc, uint64_t first_line, uint32_t line_count, DriftViewport *out);
+bool drift_viewport(DriftEngine *engine, uint64_t view, uint64_t first_line, uint32_t line_count, DriftViewport *out);
 
 #ifdef __cplusplus
 }

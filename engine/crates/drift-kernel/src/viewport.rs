@@ -84,10 +84,13 @@ impl Viewport {
     }
 
     /// Refills this viewport with `count` lines of `buffer` from
-    /// `first_line`, reusing its storage.
-    pub fn fill(&mut self, buffer: &Buffer, first_line: u64, count: u32) {
+    /// `first_line`, with the carets and selections of its view number
+    /// `view`, reusing the viewport's storage.
+    pub fn fill(&mut self, buffer: &Buffer, view: usize, first_line: u64, count: u32) {
         let rope = buffer.text();
-        let selections = buffer.selections();
+        let selections = buffer
+            .selections_of(view)
+            .unwrap_or_else(|| buffer.selections());
         let primary = selections.primary();
         self.revision = buffer.revision();
         self.total_lines = rope.len_lines() as u64;

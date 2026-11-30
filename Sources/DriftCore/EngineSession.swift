@@ -97,17 +97,26 @@ public final class EngineSession {
 
     // MARK: Drawing
 
-    /// Calls `body` with `count` lines of `document` from `firstLine`.
-    /// Returns nil if there is no such document.
+    /// Calls `body` with `count` lines from `firstLine` of what `view`
+    /// shows, with that view's carets and selections. Returns nil if there
+    /// is no such view.
     ///
     /// What `body` receives is borrowed from the engine: it must not be
     /// kept, and the engine must not be called from inside `body`.
     public func withViewport<Result>(
-        document: DocumentID, firstLine: UInt64, count: UInt32, _ body: (DriftViewport) -> Result
+        view: ViewID, firstLine: UInt64, count: UInt32, _ body: (DriftViewport) -> Result
     ) -> Result? {
         var viewport = DriftViewport()
-        guard drift_viewport(handle, document, firstLine, count, &viewport) else { return nil }
+        guard drift_viewport(handle, view, firstLine, count, &viewport) else { return nil }
         return body(viewport)
+    }
+
+    /// As `withViewport(view:)`, through the document's first view.
+    public func withViewport<Result>(
+        document: DocumentID, firstLine: UInt64, count: UInt32, _ body: (DriftViewport) -> Result
+    ) -> Result? {
+        // The engine takes a document's id to mean its first view.
+        withViewport(view: document, firstLine: firstLine, count: count, body)
     }
 }
 
@@ -119,6 +128,10 @@ public struct Nothing: Decodable, Equatable, Sendable {
 }
 
 public typealias DocumentID = UInt64
+
+/// A view of a document: one pane's cursors. Documents and views take
+/// their ids from one sequence, so no view has the id of a document.
+public typealias ViewID = UInt64
 
 /// Every engine command this shell calls. `EngineSessionTests` checks the
 /// list against what the engine registers, in both directions.
@@ -153,6 +166,9 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case editRedo = "edit.redo"
     case editReplace = "edit.replace"
     case editUndo = "edit.undo"
+    case viewClose = "view.close"
+    case viewOpen = "view.open"
+    case viewState = "view.state"
 }
 
 // MARK: What commands answer with
@@ -181,6 +197,8 @@ public struct TextRange: Codable, Equatable, Sendable {
 
 /// What every editing and cursor command answers with.
 public struct DocumentChange: Decodable, Equatable, Sendable {
+    /// The view whose cursors these are.
+    public let view: ViewID
     /// Whether the text changed.
     public let changed: Bool
     public let revision: UInt64
@@ -196,6 +214,8 @@ public struct DocumentChange: Decodable, Equatable, Sendable {
 /// Everything about a document the shell shows around its text.
 public struct DocumentInfo: Decodable, Equatable, Sendable {
     public let id: DocumentID
+    /// The view whose cursors are reported.
+    public let view: ViewID
     public let path: String?
     public let name: String
     public let dirty: Bool

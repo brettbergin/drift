@@ -132,9 +132,17 @@ enum Follow {
 }
 
 /// An open document's text and selections.
+///
+/// A buffer can be looked at through several views at once, as in a split
+/// editor. Each view has its own selections. One view is current: every
+/// command acts on its selections, and the others are carried through the
+/// change so they stay on the same text.
 pub struct Buffer {
     text: Rope,
-    selections: Selections,
+    /// The selections of each view. Never empty.
+    views: Vec<Selections>,
+    /// The view commands act on.
+    current: usize,
     history: History,
     revision: u64,
     indent: IndentStyle,
@@ -165,7 +173,8 @@ impl Buffer {
         let indent = IndentStyle::detect(&text);
         Self {
             text,
-            selections: Selections::caret(0),
+            views: vec![Selections::caret(0)],
+            current: 0,
             history: History::default(),
             revision: 0,
             indent,
@@ -178,10 +187,10 @@ impl Buffer {
         &self.text
     }
 
-    /// The selections.
+    /// The selections of the current view.
     #[must_use]
     pub fn selections(&self) -> &Selections {
-        &self.selections
+        &self.views[self.current]
     }
 
     /// Goes up by one each time the text changes, including by undo and
@@ -213,12 +222,104 @@ impl Buffer {
         self.indent = style;
     }
 
+    // MARK: Views
+
+    /// How many views the buffer has; at least one.
+    #[must_use]
+    pub fn view_count(&self) -> usize {
+        self.views.len()
+    }
+
+    /// The view commands act on.
+    #[must_use]
+    pub fn current_view(&self) -> usize {
+        self.current
+    }
+
+    /// Makes `view` the one commands act on. Changing views ends a run of
+    /// typing, so what each view typed undoes on its own. False if there
+    /// is no such view.
+    pub fn set_current_view(&mut self, view: usize) -> bool {
+        if view >= self.views.len() {
+            return false;
+        }
+        if view != self.current {
+            self.current = view;
+            self.history.seal();
+        }
+        true
+    }
+
+    /// The selections of `view`, whether or not it is the current one.
+    #[must_use]
+    pub fn selections_of(&self, view: usize) -> Option<&Selections> {
+        self.views.get(view)
+    }
+
+    /// Adds a view whose cursors start where those of view `like` are, as
+    /// a split does, and returns its number. The current view stays
+    /// current. None if there is no view `like`.
+    pub fn add_view(&mut self, like: usize) -> Option<usize> {
+        let selections = self.views.get(like)?.clone();
+        self.views.push(selections);
+        Some(self.views.len() - 1)
+    }
+
+    /// Removes a view; the ones after it move down one. If it was the
+    /// current view, the one before it becomes current. False if there is
+    /// no such view or it is the only one.
+    pub fn remove_view(&mut self, view: usize) -> bool {
+        if view >= self.views.len() || self.views.len() == 1 {
+            return false;
+        }
+        self.views.remove(view);
+        if view < self.current {
+            self.current -= 1;
+        } else if view == self.current {
+            self.current = self.current.saturating_sub(1);
+            self.history.seal();
+        }
+        true
+    }
+
+    /// Where a view that did not make a change has its selections after
+    /// it: on the same text.
+    fn carried(selections: &Selections, transaction: &Transaction) -> Selections {
+        selections.map(|item| {
+            if item.is_empty() {
+                // Text typed exactly at another view's caret goes in
+                // behind it: someone else's typing does not drag a caret.
+                return Selection::caret(transaction.map(item.head, Bias::Before));
+            }
+            // A selection keeps the text it covered and does not take in
+            // what is typed at either edge.
+            let start = transaction.map(item.start(), Bias::After);
+            let end = transaction.map(item.end(), Bias::Before).max(start);
+            if item.is_backward() {
+                Selection::new(end, start)
+            } else {
+                Selection::new(start, end)
+            }
+        })
+    }
+
+    /// Carries every view but the current one through `transaction`,
+    /// which has just been applied.
+    fn carry_other_views(&mut self, transaction: &Transaction) {
+        for view in 0..self.views.len() {
+            if view != self.current {
+                let carried = Self::carried(&self.views[view], transaction);
+                self.views[view] = self.clamped(&carried);
+            }
+        }
+    }
+
     // MARK: Selections
 
     /// Replaces the selections. Positions past the end or inside a
     /// character are pulled back to the nearest valid one.
     pub fn set_selections(&mut self, selections: Selections) {
-        self.selections = self.clamped(&selections);
+        self.views[self.current] = self.clamped(&selections);
         self.history.seal();
     }
 
@@ -235,12 +336,12 @@ impl Buffer {
     /// Moves every cursor. With `extend`, the anchors stay and the
     /// selections grow or shrink.
     pub fn move_cursors(&mut self, motion: Motion, extend: bool) {
-        let moved = self.selections.map(|selection| {
+        let moved = self.views[self.current].map(|selection| {
             let (head, goal) = self.destination(selection, motion, extend);
             let anchor = if extend { selection.anchor } else { head };
             Selection::new(anchor, head).with_goal(goal)
         });
-        self.selections = moved;
+        self.views[self.current] = moved;
         self.history.seal();
     }
 
@@ -353,14 +454,14 @@ impl Buffer {
 
     /// Selects everything.
     pub fn select_all(&mut self) {
-        self.selections = Selections::single(Selection::new(0, self.text.len_bytes()));
+        self.views[self.current] = Selections::single(Selection::new(0, self.text.len_bytes()));
         self.history.seal();
     }
 
     /// Selects the word at `offset`, as a double click does.
     pub fn select_word_at(&mut self, offset: usize) {
         let (start, end) = word_around(&self.text, offset);
-        self.selections = Selections::single(Selection::new(start, end));
+        self.views[self.current] = Selections::single(Selection::new(start, end));
         self.history.seal();
     }
 
@@ -370,7 +471,7 @@ impl Buffer {
         let line = self.text.byte_to_line(offset);
         let start = self.text.line_to_byte(line);
         let end = self.text.line_to_byte(line + 1);
-        self.selections = Selections::single(Selection::new(start, end));
+        self.views[self.current] = Selections::single(Selection::new(start, end));
         self.history.seal();
     }
 
@@ -380,11 +481,11 @@ impl Buffer {
     pub fn set_cursor(&mut self, offset: usize, extend: bool) {
         let head = self.text.floor_char_boundary(offset);
         let anchor = if extend {
-            self.selections.primary().anchor
+            self.views[self.current].primary().anchor
         } else {
             head
         };
-        self.selections = Selections::single(Selection::new(anchor, head));
+        self.views[self.current] = Selections::single(Selection::new(anchor, head));
         self.history.seal();
     }
 
@@ -392,7 +493,7 @@ impl Buffer {
     /// already there it is removed instead, unless it is the only one.
     pub fn add_cursor(&mut self, offset: usize) {
         let at = self.text.floor_char_boundary(offset);
-        let mut items = self.selections.items().to_vec();
+        let mut items = self.views[self.current].items().to_vec();
         if let Some(existing) = items
             .iter()
             .position(|item| item.is_empty() && item.head == at)
@@ -400,12 +501,12 @@ impl Buffer {
             if items.len() > 1 {
                 items.remove(existing);
                 let primary = items.len() - 1;
-                self.selections = Selections::new(items, primary);
+                self.views[self.current] = Selections::new(items, primary);
             }
         } else {
             items.push(Selection::caret(at));
             let primary = items.len() - 1;
-            self.selections = Selections::new(items, primary);
+            self.views[self.current] = Selections::new(items, primary);
         }
         self.history.seal();
     }
@@ -413,7 +514,7 @@ impl Buffer {
     /// Adds a caret on the line below the last cursor (`direction` 1) or
     /// above the first (`direction` -1), in the same column.
     pub fn add_cursor_vertically(&mut self, direction: isize) {
-        let items = self.selections.items();
+        let items = self.views[self.current].items();
         let from = if direction < 0 {
             items[0]
         } else {
@@ -431,21 +532,25 @@ impl Buffer {
         let mut all = items.to_vec();
         all.push(caret);
         let primary = all.len() - 1;
-        self.selections = Selections::new(all, primary);
+        self.views[self.current] = Selections::new(all, primary);
         self.history.seal();
     }
 
     /// Drops every selection but the primary, as Escape does.
     pub fn keep_primary_selection(&mut self) {
-        self.selections = Selections::single(self.selections.primary());
+        self.views[self.current] = Selections::single(self.views[self.current].primary());
         self.history.seal();
     }
 
     /// With a caret, selects the word under it. With a selection, also
     /// selects the next place the same text occurs, wrapping around.
     pub fn select_next_occurrence(&mut self) {
-        if self.selections.items().iter().any(Selection::is_empty) {
-            let expanded = self.selections.map(|selection| {
+        if self.views[self.current]
+            .items()
+            .iter()
+            .any(Selection::is_empty)
+        {
+            let expanded = self.views[self.current].map(|selection| {
                 if selection.is_empty() {
                     let (start, end) = word_around(&self.text, selection.head);
                     Selection::new(start, end)
@@ -453,15 +558,15 @@ impl Buffer {
                     selection
                 }
             });
-            self.selections = expanded;
+            self.views[self.current] = expanded;
             self.history.seal();
             return;
         }
-        let primary = self.selections.primary();
+        let primary = self.views[self.current].primary();
         let needle = self.text.slice_to_string(primary.range());
         let len = self.text.len_bytes();
         let taken = |at: usize| {
-            self.selections
+            self.views[self.current]
                 .items()
                 .iter()
                 .any(|item| item.start() < at + needle.len() && at < item.end())
@@ -481,10 +586,10 @@ impl Buffer {
             }
         };
         if let Some(at) = found {
-            let mut items = self.selections.items().to_vec();
+            let mut items = self.views[self.current].items().to_vec();
             items.push(Selection::new(at, at + needle.len()));
             let primary = items.len() - 1;
-            self.selections = Selections::new(items, primary);
+            self.views[self.current] = Selections::new(items, primary);
             self.history.seal();
         }
     }
@@ -492,7 +597,7 @@ impl Buffer {
     /// The text each selection covers, in order. A caret gives "".
     #[must_use]
     pub fn selected_text(&self) -> Vec<String> {
-        self.selections
+        self.views[self.current]
             .items()
             .iter()
             .map(|item| self.text.slice_to_string(item.range()))
@@ -507,7 +612,7 @@ impl Buffer {
         if transaction.is_noop() {
             return;
         }
-        let before = self.selections.clone();
+        let before = self.views[self.current].clone();
         let undo = transaction.apply(&mut self.text);
         self.revision += 1;
         let after = match follow {
@@ -523,6 +628,7 @@ impl Buffer {
             Follow::Exactly(selections) => selections,
         };
         let after = self.clamped(&after);
+        self.carry_other_views(&transaction);
         self.history.record(
             Step {
                 redo: transaction,
@@ -532,7 +638,7 @@ impl Buffer {
             &after,
             kind,
         );
-        self.selections = after;
+        self.views[self.current] = after;
     }
 
     /// Replaces every selection with the text `per_selection` gives it.
@@ -542,7 +648,7 @@ impl Buffer {
         mut per_selection: impl FnMut(usize, &Selection) -> String,
     ) {
         let edits = self
-            .selections
+            .selections()
             .items()
             .iter()
             .enumerate()
@@ -573,7 +679,7 @@ impl Buffer {
     /// of it.
     pub fn paste(&mut self, text: &str) {
         let lines: Vec<&str> = text.split('\n').collect();
-        if self.selections.len() > 1 && lines.len() == self.selections.len() {
+        if self.views[self.current].len() > 1 && lines.len() == self.views[self.current].len() {
             self.replace_selections(EditKind::Other, |index, _| {
                 lines[index].trim_end_matches('\r').to_owned()
             });
@@ -585,7 +691,7 @@ impl Buffer {
     /// Starts a new line at every cursor, indented like the line it left.
     pub fn newline(&mut self) {
         let indents: Vec<String> = self
-            .selections
+            .selections()
             .items()
             .iter()
             .map(|item| {
@@ -614,9 +720,12 @@ impl Buffer {
     /// Deletes at every cursor.
     pub fn delete(&mut self, deletion: Deletion) {
         let text = &self.text;
-        let all_carets = self.selections.items().iter().all(Selection::is_empty);
+        let all_carets = self.views[self.current]
+            .items()
+            .iter()
+            .all(Selection::is_empty);
         let mut ranges: Vec<Range<usize>> = self
-            .selections
+            .selections()
             .items()
             .iter()
             .map(|item| {
@@ -679,7 +788,7 @@ impl Buffer {
     /// selection that ends at the very start of a line does not touch it.
     fn selected_line_starts(&self) -> Vec<usize> {
         let mut starts = Vec::new();
-        for item in self.selections.items() {
+        for item in self.views[self.current].items() {
             let first = self.text.byte_to_line(item.start());
             let mut last = self.text.byte_to_line(item.end());
             if !item.is_empty() && last > first && self.text.line_to_byte(last) == item.end() {
@@ -699,10 +808,14 @@ impl Buffer {
     /// Tab. At carets, moves to the next indent stop. With a selection,
     /// indents every line it touches by one level.
     pub fn indent(&mut self) {
-        if self.selections.items().iter().all(Selection::is_empty) {
+        if self.views[self.current]
+            .items()
+            .iter()
+            .all(Selection::is_empty)
+        {
             let style = self.indent;
             let columns: Vec<usize> = self
-                .selections
+                .selections()
                 .items()
                 .iter()
                 .map(|item| self.column_of(item.head))
@@ -791,9 +904,10 @@ impl Buffer {
     fn replay(&mut self, transactions: &[Transaction], selections: &Selections) {
         for transaction in transactions {
             transaction.apply(&mut self.text);
+            self.carry_other_views(transaction);
         }
         self.revision += 1;
-        self.selections = self.clamped(selections);
+        self.views[self.current] = self.clamped(selections);
     }
 
     /// Everything until the matching [`Buffer::end_undo_group`] undoes as

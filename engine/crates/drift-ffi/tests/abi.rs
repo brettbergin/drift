@@ -207,3 +207,34 @@ fn engines_do_not_share_documents() {
     let response = two.send(&json!({"cmd": "doc.info", "args": {"doc": doc}}));
     assert_eq!(response["error"]["code"], "no_such_document");
 }
+
+#[test]
+fn each_view_has_its_own_viewport() {
+    let engine = Handle::new();
+    let opened = engine.result("doc.new", json!({}));
+    let (doc, first) = (
+        opened["id"].as_u64().expect("an id"),
+        opened["view"].as_u64().expect("a view"),
+    );
+    engine.result("edit.insert", json!({"view": first, "text": "ab"}));
+    let second = engine.result("view.open", json!({"view": first}))["view"]
+        .as_u64()
+        .expect("a view");
+    engine.result(
+        "cursor.move",
+        json!({"view": second, "motion": "document_start"}),
+    );
+
+    let (_, texts, carets) = engine.viewport(first, 0, 5).expect("the first view");
+    assert_eq!(texts, ["ab"]);
+    assert_eq!(carets, [(0, 2, true)]);
+    let (_, texts, carets) = engine.viewport(second, 0, 5).expect("the second view");
+    assert_eq!(texts, ["ab"]);
+    assert_eq!(carets, [(0, 0, true)]);
+    // A document's id shows its first view.
+    let (_, _, carets) = engine.viewport(doc, 0, 5).expect("the document");
+    assert_eq!(carets, [(0, 2, true)]);
+
+    engine.result("view.close", json!({"view": second}));
+    assert!(engine.viewport(second, 0, 5).is_none());
+}
