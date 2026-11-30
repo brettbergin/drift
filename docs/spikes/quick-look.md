@@ -110,6 +110,20 @@ asked to draw it.
     is unknown (`log config` needs root). The spike used notification
     probes instead (`SpikeProbe`). Check logging before M1 relies on it.
 
+    Looked into in M1. The lines arrive; nothing in the log's
+    configuration was in the way. Tried on the same Mac with a marked
+    line written every way: `os_log` and `Logger` lines whose text is
+    marked public are in `log show` and `log stream` at the default,
+    error and fault levels; the same lines without the mark, and every
+    `NSLog` line, are there with `<private>` in place of their text, so
+    a search for the text finds nothing; info lines need `--info`; debug
+    lines are not kept; and the app's process is `Drift`, so
+    `process == "drift"` matches nothing. The spike's own logging code
+    was never committed, so which of these it was cannot be shown. drift
+    now reports through `DriftLog` (subsystem `com.brettbergin.drift`),
+    which a test reads back. This was tried from the app and from a
+    plain process, not from inside the sandboxed extension.
+
 ## Security notes
 
 - The hand-off request, by URL or by notification, can be sent by any

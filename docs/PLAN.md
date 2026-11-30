@@ -613,6 +613,22 @@ Done, each with tests written first:
   and its hundreds of thousands of wrapped rows scrolled through at
   0.7 ms a frame.
 
+- The system log. M0 found that nothing drift logged could be read
+  back, and left the cause open. The lines do arrive; they were written
+  in ways that hide them. The log shows `<private>` in place of any
+  text it was not told is public, so a search for the text finds
+  nothing; it shows info lines only when asked and does not keep debug
+  lines; and the app's process is `Drift`, not `drift`. Now drift
+  reports through one place, `DriftLog`: each start, and what goes
+  wrong (a mistake in `keys.toml`, `config.toml` or the Ghostty config,
+  a session that could not be saved, a command the engine refused), to
+  the system log under the subsystem `com.brettbergin.drift` and to
+  standard error as before. `make logs` reads it, and a test writes a
+  line and reads it back. Every line is public, so nothing from a
+  document goes in one. Not checked: a line from inside the Quick Look
+  extension, which has nothing to report yet and would have to be
+  registered on this Mac to try.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
@@ -620,7 +636,6 @@ Still owed before M1 is finished:
 - **`theme.toml`**, which arrives with syntax colors, in M3.
 - **An input method tried for real.** Composition is tested by making
   the calls an input method makes, not by typing with one.
-- **Why drift's log lines do not reach the system log** on this Mac.
 - **Large files:** a load reads the whole file into memory (0.6 s for
   1 GB), and the window is not up until it has.
 

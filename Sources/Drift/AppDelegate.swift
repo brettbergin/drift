@@ -74,9 +74,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             session = try EngineSession()
         } catch {
-            fail("drift: the engine in this build does not match the app (\(error)). Rebuild with make.")
+            // A drift started from Finder has nobody reading standard
+            // error, so this goes to the log as well.
+            DriftLog.problem(
+                "the engine in this build does not match the app (\(error)). Rebuild with make.", category: "app"
+            )
+            exit(1)
         }
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
+        // One line for each start, before anything else is reported, so
+        // that what follows it in the log is known to be from this
+        // build. A smoke check or a benchmark is not a start worth
+        // finding later.
+        if !options.contains("--smoke"), !options.contains("--benchmark") {
+            let bundle = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unbundled"
+            DriftLog.note("started: drift \(bundle) engine \(Engine.version) abi \(Engine.linkedABI)", category: "app")
+        }
         reloadKeys()
         reloadSettings()
         reloadTheme()
@@ -200,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try keeper.save(windows)
             return true
         } catch {
-            FileHandle.standardError.write(Data("drift: could not save the session: \(error)\n".utf8))
+            DriftLog.problem("could not save the session: \(error)", category: "session")
             return false
         }
     }
@@ -214,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if keymap != self.keymap {
             for diagnostic in keymap.diagnostics {
                 let line = diagnostic.line.map { ":\($0)" } ?? ""
-                FileHandle.standardError.write(Data("drift: \(location.keys.path)\(line): \(diagnostic.message)\n".utf8))
+                DriftLog.problem("\(location.keys.path)\(line): \(diagnostic.message)", category: "keys")
             }
             self.keymap = keymap
             let menu = MainMenu.build(keymap: keymap)
@@ -253,9 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = Settings(file: location.readConfig())
         guard settings != self.settings else { return }
         for diagnostic in settings.diagnostics {
-            FileHandle.standardError.write(
-                Data("drift: \(location.config.path):\(diagnostic.line): \(diagnostic.message)\n".utf8)
-            )
+            DriftLog.problem("\(location.config.path):\(diagnostic.line): \(diagnostic.message)", category: "config")
         }
         let before = self.settings
         self.settings = settings

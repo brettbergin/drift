@@ -16,6 +16,7 @@ milestone you are in.
 | `make smoke` | Launch the built app, check its window, exit (needs a GUI login) |
 | `make fmt`   | Apply rustfmt                                                    |
 | `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped) |
+| `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
 | `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
 
 Always build through make. Bare `swift build` links whatever engine was
@@ -50,9 +51,18 @@ staged last and does not notice Rust changes. Rust comes from rustup
   extension.** macOS registers the extension as soon as the app runs.
   Ordinary builds leave it out; only build with `DRIFT_QUICKLOOK=1` (or
   `make register`) on purpose, and run `make unregister` afterwards.
-- **Do not trust the system log.** On the Mac M0 was built on, `os_log`
-  and `NSLog` output from drift never appeared in `log show`. Until that
-  is understood, observe through return values, files, or `SpikeProbe`.
+- **Report through `DriftLog`.** `DriftLog.problem` and `DriftLog.note`
+  (`Sources/DriftCore/DriftLog.swift`) write to the system log and to
+  standard error; `make logs` reads the log, and a test reads it back.
+  Every line is public, so nothing from a document and no document's
+  path goes in one: put what might hold either in a problem's `detail`,
+  which only standard error sees. Do not log any other way. The system
+  log shows `<private>` in place of text it was not told is public
+  (`os_log` with a plain `%@`, `Logger` without `privacy: .public`, all
+  of `NSLog`), leaves info lines out of `log show` without `--info`, and
+  does not keep debug lines; and the app's process is `Drift`, with a
+  capital. Each of these makes a line look as if it never arrived, which
+  is what M0 saw (`docs/spikes/quick-look.md`, finding 11).
 - **Spike code is temporary.** Anything marked "M0 spike" is there to
   reproduce a report in `docs/spikes/`; replace it, do not build on it.
 

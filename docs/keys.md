@@ -31,8 +31,9 @@ add_cursor_above = ""
   it cannot take a key you type with.
 - A key you give to one command is taken from the command that had it.
   The same key for two commands in the file goes to the first.
-- A mistake is reported on standard error with its line and changes
-  nothing else: the other lines still apply.
+- A mistake is reported with its line, in the system log (`make logs`)
+  and on standard error, and changes nothing else: the other lines
+  still apply.
 
 The file is TOML, of which drift reads tables, dotted keys, strings,
 numbers, booleans, and arrays. Settings that are not keys are in

@@ -516,7 +516,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             adopt(change)
             return change
         } catch {
-            FileHandle.standardError.write(Data("drift: editor command failed: \(error)\n".utf8))
+            // What the engine says of a refusal can quote what it was
+            // sent, which may be text from the document: that part is
+            // for standard error only.
+            let code = (error as? EngineError)?.code ?? "error"
+            DriftLog.problem("editor command failed: \(code)", detail: "\(error)", category: "editor")
             return nil
         }
     }

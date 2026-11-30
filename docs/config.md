@@ -13,8 +13,9 @@ soft_wrap = true
 
 - drift reads the file again the moment you save it. A setting you
   change takes effect at once, in every open window.
-- A mistake is reported on standard error with its line and changes
-  nothing else: the other lines still apply.
+- A mistake is reported with its line, in the system log (`make logs`)
+  and on standard error, and changes nothing else: the other lines
+  still apply.
 - The look (font, colors, padding, cursor) is not here. It comes from
   your Ghostty config. Keys are in `keys.toml`; see [keys.md](keys.md).
 

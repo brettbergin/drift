@@ -25,7 +25,7 @@ LINKED_LIB := build/engine/libdrift.a
 TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
-.PHONY: engine build test app debug run smoke bench install uninstall register unregister fmt lint check clean
+.PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -64,6 +64,17 @@ smoke:
 # it misses a limit. A window scrolls by itself for a few seconds.
 bench:
 	Scripts/bench.sh
+
+# What drift has reported to the system log lately: each start, and
+# anything that went wrong. `make logs MINUTES=60` for the last hour.
+# Only drift's own processes (Drift, drift-wait, ...): the tests write
+# lines under the same subsystem to read them back. Reading the log
+# needs an account that administers this Mac.
+MINUTES ?= 10
+
+logs:
+	log show --last $(MINUTES)m --style compact \
+		--predicate 'subsystem == "com.brettbergin.drift" AND process BEGINSWITH[c] "drift"'
 
 # Installs the release app into /Applications and the `drift` launcher into
 # ~/.local/bin.

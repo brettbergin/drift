@@ -141,8 +141,8 @@ extension EditorTheme {
     /// app is showing, and the folders to watch for it changing. Without
     /// a Ghostty config the look is `standard`.
     ///
-    /// Anything in the config drift could not use is written to standard
-    /// error, once per load, and otherwise ignored.
+    /// Anything in the config drift could not use is reported
+    /// (`DriftLog`), once per load, and otherwise ignored.
     public static func loadGhosttyConfig(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -154,7 +154,7 @@ extension EditorTheme {
         }
         let resolution = GhosttyAppearance.load(from: location)
         for diagnostic in resolution.diagnostics {
-            FileHandle.standardError.write(Data("drift: Ghostty config: \(diagnostic.description)\n".utf8))
+            DriftLog.problem("Ghostty config: \(diagnostic.description)", category: "ghostty")
         }
         return GhosttyLook(
             theme: EditorTheme(appearance: resolution.appearance, dark: dark),

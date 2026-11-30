@@ -19,6 +19,7 @@ compiler in `rust-toolchain.toml` is fetched on first build).
 make run     # debug build, assemble build/drift.app, open it
 make test    # engine tests (cargo) and shell tests (swift)
 make check   # lint + tests + release app + smoke check
+make logs    # what drift has reported to the system log lately
 ```
 
 Build through make, not bare `swift build`: make builds the Rust engine
