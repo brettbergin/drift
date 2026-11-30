@@ -43,6 +43,9 @@ pub struct DriftEngine {
     /// point into it.
     viewport: Viewport,
     lines: Vec<DriftLine>,
+    /// The last slice from `drift_line_slice`. Its own storage, so that
+    /// asking for a slice leaves the viewport being drawn as it was.
+    slice: Viewport,
     /// The last estimate from `drift_row_estimate`.
     estimate: RowEstimate,
 }
@@ -62,8 +65,51 @@ pub struct DriftLine {
     pub spans: *const DriftSpan,
     /// Entries at `spans`.
     pub span_count: u32,
-    /// Whether the line was too long to hand over whole and was cut.
-    pub truncated: bool,
+    /// Whether the line is too long to hand over whole. A long line of a
+    /// viewport comes without text, carets, or selections: ask for those
+    /// in slices, with `drift_line_slice`.
+    pub is_long: bool,
+    /// The length of the whole line in UTF-16 units.
+    pub length: u64,
+    /// The column the text here starts at: 0 for a line of a viewport,
+    /// and where a slice starts.
+    pub start: u64,
+}
+
+impl Default for DriftLine {
+    fn default() -> Self {
+        Self {
+            text: std::ptr::null(),
+            text_len: 0,
+            carets: std::ptr::null(),
+            caret_count: 0,
+            spans: std::ptr::null(),
+            span_count: 0,
+            is_long: false,
+            length: 0,
+            start: 0,
+        }
+    }
+}
+
+/// `line` of `viewport` as C reads it, pointing into the viewport.
+fn lend(viewport: &Viewport, line: &drift_kernel::ViewLine) -> DriftLine {
+    let (text, carets, spans) = (
+        viewport.text(line),
+        viewport.carets(line),
+        viewport.selections(line),
+    );
+    DriftLine {
+        text: text.as_ptr(),
+        text_len: text.len() as u32,
+        carets: carets.as_ptr(),
+        caret_count: carets.len() as u32,
+        spans: spans.as_ptr(),
+        span_count: spans.len() as u32,
+        is_long: line.long,
+        length: line.length,
+        start: line.start,
+    }
 }
 
 /// A window of consecutive lines of one document, as one view shows it.
@@ -134,6 +180,7 @@ pub extern "C" fn drift_engine_new() -> *mut DriftEngine {
         response: CString::default(),
         viewport: Viewport::default(),
         lines: Vec::new(),
+        slice: Viewport::default(),
         estimate: RowEstimate::default(),
     });
     match engine {
@@ -228,22 +275,9 @@ pub unsafe extern "C" fn drift_viewport(
         }
         let viewport = &state.viewport;
         state.lines.clear();
-        state.lines.extend(viewport.lines.iter().map(|line| {
-            let (text, carets, spans) = (
-                viewport.text(line),
-                viewport.carets(line),
-                viewport.selections(line),
-            );
-            DriftLine {
-                text: text.as_ptr(),
-                text_len: text.len() as u32,
-                carets: carets.as_ptr(),
-                caret_count: carets.len() as u32,
-                spans: spans.as_ptr(),
-                span_count: spans.len() as u32,
-                truncated: line.truncated,
-            }
-        }));
+        state
+            .lines
+            .extend(viewport.lines.iter().map(|line| lend(viewport, line)));
         true
     }))
     .unwrap_or(false);
@@ -311,5 +345,55 @@ pub unsafe extern "C" fn drift_row_estimate(
     };
     // SAFETY: the caller promises `out` points to a `DriftRowEstimate`.
     unsafe { out.write(estimate) };
+    true
+}
+
+/// Fills `out` with one slice of one line of what `view` shows: the text
+/// of `column_count` columns of `line` from `start_column`, with the
+/// carets and the parts of selections in it, their columns counted from
+/// the slice's start, which `out.start` gives. This is how a line marked
+/// long is drawn, a screen's worth at a time; any line can be asked for
+/// this way. A slice does not start or end inside a character: each end
+/// is moved back to where a caret can be, so slices asked for end to end
+/// are the whole line. A document's id may be given instead of a view's.
+/// False if there is no such view, document, or line, or an argument is
+/// null.
+///
+/// What `out` points to is borrowed from the engine and valid until the
+/// next `drift_line_slice` on it, or any `drift_send` that changes the
+/// document. It is not the viewport's storage: a viewport being read
+/// stays as it was.
+///
+/// # Safety
+///
+/// `engine` must be null or a live pointer from `drift_engine_new`, and
+/// `out` must be null or point to a `DriftLine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drift_line_slice(
+    engine: *mut DriftEngine,
+    view: u64,
+    line: u64,
+    start_column: u64,
+    column_count: u32,
+    out: *mut DriftLine,
+) -> bool {
+    // SAFETY: the caller promises null or a live engine.
+    let Some(state) = (unsafe { engine.as_mut() }) else {
+        return false;
+    };
+    if out.is_null() {
+        return false;
+    }
+    let filled = catch_unwind(AssertUnwindSafe(|| {
+        state
+            .engine
+            .fill_line_slice(view, line, start_column, column_count, &mut state.slice)
+    }))
+    .unwrap_or(false);
+    let Some(only) = state.slice.lines.first().filter(|_| filled) else {
+        return false;
+    };
+    // SAFETY: the caller promises `out` points to a `DriftLine`.
+    unsafe { out.write(lend(&state.slice, only)) };
     true
 }

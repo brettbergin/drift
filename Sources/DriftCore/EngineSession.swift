@@ -102,7 +102,12 @@ public final class EngineSession {
     /// is no such view.
     ///
     /// What `body` receives is borrowed from the engine: it must not be
-    /// kept, and the engine must not be called from inside `body`.
+    /// kept, and the engine must not be called from inside `body`, except
+    /// for `withLineSlice`, which leaves a viewport as it is.
+    ///
+    /// A line too long to hand over whole comes marked `is_long`, with
+    /// its `length` and no text, carets, or selections: those are asked
+    /// for a stretch at a time with `withLineSlice`.
     public func withViewport<Result>(
         view: ViewID, firstLine: UInt64, count: UInt32, _ body: (DriftViewport) -> Result
     ) -> Result? {
@@ -117,6 +122,25 @@ public final class EngineSession {
     ) -> Result? {
         // The engine takes a document's id to mean its first view.
         withViewport(view: document, firstLine: firstLine, count: count, body)
+    }
+
+    /// Calls `body` with one slice of one line of what `view` shows: the
+    /// text of `count` columns of `line` from `start`, with the carets and
+    /// the parts of selections in it, their columns counted from the
+    /// slice's own `start` (which is at or before the one asked for: a
+    /// slice does not begin inside a character). This is how a line
+    /// marked `is_long` is read, a screen's worth at a time. Nil if there
+    /// is no such view or line.
+    ///
+    /// What `body` receives is borrowed until the next slice is asked
+    /// for: it must not be kept. It may be called while a viewport is
+    /// being read.
+    public func withLineSlice<Result>(
+        view: ViewID, line: UInt64, start: UInt64, count: UInt32, _ body: (DriftLine) -> Result
+    ) -> Result? {
+        var slice = DriftLine()
+        guard drift_line_slice(handle, view, line, start, count, &slice) else { return nil }
+        return body(slice)
     }
 
     /// The engine's estimate of the rows of the document `view` shows,

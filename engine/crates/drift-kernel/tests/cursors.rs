@@ -419,3 +419,42 @@ fn both_commands_are_listed() {
     assert!(names.contains(&"cursor.list"), "{names:?}");
     assert!(names.contains(&"cursor.set_all"), "{names:?}");
 }
+
+#[test]
+fn a_position_inside_a_character_is_the_characters_start() {
+    let mut engine = Engine::new();
+    // a(0) emoji(1,2) b(3): column 2 is the second half of the emoji.
+    let (_, view) = document(&mut engine, "a\u{1F600}b");
+    let change = run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 2}),
+    );
+    assert_eq!(change["caret"], json!({"line": 0, "column": 1}));
+    run(
+        &mut engine,
+        "cursor.set_all",
+        json!({"view": view, "cursors": [cursor((0, 2), (0, 3))]}),
+    );
+    assert_eq!(
+        list(&mut engine, json!({"view": view})),
+        (vec![((0, 1), (0, 3))], 0)
+    );
+
+    // e, a combining accent, x: between the letter and its accent is
+    // not a place either.
+    let (_, view) = document(&mut engine, "e\u{301}x");
+    let change = run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 1}),
+    );
+    assert_eq!(change["caret"], json!({"line": 0, "column": 0}));
+    // And a place that is one stays where it is.
+    let change = run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 2}),
+    );
+    assert_eq!(change["caret"], json!({"line": 0, "column": 2}));
+}

@@ -813,15 +813,3 @@ fn an_empty_line_inside_a_selection_is_still_marked() {
         [(0, 0, true)]
     );
 }
-
-#[test]
-fn a_very_long_line_is_cut_for_drawing() {
-    let mut engine = Engine::new();
-    let long = "x".repeat(100_000);
-    let doc = document(&mut engine, &format!("{long}\nshort"));
-    let view = viewport(&engine, doc, 0, 2);
-    assert!(view.lines[0].truncated);
-    assert!(view.text(&view.lines[0]).len() < 20_000);
-    assert!(!view.lines[1].truncated);
-    assert_eq!(view.text(&view.lines[1]), "short");
-}

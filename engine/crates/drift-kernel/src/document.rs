@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
-use drift_buffer::{Buffer, IndentStyle, Selections};
+use drift_buffer::{Buffer, IndentStyle, Selections, floor_grapheme};
 use serde_json::{Value, json};
 
 /// The file a document is saved to.
@@ -61,7 +61,10 @@ impl Document {
 
     /// The byte offset of a line and UTF-16 column. A column past the end
     /// of the line is the end of the line; a line past the last is the end
-    /// of the text.
+    /// of the text. A column inside a character, or between a character
+    /// and what combines with it, is the character's start: the shell
+    /// counts columns on a grid for lines too long to measure, and a
+    /// cursor only ever rests where one can.
     pub fn offset_at(&self, line: u64, column: u64) -> usize {
         let text = self.buffer.text();
         let Ok(line) = usize::try_from(line) else {
@@ -73,8 +76,10 @@ impl Document {
         let range = text.line_range(line);
         let line_units = text.byte_to_utf16(range.start);
         let column = usize::try_from(column).unwrap_or(usize::MAX);
-        text.utf16_to_byte(line_units.saturating_add(column))
-            .min(range.end)
+        let offset = text
+            .utf16_to_byte(line_units.saturating_add(column))
+            .min(range.end);
+        floor_grapheme(text, text.floor_char_boundary(offset)).max(range.start)
     }
 
     /// The byte offset of a UTF-16 offset into the whole text.

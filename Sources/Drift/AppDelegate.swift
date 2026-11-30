@@ -305,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// argument that is an existing file and not a flag or a flag's value.
     static func filesNamed(in arguments: [String]) -> [String] {
         let flagsWithValues: Set<String> = [
-            "--update-from", "--update-key", "--update-result", "--confirm-update", "--benchmark", "--report",
+            "--update-from", "--update-key", "--update-result", "--confirm-update", "--benchmark", "--report", "--at",
         ]
         var files: [String] = []
         var skipNext = true // the program's own path
@@ -528,7 +528,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `Drift --benchmark <file> --report <json>`: opens the file, measures
     /// the editor on it (see EditorBenchmark), writes the report, exits.
     /// With `--wrap` the text is wrapped, in a window narrow enough that
-    /// most lines of the benchmark's file take more than one row.
+    /// most lines of the benchmark's file take more than one row. With
+    /// `--at line:column` the typing is done there, for a file whose
+    /// weight is in one long line.
     private func runBenchmark(file: String, reportPath: String) {
         guard let session else { fail("benchmark: no engine") }
         let started = DispatchTime.now().uptimeNanoseconds
@@ -550,9 +552,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         let info = try? document.info()
         let bytes = (try? FileManager.default.attributesOfItem(atPath: file)[.size] as? UInt64) ?? 0
+        var typeAt: TextPosition?
+        if let index = CommandLine.arguments.firstIndex(of: "--at"), index + 1 < CommandLine.arguments.count {
+            let parts = CommandLine.arguments[index + 1].split(separator: ":").compactMap { UInt64($0) }
+            if parts.count == 2 { typeAt = TextPosition(line: parts[0], column: parts[1]) }
+        }
         let benchmark = EditorBenchmark(
             view: controller.editor, file: (file as NSString).lastPathComponent, bytes: bytes,
-            lines: info?.lines ?? 1, startedAt: started, openMs: openMs
+            lines: info?.lines ?? 1, startedAt: started, openMs: openMs, typeAt: typeAt
         ) { report in
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

@@ -189,8 +189,12 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         ]
     }
 
-    /// `line` broken into rows for this view's width.
-    private func wrap(_ line: DriftLine) -> WrappedLine {
+    /// `line`, which is line `number`, broken into rows for this view's
+    /// width. A line too long to typeset has rows on the grid instead.
+    private func wrap(_ line: DriftLine, number: UInt64) -> WrappedLine {
+        if line.is_long {
+            return gridLine(number, length: Int(clamping: line.length))
+        }
         let width = wrapWidth
         if width != wrappedWidth {
             wrapped.removeAll(keepingCapacity: true)
@@ -226,7 +230,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// end. Not for use while a viewport is borrowed: this borrows one.
     private func wrappedLine(_ number: UInt64) -> WrappedLine? {
         document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> WrappedLine? in
-            viewport.line_count > 0 ? self.wrap(viewport.lines[0]) : nil
+            viewport.line_count > 0 ? self.wrap(viewport.lines[0], number: number) : nil
         } ?? nil
     }
 
@@ -622,11 +626,194 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         return line
     }
 
-    /// The shaped line `number`, fetched from the engine. Nil past the end.
-    private func shapedLine(_ number: UInt64) -> CTLine? {
-        document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> CTLine? in
-            viewport.line_count > 0 ? self.shape(viewport.lines[0]) : nil
+    // MARK: Long lines
+
+    /// How many columns a slice of a long line holds when the line is
+    /// drawn on one row. A screen is a few hundred columns wide, so one
+    /// or two slices cover it.
+    private static let sliceColumns = 1024
+
+    /// Calls `body` with a stretch of line `number`, `count` columns from
+    /// `start`: shaped and on the grid, and as the engine gave it, with
+    /// its carets and selections in columns of the slice. Nil if there is
+    /// no such line. This may be called while a viewport is being read.
+    private func withSlice<Result>(
+        of number: UInt64, from start: Int, count: Int, _ body: (GridSlice, DriftLine) -> Result
+    ) -> Result? {
+        document.session.withLineSlice(
+            view: document.view, line: number, start: UInt64(max(start, 0)), count: UInt32(clamping: count)
+        ) { record in
+            body(GridSlice(start: Int(clamping: record.start), line: shape(record), cell: characterWidth), record)
+        }
+    }
+
+    /// A long line in rows for this view's width: as many columns to a
+    /// row as fit, each row fetched when it is asked about.
+    private func gridLine(_ number: UInt64, length: Int) -> WrappedLine {
+        // With no room to wrap in, one row, as for any other line.
+        let columns = wrapWidth > 0 ? wrapColumns : max(length, 1)
+        return WrappedLine(length: length, columns: columns) { [unowned self] row in
+            self.withSlice(of: number, from: row * columns, count: columns) { slice, record in
+                let bytes = UnsafeBufferPointer(start: record.text, count: Int(record.text_len))
+                return (slice, String(decoding: bytes, as: UTF8.self) as NSString)
+            }
+        }
+    }
+
+    /// What an unwrapped line is drawn from: its text shaped as one
+    /// line, or for a long line nothing but its length.
+    private enum LineShape {
+        case whole(CTLine)
+        case long(length: Int)
+    }
+
+    /// Line `number` as it is drawn unwrapped. Nil past the end.
+    private func lineShape(_ number: UInt64) -> LineShape? {
+        document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> LineShape? in
+            guard viewport.line_count > 0 else { return nil }
+            let line = viewport.lines[0]
+            guard line.is_long else { return .whole(self.shape(line)) }
+            let length = Int(clamping: line.length)
+            // Known now, so the view can scroll sideways as far as it goes.
+            self.widestLine = max(self.widestLine, CGFloat(length) * self.characterWidth)
+            return .long(length: length)
         } ?? nil
+    }
+
+    /// How far along its row `column` of unwrapped line `number` is drawn.
+    private func lineOffset(of column: UInt64, onLine number: UInt64) -> CGFloat {
+        switch lineShape(number) {
+        case nil:
+            return 0
+        case let .whole(shaped):
+            return offset(of: column, on: shaped)
+        case let .long(length):
+            let column = min(Int(clamping: column), length)
+            let first = min(column, max(length - 1, 0)) / Self.sliceColumns * Self.sliceColumns
+            let onGrid = CGFloat(column) * characterWidth
+            return withSlice(of: number, from: first, count: Self.sliceColumns) { slice, _ in
+                // Where the next slice starts is that slice's place, on
+                // the grid, not the end of this one's text.
+                column >= slice.end && column < length ? onGrid : CGFloat(slice.start) * characterWidth + slice.offset(of: column)
+            } ?? onGrid
+        }
+    }
+
+    /// The column of unwrapped line `number` nearest to `x` points along
+    /// its row.
+    private func lineColumn(at x: CGFloat, onLine number: UInt64) -> UInt64 {
+        guard x > 0 else { return 0 }
+        switch lineShape(number) {
+        case nil:
+            return 0
+        case let .whole(shaped):
+            return UInt64(max(0, CTLineGetStringIndexForPosition(shaped, CGPoint(x: x, y: 0))))
+        case let .long(length):
+            guard length > 0, characterWidth > 0 else { return 0 }
+            let last = (length - 1) / Self.sliceColumns
+            let index = min(Int(min(x / (CGFloat(Self.sliceColumns) * characterWidth), CGFloat(last))), last)
+            let found = withSlice(of: number, from: index * Self.sliceColumns, count: Self.sliceColumns) { slice, _ in
+                slice.column(at: x - CGFloat(slice.start) * characterWidth)
+            }
+            return UInt64(found ?? 0)
+        }
+    }
+
+    /// Draws `line` at `point`, narrowed by `scale` when it is a slice
+    /// whose text is wider than its cells.
+    private func draw(_ line: CTLine, scale: CGFloat = 1, at point: CGPoint, in context: CGContext) {
+        guard scale != 1 else {
+            context.textPosition = point
+            CTLineDraw(line, context)
+            return
+        }
+        context.saveGState()
+        context.translateBy(x: point.x, y: 0)
+        context.scaleBy(x: scale, y: 1)
+        context.textPosition = CGPoint(x: 0, y: point.y)
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+
+    /// Draws one slice of a long line at `origin`, with the selections,
+    /// composed text, and carets in it. `isLast` is whether the line ends
+    /// with this slice: a caret at the end of any other is the next
+    /// slice's first, and is drawn with that one.
+    private func drawSlice(
+        _ slice: GridSlice, _ record: DriftLine, at origin: CGPoint, isLast: Bool, line number: UInt64, focused: Bool,
+        in context: CGContext
+    ) {
+        let baseline = origin.y + ascent
+        context.setFillColor(theme.selection.cgColor)
+        var selectedRects: [CGRect] = []
+        for span in UnsafeBufferPointer(start: record.spans, count: Int(record.span_count)) {
+            let start = slice.offset(ofLocal: Int(span.start))
+            var end = slice.offset(ofLocal: Int(span.end))
+            if span.through_line_end { end += characterWidth * 0.6 }
+            let rect = CGRect(x: origin.x + start, y: origin.y, width: end - start, height: lineHeight)
+            context.fill(rect)
+            selectedRects.append(rect)
+        }
+
+        draw(slice.line, scale: slice.scale, at: CGPoint(x: origin.x, y: baseline), in: context)
+
+        if let selectionText = theme.selectionText, !selectedRects.isEmpty {
+            let recolored = shapeSelected(record, color: selectionText)
+            for rect in selectedRects {
+                context.saveGState()
+                context.clip(to: rect)
+                context.setFillColor(theme.selection.cgColor)
+                context.fill(rect)
+                draw(recolored, scale: slice.scale, at: CGPoint(x: origin.x, y: baseline), in: context)
+                context.restoreGState()
+            }
+        }
+
+        if let markedOnLine, markedOnLine.line == number {
+            let from = max(Int(clamping: markedOnLine.start), slice.start)
+            let to = min(Int(clamping: markedOnLine.end), slice.end)
+            if from < to {
+                let (start, end) = (slice.offset(of: from), slice.offset(of: to))
+                context.setFillColor(theme.marked.cgColor)
+                context.fill(CGRect(x: origin.x + start, y: origin.y + lineHeight - 2, width: end - start, height: 1))
+            }
+        }
+
+        if caretOn || !focused {
+            for caret in UnsafeBufferPointer(start: record.carets, count: Int(record.caret_count))
+                where isLast || Int(caret.column) < slice.units {
+                drawCaret(
+                    at: UInt64(caret.column), of: record, shaped: slice.line, origin: origin, baseline: baseline,
+                    focused: focused, scale: slice.scale, in: context
+                )
+            }
+        }
+    }
+
+    /// Draws the part of an unwrapped long line that is in view: the
+    /// slices of it that cross the text area, each at its place on the
+    /// grid.
+    private func drawLongLine(
+        _ number: UInt64, length: Int, top lineTop: CGFloat, textArea: CGRect, focused: Bool, in context: CGContext
+    ) {
+        widestLine = max(widestLine, CGFloat(length) * characterWidth)
+        let sliceWidth = CGFloat(Self.sliceColumns) * characterWidth
+        guard sliceWidth > 0 else { return }
+        let last = max(length - 1, 0) / Self.sliceColumns
+        let first = min(Int(scroll.x / sliceWidth), last)
+        let final = min(Int((scroll.x + textArea.width) / sliceWidth), last)
+        let lineX = textOrigin.x - scroll.x
+        context.saveGState()
+        context.clip(to: textArea)
+        for index in first...max(first, final) {
+            withSlice(of: number, from: index * Self.sliceColumns, count: Self.sliceColumns) { slice, record in
+                drawSlice(
+                    slice, record, at: CGPoint(x: lineX + CGFloat(slice.start) * characterWidth, y: lineTop),
+                    isLast: index == last, line: number, focused: focused, in: context
+                )
+            }
+        }
+        context.restoreGState()
     }
 
     /// The x of UTF-16 column `column` on `line`, from where `line` starts.
@@ -668,9 +855,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let row = ((point.y + scroll.y - padding.y) / lineHeight).rounded(.down)
         let line = UInt64(min(max(0, row), CGFloat(lines - 1)))
         let x = point.x - textOrigin.x + scroll.x
-        guard x > 0, let shapedLine = shapedLine(line) else { return TextPosition(line: line, column: 0) }
-        let index = CTLineGetStringIndexForPosition(shapedLine, CGPoint(x: x, y: 0))
-        return TextPosition(line: line, column: UInt64(max(0, index)))
+        return TextPosition(line: line, column: lineColumn(at: x, onLine: line))
     }
 
     /// Where the primary caret is drawn, in view coordinates.
@@ -682,7 +867,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 ?? (caret.line < anchor.line ? -2 * lineHeight : bounds.height + lineHeight)
             return NSRect(x: textOrigin.x + x, y: y, width: 2, height: lineHeight)
         }
-        let x = shapedLine(caret.line).map { offset(of: caret.column, on: $0) } ?? 0
+        let x = lineOffset(of: caret.column, onLine: caret.line)
         return NSRect(x: textOrigin.x + x - scroll.x, y: top(of: caret.line), width: 2, height: lineHeight)
     }
 
@@ -700,7 +885,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         } else if lineTop + lineHeight + padding.y > target.y + bounds.height {
             target.y = lineTop + lineHeight + padding.y - bounds.height
         }
-        let x = shapedLine(caret.line).map { offset(of: caret.column, on: $0) } ?? 0
+        let x = lineOffset(of: caret.column, onLine: caret.line)
         widestLine = max(widestLine, x)
         let margin = characterWidth * 4
         if x - margin < target.x {
@@ -771,7 +956,6 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 let number = viewport.first_line + UInt64(index)
                 let lineTop = top(of: number)
                 let baseline = lineTop + ascent
-                let shapedLine = shape(line)
                 let isCurrent = number == viewport.primary_line
 
                 if isCurrent, plainCaret {
@@ -784,6 +968,14 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 context.textPosition = CGPoint(x: origin.x - characterWidth - labelWidth, y: baseline)
                 CTLineDraw(label, context)
 
+                if line.is_long {
+                    drawLongLine(
+                        number, length: Int(clamping: line.length), top: lineTop, textArea: textArea, focused: focused,
+                        in: context
+                    )
+                    continue
+                }
+                let shapedLine = shape(line)
                 context.saveGState()
                 context.clip(to: textArea)
                 let lineX = origin.x - scroll.x
@@ -851,7 +1043,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 guard top < bounds.height else { break }
                 let line = viewport.lines[index]
                 let number = viewport.first_line + UInt64(index)
-                let layout = wrap(line)
+                let layout = wrap(line, number: number)
                 let rows = layout.rows.count
                 let lineTop = top
                 top += CGFloat(rows) * lineHeight
@@ -872,9 +1064,21 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 let carets = UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count))
                 context.saveGState()
                 context.clip(to: textArea)
-                for row in 0..<rows {
+                // Only the rows in view: a long line can have thousands.
+                let firstRow = max(0, Int((-lineTop / lineHeight).rounded(.down)))
+                let lastRow = min(rows - 1, Int(((bounds.height - lineTop) / lineHeight).rounded(.down)))
+                for row in stride(from: firstRow, through: lastRow, by: 1) {
                     let rowTop = lineTop + CGFloat(row) * lineHeight
-                    guard rowTop + lineHeight > 0, rowTop < bounds.height else { continue }
+                    if line.is_long {
+                        let columns = layout.rows.columns(of: row)
+                        withSlice(of: number, from: columns.lowerBound, count: max(columns.count, 1)) { slice, record in
+                            drawSlice(
+                                slice, record, at: CGPoint(x: origin.x, y: rowTop), isLast: row == rows - 1,
+                                line: number, focused: focused, in: context
+                            )
+                        }
+                        continue
+                    }
                     let baseline = rowTop + ascent
                     let columns = layout.rows.columns(of: row)
                     let isLastRow = row == rows - 1
@@ -945,38 +1149,41 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// The character a block or underline cursor at `column` sits on:
     /// where it starts on the line, how wide it is, and its text. At the
     /// end of a line it is one character wide and has no text.
-    private func cell(at column: UInt64, of line: DriftLine, shaped: CTLine) -> (x: CGFloat, width: CGFloat, text: String?) {
-        let start = offset(of: column, on: shaped)
+    private func cell(
+        at column: UInt64, of line: DriftLine, shaped: CTLine, scale: CGFloat
+    ) -> (x: CGFloat, width: CGFloat, text: String?) {
+        let start = offset(of: column, on: shaped) * scale
         let text = String(decoding: UnsafeBufferPointer(start: line.text, count: Int(line.text_len)), as: UTF8.self) as NSString
         let index = Int(clamping: column)
         guard index < text.length else { return (start, characterWidth, nil) }
         let range = text.rangeOfComposedCharacterSequence(at: index)
-        let width = offset(of: UInt64(range.upperBound), on: shaped) - start
+        let width = offset(of: UInt64(range.upperBound), on: shaped) * scale - start
         // Nothing to stand on (a zero-width mark): one character's worth.
         return (start, width > 0.5 ? width : characterWidth, text.substring(with: range))
     }
 
     /// Draws one cursor in the theme's style. `origin` is where the line
     /// starts. Without the keyboard a block is drawn hollow, as Ghostty
-    /// draws it, and the other shapes are drawn fainter.
+    /// draws it, and the other shapes are drawn fainter. `scale` is how
+    /// much the line is narrowed, when it is a slice of a long one.
     private func drawCaret(
         at column: UInt64, of line: DriftLine, shaped: CTLine, origin: CGPoint, baseline: CGFloat, focused: Bool,
-        in context: CGContext
+        scale: CGFloat = 1, in context: CGContext
     ) {
         let faint = theme.caret.withAlphaComponent(focused ? 1 : 0.5).cgColor
         switch theme.cursorStyle {
         case .bar:
             context.setFillColor(faint)
-            let x = offset(of: column, on: shaped)
+            let x = offset(of: column, on: shaped) * scale
             context.fill(CGRect(x: origin.x + x, y: origin.y, width: 2, height: lineHeight))
 
         case .underline:
             context.setFillColor(faint)
-            let cell = cell(at: column, of: line, shaped: shaped)
+            let cell = cell(at: column, of: line, shaped: shaped, scale: scale)
             context.fill(CGRect(x: origin.x + cell.x, y: origin.y + lineHeight - 2, width: cell.width, height: 2))
 
         case .block where focused:
-            let cell = cell(at: column, of: line, shaped: shaped)
+            let cell = cell(at: column, of: line, shaped: shaped, scale: scale)
             let rect = CGRect(x: origin.x + cell.x, y: origin.y, width: cell.width, height: lineHeight)
             context.setFillColor(theme.caret.cgColor)
             context.fill(rect)
@@ -991,7 +1198,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             }
 
         case .block, .blockHollow:
-            let cell = cell(at: column, of: line, shaped: shaped)
+            let cell = cell(at: column, of: line, shaped: shaped, scale: scale)
             let rect = CGRect(x: origin.x + cell.x, y: origin.y, width: cell.width, height: lineHeight)
             context.setFillColor(theme.caret.cgColor)
             // Four edges, one point thick, inside the cell.

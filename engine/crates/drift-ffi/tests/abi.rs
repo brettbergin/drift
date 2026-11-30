@@ -3,8 +3,9 @@
 use std::ffi::{CStr, CString};
 
 use drift::{
-    DriftRowEstimate, DriftViewport, drift_abi_version, drift_engine_free, drift_engine_new,
-    drift_engine_version, drift_row_estimate, drift_send, drift_viewport,
+    DriftLine, DriftRowEstimate, DriftViewport, drift_abi_version, drift_engine_free,
+    drift_engine_new, drift_engine_version, drift_line_slice, drift_row_estimate, drift_send,
+    drift_viewport,
 };
 use serde_json::{Value, json};
 
@@ -28,8 +29,8 @@ fn engine_version_pointer_is_stable_across_calls() {
 #[test]
 fn abi_version_matches_the_kernel() {
     assert_eq!(drift_abi_version(), drift_kernel::ABI_VERSION);
-    // 2: the engine object, drift_send, and drift_viewport.
-    assert_eq!(drift_abi_version(), 2);
+    // 3: lines say how long they are, and long ones come in slices.
+    assert_eq!(drift_abi_version(), 3);
 }
 
 /// A viewport as read back through its pointers: the header, the text of
@@ -307,4 +308,103 @@ fn a_row_estimate_of_nothing_is_refused_not_crashed() {
         );
     }
     assert_eq!(estimate.count, 1);
+}
+
+/// The text a `DriftLine` lends.
+fn lent_text(line: &DriftLine) -> String {
+    // SAFETY: `text_len` bytes of UTF-8, borrowed until the next call.
+    let bytes = unsafe { std::slice::from_raw_parts(line.text, line.text_len as usize) };
+    String::from_utf8(bytes.to_vec()).expect("UTF-8")
+}
+
+#[test]
+fn a_long_line_comes_in_slices_through_pointers() {
+    let engine = Handle::new();
+    let long: String = (0..100_000)
+        .map(|index| char::from(b'0' + (index % 10) as u8))
+        .collect();
+    let view = engine.result("doc.new", json!({"text": format!("{long}\nshort")}))["view"]
+        .as_u64()
+        .expect("a view");
+    engine.result(
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 50_005}),
+    );
+
+    // The viewport says the line is long and how long, and lends none of it.
+    let mut viewport = DriftViewport::default();
+    // SAFETY: a live engine and a place for the answer.
+    assert!(unsafe { drift_viewport(engine.0, view, 0, 2, &mut viewport) });
+    // SAFETY: `line_count` lines, borrowed until the next viewport.
+    let lines = unsafe { std::slice::from_raw_parts(viewport.lines, viewport.line_count as usize) };
+    assert!(lines[0].is_long);
+    assert_eq!(
+        (lines[0].length, lines[0].text_len, lines[0].caret_count),
+        (100_000, 0, 0)
+    );
+    assert!(!lines[1].is_long);
+    assert_eq!(
+        (lines[1].length, lent_text(&lines[1]).as_str()),
+        (5, "short")
+    );
+
+    let mut slice = DriftLine::default();
+    // SAFETY: a live engine and a place for the answer.
+    assert!(unsafe { drift_line_slice(engine.0, view, 0, 50_000, 10, &mut slice) });
+    assert_eq!(lent_text(&slice), "0123456789");
+    assert_eq!(
+        (slice.start, slice.length, slice.is_long),
+        (50_000, 100_000, true)
+    );
+    // SAFETY: `caret_count` carets, borrowed until the next slice.
+    let carets = unsafe { std::slice::from_raw_parts(slice.carets, slice.caret_count as usize) };
+    assert_eq!(carets.len(), 1);
+    assert_eq!((carets[0].column, carets[0].primary), (5, true));
+
+    // Asking for a slice left the viewport as it was.
+    assert_eq!(lent_text(&lines[1]), "short");
+    assert_eq!(lines[0].length, 100_000);
+}
+
+#[test]
+fn a_slice_of_nothing_is_refused_not_crashed() {
+    let engine = Handle::new();
+    let view = engine.result("doc.new", json!({"text": "one\ntwo"}))["view"]
+        .as_u64()
+        .expect("a view");
+    let mut slice = DriftLine::default();
+    // SAFETY: a live engine and a place for the answer, or nulls that
+    // are refused, not dereferenced.
+    unsafe {
+        assert!(
+            !drift_line_slice(engine.0, view, 2, 0, 10, &mut slice),
+            "no such line"
+        );
+        assert!(
+            !drift_line_slice(engine.0, view + 100, 0, 0, 10, &mut slice),
+            "no such view"
+        );
+        assert!(!drift_line_slice(
+            std::ptr::null_mut(),
+            view,
+            0,
+            0,
+            10,
+            &mut slice
+        ));
+        assert!(!drift_line_slice(
+            engine.0,
+            view,
+            0,
+            0,
+            10,
+            std::ptr::null_mut()
+        ));
+        assert!(
+            drift_line_slice(engine.0, view, 1, 1, 10, &mut slice),
+            "and one that is there"
+        );
+    }
+    assert_eq!(lent_text(&slice), "wo");
+    assert_eq!((slice.start, slice.length, slice.is_long), (1, 3, false));
 }

@@ -524,7 +524,7 @@ Done, each with tests written first:
 - `drift-rope`, `drift-buffer` (cursors, every editing command, undo
   tree, files in UTF-8/UTF-16/Latin-1 with either line ending, atomic
   save), `drift-kernel` (documents, named commands, viewport), the C ABI
-  at version 2.
+  (at version 3 since long lines came in slices).
 - The editor view: CoreText drawing, carets and selections, input
   methods through NSTextInputClient, the standard key bindings, the
   mouse, following the caret.
@@ -595,6 +595,24 @@ Done, each with tests written first:
   written each time, through the command channel, which is right for
   notes and would be slow for an untitled document of many megabytes.
 
+- Long lines, whole. A line over 16 KB used to be cut there when
+  drawn: the rest of a minified file or a long log record could not be
+  seen or clicked in. Shaping megabytes to draw a screen of them is
+  still not something to do each frame, so such a line is not handed
+  over with the viewport: the shell asks for it in slices
+  (`drift_line_slice`), a screen's worth at a time, and lays them on a
+  grid of the font's character width. Nothing measures the megabytes
+  before a slice; where it goes is its column times that width. In a
+  wrapped pane the line's rows are an even number of columns each, cut
+  wherever the column falls, not at words. Text that is wider than its
+  cells (ideographs, a fallback font) is narrowed to fit them, so that
+  slices never run into each other and a click still finds the
+  character drawn there. Lines up to 16 KB are drawn as they always
+  were. Measured on a single line of 50 MB: opened in 24 ms, a key
+  typed at column 26,000,000 drawn in 2.5 ms at p99 (1.7 ms wrapped),
+  and its hundreds of thousands of wrapped rows scrolled through at
+  0.7 ms a frame.
+
 Still owed before M1 is finished:
 - **Tabs**, and a pane showing a different document from its neighbor.
   Both wait for the workspace (M4): today every pane of a window shows
@@ -604,8 +622,7 @@ Still owed before M1 is finished:
   the calls an input method makes, not by typing with one.
 - **Why drift's log lines do not reach the system log** on this Mac.
 - **Large files:** a load reads the whole file into memory (0.6 s for
-  1 GB), and the window is not up until it has. Lines over 16 KB are cut
-  when drawn.
+  1 GB), and the window is not up until it has.
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it

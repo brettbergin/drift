@@ -6,10 +6,14 @@ import QuartzCore
 /// driving a real EditorView from the display link:
 ///
 ///   settle   wait for the first frame
-///   scroll   smooth scroll, about ten screens a second
-///   jump     a random place in the file every frame (nothing is cached)
+///   scroll   smooth scroll, about ten screens a second, turning round
+///            at either end of the text
+///   jump     a random place in the file every frame (nothing is cached),
+///            which in wrapped text is a random row of a random line
 ///   typing   one character typed per frame, through the same path a key
-///            press takes, and drawn at once
+///            press takes, and drawn at once: in the middle of the file,
+///            or where `typeAt` says, for a file whose middle line is not
+///            where the weight is
 ///
 /// `Drift --benchmark <file> --report <json>` runs it; Scripts/bench.sh
 /// compares the report with the limits and is part of `make check`.
@@ -49,6 +53,7 @@ public final class EditorBenchmark: NSObject {
     }
 
     private let view: EditorView
+    private let typeAt: TextPosition?
     private let startedAt: UInt64
     private let completion: (Report) -> Void
     private var report: Report
@@ -66,9 +71,10 @@ public final class EditorBenchmark: NSObject {
     /// opened the file, so the report can count from before that.
     public init(
         view: EditorView, file: String, bytes: UInt64, lines: UInt64, startedAt: UInt64, openMs: Double,
-        completion: @escaping (Report) -> Void
+        typeAt: TextPosition? = nil, completion: @escaping (Report) -> Void
     ) {
         self.view = view
+        self.typeAt = typeAt
         self.startedAt = startedAt
         self.completion = completion
         let hz = view.window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
@@ -91,10 +97,6 @@ public final class EditorBenchmark: NSObject {
         self.link = link
     }
 
-    private var contentHeight: CGFloat {
-        view.textOrigin.y * 2 + CGFloat(report.lines) * view.lineHeight
-    }
-
     @objc private func tick(_ link: CADisplayLink) {
         let interval = lastTimestamp == 0 ? 0 : (link.timestamp - lastTimestamp) * 1000
         let elapsed = lastTimestamp == 0 ? 0 : link.timestamp - lastTimestamp
@@ -112,29 +114,30 @@ public final class EditorBenchmark: NSObject {
         case let .scroll(until):
             intervals.append(interval)
             let speed = 10 * view.bounds.height
-            var next = view.scrollOffset.y + direction * speed * CGFloat(elapsed)
-            let limit = max(0, contentHeight - view.bounds.height)
-            if next >= limit {
-                next = limit
-                direction = -1
-            } else if next <= 0 {
-                next = 0
-                direction = 1
+            let before = view.scrollOffset.y
+            // By distance on screen, as the wheel scrolls: in wrapped
+            // text that is rows, however long the lines are.
+            view.scroll(by: CGPoint(x: 0, y: direction * speed * CGFloat(elapsed)))
+            if elapsed > 0, view.scrollOffset.y == before {
+                // The end of the text: back the other way.
+                direction = -direction
             }
-            view.scrollOffset.y = next
             guard link.timestamp >= until else { return }
             report.scroll = finishPhase()
             begin(.jump(remaining: 150))
 
         case let .jump(remaining):
             intervals.append(interval)
-            view.scrollOffset.y = CGFloat(random(below: max(report.lines, 1))) * view.lineHeight
+            // A line, and a place part way through it: in wrapped text
+            // one of its rows.
+            let place = CGFloat(random(below: max(report.lines, 1) * 1024)) / 1024
+            view.scrollOffset.y = view.textOrigin.y + place * view.lineHeight
             if remaining > 1 {
                 step = .jump(remaining: remaining - 1)
             } else {
                 report.jump = finishPhase()
-                // Type in the middle of the file.
-                _ = try? view.document.setCursor(TextPosition(line: report.lines / 2, column: 0))
+                // Type in the middle of the file, unless told where.
+                _ = try? view.document.setCursor(typeAt ?? TextPosition(line: report.lines / 2, column: 0))
                 view.documentDidChangeElsewhere()
                 view.displayIfNeeded()
                 begin(.typing(remaining: 150))

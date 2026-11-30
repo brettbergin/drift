@@ -47,7 +47,7 @@ const char *drift_send(DriftEngine *engine, const char *request);
 
 // A caret on a line.
 typedef struct {
-    uint32_t column; // UTF-16 units from the start of the line
+    uint32_t column; // UTF-16 units from the start of the line, or of the slice
     bool primary;    // the cursor the view follows
 } DriftCaret;
 
@@ -58,7 +58,7 @@ typedef struct {
     bool through_line_end; // the selection continues past this line
 } DriftSpan;
 
-// One line to draw.
+// One line to draw, or one slice of a line.
 typedef struct {
     const uint8_t *text; // UTF-8, not NUL-terminated, no line ending
     uint32_t text_len;
@@ -66,7 +66,10 @@ typedef struct {
     uint32_t caret_count;
     const DriftSpan *spans;
     uint32_t span_count;
-    bool truncated; // the line was too long to hand over whole
+    bool is_long;    // too long to hand over whole: a long line of a viewport has no
+                     // text, carets or spans; ask for them with drift_line_slice
+    uint64_t length; // UTF-16 units in the whole line
+    uint64_t start;  // the column this text starts at: 0 for a line, a slice's start
 } DriftLine;
 
 // A window of consecutive lines of one document, as one view shows it.
@@ -88,6 +91,24 @@ typedef struct {
 // Everything `out` points to is borrowed: valid until the next
 // drift_viewport on this engine, or a drift_send that changes the document.
 bool drift_viewport(DriftEngine *engine, uint64_t view, uint64_t first_line, uint32_t line_count, DriftViewport *out);
+
+// Fills `out` with one slice of one line of what `view` shows: the text of
+// `column_count` columns of `line` from `start_column`, with the carets and
+// the parts of selections in it. Their columns count from the slice's start,
+// which is `out->start`. This is how a line marked `is_long` is drawn, a
+// screen's worth at a time; any line can be asked for this way.
+//
+// A slice does not start or end inside a character: each end is moved back to
+// where a caret can be, so slices asked for end to end are the whole line and
+// a slice may start a little before `start_column`. A caret exactly where a
+// slice ends is in that slice and in the next. A slice from past the end of
+// the line is empty. False if there is no such view, document or line, or an
+// argument is NULL.
+//
+// What `out` points to is borrowed: valid until the next drift_line_slice on
+// this engine, or a drift_send that changes the document. It does not disturb
+// a viewport being read.
+bool drift_line_slice(DriftEngine *engine, uint64_t view, uint64_t line, uint64_t start_column, uint32_t column_count, DriftLine *out);
 
 // An estimate of how many rows a document takes when its lines are wrapped,
 // summed over blocks of lines.

@@ -6,25 +6,42 @@ import Foundation
 // font and asks these.
 
 /// How one line of text is broken into rows.
+///
+/// The rows are listed, when something measured where each one breaks,
+/// or they are even: a row for every so many columns, which is how a
+/// line too long to measure is wrapped. Even rows are not listed
+/// anywhere, so a line of a thousand million columns costs nothing.
 public struct LineRows: Equatable, Sendable {
-    /// Where each row starts, in UTF-16 units from the start of the line.
-    /// The first is 0; each of the others is after the one before and
-    /// inside the line.
-    public let starts: [Int]
+    private enum Breaks: Sendable {
+        /// Where each row starts.
+        case listed([Int])
+        /// A row for every this many columns.
+        case every(Int)
+    }
+
+    private let breaks: Breaks
     /// The line's length in UTF-16 units.
     public let length: Int
+    /// How many rows the line takes; at least one.
+    public let count: Int
 
-    /// Rows starting at `starts`. A start that is out of order, repeated,
-    /// or outside the line is dropped: a wrong break costs a row, not a
-    /// crash.
+    /// Rows starting at `starts`, in UTF-16 units from the start of the
+    /// line. The first row starts at 0 whether or not it is given. A
+    /// start that is out of order, repeated, or outside the line is
+    /// dropped: a wrong break costs a row, not a crash.
     public init(starts: [Int], length: Int) {
         let length = max(length, 0)
         var kept = [0]
         for start in starts where start > kept[kept.count - 1] && start < length {
             kept.append(start)
         }
-        self.starts = kept
+        self.init(breaks: .listed(kept), length: length, count: kept.count)
+    }
+
+    private init(breaks: Breaks, length: Int, count: Int) {
+        self.breaks = breaks
         self.length = length
+        self.count = count
     }
 
     /// A line on one row.
@@ -32,34 +49,73 @@ public struct LineRows: Equatable, Sendable {
         self.init(starts: [], length: length)
     }
 
-    /// How many rows the line takes; at least one.
-    public var count: Int { starts.count }
+    /// Rows of `columns` columns each, the last with what is left. With
+    /// no columns to go by, one row.
+    public init(length: Int, every columns: Int) {
+        let length = max(length, 0)
+        guard columns >= 1, length > columns else {
+            self.init(starts: [], length: length)
+            return
+        }
+        self.init(breaks: .every(columns), length: length, count: (length + columns - 1) / columns)
+    }
+
+    /// Where each row starts. For even rows this lists them, which for a
+    /// very long line is a long list: ask `columns(of:)` instead.
+    public var starts: [Int] {
+        switch breaks {
+        case let .listed(starts): starts
+        case let .every(columns): Array(stride(from: 0, to: length, by: columns))
+        }
+    }
 
     /// The row `column` is on. A column where a row starts is on that
     /// row, not at the end of the one before: there is one place for a
     /// caret between two rows, and it is drawn at the start of the later
     /// one. A column outside the line is on its first or last row.
     public func row(of column: Int) -> Int {
-        var low = 0
-        var high = starts.count - 1
-        while low < high {
-            let middle = (low + high + 1) / 2
-            if starts[middle] <= column {
-                low = middle
-            } else {
-                high = middle - 1
+        switch breaks {
+        case let .every(columns):
+            return min(max(column, 0) / columns, count - 1)
+        case let .listed(starts):
+            var low = 0
+            var high = starts.count - 1
+            while low < high {
+                let middle = (low + high + 1) / 2
+                if starts[middle] <= column {
+                    low = middle
+                } else {
+                    high = middle - 1
+                }
             }
+            return low
         }
-        return low
     }
 
     /// The columns of `row`: from its start to the start of the next row,
     /// or to the end of the line. A row outside the line is its first or
     /// last.
     public func columns(of row: Int) -> Range<Int> {
-        let row = min(max(row, 0), starts.count - 1)
-        let end = row + 1 < starts.count ? starts[row + 1] : length
-        return starts[row]..<end
+        let row = min(max(row, 0), count - 1)
+        switch breaks {
+        case let .every(columns):
+            return row * columns..<min((row + 1) * columns, length)
+        case let .listed(starts):
+            return starts[row]..<(row + 1 < starts.count ? starts[row + 1] : length)
+        }
+    }
+
+    /// The same rows, however each says them.
+    public static func == (first: LineRows, second: LineRows) -> Bool {
+        guard first.length == second.length, first.count == second.count else { return false }
+        switch (first.breaks, second.breaks) {
+        case let (.listed(a), .listed(b)):
+            return a == b
+        case let (.every(a), .every(b)):
+            return a == b
+        case let (.every(columns), .listed(starts)), let (.listed(starts), .every(columns)):
+            return starts.indices.allSatisfy { starts[$0] == $0 * columns }
+        }
     }
 }
 

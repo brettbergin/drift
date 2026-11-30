@@ -10,19 +10,49 @@ import DriftCore
 /// after the first start under the line's own indentation, so wrapped
 /// code keeps its shape.
 ///
+/// A line too long to typeset whole (see `GridSlice`) has a second form:
+/// rows of an even number of columns, each fetched and shaped when it is
+/// asked about, with no indentation and no regard for words. That is all
+/// that can be said about a row of such a line without measuring the
+/// megabytes before it.
+///
 /// Columns are UTF-16 units from the start of the line, as everywhere in
 /// the shell.
 final class WrappedLine {
     /// Which columns are on which row.
     let rows: LineRows
     /// One shaped row for each of `rows`. Their string indexes are
-    /// columns of the whole line.
+    /// columns of the whole line. Empty for a line on the grid, whose
+    /// rows are fetched one at a time.
     let lines: [CTLine]
     /// How far in the rows after the first start.
     let indent: CGFloat
-    /// How many columns of spaces and tabs start the line.
-    let leadingBlank: Int
+    private let blank: Int
     private let text: NSString
+    /// For a line on the grid: its row `row`, shaped, and that row's text.
+    private let grid: ((Int) -> (slice: GridSlice, text: NSString)?)?
+
+    /// How many columns of spaces and tabs start the line.
+    var leadingBlank: Int {
+        guard let grid else { return blank }
+        guard let first = grid(0) else { return 0 }
+        var count = 0
+        while count < first.text.length, first.text.character(at: count) == 0x20 || first.text.character(at: count) == 0x09 {
+            count += 1
+        }
+        return count
+    }
+
+    /// A line of `length` columns too long to typeset, in rows of
+    /// `columns` columns on the grid. `row` fetches and shapes one row.
+    init(length: Int, columns: Int, row: @escaping (Int) -> (slice: GridSlice, text: NSString)?) {
+        rows = LineRows(length: length, every: columns)
+        lines = []
+        indent = 0
+        blank = 0
+        text = ""
+        grid = row
+    }
 
     /// `text` in rows of at most `width` points. With no width to wrap to
     /// (a view that has no size yet) the line is one row.
@@ -30,11 +60,12 @@ final class WrappedLine {
         let string = text as NSString
         let length = string.length
         self.text = string
+        grid = nil
         var blank = 0
         while blank < length, string.character(at: blank) == 0x20 || string.character(at: blank) == 0x09 {
             blank += 1
         }
-        leadingBlank = blank
+        self.blank = blank
 
         let attributed = NSAttributedString(string: text, attributes: attributes)
         guard length > 0, width > 0 else {
@@ -90,6 +121,9 @@ final class WrappedLine {
     /// the row's end: the end of a selection that runs on to the next row
     /// is drawn at the end of this one.
     func x(of column: Int, row: Int) -> CGFloat {
+        if let grid {
+            return grid(min(max(row, 0), rows.count - 1))?.slice.offset(of: column) ?? 0
+        }
         let row = min(max(row, 0), lines.count - 1)
         let columns = rows.columns(of: row)
         let index = min(max(column, columns.lowerBound), columns.upperBound)
@@ -109,12 +143,27 @@ final class WrappedLine {
     func lastColumn(of row: Int) -> Int {
         let columns = rows.columns(of: row)
         guard row < rows.count - 1, !columns.isEmpty else { return columns.upperBound }
+        if let grid {
+            // The row as it was really cut, which is where a caret can be.
+            guard let (slice, text) = grid(row), slice.units > 0, text.length >= slice.units else {
+                return columns.lowerBound
+            }
+            return slice.start + text.rangeOfComposedCharacterSequence(at: slice.units - 1).location
+        }
         return max(text.rangeOfComposedCharacterSequence(at: columns.upperBound - 1).location, columns.lowerBound)
     }
 
     /// The column on row `row` nearest to `x` points from the left edge
     /// of the text, among those a caret is drawn on that row for.
     func column(nearest x: CGFloat, row: Int) -> Int {
+        if let grid {
+            let row = min(max(row, 0), rows.count - 1)
+            guard let slice = grid(row)?.slice else { return rows.columns(of: row).lowerBound }
+            guard x > 0 else { return slice.start }
+            let last = lastColumn(of: row)
+            guard x.isFinite else { return last }
+            return min(max(slice.column(at: x), slice.start), max(last, slice.start))
+        }
         let row = min(max(row, 0), lines.count - 1)
         let columns = rows.columns(of: row)
         let last = lastColumn(of: row)

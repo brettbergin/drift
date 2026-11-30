@@ -46,7 +46,11 @@ pub fn version() -> &'static str {
 /// could not call safely. The shell refuses to start on a mismatch.
 ///
 /// 2: the engine object, `drift_send`, and `drift_viewport`.
-pub const ABI_VERSION: u32 = 2;
+/// 3: a line says how long it is and whether it is long, a long line
+/// comes without its text, and `drift_line_slice` hands it over in
+/// slices. (`drift_row_estimate` was added under 2, which adding does
+/// not change.)
+pub const ABI_VERSION: u32 = 3;
 
 /// Why a command did not run.
 #[derive(Debug)]
@@ -199,6 +203,41 @@ impl Engine {
     ) -> bool {
         match self.locate(view) {
             Some((document, _)) => estimate.fill(document.buffer.text(), columns, block),
+            None => false,
+        }
+    }
+
+    /// One slice of one line of what `view` shows: `column_count`
+    /// columns of `line` from `start_column`, with the carets and
+    /// selections in it. How the shell draws a line too long to be handed
+    /// over whole (see [`Viewport::fill_slice`]); any line can be asked
+    /// for this way. None if there is no such view, document, or line.
+    #[must_use]
+    pub fn line_slice(
+        &self,
+        view: u64,
+        line: u64,
+        start_column: u64,
+        column_count: u32,
+    ) -> Option<Viewport> {
+        let mut slice = Viewport::default();
+        self.fill_line_slice(view, line, start_column, column_count, &mut slice)
+            .then_some(slice)
+    }
+
+    /// As [`Engine::line_slice`], into a viewport whose storage is reused.
+    pub fn fill_line_slice(
+        &self,
+        view: u64,
+        line: u64,
+        start_column: u64,
+        column_count: u32,
+        slice: &mut Viewport,
+    ) -> bool {
+        match self.locate(view) {
+            Some((document, view)) => {
+                slice.fill_slice(&document.buffer, view, line, start_column, column_count)
+            }
             None => false,
         }
     }
