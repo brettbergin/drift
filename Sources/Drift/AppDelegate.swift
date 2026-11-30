@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// What the config last resolved to, so a change that changes
     /// nothing restyles nothing.
     private var lastLook: (appearance: GhosttyAppearance?, dark: Bool)?
+    /// What theme.toml last said, for the same reason.
+    private var themeOverrides = ThemeOverrides()
     /// Watches the config's folders, so saving it restyles drift at once.
     private var configWatcher: DirectoryWatcher?
     private var watchedDirectories: [URL] = []
@@ -81,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             )
             exit(1)
         }
+        findLanguagePacks()
         SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
         // One line for each start, before anything else is reported, so
         // that what follows it in the log is known to be from this
@@ -251,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 MainActor.assumeIsolated {
                     self?.reloadKeys()
                     self?.reloadSettings()
+                    self?.reloadTheme()
                 }
             }
         }
@@ -276,6 +280,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             for editor in editors { editor.wrapsLines = settings.softWrap }
         }
         updates?.asksByItself = settings.checksForUpdates
+    }
+
+    // MARK: Languages
+
+    /// Tells the engine where the language packs and their grammars are:
+    /// in the app, where `Scripts/bundle.sh` put them.
+    private func findLanguagePacks() {
+        guard let session, let packs = Bundle.main.resourceURL?.appendingPathComponent("packs"),
+              let grammars = Bundle.main.privateFrameworksURL?.appendingPathComponent("grammars")
+        else { return }
+        do {
+            for problem in try session.configureSyntax(packs: packs, grammars: grammars).problems {
+                DriftLog.problem("language pack \(problem)", category: "syntax")
+            }
+        } catch {
+            DriftLog.problem("the language packs could not be read: \(error)", category: "syntax")
+        }
+    }
+
+    /// Reports what has gone wrong loading a language since last asked:
+    /// a file of that language then has only the colors any text has.
+    private func reportLanguageProblems() {
+        for problem in (try? session?.syntaxProblems()) ?? [] {
+            DriftLog.problem("language \(problem)", category: "syntax")
+        }
     }
 
     // MARK: Updates
@@ -306,7 +335,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// change, when drift becomes active, and when the Mac goes between
     /// light and dark.
     private func reloadTheme() {
-        let look = EditorTheme.loadGhosttyConfig()
+        // drift's own theme.toml goes on top of the Ghostty theme.
+        let location = DriftConfigLocation.locate()
+        let overrides = ThemeOverrides(file: location.readTheme())
+        if overrides != themeOverrides {
+            for diagnostic in overrides.diagnostics {
+                DriftLog.problem("\(location.theme.path):\(diagnostic.line): \(diagnostic.message)", category: "theme")
+            }
+        }
+        let look = EditorTheme.loadGhosttyConfig(overrides: overrides)
         if look.watch != watchedDirectories {
             // Includes and themes can move the config's files around.
             watchedDirectories = look.watch
@@ -314,8 +351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 MainActor.assumeIsolated { self?.reloadTheme() }
             }
         }
-        if let lastLook, lastLook.appearance == look.appearance, lastLook.dark == look.dark { return }
+        if let lastLook, lastLook.appearance == look.appearance, lastLook.dark == look.dark, overrides == themeOverrides {
+            return
+        }
         lastLook = (look.appearance, look.dark)
+        themeOverrides = overrides
         theme = look.theme
         for editor in editors { editor.theme = theme }
     }
@@ -502,6 +542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
+        reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label
         controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }
         if let front = editors.last?.window {
@@ -644,7 +685,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         guard window.isDocumentEdited else { fail("smoke: the window does not show the document as edited") }
         let bundle = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unbundled"
         let size = window.frame.size
-        print("drift \(bundle) engine \(Engine.version) abi \(Engine.linkedABI) window \(Int(size.width))x\(Int(size.height)) editor ok")
+        // An app with no language packs paints every file alike: the
+        // bundle was put together without them.
+        let languages = (try? controller.editorDocument.session.languages().count) ?? 0
+        guard languages > 0 else { fail("smoke: the app has no language packs") }
+        print("drift \(bundle) engine \(Engine.version) abi \(Engine.linkedABI) window \(Int(size.width))x\(Int(size.height)) editor ok languages \(languages)")
         exit(0)
     }
 

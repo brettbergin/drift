@@ -194,6 +194,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case docReload = "doc.reload"
     case docSave = "doc.save"
     case docSelectedText = "doc.selected_text"
+    case docSetLanguage = "doc.set_language"
     case docText = "doc.text"
     case editBeginGroup = "edit.begin_group"
     case editDelete = "edit.delete"
@@ -207,6 +208,11 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case editRedo = "edit.redo"
     case editReplace = "edit.replace"
     case editUndo = "edit.undo"
+    case syntaxConfigure = "syntax.configure"
+    case syntaxLanguages = "syntax.languages"
+    case syntaxProblems = "syntax.problems"
+    case syntaxRoles = "syntax.roles"
+    case syntaxWait = "syntax.wait"
     case viewClose = "view.close"
     case viewOpen = "view.open"
     case viewState = "view.state"
@@ -289,6 +295,10 @@ public struct DocumentInfo: Decodable, Equatable, Sendable {
     public let path: String?
     public let name: String
     public let dirty: Bool
+    /// The language pack the document is in, and what a person calls
+    /// it. Nil for text no pack knows.
+    public let language: String?
+    public let languageTitle: String?
     public let revision: UInt64
     public let lines: UInt64
     /// Length in UTF-16 units.

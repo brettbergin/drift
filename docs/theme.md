@@ -1,0 +1,50 @@
+# Theme
+
+drift takes its colors from your Ghostty theme: the foreground, the
+background, and the sixteen colors of the palette. Source text is
+painted by role (a keyword, a string, a comment), and each role takes
+one of those colors, so drift follows the theme through light and dark
+with nothing to set.
+
+To give a role another color, put it in `~/.config/drift/theme.toml`,
+beside `config.toml` and `keys.toml`:
+
+```toml
+[syntax]
+keyword = "#ff79c6"     # a color
+comment = 8             # one of the palette's sixteen, 0 to 15
+string = "foreground"   # or "background"
+```
+
+- drift reads the file again the moment you save it.
+- A color you name stays that color when the theme changes; a palette
+  number follows the theme.
+- A mistake is reported with its line, in the system log (`make logs`)
+  and on standard error, and changes nothing else.
+
+## Every role
+
+| Role | What it is | Without the file |
+|---|---|---|
+| `plain` | Text nothing claims | the foreground |
+| `keyword` | `if`, `def`, `import` | 5, magenta |
+| `string` | Text in quotes | 2, green |
+| `number` | A number | 11, bright yellow |
+| `comment` | A comment | 8, bright black |
+| `function` | A function or method, defined or called | 4, blue |
+| `type` | A type, a class, a module | 3, yellow |
+| `constant` | `None`, `true`, `MAX_SIZE` | 11, bright yellow |
+| `variable` | A name that is none of the above | the foreground |
+| `operator` | `+`, `==`, `and` | 6, cyan |
+| `punctuation` | Brackets, commas, semicolons | the foreground, a third of the way to the background |
+| `property` | A field: `point.x`, a key in JSON | 12, bright blue |
+| `tag` | A tag in markup | 1, red |
+| `attribute` | An attribute in markup, a decorator | 3, yellow |
+| `escape` | An escape in a string: `\n` | 6, cyan |
+| `heading` | A heading in prose, bold | 4, blue |
+| `link` | An address | 6, cyan |
+| `emphasis` | Prose with emphasis, slanted | the foreground |
+| `strong` | Prose with strong emphasis, bold | the foreground |
+
+A file in a language drift has no pack for is still painted: strings,
+numbers, comments, and brackets, found a line at a time.

@@ -37,7 +37,7 @@ struct EngineTests {
         #expect(Engine.linkedABI == Engine.expectedABI)
         // Pinned so a bump is deliberate. 2 added the engine object,
         // drift_send, and drift_viewport (M1); it was 1 before.
-        #expect(Engine.expectedABI == 3)
+        #expect(Engine.expectedABI == 4)
     }
 
     @Test("A matching ABI passes the launch check")

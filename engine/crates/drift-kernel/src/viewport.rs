@@ -39,6 +39,19 @@ pub struct LineSpan {
     pub through_line_end: bool,
 }
 
+/// What a stretch of a line is, for coloring. Laid out for C: the shell
+/// reads these in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct LineStyle {
+    /// UTF-16 units from the start of the line.
+    pub start: u32,
+    /// UTF-16 units from the start of the line.
+    pub end: u32,
+    /// The role's number: see [`crate::roles`].
+    pub role: u8,
+}
+
 /// One line of a [`Viewport`], or one slice of a line. Its text, carets,
 /// and selections are read through the viewport.
 #[derive(Clone, Debug, Default)]
@@ -57,6 +70,9 @@ pub struct ViewLine {
     text: Range<usize>,
     carets: Range<usize>,
     spans: Range<usize>,
+    styles: Range<usize>,
+    /// The bytes of the document the line's text is.
+    bytes: Range<usize>,
 }
 
 /// A window of consecutive lines of one document, at one revision; or
@@ -75,9 +91,13 @@ pub struct Viewport {
     pub primary_column: u32,
     /// The lines, in order.
     pub lines: Vec<ViewLine>,
+    /// Whether the colors may change though the text has not: the
+    /// document is still being parsed. Ask again shortly.
+    pub pending: bool,
     text: String,
     carets: Vec<LineCaret>,
     spans: Vec<LineSpan>,
+    styles: Vec<LineStyle>,
 }
 
 /// The bytes of `line` without its line ending: a carriage return before
@@ -94,6 +114,39 @@ fn units(text: &str) -> usize {
     text.bytes()
         .map(|byte| usize::from(byte & 0xC0 != 0x80) + usize::from(byte >= 0xF0))
         .sum()
+}
+
+/// The UTF-16 column of byte offsets into a line, asked for in rising
+/// order, so that the line is walked once however many are asked.
+struct Columns<'a> {
+    text: &'a str,
+    byte: usize,
+    units: u32,
+}
+
+impl<'a> Columns<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            byte: 0,
+            units: 0,
+        }
+    }
+
+    /// The column of byte `offset`, which is at or after the last one
+    /// asked about. An offset inside a character is that character's
+    /// start.
+    fn at(&mut self, offset: usize) -> u32 {
+        let mut offset = offset.min(self.text.len());
+        while !self.text.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        if offset > self.byte {
+            self.units += units(&self.text[self.byte..offset]) as u32;
+            self.byte = offset;
+        }
+        self.units
+    }
 }
 
 impl Viewport {
@@ -115,6 +168,89 @@ impl Viewport {
         self.spans.get(line.spans.clone()).unwrap_or(&[])
     }
 
+    /// What each colored stretch of `line` is, in order. Empty for a
+    /// long line.
+    #[must_use]
+    pub fn styles(&self, line: &ViewLine) -> &[LineStyle] {
+        self.styles.get(line.styles.clone()).unwrap_or(&[])
+    }
+
+    /// The bytes of the document that the lines here are, first to
+    /// last. Empty when there are no lines.
+    #[must_use]
+    pub fn byte_range(&self) -> Range<usize> {
+        match (self.lines.first(), self.lines.last()) {
+            (Some(first), Some(last)) => first.bytes.start..last.bytes.end,
+            _ => 0..0,
+        }
+    }
+
+    /// Colors the lines from `spans`: stretches of the document, in
+    /// bytes and in order, and what each is. A long line gets none.
+    pub fn paint(&mut self, spans: &[drift_syntax::Span]) {
+        self.styles.clear();
+        // The first span that could touch the line being painted.
+        let mut next = 0;
+        for index in 0..self.lines.len() {
+            let (bytes, text, long) = {
+                let line = &self.lines[index];
+                (line.bytes.clone(), line.text.clone(), line.long)
+            };
+            let first = self.styles.len();
+            if !long {
+                while next < spans.len() && spans[next].end <= bytes.start {
+                    next += 1;
+                }
+                let mut columns = Columns::new(self.text.get(text).unwrap_or(""));
+                let mut at = next;
+                while at < spans.len() && spans[at].start < bytes.end {
+                    let span = spans[at];
+                    let from = span.start.max(bytes.start) - bytes.start;
+                    let to = span.end.min(bytes.end) - bytes.start;
+                    let (start, end) = (columns.at(from), columns.at(to));
+                    if start < end {
+                        self.styles.push(LineStyle {
+                            start,
+                            end,
+                            role: span.role as u8,
+                        });
+                    }
+                    if span.end > bytes.end {
+                        // It goes on, onto the next line.
+                        break;
+                    }
+                    at += 1;
+                }
+            }
+            self.lines[index].styles = first..self.styles.len();
+        }
+    }
+
+    /// Colors each line as any text is colored: strings, numbers,
+    /// comments, brackets.
+    pub fn paint_generic(&mut self) {
+        self.styles.clear();
+        for index in 0..self.lines.len() {
+            let (text, long) = (self.lines[index].text.clone(), self.lines[index].long);
+            let first = self.styles.len();
+            if !long {
+                let text = self.text.get(text).unwrap_or("");
+                let mut columns = Columns::new(text);
+                for span in drift_syntax::generic::highlight(text) {
+                    let (start, end) = (columns.at(span.start), columns.at(span.end));
+                    if start < end {
+                        self.styles.push(LineStyle {
+                            start,
+                            end,
+                            role: span.role as u8,
+                        });
+                    }
+                }
+            }
+            self.lines[index].styles = first..self.styles.len();
+        }
+    }
+
     /// Empties this viewport and says where `selections`' primary caret
     /// is.
     fn begin(&mut self, rope: &Rope, selections: &Selections, first_line: u64) {
@@ -125,6 +261,8 @@ impl Viewport {
         self.text.clear();
         self.carets.clear();
         self.spans.clear();
+        self.styles.clear();
+        self.pending = false;
 
         let primary_line = rope.byte_to_line(primary.head);
         self.primary_line = primary_line as u64;
@@ -172,6 +310,8 @@ impl Viewport {
                     text: self.text.len()..self.text.len(),
                     carets: self.carets.len()..self.carets.len(),
                     spans: self.spans.len()..self.spans.len(),
+                    styles: 0..0,
+                    bytes: content.clone(),
                 });
                 continue;
             }
@@ -230,6 +370,8 @@ impl Viewport {
                 text: text_start..self.text.len(),
                 carets: carets_start..self.carets.len(),
                 spans: spans_start..self.spans.len(),
+                styles: 0..0,
+                bytes: content.clone(),
             });
         }
     }
@@ -328,6 +470,9 @@ impl Viewport {
             text: 0..self.text.len(),
             carets: 0..self.carets.len(),
             spans: 0..self.spans.len(),
+            // A slice comes without colors.
+            styles: 0..0,
+            bytes: 0..0,
         });
         true
     }

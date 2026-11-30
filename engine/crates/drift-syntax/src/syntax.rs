@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use drift_buffer::TextChange;
@@ -367,17 +368,9 @@ impl Syntax {
         if changes.is_empty() {
             return;
         }
-        let point = |point: drift_buffer::Point| Point::new(point.row, point.column);
         if let Some(tree) = &mut self.tree {
             for change in changes {
-                tree.edit(&InputEdit {
-                    start_byte: change.start,
-                    old_end_byte: change.old_end,
-                    new_end_byte: change.new_end,
-                    start_position: point(change.start_point),
-                    old_end_position: point(change.old_end_point),
-                    new_end_position: point(change.new_end_point),
-                });
+                tree.edit(&input_edit(change));
             }
         }
         self.current = false;
@@ -385,11 +378,12 @@ impl Syntax {
     }
 
     /// Forgets the tree: the text changed in ways that were not kept
-    /// track of.
-    pub fn reset(&mut self) {
-        self.tree = None;
+    /// track of. Hands back the tree it had, for a caller that would
+    /// rather free a large one somewhere else.
+    pub fn reset(&mut self) -> Option<Tree> {
         self.current = false;
         self.inner.borrow_mut().clear();
+        self.tree.take()
     }
 
     /// Parses `text`, reusing what it can of the last tree. True when
@@ -427,6 +421,20 @@ impl Syntax {
         self.tree = Some(tree);
         self.current = true;
         self.inner.borrow_mut().clear();
+    }
+
+    /// Takes `tree`, parsed elsewhere from a copy of the text, when the
+    /// text has since changed by `since`. The tree is moved along with
+    /// those changes and is current only if there were none. Hands back
+    /// the tree it replaced, for a caller that would rather free a
+    /// large one somewhere else.
+    pub fn adopt_after(&mut self, mut tree: Tree, since: &[TextChange]) -> Option<Tree> {
+        for change in since {
+            tree.edit(&input_edit(change));
+        }
+        self.current = since.is_empty();
+        self.inner.borrow_mut().clear();
+        self.tree.replace(tree)
     }
 
     /// What each piece of `range` of `text` is. Empty before the first
@@ -596,6 +604,19 @@ fn content_ranges(node: Node, include_children: bool) -> Vec<tree_sitter::Range>
     ranges
 }
 
+/// A change to the text, as tree-sitter is told of one.
+fn input_edit(change: &TextChange) -> InputEdit {
+    let point = |point: drift_buffer::Point| Point::new(point.row, point.column);
+    InputEdit {
+        start_byte: change.start,
+        old_end_byte: change.old_end,
+        new_end_byte: change.new_end,
+        start_position: point(change.start_point),
+        old_end_position: point(change.old_end_point),
+        new_end_position: point(change.new_end_point),
+    }
+}
+
 /// Parses `text` with `parser`, from `old` if there is one, stopping at
 /// `deadline`. None if it was stopped.
 fn parse(
@@ -604,13 +625,28 @@ fn parse(
     old: Option<&Tree>,
     deadline: Option<Instant>,
 ) -> Option<Tree> {
+    parse_while(parser, text, old, || {
+        deadline.is_none_or(|deadline| Instant::now() < deadline)
+    })
+}
+
+/// Parses `text` for as long as `go_on` says to. None if it was stopped.
+fn parse_while(
+    parser: &mut Parser,
+    text: &Rope,
+    old: Option<&Tree>,
+    go_on: impl Fn() -> bool,
+) -> Option<Tree> {
     let length = text.len_bytes();
     let mut read = |offset: usize, _: Point| text.chunks(offset..length).next().unwrap_or("");
-    let mut out_of_time = |_: &tree_sitter::ParseState| match deadline {
-        Some(deadline) if Instant::now() >= deadline => ControlFlow::Break(()),
-        _ => ControlFlow::Continue(()),
+    let mut progress = |_: &tree_sitter::ParseState| {
+        if go_on() {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
     };
-    let options = ParseOptions::new().progress_callback(&mut out_of_time);
+    let options = ParseOptions::new().progress_callback(&mut progress);
     parser.parse_with_options(&mut read, old, Some(options))
 }
 
@@ -618,7 +654,16 @@ fn parse(
 /// whatever thread calls it. This is how a large file is parsed without
 /// holding up typing: a worker gets a copy of the rope (a pointer) and
 /// the last tree, and its result is handed to [`Syntax::adopt`].
+///
+/// Setting `stop` gives the parse up: None comes back.
 #[must_use]
-pub fn parse_apart(language: &Language, text: &Rope, old: Option<&Tree>) -> Option<Tree> {
-    parse(&mut language.parser(), text, old, None)
+pub fn parse_apart(
+    language: &Language,
+    text: &Rope,
+    old: Option<&Tree>,
+    stop: &AtomicBool,
+) -> Option<Tree> {
+    parse_while(&mut language.parser(), text, old, || {
+        !stop.load(Ordering::Relaxed)
+    })
 }

@@ -15,7 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use drift_kernel::{Engine, RowEstimate, Viewport};
-pub use drift_kernel::{LineCaret as DriftCaret, LineSpan as DriftSpan};
+pub use drift_kernel::{LineCaret as DriftCaret, LineSpan as DriftSpan, LineStyle as DriftStyle};
 
 /// The engine's version as a static NUL-terminated UTF-8 string, for example
 /// `"0.0.1"`. Never null. The caller must not free it.
@@ -65,6 +65,11 @@ pub struct DriftLine {
     pub spans: *const DriftSpan,
     /// Entries at `spans`.
     pub span_count: u32,
+    /// What each colored stretch of this line is, in order. None for a
+    /// long line or a slice.
+    pub styles: *const DriftStyle,
+    /// Entries at `styles`.
+    pub style_count: u32,
     /// Whether the line is too long to hand over whole. A long line of a
     /// viewport comes without text, carets, or selections: ask for those
     /// in slices, with `drift_line_slice`.
@@ -85,6 +90,8 @@ impl Default for DriftLine {
             caret_count: 0,
             spans: std::ptr::null(),
             span_count: 0,
+            styles: std::ptr::null(),
+            style_count: 0,
             is_long: false,
             length: 0,
             start: 0,
@@ -94,10 +101,11 @@ impl Default for DriftLine {
 
 /// `line` of `viewport` as C reads it, pointing into the viewport.
 fn lend(viewport: &Viewport, line: &drift_kernel::ViewLine) -> DriftLine {
-    let (text, carets, spans) = (
+    let (text, carets, spans, styles) = (
         viewport.text(line),
         viewport.carets(line),
         viewport.selections(line),
+        viewport.styles(line),
     );
     DriftLine {
         text: text.as_ptr(),
@@ -106,6 +114,8 @@ fn lend(viewport: &Viewport, line: &drift_kernel::ViewLine) -> DriftLine {
         caret_count: carets.len() as u32,
         spans: spans.as_ptr(),
         span_count: spans.len() as u32,
+        styles: styles.as_ptr(),
+        style_count: styles.len() as u32,
         is_long: line.long,
         length: line.length,
         start: line.start,
@@ -129,6 +139,9 @@ pub struct DriftViewport {
     pub line_count: u32,
     /// Borrowed from the engine until the next `drift_viewport` on it.
     pub lines: *const DriftLine,
+    /// Whether the colors may change though the text has not: the
+    /// document is still being parsed. Ask again shortly.
+    pub pending: bool,
 }
 
 impl Default for DriftViewport {
@@ -141,6 +154,7 @@ impl Default for DriftViewport {
             primary_column: 0,
             line_count: 0,
             lines: std::ptr::null(),
+            pending: false,
         }
     }
 }
@@ -292,6 +306,7 @@ pub unsafe extern "C" fn drift_viewport(
         primary_column: state.viewport.primary_column,
         line_count: state.lines.len() as u32,
         lines: state.lines.as_ptr(),
+        pending: state.viewport.pending,
     };
     // SAFETY: the caller promises `out` points to a `DriftViewport`.
     unsafe { out.write(viewport) };

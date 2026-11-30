@@ -16,6 +16,14 @@
 //     operator      6   cyan              #94e2d5 teal
 //     punctuation   dimmed 3/9            #9399b2 overlay2
 //     comment       8   bright black      #585b70 surface2
+//     property      12  bright blue       #aeccfc
+//     tag           1   red               #f38ba8 red
+//     attribute     3   yellow            #f9e2af yellow
+//     escape        6   cyan              #94e2d5 teal
+//     heading       4   blue              #89b4fa blue      bold
+//     link          6   cyan              #94e2d5 teal
+//     emphasis      foreground            #cdd6f4 text      italic
+//     strong        foreground            #cdd6f4 text      bold
 //     Accents
 //     focus         4   blue              #89b4fa blue
 //     success       2   green             #a6e3a1 green
@@ -52,13 +60,18 @@ public enum ColorSource: Equatable, Sendable {
     case background
     /// One of the 16 ANSI colors, by index.
     case palette(Int)
+    /// This color, whatever the theme is. Only a theme file says this.
+    case fixed(RGBColor)
     /// The foreground moved this many ninths of the way to the
     /// background: 0 is the foreground, 9 the background.
     case dimmed(ninths: Int)
 }
 
 /// What a span of source text is, for coloring. Tree-sitter capture names
-/// map onto these.
+/// map onto these in the engine, which hands the shell a role's number
+/// with each colored stretch of a line. The order here is the engine's
+/// (`Role` in drift-syntax); a test on each side holds the two lists
+/// together. Add a role at the end, on both sides.
 public enum SyntaxRole: String, CaseIterable, Sendable {
     /// Text no capture claims.
     case plain
@@ -72,11 +85,50 @@ public enum SyntaxRole: String, CaseIterable, Sendable {
     case variable
     case `operator`
     case punctuation
+    /// A field of something: `point.x`, a key in JSON.
+    case property
+    /// A tag in markup.
+    case tag
+    /// An attribute in markup, a decorator.
+    case attribute
+    /// An escape in a string.
+    case escape
+    /// A heading in prose.
+    case heading
+    /// An address.
+    case link
+    /// Prose with emphasis.
+    case emphasis
+    /// Prose with strong emphasis.
+    case strong
+
+    /// The number the engine knows this role by.
+    public var number: Int {
+        Self.allCases.firstIndex(of: self) ?? 0
+    }
+
+    /// The role the engine calls `number`. Nil for a number past the
+    /// roles this shell knows.
+    public init?(number: Int) {
+        guard Self.allCases.indices.contains(number) else { return nil }
+        self = Self.allCases[number]
+    }
+
+    /// Whether text in this role is drawn bold.
+    public var isBold: Bool { self == .heading || self == .strong }
+
+    /// Whether text in this role is drawn slanted.
+    public var isItalic: Bool { self == .emphasis }
 
     /// This role's row of the table at the top of this file.
     public var source: ColorSource {
         switch self {
-        case .plain, .variable: .foreground
+        case .plain, .variable, .emphasis, .strong: .foreground
+        case .property: .palette(12)
+        case .tag: .palette(1)
+        case .attribute: .palette(3)
+        case .escape, .link: .palette(6)
+        case .heading: .palette(4)
         case .keyword: .palette(5)
         case .string: .palette(2)
         case .number, .constant: .palette(11)
@@ -130,6 +182,7 @@ extension ThemeColors {
         case .foreground: foreground
         case .background: background
         case let .palette(index): palette.indices.contains(index) ? palette[index] : foreground
+        case let .fixed(color): color
         case let .dimmed(ninths): foreground.mixed(with: background, by: Double(ninths) / 9)
         }
     }

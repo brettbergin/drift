@@ -1,6 +1,7 @@
 //! Syntax for any language: language packs, tree-sitter parsing, and the
 //! colors of the text that is on screen.
 
+pub mod generic;
 mod grammar;
 mod pack;
 mod role;

@@ -20,16 +20,20 @@
 mod commands;
 mod document;
 mod estimate;
+mod syntax;
 mod viewport;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 
 use commands::Target;
 use document::Document;
+use drift_syntax::{Languages, Packs, Role};
 pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
-pub use viewport::{LineCaret, LineSpan, MAX_LINE_BYTES, ViewLine, Viewport};
+pub use syntax::PARSE_NOW_BYTES;
+pub use viewport::{LineCaret, LineSpan, LineStyle, MAX_LINE_BYTES, ViewLine, Viewport};
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.
 ///
@@ -50,7 +54,16 @@ pub fn version() -> &'static str {
 /// comes without its text, and `drift_line_slice` hands it over in
 /// slices. (`drift_row_estimate` was added under 2, which adding does
 /// not change.)
-pub const ABI_VERSION: u32 = 3;
+/// 4: a line comes with what each stretch of it is, for coloring, and a
+/// viewport says whether more colors are on their way.
+pub const ABI_VERSION: u32 = 4;
+
+/// The name of each role a stretch of text can have, by number: what
+/// [`LineStyle::role`] counts in. The shell holds the same list.
+#[must_use]
+pub fn roles() -> Vec<&'static str> {
+    Role::ALL.iter().map(|role| role.name()).collect()
+}
 
 /// Why a command did not run.
 #[derive(Debug)]
@@ -93,6 +106,11 @@ pub struct Engine {
     views: HashMap<u64, u64>,
     last_id: u64,
     commands: BTreeMap<&'static str, CommandSpec>,
+    /// The language packs, and the languages loaded from them so far.
+    /// None until the shell says where they are (`syntax.configure`).
+    /// In a cell because a viewport, which only reads, is what first
+    /// needs a language inside another one.
+    languages: RefCell<Languages>,
 }
 
 impl Default for Engine {
@@ -110,6 +128,7 @@ impl Engine {
             views: HashMap::new(),
             last_id: 0,
             commands: BTreeMap::new(),
+            languages: RefCell::new(Languages::new(Packs::default())),
         };
         for command in commands::BUILT_IN {
             engine.register(*command);
@@ -135,7 +154,35 @@ impl Engine {
                 format!("there is no command named {name:?}"),
             ));
         };
-        (command.run)(self, args)
+        let outcome = (command.run)(self, args);
+        self.settle();
+        outcome
+    }
+
+    /// Runs `with` on the document `id` and the languages together.
+    pub(crate) fn with_languages<R>(
+        &mut self,
+        id: u64,
+        with: impl FnOnce(&mut Document, &mut Languages) -> R,
+    ) -> Result<R, CommandError> {
+        let languages = self.languages.get_mut();
+        match self.documents.get_mut(&id) {
+            Some(document) => Ok(with(document, languages)),
+            None => Err(CommandError::new(
+                "no_such_document",
+                format!("there is no open document {id}"),
+            )),
+        }
+    }
+
+    /// After a command: every document's syntax takes in what the
+    /// command changed.
+    fn settle(&mut self) {
+        for document in self.documents.values_mut() {
+            if let Some(syntax) = document.syntax.get_mut() {
+                syntax.follow(&mut document.buffer);
+            }
+        }
     }
 
     /// Runs a request of the form `{"cmd": name, "args": {...}}` and
@@ -254,6 +301,7 @@ impl Engine {
         match self.locate(view) {
             Some((document, view)) => {
                 viewport.fill(&document.buffer, view, first_line, count);
+                document.paint(viewport, &mut self.languages.borrow_mut());
                 true
             }
             None => false,

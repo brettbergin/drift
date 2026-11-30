@@ -17,6 +17,7 @@ cd "$(dirname "$0")/.."
 
 CONFIG="${1:-release}"
 make --no-print-directory engine CONFIG="$CONFIG"
+make --no-print-directory grammars
 swift build -c "$CONFIG"
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
@@ -55,6 +56,21 @@ mkdir -p "$APP/Contents/Helpers"
 cp "$BIN/drift-updater" "$APP/Contents/Helpers/drift-updater"
 cp "$BIN/drift-wait" "$APP/Contents/Helpers/drift-wait"
 
+# The language packs (data: a language.toml and queries each) and the
+# grammars `make grammars` built from them. A grammar is code, so it goes
+# where code goes and is signed like the rest.
+for pack in packs/*/; do
+  name="$(basename "$pack")"
+  [[ -f $pack/language.toml ]] || continue
+  mkdir -p "$APP/Contents/Resources/packs/$name"
+  cp "$pack/language.toml" "$APP/Contents/Resources/packs/$name/"
+  if [[ -d $pack/queries ]]; then
+    cp -R "$pack/queries" "$APP/Contents/Resources/packs/$name/"
+  fi
+done
+mkdir -p "$APP/Contents/Frameworks/grammars"
+cp build/grammars/*.dylib "$APP/Contents/Frameworks/grammars/"
+
 # Signing, inside out. Ad hoc ("-") by default: Apple Silicon runs nothing
 # unsigned.
 IDENTITY="${DRIFT_SIGN_IDENTITY:--}"
@@ -75,6 +91,9 @@ if [[ ${DRIFT_QUICKLOOK:-} == 1 ]]; then
   codesign --force --sign "$IDENTITY" --entitlements Resources/QuickLook/QuickLook.entitlements "$QL" >/dev/null
 fi
 
+for grammar in "$APP"/Contents/Frameworks/grammars/*.dylib; do
+  codesign --force --sign "$IDENTITY" "$grammar" >/dev/null
+done
 codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-updater" >/dev/null
 codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-wait" >/dev/null
 codesign --force --sign "$IDENTITY" "$APP" >/dev/null

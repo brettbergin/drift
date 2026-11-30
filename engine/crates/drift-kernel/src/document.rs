@@ -2,11 +2,16 @@
 //! Also the conversions between the positions the shell uses (lines and
 //! UTF-16 units) and the byte offsets everything inside uses.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
 use drift_buffer::{Buffer, IndentStyle, Selections, floor_grapheme};
+use drift_syntax::Languages;
 use serde_json::{Value, json};
+
+use crate::syntax::DocSyntax;
+use crate::viewport::Viewport;
 
 /// The file a document is saved to.
 pub struct FileState {
@@ -25,6 +30,16 @@ pub struct Document {
     pub file: Option<FileState>,
     pub format: FileFormat,
     pub is_binary: bool,
+    /// The language pack the document is in, and what a person calls it.
+    /// None for text no pack knows, which gets the colors any text has.
+    pub language: Option<(String, String)>,
+    /// Whether the language was chosen (`doc.set_language`) and not
+    /// worked out, so that it stays when the file's name changes.
+    pub language_chosen: bool,
+    /// The document's tree, when its pack has a grammar that loads. In a
+    /// cell because a viewport, which only reads, is what takes in a
+    /// parse that finished elsewhere.
+    pub syntax: RefCell<Option<DocSyntax>>,
 }
 
 impl Document {
@@ -40,6 +55,60 @@ impl Document {
                 line_ending: LineEnding::Lf,
             },
             is_binary: false,
+            language: None,
+            language_chosen: false,
+            syntax: RefCell::new(None),
+        }
+    }
+
+    /// Puts the document in the pack called `name`, or in none, and
+    /// starts parsing it if the pack has a grammar that loads.
+    pub fn set_language(&mut self, name: Option<&str>, languages: &mut Languages) {
+        self.language = name
+            .and_then(|name| languages.packs().pack(name))
+            .map(|pack| (pack.name.clone(), pack.title.clone()));
+        let mut syntax = self
+            .language
+            .as_ref()
+            .and_then(|(name, _)| languages.get(name))
+            .map(DocSyntax::new);
+        if let Some(syntax) = &mut syntax {
+            syntax.restart(&mut self.buffer);
+        }
+        *self.syntax.get_mut() = syntax;
+    }
+
+    /// Works out the document's language from its file's name and how
+    /// it begins, unless one was chosen for it.
+    pub fn detect_language(&mut self, languages: &mut Languages) {
+        if self.language_chosen {
+            return;
+        }
+        let text = self.buffer.text();
+        let start = text.slice_to_string(0..text.floor_char_boundary(text.len_bytes().min(1024)));
+        let found = languages
+            .packs()
+            .detect(self.path(), &start)
+            .map(|pack| pack.name.clone());
+        let current = self.language.as_ref().map(|(name, _)| name.as_str());
+        if found.as_deref() != current {
+            self.set_language(found.as_deref(), languages);
+        }
+    }
+
+    /// Colors `viewport`, which holds lines of this document: from its
+    /// tree if it has one, and as any text is colored if it does not.
+    pub fn paint(&self, viewport: &mut Viewport, languages: &mut Languages) {
+        let text = self.buffer.text();
+        match self.syntax.borrow_mut().as_mut() {
+            Some(syntax) => {
+                // A parse that finished elsewhere is taken in here.
+                syntax.catch_up(text, false);
+                let spans = syntax.highlight(text, viewport.byte_range(), languages);
+                viewport.paint(&spans);
+                viewport.pending = syntax.pending();
+            }
+            None => viewport.paint_generic(),
         }
     }
 
@@ -144,6 +213,8 @@ impl Document {
             "path": self.path().map(|path| path.to_string_lossy().into_owned()),
             "name": name,
             "dirty": self.buffer.is_dirty(),
+            "language": self.language.as_ref().map(|(name, _)| name),
+            "language_title": self.language.as_ref().map(|(_, title)| title),
             "revision": self.buffer.revision(),
             "lines": text.len_lines(),
             "length": text.len_utf16(),

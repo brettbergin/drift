@@ -58,6 +58,13 @@ typedef struct {
     bool through_line_end; // the selection continues past this line
 } DriftSpan;
 
+// What a stretch of a line is, for coloring.
+typedef struct {
+    uint32_t start; // UTF-16 units from the start of the line
+    uint32_t end;   // UTF-16 units from the start of the line
+    uint8_t role;   // which role: the command syntax.roles names them in order
+} DriftStyle;
+
 // One line to draw, or one slice of a line.
 typedef struct {
     const uint8_t *text; // UTF-8, not NUL-terminated, no line ending
@@ -66,6 +73,9 @@ typedef struct {
     uint32_t caret_count;
     const DriftSpan *spans;
     uint32_t span_count;
+    const DriftStyle *styles; // what each colored stretch is, in order; none
+                              // for a long line or a slice
+    uint32_t style_count;
     bool is_long;    // too long to hand over whole: a long line of a viewport has no
                      // text, carets or spans; ask for them with drift_line_slice
     uint64_t length; // UTF-16 units in the whole line
@@ -81,6 +91,8 @@ typedef struct {
     uint32_t primary_column; // in UTF-16 units
     uint32_t line_count;
     const DriftLine *lines;
+    bool pending; // the colors may change though the text has not: the
+                  // document is still being parsed, ask again shortly
 } DriftViewport;
 
 // Fills `out` with `line_count` lines from `first_line` of what the view

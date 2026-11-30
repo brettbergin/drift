@@ -16,6 +16,7 @@ milestone you are in.
 | `make smoke` | Launch the built app, check its window, exit (needs a GUI login) |
 | `make fmt`   | Apply rustfmt                                                    |
 | `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped) |
+| `make grammars` | Fetch and build each language pack's tree-sitter grammar into `build/grammars` (needs the network the first time; `make test` and the app builds run it) |
 | `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
 | `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
 | `make release` | Build and sign a release into `dist/`; publishes nothing (see `docs/releasing.md`) |

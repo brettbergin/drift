@@ -22,6 +22,33 @@ struct EditorThemeTests {
         return String(format: "#%02x%02x%02x", Int((rgb.redComponent * 255).rounded()), Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
     }
 
+    @Test("Every syntax role has its color from the scheme, with theme.toml's on top")
+    func syntaxColors() throws {
+        var appearance = GhosttyAppearance()
+        let colors = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
+        appearance.dark = colors
+        let theme = EditorTheme(appearance: appearance, dark: true)
+        #expect(theme.syntax.count == SyntaxRole.allCases.count)
+        for role in SyntaxRole.allCases where theme.syntax.indices.contains(role.number) {
+            #expect(hex(theme.syntax[role.number]) == hex(NSColor(colors.color(for: role))), "\(role)")
+        }
+
+        let overrides = ThemeOverrides(file: TOMLDocument.parse("[syntax]\nkeyword = \"#ff0000\"\ncomment = 2\n"))
+        let overridden = EditorTheme(appearance: appearance, dark: true, overrides: overrides)
+        try #require(overridden.syntax.count == SyntaxRole.allCases.count)
+        #expect(hex(overridden.syntax[SyntaxRole.keyword.number]) == "#ff0000")
+        #expect(hex(overridden.syntax[SyntaxRole.comment.number]) == hex(NSColor(colors.palette[2])))
+        #expect(hex(overridden.syntax[SyntaxRole.string.number]) == hex(NSColor(colors.color(for: .string))))
+    }
+
+    @Test("With no Ghostty config there is still a color for every role")
+    func standardSyntaxColors() {
+        let standard = EditorTheme.standard
+        #expect(standard.syntax.count == SyntaxRole.allCases.count)
+        #expect(standard.syntax.first == standard.text, "plain text is the text color")
+        #expect(Set(standard.syntax.map { hex($0) }).count > 5, "and they are not all one color")
+    }
+
     @Test("Colors come from the scheme for the current mode")
     func colorsFollowTheMode() throws {
         var appearance = GhosttyAppearance()

@@ -39,6 +39,15 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// For benchmarks: called after each draw with how long it took, in
     /// milliseconds.
     public var onDraw: ((Double) -> Void)?
+    /// Whether the last draw was of a document still being parsed, so
+    /// that the view will draw again by itself when more colors are in.
+    public private(set) var isWaitingForColors = false
+    /// Draws again shortly, while a document is still being parsed.
+    private var colorTimer: Timer?
+    /// The font for bold roles and for slanted ones. The font itself
+    /// when it has no such face.
+    private var boldFont: CTFont
+    private var italicFont: CTFont
 
     /// Whether a line too long for the view goes on over more rows
     /// instead of running off the side. Nothing in the file changes: rows
@@ -201,13 +210,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
             wrappedSelected.removeAll(keepingCapacity: true)
             wrappedWidth = width
         }
-        let bytes = UnsafeBufferPointer(start: line.text, count: Int(line.text_len))
-        let key = Self.hash(bytes)
+        let key = Self.hash(line)
         if let cached = wrapped[key] { return cached }
         if wrapped.count > Self.cacheLimit { wrapped.removeAll(keepingCapacity: true) }
-        let made = WrappedLine(
-            text: String(decoding: bytes, as: UTF8.self), attributes: textAttributes(theme.text), width: width
-        )
+        let made = WrappedLine(attributed: colored(line), width: width)
         wrapped[key] = made
         return made
     }
@@ -464,6 +470,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         self.theme = theme
         self.pasteboard = pasteboard
         font = theme.font as CTFont
+        boldFont = Self.variant(of: theme.font as CTFont, .traitBold)
+        italicFont = Self.variant(of: theme.font as CTFont, .traitItalic)
         super.init(frame: .zero)
         wantsLayer = true
         // Lines are drawn a little past the bottom edge; without this they
@@ -482,8 +490,15 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         fatalError("init(coder:) is not supported")
     }
 
+    /// `font` with `trait`, or `font` if it has no such face.
+    private static func variant(of font: CTFont, _ trait: CTFontSymbolicTraits) -> CTFont {
+        CTFontCreateCopyWithSymbolicTraits(font, 0, nil, trait, trait) ?? font
+    }
+
     private func themeDidChange() {
         font = theme.font as CTFont
+        boldFont = Self.variant(of: font, .traitBold)
+        italicFont = Self.variant(of: font, .traitItalic)
         let natural = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
         lineHeight = (natural * (1 + theme.lineSpacing)).rounded() + theme.lineExtra.rounded()
         ascent = (CTFontGetAscent(font) + (lineHeight - natural) / 2).rounded()
@@ -586,12 +601,51 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         return hash
     }
 
+    /// A line's text and its colors, as one number: what a shaped line
+    /// is kept under. The same text in other colors is another line.
+    private static func hash(_ line: DriftLine) -> UInt64 {
+        var hash = Self.hash(UnsafeBufferPointer(start: line.text, count: Int(line.text_len)))
+        for style in UnsafeBufferPointer(start: line.styles, count: Int(line.style_count)) {
+            hash = (hash ^ UInt64(style.start)) &* 0x0000_0100_0000_01B3
+            hash = (hash ^ UInt64(style.end)) &* 0x0000_0100_0000_01B3
+            hash = (hash ^ UInt64(style.role)) &* 0x0000_0100_0000_01B3
+        }
+        return hash
+    }
+
+    /// `line`'s text in the theme's font, each stretch of it in its
+    /// role's color. A role the theme has no color for is plain.
+    private func colored(_ line: DriftLine) -> NSAttributedString {
+        let text = String(decoding: UnsafeBufferPointer(start: line.text, count: Int(line.text_len)), as: UTF8.self)
+        let styles = UnsafeBufferPointer(start: line.styles, count: Int(line.style_count))
+        guard !styles.isEmpty, !theme.syntax.isEmpty else {
+            return NSAttributedString(string: text, attributes: textAttributes(theme.text))
+        }
+        let attributed = NSMutableAttributedString(string: text, attributes: textAttributes(theme.text))
+        let length = attributed.length
+        let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
+        let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
+        for style in styles {
+            let start = min(Int(style.start), length)
+            let range = NSRange(location: start, length: min(Int(style.end), length) - start)
+            guard range.length > 0, let role = SyntaxRole(number: Int(style.role)) else { continue }
+            if theme.syntax.indices.contains(role.number) {
+                attributed.addAttribute(colorKey, value: theme.syntax[role.number].cgColor, range: range)
+            }
+            if role.isBold {
+                attributed.addAttribute(fontKey, value: boldFont, range: range)
+            } else if role.isItalic {
+                attributed.addAttribute(fontKey, value: italicFont, range: range)
+            }
+        }
+        return attributed
+    }
+
     private func shape(_ line: DriftLine) -> CTLine {
-        let bytes = UnsafeBufferPointer(start: line.text, count: Int(line.text_len))
-        let key = Self.hash(bytes)
+        let key = Self.hash(line)
         if let cached = shaped[key] { return cached }
         if shaped.count > Self.cacheLimit { shaped.removeAll(keepingCapacity: true) }
-        let shapedLine = makeLine(bytes, color: theme.text)
+        let shapedLine = CTLineCreateWithAttributedString(colored(line))
         shaped[key] = shapedLine
         widestLine = max(widestLine, CGFloat(CTLineGetTypographicBounds(shapedLine, nil, nil, nil)))
         return shapedLine
@@ -942,10 +996,21 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         // CoreText draws y-up; the view is flipped.
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
+        isWaitingForColors = false
         if wrapsLines {
             drawRows(in: context, textArea: textArea, focused: focused, plainCaret: plainCaret)
         } else {
             drawLines(in: context, textArea: textArea, focused: focused, plainCaret: plainCaret)
+        }
+        // The document is still being parsed: what was drawn may gain
+        // colors without the text changing, so look again shortly.
+        if isWaitingForColors, colorTimer == nil {
+            colorTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.colorTimer = nil
+                    self?.needsDisplay = true
+                }
+            }
         }
 
         drawScrollBar(in: context)
@@ -962,6 +1027,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     private func drawLines(in context: CGContext, textArea: CGRect, focused: Bool, plainCaret: Bool) {
         let origin = textOrigin
         _ = document.session.withViewport(view: document.view, firstLine: firstVisibleLine, count: UInt32(visibleLineCount)) { viewport in
+            if viewport.pending { isWaitingForColors = true }
             for index in 0..<Int(viewport.line_count) {
                 let line = viewport.lines[index]
                 let number = viewport.first_line + UInt64(index)
@@ -1050,6 +1116,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         var top = CGFloat(-anchor.rows) * lineHeight
         // Every line takes at least a row, so this many lines fill the view.
         _ = document.session.withViewport(view: document.view, firstLine: anchor.line, count: UInt32(visibleLineCount)) { viewport in
+            if viewport.pending { isWaitingForColors = true }
             for index in 0..<Int(viewport.line_count) {
                 guard top < bounds.height else { break }
                 let line = viewport.lines[index]

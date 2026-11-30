@@ -383,6 +383,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let encodings = ["utf8": "UTF-8", "utf8_bom": "UTF-8 BOM", "utf16_le": "UTF-16 LE", "utf16_be": "UTF-16 BE", "latin1": "Latin-1"]
         parts.append(encodings[info.encoding] ?? info.encoding)
         parts.append(["lf": "LF", "crlf": "CRLF", "mixed": "Mixed"][info.lineEnding] ?? info.lineEnding)
+        if let language = info.languageTitle { parts.append(language) }
         if info.binary { parts.append("binary") }
         if info.disk == "missing" { parts.append("deleted on disk") }
         return parts.joined(separator: "   ")

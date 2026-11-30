@@ -30,6 +30,9 @@ public struct EditorTheme {
     public var cursorStyle = GhosttyAppearance.CursorStyle.bar
     /// The underline under text an input method is still composing.
     public var marked: NSColor
+    /// The color of each syntax role, by the role's number. A role
+    /// with no entry is drawn as plain text.
+    public var syntax: [NSColor] = []
     /// The status line under the editor.
     public var statusText: NSColor = Rice.subtext
     /// The line between the panes of a split window (Ghostty's
@@ -39,19 +42,41 @@ public struct EditorTheme {
     /// 0.15 to 1 for not faded at all (Ghostty's unfocused-split-opacity).
     public var unfocusedOpacity: CGFloat = 0.7
 
-    public static let standard = EditorTheme(
-        font: Rice.mono(14),
-        lineSpacing: 0.1,
-        padding: CGPoint(x: 12, y: 10),
-        background: NSColor(srgbRed: 0x0A / 255, green: 0x0A / 255, blue: 0x0A / 255, alpha: 0.92),
-        text: Rice.text,
-        lineNumber: Rice.subtext.withAlphaComponent(0.45),
-        currentLineNumber: Rice.text,
-        currentLine: NSColor.white.withAlphaComponent(0.04),
-        selection: Rice.focus.withAlphaComponent(0.32),
-        caret: Rice.focus,
-        marked: Rice.subtext
-    )
+    public static let standard = EditorTheme.standard(overrides: ThemeOverrides())
+
+    /// The look with no Ghostty config, with what theme.toml says on
+    /// top of its syntax colors.
+    public static func standard(overrides: ThemeOverrides) -> EditorTheme {
+        var theme = EditorTheme(
+            font: Rice.mono(14),
+            lineSpacing: 0.1,
+            padding: CGPoint(x: 12, y: 10),
+            background: NSColor(srgbRed: 0x0A / 255, green: 0x0A / 255, blue: 0x0A / 255, alpha: 0.92),
+            text: Rice.text,
+            lineNumber: Rice.subtext.withAlphaComponent(0.45),
+            currentLineNumber: Rice.text,
+            currentLine: NSColor.white.withAlphaComponent(0.04),
+            selection: Rice.focus.withAlphaComponent(0.32),
+            caret: Rice.focus,
+            marked: Rice.subtext
+        )
+        // Ghostty's own sixteen colors, around this look's text and
+        // background.
+        var colors = ThemeColors.ghosttyDefault
+        colors.foreground = RGBColor(red: 0xCD, green: 0xD6, blue: 0xF4)
+        colors.background = RGBColor(red: 0x0A, green: 0x0A, blue: 0x0A)
+        theme.syntax = syntaxColors(colors, overrides: overrides, text: theme.text)
+        return theme
+    }
+
+    /// The color of each syntax role, by number: what `colors` gives
+    /// it, or `overrides` in its place. Plain text is `text`, unless the
+    /// overrides say otherwise.
+    static func syntaxColors(_ colors: ThemeColors, overrides: ThemeOverrides, text: NSColor) -> [NSColor] {
+        SyntaxRole.allCases.map { role in
+            role == .plain && overrides.syntax[.plain] == nil ? text : NSColor(colors.color(for: role, overrides: overrides))
+        }
+    }
 }
 
 extension NSColor {
@@ -73,8 +98,8 @@ extension EditorTheme {
     /// come from the scheme for the mode, or from the other mode's scheme
     /// if that is the only one; with no scheme at all drift keeps its own
     /// colors.
-    public init(appearance: GhosttyAppearance, dark: Bool) {
-        self = .standard
+    public init(appearance: GhosttyAppearance, dark: Bool, overrides: ThemeOverrides = ThemeOverrides()) {
+        self = .standard(overrides: overrides)
         font = Self.font(families: appearance.fontFamilies, size: CGFloat(appearance.fontSize))
         switch appearance.cellHeightAdjustment {
         case let .percent(percent):
@@ -105,6 +130,7 @@ extension EditorTheme {
         caret = NSColor(scheme.cursor)
         marked = NSColor(scheme.color(for: .subtext))
         statusText = NSColor(scheme.color(for: .subtext))
+        syntax = Self.syntaxColors(scheme, overrides: overrides, text: text)
         // Ghostty picks a divider to suit the background when none is
         // set; a faint line in the text color suits any background.
         if appearance.splitDividerColor == nil { divider = text.withAlphaComponent(0.2) }
@@ -143,21 +169,25 @@ extension EditorTheme {
     ///
     /// Anything in the config drift could not use is reported
     /// (`DriftLog`), once per load, and otherwise ignored.
+    ///
+    /// `overrides` is what drift's own theme.toml says, which goes on
+    /// top of the Ghostty theme's colors, or of the standard look's.
     public static func loadGhosttyConfig(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        overrides: ThemeOverrides = ThemeOverrides()
     ) -> GhosttyLook {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let location = GhosttyConfigLocation.locate(environment: environment, homeDirectory: homeDirectory)
         guard !location.entryFiles.isEmpty else {
-            return GhosttyLook(theme: .standard, appearance: nil, dark: dark, watch: [])
+            return GhosttyLook(theme: .standard(overrides: overrides), appearance: nil, dark: dark, watch: [])
         }
         let resolution = GhosttyAppearance.load(from: location)
         for diagnostic in resolution.diagnostics {
             DriftLog.problem("Ghostty config: \(diagnostic.description)", category: "ghostty")
         }
         return GhosttyLook(
-            theme: EditorTheme(appearance: resolution.appearance, dark: dark),
+            theme: EditorTheme(appearance: resolution.appearance, dark: dark, overrides: overrides),
             appearance: resolution.appearance,
             dark: dark,
             watch: GhosttyConfigWatch.directories(for: location, files: resolution.files)

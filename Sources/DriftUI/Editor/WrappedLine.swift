@@ -56,7 +56,14 @@ final class WrappedLine {
 
     /// `text` in rows of at most `width` points. With no width to wrap to
     /// (a view that has no size yet) the line is one row.
-    init(text: String, attributes: [NSAttributedString.Key: Any], width: CGFloat) {
+    convenience init(text: String, attributes: [NSAttributedString.Key: Any], width: CGFloat) {
+        self.init(attributed: NSAttributedString(string: text, attributes: attributes), width: width)
+    }
+
+    /// `attributed`, which has its font and colors, in rows of at most
+    /// `width` points.
+    init(attributed: NSAttributedString, width: CGFloat) {
+        let text = attributed.string
         let string = text as NSString
         let length = string.length
         self.text = string
@@ -67,7 +74,6 @@ final class WrappedLine {
         }
         self.blank = blank
 
-        let attributed = NSAttributedString(string: text, attributes: attributes)
         guard length > 0, width > 0 else {
             lines = [CTLineCreateWithAttributedString(attributed)]
             rows = LineRows(length: length)

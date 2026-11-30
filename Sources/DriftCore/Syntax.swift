@@ -1,0 +1,185 @@
+import Foundation
+
+// Languages and colors: telling the engine where the language packs
+// are, putting a document in a language, and `theme.toml`, which gives
+// a role a color other than the one the Ghostty theme gives it.
+
+/// What the engine found when it was told where the packs are.
+public struct SyntaxSetup: Decodable, Equatable, Sendable {
+    /// The name of every pack that could be read.
+    public let packs: [String]
+    /// What was wrong with any that could not.
+    public let problems: [String]
+}
+
+/// A language as a list offers it.
+public struct LanguageInfo: Decodable, Equatable, Sendable {
+    /// The pack's name: what `setLanguage` takes.
+    public let name: String
+    /// What a person calls it.
+    public let title: String
+
+    public init(name: String, title: String) {
+        self.name = name
+        self.title = title
+    }
+}
+
+extension EngineSession {
+    private struct Folders: Encodable {
+        var packs: String
+        var grammars: String
+    }
+
+    private struct Roles: Decodable {
+        var roles: [String]
+    }
+
+    private struct Languages: Decodable {
+        var languages: [LanguageInfo]
+    }
+
+    private struct Problems: Decodable {
+        var problems: [String]
+    }
+
+    /// Tells the engine where the language packs and their built
+    /// grammars are. Until it is told, every file gets the colors any
+    /// text has. Documents already open get their languages.
+    @discardableResult
+    public func configureSyntax(packs: URL, grammars: URL) throws(EngineError) -> SyntaxSetup {
+        try run(.syntaxConfigure, Folders(packs: packs.path, grammars: grammars.path))
+    }
+
+    /// The engine's name for each role, by number. `SyntaxRole` is the
+    /// same list; a test holds the two together.
+    public func syntaxRoles() throws(EngineError) -> [String] {
+        try run(.syntaxRoles, as: Roles.self).roles
+    }
+
+    /// Every language there is a pack for.
+    public func languages() throws(EngineError) -> [LanguageInfo] {
+        try run(.syntaxLanguages, as: Languages.self).languages
+    }
+
+    /// What has gone wrong loading languages since this was last asked:
+    /// a grammar that was not built, a query that does not compile.
+    public func syntaxProblems() throws(EngineError) -> [String] {
+        try run(.syntaxProblems, as: Problems.self).problems
+    }
+}
+
+extension EditorDocument {
+    private struct Language: Encodable {
+        var doc: DocumentID
+        var view: ViewID
+        var language: String?
+    }
+
+    private struct Waited: Decodable {
+        var pending: Bool
+    }
+
+    /// Puts the document in the language pack called `name`, whatever
+    /// its file is called. Nil goes back to what the file's name and
+    /// first lines say.
+    @discardableResult
+    public func setLanguage(_ name: String?) throws(EngineError) -> DocumentInfo {
+        try session.run(.docSetLanguage, Language(doc: id, view: view, language: name))
+    }
+
+    /// Does not return until the document is parsed. A window has no
+    /// need of this: a viewport says when more colors are coming, and
+    /// the window asks again. For tests and measurements.
+    public func finishParsing() throws(EngineError) {
+        let _: Waited = try session.run(.syntaxWait, Language(doc: id, view: view, language: nil))
+    }
+}
+
+/// What `~/.config/drift/theme.toml` says: colors for roles, over the
+/// ones the Ghostty theme gives them.
+///
+///     [syntax]
+///     keyword = "#ff79c6"     # a color
+///     comment = 8             # one of the terminal's sixteen
+///     string = "foreground"
+///
+/// A mistake is reported with its line and changes nothing else.
+/// docs/theme.md lists the roles, and a test holds it to `SyntaxRole`.
+public struct ThemeOverrides: Equatable, Sendable {
+    public struct Diagnostic: Equatable, Sendable {
+        /// The line of the theme file.
+        public var line: Int
+        public var message: String
+
+        public init(line: Int, message: String) {
+            self.line = line
+            self.message = message
+        }
+    }
+
+    /// Where each role named in the file takes its color from.
+    public var syntax: [SyntaxRole: ColorSource] = [:]
+
+    /// What is wrong with the file, in the order of its lines.
+    public private(set) var diagnostics: [Diagnostic] = []
+
+    /// No file: every role as the theme has it.
+    public init() {}
+
+    /// What `file` says. Nil is no file.
+    public init(file: TOMLDocument?) {
+        guard let file else { return }
+        var problems = file.diagnostics.map { Diagnostic(line: $0.line, message: $0.message) }
+        for entry in file.entries {
+            guard entry.path.hasPrefix("syntax.") else {
+                problems.append(Diagnostic(line: entry.line, message: "there is nothing named \(entry.path) to set"))
+                continue
+            }
+            let name = String(entry.path.dropFirst("syntax.".count))
+            guard let role = SyntaxRole(rawValue: name) else {
+                problems.append(Diagnostic(line: entry.line, message: "there is no role named \(name)"))
+                continue
+            }
+            guard let source = Self.source(entry.value) else {
+                problems.append(Diagnostic(
+                    line: entry.line,
+                    message: "\(entry.path) is a color (\"#rrggbb\"), a number from 0 to 15, \"foreground\", or \"background\""
+                ))
+                continue
+            }
+            syntax[role] = source
+        }
+        diagnostics = problems.sorted { $0.line < $1.line }
+    }
+
+    private static func source(_ value: TOMLValue) -> ColorSource? {
+        switch value {
+        case .integer(let index) where (0...15).contains(index): .palette(Int(index))
+        case .string("foreground"): .foreground
+        case .string("background"): .background
+        case .string(let text) where text.hasPrefix("#"): RGBColor(hex: text).map { .fixed($0) }
+        default: nil
+        }
+    }
+}
+
+extension ThemeColors {
+    /// The color of `role`: what `overrides` gives it, or failing that
+    /// what the theme does.
+    public func color(for role: SyntaxRole, overrides: ThemeOverrides) -> RGBColor {
+        color(overrides.syntax[role] ?? role.source)
+    }
+}
+
+extension DriftConfigLocation {
+    /// The theme file: colors for roles, over the Ghostty theme's.
+    public var theme: URL { directory.appendingPathComponent("theme.toml") }
+
+    /// The theme file, read. Nil if there is none or it cannot be read
+    /// as text.
+    public func readTheme() -> TOMLDocument? {
+        guard let data = try? Data(contentsOf: theme), let text = String(data: data, encoding: .utf8) else { return nil }
+        return TOMLDocument.parse(text)
+    }
+}

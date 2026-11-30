@@ -5,14 +5,17 @@
 //! struct per command, so a wrong or missing argument is reported by name
 //! instead of being guessed at.
 
+use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use drift_buffer::file;
 use drift_buffer::{Buffer, Deletion, Motion, Selection, Selections};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+use drift_syntax::{Languages, Packs};
 
 use crate::document::{Document, FileState};
 use crate::{CommandError, CommandSpec, Engine};
@@ -218,6 +221,7 @@ fn doc_new(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         document.buffer = Buffer::from_text(&text);
         document.buffer.mark_unsaved();
     }
+    document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
     engine.insert(document);
     Ok(info)
@@ -235,7 +239,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     }
     let loaded = file::load(&path).map_err(|error| io_error(&error))?;
     let (id, view) = (engine.next_id(), engine.next_id());
-    let document = Document {
+    let mut document = Document {
         id,
         buffer: Buffer::from_rope(loaded.text),
         views: vec![view],
@@ -245,7 +249,11 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         }),
         format: loaded.format,
         is_binary: loaded.is_binary,
+        language: None,
+        language_chosen: false,
+        syntax: RefCell::new(None),
     };
+    document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
     engine.insert(document);
     Ok(info)
@@ -288,7 +296,12 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     });
     document.format = saved.format;
     document.buffer.mark_saved();
-    Ok(document.info(view))
+    // Its name may have changed, and with it what it is.
+    let id = document.id;
+    engine.with_languages(id, |document, languages| {
+        document.detect_language(languages);
+        document.info(view)
+    })
 }
 
 fn doc_reload(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -311,6 +324,10 @@ fn doc_reload(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         buffer.set_selections(Selections::caret(caret));
     }
     document.buffer = buffer;
+    // This is other text, not the old text edited.
+    if let Some(syntax) = document.syntax.get_mut() {
+        syntax.restart(&mut document.buffer);
+    }
     document.file = Some(FileState {
         path,
         stamp: loaded.stamp,
@@ -719,7 +736,142 @@ fn commands_list(engine: &mut Engine, args: Value) -> Result<Value, CommandError
 }
 
 /// Every built-in command. A feature adds its own the same way.
+#[derive(Deserialize)]
+struct ConfigureArgs {
+    packs: String,
+    grammars: String,
+}
+
+#[derive(Deserialize)]
+struct LanguageArgs {
+    #[serde(flatten)]
+    target: Target,
+    language: Option<String>,
+}
+
+/// Tells the engine where the language packs and their built grammars
+/// are. Documents already open get their languages.
+fn syntax_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ConfigureArgs { packs, grammars } = parse(args)?;
+    let (packs, problems) = Packs::load(Path::new(&packs), Path::new(&grammars));
+    let names: Vec<String> = packs
+        .names()
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
+    *engine.languages.get_mut() = Languages::new(packs);
+    let languages = engine.languages.get_mut();
+    for document in engine.documents.values_mut() {
+        if document.language_chosen {
+            let chosen = document.language.take().map(|(name, _)| name);
+            document.set_language(chosen.as_deref(), languages);
+        } else {
+            document.set_language(None, languages);
+            document.detect_language(languages);
+        }
+    }
+    Ok(json!({"packs": names, "problems": problems}))
+}
+
+fn syntax_roles(_engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let NoArgs {} = parse(args)?;
+    Ok(json!({"roles": crate::roles()}))
+}
+
+fn syntax_languages(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let NoArgs {} = parse(args)?;
+    let languages = engine.languages.get_mut();
+    let listed: Vec<Value> = languages
+        .packs()
+        .all()
+        .iter()
+        .map(|pack| json!({"name": pack.name, "title": pack.title}))
+        .collect();
+    Ok(json!({"languages": listed}))
+}
+
+/// What went wrong loading languages since this was last asked, for
+/// the shell to report.
+fn syntax_problems(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let NoArgs {} = parse(args)?;
+    Ok(json!({"problems": engine.languages.get_mut().take_problems()}))
+}
+
+/// Does not answer until the document's tree is the tree of its text.
+/// For tests and measurements; a window just asks for its viewport
+/// again while the viewport says more is coming.
+fn syntax_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, _) = engine.target(&target)?;
+    let pending = match document.syntax.get_mut() {
+        Some(syntax) => {
+            syntax.follow(&mut document.buffer);
+            syntax.catch_up(document.buffer.text(), true);
+            syntax.pending()
+        }
+        None => false,
+    };
+    Ok(json!({"pending": pending}))
+}
+
+/// Puts a document in a language whatever its file is called, or with
+/// no language named, back to what its file says.
+fn doc_set_language(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let LanguageArgs { target, language } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    let id = document.id;
+    if let Some(name) = &language
+        && engine.languages.get_mut().packs().pack(name).is_none()
+    {
+        return Err(CommandError::new(
+            "no_such_language",
+            format!("there is no language pack named {name:?}"),
+        ));
+    }
+    engine.with_languages(id, |document, languages| {
+        document.language_chosen = language.is_some();
+        match &language {
+            Some(name) => document.set_language(Some(name), languages),
+            None => {
+                document.set_language(None, languages);
+                document.detect_language(languages);
+            }
+        }
+        document.info(view)
+    })
+}
+
 pub const BUILT_IN: &[CommandSpec] = &[
+    CommandSpec {
+        name: "syntax.configure",
+        title: "Find Language Packs",
+        run: syntax_configure,
+    },
+    CommandSpec {
+        name: "syntax.roles",
+        title: "Syntax Roles",
+        run: syntax_roles,
+    },
+    CommandSpec {
+        name: "syntax.languages",
+        title: "Languages",
+        run: syntax_languages,
+    },
+    CommandSpec {
+        name: "syntax.problems",
+        title: "Language Pack Problems",
+        run: syntax_problems,
+    },
+    CommandSpec {
+        name: "syntax.wait",
+        title: "Finish Parsing",
+        run: syntax_wait,
+    },
+    CommandSpec {
+        name: "doc.set_language",
+        title: "Set Language",
+        run: doc_set_language,
+    },
     CommandSpec {
         name: "commands.list",
         title: "List Commands",

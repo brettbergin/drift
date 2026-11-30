@@ -63,4 +63,15 @@ struct EditorWindowTests {
         controller.window?.layoutIfNeeded()
         #expect(controller.statusFrame.minX >= controller.updateButton.frame.maxX)
     }
+
+    @Test("The status line says what language the document is in")
+    func statusLanguage() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let session = try EngineSession()
+        try session.configureSyntax(packs: root.appendingPathComponent("packs"), grammars: root.appendingPathComponent("build/grammars"))
+        let document = try EditorDocument.untitled(in: session, text: "x = 1")
+        #expect(EditorWindowController.statusLine(try document.info()) == "Ln 1, Col 1   Spaces: 4   UTF-8   LF")
+        try document.setLanguage("python")
+        #expect(EditorWindowController.statusLine(try document.info()) == "Ln 1, Col 1   Spaces: 4   UTF-8   LF   Python")
+    }
 }

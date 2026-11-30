@@ -17,6 +17,14 @@ struct ThemeRolesTests: GhosttyTesting {
         (.operator, 0x94E2D5), // 6, cyan (teal)
         (.punctuation, 0x9399B2), // 3/9 from text to base: overlay2
         (.comment, 0x585B70), // 8, bright black (surface2)
+        (.property, 0xAECCFC), // 12, bright blue
+        (.tag, 0xF38BA8), // 1, red
+        (.attribute, 0xF9E2AF), // 3, yellow
+        (.escape, 0x94E2D5), // 6, cyan (teal)
+        (.heading, 0x89B4FA), // 4, blue
+        (.link, 0x94E2D5), // 6, cyan (teal)
+        (.emphasis, 0xCDD6F4), // foreground (text)
+        (.strong, 0xCDD6F4), // foreground (text)
     ] as [(SyntaxRole, UInt32)])
     func syntaxOnMocha(role: SyntaxRole, hex: UInt32) {
         #expect(Catppuccin.mocha.color(for: role) == rgb(hex))
@@ -94,6 +102,7 @@ struct ThemeRolesTests: GhosttyTesting {
         #expect(SyntaxRole.allCases.map(\.rawValue) == [
             "plain", "keyword", "string", "number", "comment", "function",
             "type", "constant", "variable", "operator", "punctuation",
+            "property", "tag", "attribute", "escape", "heading", "link", "emphasis", "strong",
         ])
         #expect(AccentRole.allCases.map(\.rawValue) == [
             "focus", "success", "failure", "bell", "flash", "text", "subtext", "overlay",

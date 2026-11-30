@@ -30,7 +30,7 @@ fn engine_version_pointer_is_stable_across_calls() {
 fn abi_version_matches_the_kernel() {
     assert_eq!(drift_abi_version(), drift_kernel::ABI_VERSION);
     // 3: lines say how long they are, and long ones come in slices.
-    assert_eq!(drift_abi_version(), 3);
+    assert_eq!(drift_abi_version(), 4);
 }
 
 /// A viewport as read back through its pointers: the header, the text of
@@ -160,6 +160,37 @@ fn the_viewport_is_readable_through_pointers() {
     let (viewport, texts, _) = engine.viewport(doc, 2, 10).expect("the document exists");
     assert_eq!(texts, ["two"]);
     assert_eq!(viewport.first_line, 2);
+}
+
+#[test]
+fn the_colors_of_a_line_are_readable_through_pointers() {
+    // No packs here, so these are the colors any text has.
+    let engine = Handle::new();
+    let doc = engine.result("doc.new", json!({"text": "x = \"\u{e9}\" # 42\n"}))["id"]
+        .as_u64()
+        .expect("an id");
+    let mut viewport = DriftViewport::default();
+    // SAFETY: a live engine and a viewport to fill.
+    assert!(unsafe { drift_viewport(engine.0, doc, 0, 1, &mut viewport) });
+    assert!(!viewport.pending, "nothing is being parsed");
+    // SAFETY: `lines` holds one entry until the next call on this engine.
+    let line = unsafe { &*viewport.lines };
+    // SAFETY: `styles` holds `style_count` entries for as long.
+    let styles = unsafe { std::slice::from_raw_parts(line.styles, line.style_count as usize) };
+    let role = |name: &str| {
+        drift_kernel::roles()
+            .iter()
+            .position(|known| *known == name)
+            .expect("a role") as u8
+    };
+    let found: Vec<(u32, u32, u8)> = styles
+        .iter()
+        .map(|style| (style.start, style.end, style.role))
+        .collect();
+    assert_eq!(
+        found,
+        vec![(4, 7, role("string")), (8, 12, role("comment"))]
+    );
 }
 
 #[test]
