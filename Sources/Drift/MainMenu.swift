@@ -42,6 +42,10 @@ enum MainMenu {
             item("Add Cursor Above", #selector(EditorView.addCursorAbove(_:)), String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option]),
             item("Add Cursor Below", #selector(EditorView.addCursorBelow(_:)), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option]),
         ]))
+        main.addItem(menu("Go", [
+            item("Command Palette...", #selector(EditorWindowController.showCommandPalette(_:)), "p", [.command, .shift]),
+            item("Go to Line...", #selector(EditorWindowController.showGoToLine(_:)), "g", [.control]),
+        ]))
         let window = menu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),

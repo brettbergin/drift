@@ -23,6 +23,8 @@ public struct EditorTheme {
     public var currentLineNumber: NSColor
     public var currentLine: NSColor
     public var selection: NSColor
+    /// The color selected text is redrawn in; nil leaves it as it is.
+    public var selectionText: NSColor?
     public var caret: NSColor
     /// The underline under text an input method is still composing.
     public var marked: NSColor
@@ -84,12 +86,10 @@ extension EditorTheme {
         lineNumber = NSColor(scheme.color(for: .overlay))
         currentLineNumber = NSColor(scheme.color(for: .text))
         currentLine = text.withAlphaComponent(0.05)
-        // Ghostty's default selection is the foreground color with the
-        // text redrawn in the background color. drift does not recolor
-        // selected text, so that pair would hide it.
-        selection = scheme.selectionBackground == scheme.foreground
-            ? NSColor(scheme.color(for: .focus)).withAlphaComponent(0.32)
-            : NSColor(scheme.selectionBackground)
+        // Ghostty draws selected text in selection-foreground on
+        // selection-background, and themes rely on the pair.
+        selection = NSColor(scheme.selectionBackground)
+        selectionText = NSColor(scheme.selectionForeground)
         caret = NSColor(scheme.cursor)
         marked = NSColor(scheme.color(for: .subtext))
         statusText = NSColor(scheme.color(for: .subtext))

@@ -116,6 +116,38 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return parts.joined(separator: "   ")
     }
 
+    // MARK: The palette
+
+    private var palette: PaletteController?
+
+    /// Opens the command palette: everything in the menus, by typing.
+    @objc public func showCommandPalette(_: Any?) {
+        showPalette(query: "")
+    }
+
+    /// Opens the palette ready for a line number.
+    @objc public func showGoToLine(_: Any?) {
+        showPalette(query: ":")
+    }
+
+    private func showPalette(query: String) {
+        guard let window, palette == nil, let menu = NSApp.mainMenu else { return }
+        let skipped = [#selector(showCommandPalette(_:)), #selector(showGoToLine(_:))]
+        let model = PaletteModel(items: PaletteItem.items(from: menu, skipping: skipped))
+        model.onGoToLine = { [weak self] line in self?.goTo(line: line) }
+        let controller = PaletteController(model: model, theme: theme)
+        controller.onClose = { [weak self] in self?.palette = nil }
+        palette = controller
+        controller.show(over: window, query: query)
+    }
+
+    /// Puts the caret at the start of `line` (counted from 0) and brings
+    /// it into view.
+    public func goTo(line: UInt64) {
+        _ = try? editorDocument.setCursor(TextPosition(line: line, column: 0))
+        editor.documentDidChangeElsewhere()
+    }
+
     // MARK: Sessions
 
     /// This window as a saved session records it. Nil for a document that

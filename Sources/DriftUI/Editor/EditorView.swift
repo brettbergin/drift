@@ -85,6 +85,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// Shaped lines by a hash of their text, so an edit reshapes only the
     /// lines it touched.
     private var shaped: [UInt64: CTLine] = [:]
+    /// The same lines in the selection's text color, for the selected
+    /// stretches. Only lines that have had a selection are in here.
+    private var shapedSelected: [UInt64: CTLine] = [:]
     private var numbers: [UInt64: CTLine] = [:]
     private static let cacheLimit = 6000
     private var caretOn = true
@@ -120,6 +123,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         ascent = (CTFontGetAscent(font) + (lineHeight - natural) / 2).rounded()
         characterWidth = NSAttributedString(string: "0", attributes: [.font: theme.font]).size().width
         shaped.removeAll()
+        shapedSelected.removeAll()
         numbers.removeAll()
         needsDisplay = true
     }
@@ -185,15 +189,31 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         let key = Self.hash(bytes)
         if let cached = shaped[key] { return cached }
         if shaped.count > Self.cacheLimit { shaped.removeAll(keepingCapacity: true) }
-        let string = String(decoding: bytes, as: UTF8.self)
-        let attributes: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): theme.text.cgColor,
-        ]
-        let shapedLine = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
+        let shapedLine = makeLine(bytes, color: theme.text)
         shaped[key] = shapedLine
         widestLine = max(widestLine, CGFloat(CTLineGetTypographicBounds(shapedLine, nil, nil, nil)))
         return shapedLine
+    }
+
+    /// `line` shaped in the selection's text color.
+    private func shapeSelected(_ line: DriftLine, color: NSColor) -> CTLine {
+        let bytes = UnsafeBufferPointer(start: line.text, count: Int(line.text_len))
+        let key = Self.hash(bytes)
+        if let cached = shapedSelected[key] { return cached }
+        if shapedSelected.count > Self.cacheLimit { shapedSelected.removeAll(keepingCapacity: true) }
+        let shapedLine = makeLine(bytes, color: color)
+        shapedSelected[key] = shapedLine
+        return shapedLine
+    }
+
+    private func makeLine(_ bytes: UnsafeBufferPointer<UInt8>, color: NSColor) -> CTLine {
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor,
+        ]
+        return CTLineCreateWithAttributedString(
+            NSAttributedString(string: String(decoding: bytes, as: UTF8.self), attributes: attributes)
+        )
     }
 
     private func numberLine(_ number: UInt64, current: Bool) -> CTLine {
@@ -320,16 +340,35 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 let lineX = origin.x - scroll.x
 
                 context.setFillColor(theme.selection.cgColor)
+                var selectedRects: [CGRect] = []
                 for span in UnsafeBufferPointer(start: line.spans, count: Int(line.span_count)) {
                     let start = offset(of: UInt64(span.start), on: shapedLine)
                     var end = offset(of: UInt64(span.end), on: shapedLine)
                     // A selected line break shows as a little extra width.
                     if span.through_line_end { end += characterWidth * 0.6 }
-                    context.fill(CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight))
+                    let rect = CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight)
+                    context.fill(rect)
+                    selectedRects.append(rect)
                 }
 
                 context.textPosition = CGPoint(x: lineX, y: baseline)
                 CTLineDraw(shapedLine, context)
+
+                // Selected text again, in the selection's own text color,
+                // clipped to the selection. The first pass is covered: the
+                // selection's background is drawn over where it will be.
+                if let selectionText = theme.selectionText, !selectedRects.isEmpty {
+                    let recolored = shapeSelected(line, color: selectionText)
+                    for rect in selectedRects {
+                        context.saveGState()
+                        context.clip(to: rect)
+                        context.setFillColor(theme.selection.cgColor)
+                        context.fill(rect)
+                        context.textPosition = CGPoint(x: lineX, y: baseline)
+                        CTLineDraw(recolored, context)
+                        context.restoreGState()
+                    }
+                }
 
                 if let markedOnLine, markedOnLine.line == number {
                     let start = offset(of: markedOnLine.start, on: shapedLine)

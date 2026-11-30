@@ -1,0 +1,279 @@
+import AppKit
+import DriftCore
+import QuartzCore
+
+/// How drift's chrome moves: ghostgrid's curves. `springy` overshoots a
+/// little and settles; `smooth` does not; `off` jumps.
+public enum AnimationStyle: String, CaseIterable, Sendable {
+    case springy
+    case smooth
+    case off
+
+    /// The timing curve, as cubic Bezier control points; nil when off.
+    public var controlPoints: (Float, Float, Float, Float)? {
+        switch self {
+        case .springy: (0.32, 1.42, 0.6, 1)
+        case .smooth: (0.2, 0.9, 0.25, 1)
+        case .off: nil
+        }
+    }
+
+    /// Seconds for a pane-sized change; small things use a fraction of it.
+    public var duration: Double {
+        switch self {
+        case .springy: 0.46
+        case .smooth: 0.3
+        case .off: 0
+        }
+    }
+
+    /// `DRIFT_SLOW_ANIMATIONS=8` plays everything 8 times slower, for
+    /// tuning.
+    public static let slowdown: Double = {
+        let value = ProcessInfo.processInfo.environment["DRIFT_SLOW_ANIMATIONS"].flatMap(Double.init) ?? 1
+        return value > 0 ? value : 1
+    }()
+}
+
+/// A borderless panel that can take the keyboard.
+private final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// The palette: a glass panel over the editor with a field to type in and
+/// the matching commands under it. Return runs one, Escape closes.
+@MainActor
+public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
+    private let model: PaletteModel
+    private let theme: EditorTheme
+    private let panel: KeyPanel
+    private let glass = NSVisualEffectView()
+    private let field = NSTextField()
+    private let rows = NSStackView()
+    private weak var parent: NSWindow?
+    private var closing = false
+    /// Called when the palette has closed, whether or not it ran anything.
+    public var onClose: (() -> Void)?
+    public var animation = AnimationStyle.springy
+
+    private static let width: CGFloat = 580
+    private static let rowHeight: CGFloat = 30
+    private static let fieldHeight: CGFloat = 46
+    private static let visibleRows = 9
+
+    public init(model: PaletteModel, theme: EditorTheme) {
+        self.model = model
+        self.theme = theme
+        panel = KeyPanel(
+            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.fieldHeight),
+            styleMask: [.borderless], backing: .buffered, defer: true
+        )
+        super.init()
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.delegate = self
+
+        glass.material = .hudWindow
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = 12
+        glass.layer?.masksToBounds = true
+        panel.contentView = glass
+
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = Rice.mono(15)
+        field.textColor = theme.text
+        field.placeholderString = "Type a command, or :line"
+        field.delegate = self
+        field.translatesAutoresizingMaskIntoConstraints = false
+
+        rows.orientation = .vertical
+        rows.spacing = 0
+        rows.alignment = .leading
+        rows.translatesAutoresizingMaskIntoConstraints = false
+
+        glass.addSubview(field)
+        glass.addSubview(rows)
+        NSLayoutConstraint.activate([
+            field.topAnchor.constraint(equalTo: glass.topAnchor, constant: 13),
+            field.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 16),
+            field.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -16),
+            rows.topAnchor.constraint(equalTo: glass.topAnchor, constant: Self.fieldHeight),
+            rows.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 6),
+            rows.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -6),
+        ])
+    }
+
+    /// Shows the palette over `window`, with `query` already typed.
+    public func show(over window: NSWindow, query: String = "") {
+        parent = window
+        field.stringValue = query
+        model.query = query
+        rebuild()
+        window.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+        // Typing continues after what was passed in, rather than over it.
+        field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
+        animateIn()
+    }
+
+    public func close() {
+        guard !closing else { return }
+        closing = true
+        parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        parent?.makeKey()
+        onClose?()
+    }
+
+    // MARK: Layout
+
+    private func rebuild() {
+        for view in rows.arrangedSubviews {
+            rows.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        // The window of results that keeps the selection in view.
+        let count = min(model.results.count, Self.visibleRows)
+        let first = max(0, min(model.selected - count + 1, model.results.count - count))
+        for index in first..<(first + count) {
+            let row = PaletteRow(result: model.results[index], selected: index == model.selected, theme: theme)
+            row.onClick = { [weak self] in
+                self?.model.select(index)
+                self?.run()
+            }
+            rows.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+            row.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
+        }
+        let height = Self.fieldHeight + CGFloat(count) * Self.rowHeight + (count > 0 ? 6 : 0)
+        guard let parent else { return }
+        // Centered, a fifth of the way down the window; the top edge stays
+        // put as the list grows and shrinks.
+        let top = parent.frame.maxY - parent.frame.height * 0.2
+        let origin = NSPoint(x: parent.frame.midX - Self.width / 2, y: top - height)
+        panel.setFrame(NSRect(origin: origin, size: NSSize(width: Self.width, height: height)), display: true)
+    }
+
+    private func animateIn() {
+        guard let layer = glass.layer, let points = animation.controlPoints else { return }
+        let duration = animation.duration * 0.55 * AnimationStyle.slowdown
+        // Scale about the center.
+        let bounds = layer.bounds
+        let centered = CATransform3DMakeTranslation(bounds.midX, bounds.midY, 0)
+        let from = CATransform3DTranslate(CATransform3DScale(centered, 0.94, 0.94, 1), -bounds.midX, -bounds.midY, 0)
+        let scale = CABasicAnimation(keyPath: "transform")
+        scale.fromValue = from
+        scale.toValue = CATransform3DIdentity
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = duration
+        group.timingFunction = CAMediaTimingFunction(controlPoints: points.0, points.1, points.2, points.3)
+        layer.add(group, forKey: "appear")
+    }
+
+    // MARK: Keys
+
+    private func run() {
+        // Close first, so the command acts on the editor, not on the panel.
+        let model = model
+        close()
+        model.activate()
+    }
+
+    public func controlTextDidChange(_: Notification) {
+        model.query = field.stringValue
+        rebuild()
+    }
+
+    public func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch NSStringFromSelector(selector) {
+        case "moveUp:":
+            model.moveSelection(by: -1)
+        case "moveDown:":
+            model.moveSelection(by: 1)
+        case "insertNewline:":
+            run()
+            return true
+        case "cancelOperation:":
+            close()
+            return true
+        default:
+            return false
+        }
+        rebuild()
+        return true
+    }
+
+    /// Clicking elsewhere in drift dismisses the palette. Switching to
+    /// another app does not: it is still there when you come back.
+    public func windowDidResignKey(_: Notification) {
+        if NSApp.isActive { close() }
+    }
+}
+
+/// One line of the palette: the command, with the matched letters picked
+/// out, and its menu and keys on the right.
+private final class PaletteRow: NSView {
+    var onClick: (() -> Void)?
+
+    init(result: PaletteModel.Result, selected: Bool, theme: EditorTheme) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        if selected {
+            layer?.backgroundColor = theme.selection.cgColor
+        }
+        // The selected row is a selection, and takes its text color too.
+        let textColor = selected ? (theme.selectionText ?? theme.text) : theme.text.withAlphaComponent(0.82)
+        let title = NSMutableAttributedString(
+            string: result.item.title,
+            attributes: [.font: Rice.mono(13), .foregroundColor: textColor]
+        )
+        let characters = Array(result.item.title)
+        for position in result.positions where position < characters.count {
+            let start = String(characters[..<position]).utf16.count
+            let length = String(characters[position]).utf16.count
+            // Matched letters: bold, and in the accent color where that
+            // reads (not on the selected row's own background).
+            var matched: [NSAttributedString.Key: Any] = [.font: Rice.mono(13, weight: .bold)]
+            if !selected { matched[.foregroundColor] = theme.caret }
+            title.addAttributes(matched, range: NSRange(location: start, length: length))
+        }
+        let titleLabel = NSTextField(labelWithAttributedString: title)
+        let detailLabel = NSTextField(labelWithString: result.item.detail)
+        detailLabel.font = Rice.mono(11)
+        detailLabel.textColor = selected ? (theme.selectionText ?? theme.statusText).withAlphaComponent(0.7) : theme.statusText
+        detailLabel.alignment = .right
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for label in [titleLabel, detailLabel] {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.lineBreakMode = .byTruncatingTail
+            addSubview(label)
+        }
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            detailLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            detailLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 12),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func mouseUp(with _: NSEvent) {
+        onClick?()
+    }
+}

@@ -102,18 +102,54 @@ struct EditorThemeTests {
         #expect(unset.font.isFixedPitch)
     }
 
-    @Test("An inverted selection color is replaced by one text stays readable on")
-    func invertedSelection() throws {
-        // Ghostty's default selection is the foreground color, with the
-        // text redrawn in the background color. drift does not recolor
-        // selected text, so that pair would hide it.
-        var colors = try scheme(background: "#000000", foreground: "#ffffff")
-        colors.selectionBackground = colors.foreground
+    @Test("Selected text takes both of the theme's selection colors")
+    func selectionColors() throws {
+        // Ghostty draws selected text in selection-foreground on
+        // selection-background. Themes rely on that: a light selection
+        // background on a dark theme only works with dark selected text.
+        var colors = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
+        colors.selectionBackground = try #require(RGBColor(hex: "#f5e0dc"))
+        colors.selectionForeground = try #require(RGBColor(hex: "#1e1e2e"))
         var appearance = GhosttyAppearance()
         appearance.dark = colors
         let theme = EditorTheme(appearance: appearance, dark: true)
-        #expect(hex(theme.selection) != "#ffffff")
-        #expect(theme.selection.alphaComponent < 1)
+        #expect(hex(theme.selection) == "#f5e0dc")
+        #expect(theme.selectionText.map(hex) == "#1e1e2e")
+        #expect(EditorTheme.standard.selectionText == nil, "the built-in look keeps the text color on its translucent selection")
+    }
+
+    @Test("Selected text is drawn in the selection's text color")
+    func selectedTextIsRecolored() throws {
+        // White text, and a white selection with black text: the selected
+        // word is only visible if it is redrawn in black.
+        var theme = EditorTheme.standard
+        theme.background = .black
+        theme.text = .white
+        theme.selection = .white
+        theme.selectionText = .black
+        theme.currentLine = .clear
+        let document = try EditorDocument.untitled(in: EngineSession())
+        try document.insert("MMMMMMMM")
+        try document.selectAll()
+        let view = EditorView(document: document, theme: theme)
+        view.frame = NSRect(x: 0, y: 0, width: 400, height: 100)
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+
+        let scale = CGFloat(bitmap.pixelsWide) / bitmap.size.width
+        var dark = 0
+        var light = 0
+        let area = NSRect(x: view.textOrigin.x, y: view.textOrigin.y, width: view.characterWidth * 8, height: view.lineHeight)
+        for y in stride(from: Int(area.minY * scale), to: Int(area.maxY * scale), by: 1) {
+            for x in stride(from: Int(area.minX * scale), to: Int(area.maxX * scale), by: 1) {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let brightness = (color.redComponent + color.greenComponent + color.blueComponent) / 3
+                if brightness < 0.25 { dark += 1 }
+                if brightness > 0.75 { light += 1 }
+            }
+        }
+        #expect(light > 200, "the selection background is drawn")
+        #expect(dark > 200, "the selected letters are drawn dark on it")
     }
 
     @Test("The line height the view uses follows the theme")
