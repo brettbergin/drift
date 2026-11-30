@@ -102,10 +102,12 @@ public enum MainMenu {
             nil,
             // Xcode's key for Wrap Lines.
             ShellCommand("view.soft_wrap", "Soft Wrap", #selector(EditorWindowController.toggleSoftWrap(_:)), "ctrl+shift+cmd+l"),
+            ShellCommand("view.language", "Set Language...", #selector(EditorWindowController.showSetLanguage(_:))),
         ]),
         ("Go", [
             ShellCommand("go.command_palette", "Command Palette...", #selector(EditorWindowController.showCommandPalette(_:)), "cmd+shift+p"),
             ShellCommand("go.line", "Go to Line...", #selector(EditorWindowController.showGoToLine(_:)), "ctrl+g"),
+            ShellCommand("go.symbol", "Go to Symbol...", #selector(EditorWindowController.showGoToSymbol(_:)), "cmd+shift+o"),
         ]),
         ("Window", [
             ShellCommand("window.minimize", "Minimize", #selector(NSWindow.performMiniaturize(_:)), "cmd+m"),

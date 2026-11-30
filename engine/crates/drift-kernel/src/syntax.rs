@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use drift_buffer::{Buffer, Changes, TextChange};
 use drift_rope::Rope;
-use drift_syntax::{Language, Languages, Role, Span, Syntax, Tree, parse_apart};
+use drift_syntax::{Language, Languages, Role, Span, Symbol, Syntax, Tree, parse_apart};
 
 /// The most text that is parsed before a file is shown. More than this
 /// is parsed apart, and shown uncolored until that is done.
@@ -215,6 +215,11 @@ impl DocSyntax {
             .highlight(text, offset..offset + 1, languages)
             .iter()
             .any(|span| matches!(span.role, Role::String | Role::Comment | Role::Escape))
+    }
+
+    /// What `text` defines, in the order of the text.
+    pub fn outline(&self, text: &Rope) -> Vec<Symbol> {
+        self.syntax.outline(text)
     }
 
     /// Whether the colors may change without the text changing: a parse

@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use drift_buffer::TextChange;
 use drift_rope::{Chunks, Rope};
 use tree_sitter::{
-    InputEdit, Node, ParseOptions, Parser, Point, Query, QueryCursor, StreamingIterator,
-    TextProvider, Tree,
+    CaptureQuantifier, InputEdit, Node, ParseOptions, Parser, Point, Query, QueryCursor,
+    StreamingIterator, TextProvider, Tree,
 };
 
 use crate::grammar;
@@ -32,6 +32,20 @@ pub struct Span {
     pub end: usize,
     /// What it is. Never [`Role::Plain`]: plain text is left out.
     pub role: Role,
+}
+
+/// Something a file defines, as its pack's tags query finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    /// What it is called: one line, without the space around it.
+    pub name: String,
+    /// What it is, in the pack's word for it: `function`, `class`,
+    /// `heading`.
+    pub kind: String,
+    /// The byte its name starts at.
+    pub at: usize,
+    /// How many of the things listed before it it is inside.
+    pub depth: usize,
 }
 
 /// How deep languages inside languages are followed: Markdown holding
@@ -52,6 +66,59 @@ struct Injections {
     include_children: Vec<bool>,
 }
 
+/// The query that names what a file defines, and what its captures
+/// mean. Only its patterns that define something are left switched on:
+/// the ones that find uses (`@reference.call`) match far more of a file
+/// and an outline has no need of them.
+struct Tags {
+    query: Query,
+    /// The capture that is the thing's name.
+    name: u32,
+    /// For each capture, the kind of thing it marks as defined: the
+    /// rest of `@definition.function`. A number on the end is a level:
+    /// `@definition.heading.2` is a heading that is inside whatever of
+    /// level 1 came last before it, wherever the tree puts it.
+    kinds: Vec<Option<(String, Option<usize>)>>,
+}
+
+impl Tags {
+    /// None for a query that defines nothing.
+    fn new(mut query: Query) -> Option<Self> {
+        let name = query.capture_index_for_name("name")?;
+        let kinds: Vec<Option<(String, Option<usize>)>> = query
+            .capture_names()
+            .iter()
+            .map(|capture| {
+                let kind = capture.strip_prefix("definition.")?;
+                Some(match kind.rsplit_once('.') {
+                    Some((kind, level)) if level.parse::<usize>().is_ok() => {
+                        (kind.to_string(), level.parse().ok())
+                    }
+                    _ => (kind.to_string(), None),
+                })
+            })
+            .collect();
+        let mut defines = false;
+        for pattern in 0..query.pattern_count() {
+            let found = query
+                .capture_quantifiers(pattern)
+                .iter()
+                .zip(&kinds)
+                .any(|(quantifier, kind)| kind.is_some() && *quantifier != CaptureQuantifier::Zero);
+            if found {
+                defines = true;
+            } else {
+                query.disable_pattern(pattern);
+            }
+        }
+        defines.then_some(Self { query, name, kinds })
+    }
+}
+
+/// The longest name the outline gives a thing, in bytes. A heading can
+/// be a paragraph long.
+const MAX_NAME_BYTES: usize = 200;
+
 /// A pack with its grammar loaded and its queries compiled.
 pub struct Language {
     name: String,
@@ -62,7 +129,7 @@ pub struct Language {
     /// plain.
     paints: Vec<Option<Role>>,
     injections: Option<Injections>,
-    tags: Option<Query>,
+    tags: Option<Tags>,
 }
 
 impl Language {
@@ -76,12 +143,6 @@ impl Language {
     #[must_use]
     pub fn grammar(&self) -> &tree_sitter::Language {
         &self.grammar
-    }
-
-    /// The query that names what a file defines, if the pack has one.
-    #[must_use]
-    pub fn tags(&self) -> Option<&Query> {
-        self.tags.as_ref()
     }
 
     /// One of the pack's queries: the text of every file it lists for
@@ -187,7 +248,7 @@ impl Language {
             })
         });
 
-        let tags = compile(&pack.queries.tags, "tags.scm")?;
+        let tags = compile(&pack.queries.tags, "tags.scm")?.and_then(Tags::new);
         Ok(Some(Self {
             name: pack.name.clone(),
             grammar,
@@ -388,6 +449,92 @@ impl Syntax {
             }
             node = node.parent()?;
         }
+    }
+
+    /// What `text` defines, in the order of the text: the outline.
+    /// Empty before the first parse and for a language whose pack has
+    /// no tags query. After an edit and before the next parse it comes
+    /// from the old tree, moved along with the edits.
+    #[must_use]
+    pub fn outline(&self, text: &Rope) -> Vec<Symbol> {
+        let (Some(tree), Some(tags)) = (&self.tree, &self.language.tags) else {
+            return Vec::new();
+        };
+        // Each thing found: where its name is, which pattern found it,
+        // all of it, and what the pattern calls it.
+        type Kind<'a> = &'a (String, Option<usize>);
+        let mut found: Vec<(Range<usize>, usize, Range<usize>, Kind)> = Vec::new();
+        let mut cursor = QueryCursor::new();
+        let mut matches = cursor.matches(&tags.query, tree.root_node(), RopeText(text));
+        while let Some(matched) = matches.next() {
+            let mut name = None;
+            let mut whole = None;
+            for capture in matched.captures() {
+                if capture.index == tags.name {
+                    name.get_or_insert(capture.node.byte_range());
+                } else if let Some(kind) = &tags.kinds[capture.index as usize] {
+                    whole.get_or_insert((capture.node.byte_range(), kind));
+                }
+            }
+            if let (Some(name), Some((whole, kind))) = (name, whole) {
+                found.push((name, matched.pattern_index, whole, kind));
+            }
+        }
+        // In the order of the text. What two patterns both find is what
+        // the first of them says it is: a pack lists the particular
+        // (a method) before the general (any function).
+        found.sort_by(|a, b| a.0.start.cmp(&b.0.start).then(a.1.cmp(&b.1)));
+        found.dedup_by(|later, first| later.0.start == first.0.start);
+
+        let mut symbols = Vec::new();
+        // The things the one being looked at is inside, outermost first:
+        // by where they are in the tree, and, for things with levels, by
+        // level.
+        let mut around: Vec<Range<usize>> = Vec::new();
+        let mut levels: Vec<usize> = Vec::new();
+        for (name, _, whole, (kind, level)) in found {
+            let end = name.end.min(text.len_bytes());
+            let shown = text.slice_to_string(name.start.min(end)..end);
+            let line = shown.lines().next().unwrap_or("");
+            let trimmed = line.trim_start();
+            let at = name.start + (line.len() - trimmed.len());
+            let mut trimmed = trimmed.trim_end();
+            if trimmed.len() > MAX_NAME_BYTES {
+                let mut cut = MAX_NAME_BYTES;
+                while !trimmed.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                trimmed = &trimmed[..cut];
+            }
+            if trimmed.is_empty() {
+                continue;
+            }
+            let depth = match level {
+                Some(level) => {
+                    while levels.last().is_some_and(|outer| outer >= level) {
+                        levels.pop();
+                    }
+                    levels.push(*level);
+                    levels.len() - 1
+                }
+                None => {
+                    while around.last().is_some_and(|outer| {
+                        !(outer.start <= whole.start && whole.end <= outer.end) || *outer == whole
+                    }) {
+                        around.pop();
+                    }
+                    around.push(whole);
+                    around.len() - 1
+                }
+            };
+            symbols.push(Symbol {
+                name: trimmed.to_string(),
+                kind: kind.clone(),
+                at,
+                depth,
+            });
+        }
+        symbols
     }
 
     /// Whether the tree is the tree of the text as it is now. False

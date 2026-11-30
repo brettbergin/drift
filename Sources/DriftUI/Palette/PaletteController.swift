@@ -86,7 +86,8 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
     private static let fieldHeight: CGFloat = 46
     private static let visibleRows = 9
 
-    public init(model: PaletteModel, theme: EditorTheme) {
+    /// `placeholder` is what the field says while nothing is typed.
+    public init(model: PaletteModel, theme: EditorTheme, placeholder: String = "Type a command, or :line") {
         self.model = model
         self.theme = theme
         panel = KeyPanel(
@@ -112,7 +113,7 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         field.focusRingType = .none
         field.font = Rice.mono(15)
         field.textColor = theme.text
-        field.placeholderString = "Type a command, or :line"
+        field.placeholderString = placeholder
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
 

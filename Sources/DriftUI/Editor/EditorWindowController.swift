@@ -73,6 +73,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Where the status text is, in the window's content.
     var statusFrame: NSRect { status.frame }
+
+    /// What the status line says.
+    var statusText: String { status.stringValue }
     private var askedAboutDiskChange = false
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
@@ -412,6 +415,75 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         controller.onClose = { [weak self] in self?.palette = nil }
         palette = controller
         controller.show(over: window, query: query)
+    }
+
+    /// What Go to Symbol lists: everything the document defines.
+    /// Choosing one puts the caret on its name.
+    func symbolItems() -> [PaletteItem] {
+        let symbols = (try? editorDocument.outline()) ?? []
+        return Outline.rows(symbols).map { row in
+            PaletteItem(title: row.title, detail: row.detail) { [weak self] in self?.goTo(row.position) }
+        }
+    }
+
+    /// What Set Language lists: going by the file, then every language
+    /// there is a pack for.
+    func languageItems() -> [PaletteItem] {
+        let current = (try? editorDocument.info())?.language
+        let languages = ((try? editorDocument.session.languages()) ?? [])
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        let automatic = PaletteItem(title: "Automatic", detail: "by the file's name and first lines") { [weak self] in
+            self?.setLanguage(nil)
+        }
+        return [automatic] + languages.map { language in
+            PaletteItem(title: language.title, detail: language.name == current ? "current" : "") { [weak self] in
+                self?.setLanguage(language.name)
+            }
+        }
+    }
+
+    /// Puts the document in the language pack called `name`, or, with
+    /// nil, in whatever its file's name and first lines say, and shows
+    /// it that way in every pane.
+    public func setLanguage(_ name: String?) {
+        do {
+            try editorDocument.setLanguage(name)
+        } catch {
+            show(error, doing: "change the language of")
+            return
+        }
+        for pane in editors {
+            pane.documentChangedInAnotherView()
+        }
+        refresh()
+    }
+
+    /// Opens a list of everything the document defines; choosing one
+    /// goes to it.
+    @objc public func showGoToSymbol(_: Any?) {
+        showList(symbolItems(), placeholder: "Go to a symbol", emptyMessage: "Nothing in this file has a name drift knows")
+    }
+
+    /// Opens a list of languages to put the document in.
+    @objc public func showSetLanguage(_: Any?) {
+        showList(languageItems(), placeholder: "Set the language", emptyMessage: nil)
+    }
+
+    private func showList(_ items: [PaletteItem], placeholder: String, emptyMessage: String?) {
+        guard let window, palette == nil else { return }
+        let model = PaletteModel(items: items, emptyMessage: emptyMessage)
+        model.onGoToLine = { [weak self] line in self?.goTo(line: line) }
+        let controller = PaletteController(model: model, theme: theme, placeholder: placeholder)
+        controller.onClose = { [weak self] in self?.palette = nil }
+        palette = controller
+        controller.show(over: window)
+    }
+
+    /// Puts the caret at `position` and brings it into view, in the pane
+    /// with the keyboard.
+    public func goTo(_ position: TextPosition) {
+        _ = try? editorDocument.setCursor(position)
+        editor.documentDidChangeElsewhere()
     }
 
     /// Puts the caret at the start of `line` (counted from 0) and brings

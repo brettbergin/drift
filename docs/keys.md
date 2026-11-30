@@ -83,8 +83,10 @@ terminal split an editor.
 | `pane.equalize` | Equalize Panes | `cmd+ctrl+=` |
 | `pane.zoom` | Zoom Pane | `cmd+shift+return` |
 | `view.soft_wrap` | Soft Wrap: lines too long for the pane go on over more rows | `ctrl+shift+cmd+l` |
+| `view.language` | Set Language...: put the file in a language whatever it is called, or back to Automatic | |
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
 | `go.line` | Go to Line... | `ctrl+g` |
+| `go.symbol` | Go to Symbol...: a list of what the file defines (functions, classes, headings); choosing one goes to it | `cmd+shift+o` |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
 

@@ -107,14 +107,20 @@ public final class PaletteModel {
     /// Called with a line number counted from 0.
     public var onGoToLine: ((UInt64) -> Void)?
 
-    public init(items: [PaletteItem]) {
+    /// What to say, in place of a list, when there are no items at all.
+    private let emptyMessage: String?
+
+    public init(items: [PaletteItem], emptyMessage: String? = nil) {
         self.items = items
+        self.emptyMessage = emptyMessage
         refilter()
     }
 
     private func refilter() {
         if query.hasPrefix(":") {
             results = [goToLine(String(query.dropFirst()))]
+        } else if items.isEmpty, let emptyMessage {
+            results = [Result(item: PaletteItem(title: emptyMessage, detail: "") {}, positions: [], runnable: false)]
         } else {
             results = items.enumerated()
                 .compactMap { index, item in

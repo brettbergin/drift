@@ -82,6 +82,26 @@ the outer language made of it; where it paints nothing, the outer color
 stays. The content's named children are left out of it unless the
 pattern sets `injection.include-children`.
 
+## What a file defines
+
+`tags.scm` is the outline: what Go to Symbol lists. A pattern that
+captures a name as `@name` and all of the thing as `@definition.kind`
+defines one; `kind` is yours to choose (`function`, `class`) and is
+shown beside the name. Patterns that find uses (`@reference.call`) are
+allowed and do nothing yet.
+
+```
+(function_definition
+  name: (identifier) @name) @definition.function
+```
+
+A thing is inside another when its `@definition` node is inside the
+other's, so capture the whole of each thing, not its parent. Where the
+tree does not nest the way the outline should, say the level with a
+number on the end: Markdown's headings are `@definition.heading.1` to
+`.6`. What two patterns both find is what the first says it is, so put
+a method before any function.
+
 ## Tests
 
 `expect.txt` is written by hand, from the language and before looking

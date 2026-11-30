@@ -897,6 +897,33 @@ fn syntax_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     Ok(json!({"pending": pending}))
 }
 
+/// What a document defines, in the order of its text: each thing's
+/// name, its kind in its language pack's word for it, where its name
+/// starts, and how many of the things before it it is inside. Nothing
+/// for a document in no language, or in one whose pack names nothing.
+fn syntax_outline(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, _) = engine.target(&target)?;
+    let symbols = match document.syntax.get_mut() {
+        Some(syntax) => {
+            syntax.follow(&mut document.buffer);
+            syntax.outline(document.buffer.text())
+        }
+        None => Vec::new(),
+    };
+    let symbols: Vec<Value> = symbols
+        .iter()
+        .map(|symbol| {
+            let mut listed = document.position(symbol.at);
+            listed["name"] = json!(symbol.name);
+            listed["kind"] = json!(symbol.kind);
+            listed["depth"] = json!(symbol.depth);
+            listed
+        })
+        .collect();
+    Ok(json!({"symbols": symbols}))
+}
+
 /// Puts a document in a language whatever its file is called, or with
 /// no language named, back to what its file says.
 fn doc_set_language(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -944,6 +971,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "syntax.problems",
         title: "Language Pack Problems",
         run: syntax_problems,
+    },
+    CommandSpec {
+        name: "syntax.outline",
+        title: "Outline",
+        run: syntax_outline,
     },
     CommandSpec {
         name: "syntax.wait",

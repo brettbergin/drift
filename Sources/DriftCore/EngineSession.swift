@@ -213,6 +213,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case selectionShrink = "selection.shrink"
     case syntaxConfigure = "syntax.configure"
     case syntaxLanguages = "syntax.languages"
+    case syntaxOutline = "syntax.outline"
     case syntaxProblems = "syntax.problems"
     case syntaxRoles = "syntax.roles"
     case syntaxWait = "syntax.wait"

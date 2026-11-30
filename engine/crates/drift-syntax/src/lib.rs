@@ -9,5 +9,5 @@ mod syntax;
 
 pub use pack::{Comment, Detect, Grammar, Indent, Pack, Packs, Queries};
 pub use role::Role;
-pub use syntax::{Language, Languages, Span, Syntax, parse_apart};
+pub use syntax::{Language, Languages, Span, Symbol, Syntax, parse_apart};
 pub use tree_sitter::Tree;
