@@ -133,6 +133,11 @@ Rules that hold the design together:
   engine and compares the two command lists in both directions, so
   `make check` fails if either side changes alone. A generator replaces
   the hand-written mirror when the protocol is large enough to earn one.
+- **A document is seen through views.** Each pane showing a document
+  is a view with cursors of its own. A command says which view it acts
+  through, and an edit made through one carries the cursors of the
+  others, so they stay on the same text. A caller that never splits
+  names only the document and gets its first view.
 - **Background work reads snapshots.** The rope is persistent, so a
   snapshot is a pointer copy. Parsing, search, indexing, LSP sync, and
   flow analysis run on worker threads against snapshots and never block
@@ -242,6 +247,15 @@ Adding a feature is the main thing this layout is built for:
 - **Shell:** splits and tabs, command palette, keymap file, session
   restore, `drift <path>` and `drift --wait <file>` (so git can use drift
   as its editor).
+- **Splits:** a window divides into panes by hand, each split in two at
+  a ratio you can drag; nothing rebalances by itself. The keys are the
+  ones Ghostty uses for splits: Cmd+D and Cmd+Shift+D split right and
+  down, Cmd+Option+arrows move between panes, Cmd+Control+arrows move a
+  divider, Cmd+Control+= equalizes, Cmd+Shift+Return zooms a pane, and
+  Cmd+W closes the pane (the window, when it is the last). That takes
+  Cmd+D and Cmd+Option+Up/Down from the cursor commands, which have
+  Xcode's keys instead: Cmd+Option+E selects the next occurrence and
+  Control+Shift+Up/Down add a cursor above or below.
 
 ### 7.2 Rice (M1)
 
@@ -260,6 +274,9 @@ Adding a feature is the main thing this layout is built for:
 - **Motion:** ghostgrid's curves and durations (Springy 0.46 s, Smooth
   0.3 s, Off) for panels, palettes, and splits; flash on land; a slow
   motion env var for tuning. A native cursor trail comes later.
+- **Splits:** a pane without the keyboard fades as far as Ghostty's
+  `unfocused-split-opacity` says, and the line between panes is
+  `split-divider-color` (a faint line in the text color when unset).
 - **Config:** `~/.config/drift/` (config.toml, keys.toml, theme.toml).
 
 ### 7.3 Syntax (M3)
@@ -488,10 +505,16 @@ Done, each with tests written first:
 - Session restore, the `drift` launcher, `make install`.
 - The spike code is gone and its benchmark is a `make check` gate on the
   real editor.
+- Splits: per-view cursors in the engine (`view.open`, `view.close`,
+  `view.state`), a pane layout you split, close, resize, equalize, and
+  zoom, focus by direction, panes that follow each other's edits, the
+  fade and divider from the Ghostty config, and splits in the saved
+  session.
 
 Still owed before M1 is finished:
-- **Splits.** Two views of one document would share cursors, which live
-  in the buffer. Needs per-view cursors in the engine first.
+- **Tabs**, and a pane showing a different document from its neighbor.
+  Both wait for the workspace (M4): today every pane of a window shows
+  the window's one document.
 - **Keymap and config files** (`~/.config/drift/keys.toml`,
   `config.toml`, `theme.toml`). Keys are the system's and the menus'.
 - **`drift --wait`**, so git can use drift as its editor.

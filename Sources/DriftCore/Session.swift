@@ -1,7 +1,7 @@
 import Foundation
 
 /// What was open when drift last ran: which files, where their windows
-/// were, and where you were in each.
+/// were, how each was split, and where you were in each pane.
 ///
 /// Only files are remembered. A document that was never saved has nowhere
 /// to come back from.
@@ -39,6 +39,40 @@ public struct Session: Codable, Equatable, Sendable {
         }
     }
 
+    /// One pane of a split window.
+    public struct Pane: Codable, Equatable, Sendable {
+        /// Where its primary caret was.
+        public var caret: TextPosition
+        /// How far its text was scrolled, in points.
+        public var scroll: Point
+
+        public init(caret: TextPosition, scroll: Point) {
+            self.caret = caret
+            self.scroll = scroll
+        }
+    }
+
+    /// How a window was split into panes.
+    public struct Split: Codable, Equatable, Sendable {
+        public var layout: PaneLayout
+        /// One for each pane of the layout, in reading order.
+        public var panes: [Pane]
+        /// Which of `panes` had the keyboard.
+        public var focus: Int
+
+        public init(layout: PaneLayout, panes: [Pane], focus: Int) {
+            self.layout = layout
+            self.panes = panes
+            self.focus = focus
+        }
+
+        /// Whether this could be put back: more than one pane, a place
+        /// for each of them, and the keyboard on one of them.
+        public var isUsable: Bool {
+            panes.count > 1 && panes.count == layout.panes.count && panes.indices.contains(focus)
+        }
+    }
+
     /// One editor window.
     public struct Window: Codable, Equatable, Sendable {
         /// The absolute path of the file it showed.
@@ -48,12 +82,35 @@ public struct Session: Codable, Equatable, Sendable {
         public var caret: TextPosition
         /// How far the text was scrolled, in points.
         public var scroll: Point
+        /// How the window was split; nil for a window of one pane.
+        public var split: Split?
 
-        public init(path: String, frame: Frame, caret: TextPosition, scroll: Point) {
+        public init(path: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil) {
             self.path = path
             self.frame = frame
             self.caret = caret
             self.scroll = scroll
+            self.split = split
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case path
+            case frame
+            case caret
+            case scroll
+            case split
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            path = try container.decode(String.self, forKey: .path)
+            frame = try container.decode(Frame.self, forKey: .frame)
+            caret = try container.decode(TextPosition.self, forKey: .caret)
+            scroll = try container.decode(Point.self, forKey: .scroll)
+            // A split that cannot be read or could not be put back costs
+            // the split, not the window.
+            let saved = (try? container.decodeIfPresent(Split.self, forKey: .split)) ?? nil
+            split = saved.flatMap { $0.isUsable ? $0 : nil }
         }
     }
 

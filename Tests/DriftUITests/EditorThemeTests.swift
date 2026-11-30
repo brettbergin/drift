@@ -152,6 +152,32 @@ struct EditorThemeTests {
         #expect(dark > 200, "the selected letters are drawn dark on it")
     }
 
+    @Test("How splits look comes from the config: the fade and the divider")
+    func splitSettings() throws {
+        var appearance = GhosttyAppearance()
+        appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
+        appearance.unfocusedSplitOpacity = 0.85
+        appearance.splitDividerColor = try #require(RGBColor(hex: "#5c5c5c"))
+        let theme = EditorTheme(appearance: appearance, dark: true)
+        #expect(theme.unfocusedOpacity == 0.85)
+        #expect(hex(theme.divider) == "#5c5c5c")
+        #expect(theme.divider.alphaComponent == 1)
+    }
+
+    @Test("With no divider color set, the divider is a faint line in the text color")
+    func defaultDivider() throws {
+        var appearance = GhosttyAppearance()
+        appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
+        appearance.light = try scheme(background: "#eff1f5", foreground: "#4c4f69")
+        let dark = EditorTheme(appearance: appearance, dark: true)
+        #expect(dark.unfocusedOpacity == 0.7, "Ghostty's default")
+        #expect(hex(dark.divider) == "#cdd6f4")
+        #expect(dark.divider.alphaComponent < 0.5)
+        #expect(hex(EditorTheme(appearance: appearance, dark: false).divider) == "#4c4f69")
+        // No scheme at all: drift's own grey.
+        #expect(hex(EditorTheme(appearance: GhosttyAppearance(), dark: true).divider) == hex(EditorTheme.standard.divider))
+    }
+
     @Test("The line height the view uses follows the theme")
     func viewMetrics() throws {
         let document = try EditorDocument.untitled(in: EngineSession())

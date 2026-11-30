@@ -27,6 +27,31 @@ public enum AnimationStyle: String, CaseIterable, Sendable {
         }
     }
 
+    /// How far along a move is when `fraction` of its time has passed:
+    /// 0 at the start, 1 at the end, and for `springy` a little past 1 on
+    /// the way. `off` is there at once.
+    public func value(at fraction: Double) -> Double {
+        guard let points = controlPoints else { return 1 }
+        let (x1, y1, x2, y2) = (Double(points.0), Double(points.1), Double(points.2), Double(points.3))
+        // A cubic Bezier from (0, 0) to (1, 1), one coordinate at a time.
+        func curve(_ t: Double, _ first: Double, _ second: Double) -> Double {
+            let rest = 1 - t
+            return 3 * rest * rest * t * first + 3 * rest * t * t * second + t * t * t
+        }
+        // Time runs along x, which only ever increases: find the point on
+        // the curve at this time by halving.
+        let time = min(max(fraction, 0), 1)
+        var (low, high) = (0.0, 1.0)
+        var t = time
+        for _ in 0..<48 {
+            let x = curve(t, x1, x2)
+            if abs(x - time) < 1e-9 { break }
+            if x < time { low = t } else { high = t }
+            t = (low + high) / 2
+        }
+        return curve(t, y1, y2)
+    }
+
     /// `DRIFT_SLOW_ANIMATIONS=8` plays everything 8 times slower, for
     /// tuning.
     public static let slowdown: Double = {

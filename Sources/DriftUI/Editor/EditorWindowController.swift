@@ -1,20 +1,26 @@
 import AppKit
 import DriftCore
 
-/// One editor window: glass, an editor, and a slim status line.
+/// One editor window: glass, the document in one or more panes, and a
+/// slim status line.
 ///
 /// It owns the document's life on disk: save, save as, revert, the "save
 /// changes?" question on close, and noticing when the file changed
-/// underneath it. The File menu's standard actions reach it through the
-/// responder chain.
+/// underneath it. It also owns the panes: splitting, closing, moving the
+/// keyboard between them, and keeping every pane current with what the
+/// others type. The menus' actions reach it through the responder chain.
 @MainActor
-public final class EditorWindowController: NSWindowController, NSWindowDelegate {
-    public let editor: EditorView
+public final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
+    /// The pane with the keyboard: the one commands, the status line, and
+    /// the palette act on.
+    public private(set) var editor: EditorView
+    /// The panes and the dividers between them.
+    public let grid: PaneGridView
     public var editorDocument: EditorDocument { editor.document }
     /// Called once, when the window has closed and the document with it.
     public var onClose: ((EditorWindowController) -> Void)?
-    /// Called when anything a saved session records has changed: the
-    /// caret, the file, or the window's place.
+    /// Called when anything a saved session records has changed: a
+    /// caret, the file, the panes, or the window's place.
     public var onStateChange: (() -> Void)?
     private var lastInfo: DocumentInfo?
 
@@ -25,6 +31,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
         editor = EditorView(document: document, theme: theme)
+        grid = PaneGridView(first: editor)
+        grid.dividerColor = theme.divider
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -48,16 +56,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         status.alignment = .right
         status.lineBreakMode = .byTruncatingHead
 
-        for view in [editor, status] {
+        for view in [grid, status] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
         NSLayoutConstraint.activate([
             // Below the transparent title bar.
-            editor.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
-            editor.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
-            editor.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-            editor.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
+            grid.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
+            grid.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            grid.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             status.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
             status.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12),
             status.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -6),
@@ -67,17 +75,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         window.delegate = self
         window.center()
         window.initialFirstResponder = editor
-        editor.onChange = { [weak self] _ in self?.refresh() }
+        adopt(editor)
+        grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
         status.textColor = theme.statusText
         refresh()
     }
 
-    /// The look of the editor and the status line. Set it to restyle the
-    /// window, for instance after the Ghostty config changed.
+    /// The look of the panes, the dividers, and the status line. Set it
+    /// to restyle the window, for instance after the Ghostty config
+    /// changed.
     public var theme: EditorTheme {
         get { editor.theme }
         set {
-            editor.theme = newValue
+            for pane in editors { pane.theme = newValue }
+            grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
         }
     }
@@ -85,6 +96,176 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @available(*, unavailable)
     public required init?(coder _: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    // MARK: Panes
+
+    /// Every pane's editor, in reading order: left before right, top
+    /// before bottom.
+    public var editors: [EditorView] {
+        grid.arrangement.panes.compactMap { grid.view(for: $0) as? EditorView }
+    }
+
+    /// How far one press of a resize key moves a divider, in points.
+    /// Ghostty's default for resize_split.
+    public static let resizeStep: CGFloat = 10
+
+    private func adopt(_ pane: EditorView) {
+        pane.onChange = { [weak self] view in self?.paneChanged(view) }
+        pane.onFocus = { [weak self] view in self?.paneTookFocus(view) }
+    }
+
+    /// Only one pane among several fades when it loses the keyboard.
+    private func updateFading() {
+        let panes = editors
+        for pane in panes { pane.fadesWhenUnfocused = panes.count > 1 }
+    }
+
+    private func paneChanged(_ view: EditorView) {
+        // What one pane types, the others show. Each asks the engine
+        // where its own cursors were carried to.
+        let revision = view.document.state?.revision
+        for other in editors where other !== view && other.document.state?.revision != revision {
+            other.documentChangedInAnotherView()
+        }
+        refresh()
+    }
+
+    private func paneTookFocus(_ view: EditorView) {
+        guard view !== editor else { return }
+        let previous = editor
+        editor = view
+        previous.needsDisplay = true
+        refresh()
+    }
+
+    /// Splits the pane with the keyboard and gives the new pane the
+    /// keyboard. The new pane shows the same document from where you
+    /// were, with cursors of its own.
+    @discardableResult
+    public func split(toward direction: PaneLayout.Direction) -> EditorView? {
+        guard let pane = grid.pane(of: editor) else { return nil }
+        let document: EditorDocument
+        do {
+            document = try editor.document.openView()
+        } catch {
+            show(error, doing: "split")
+            return nil
+        }
+        let new = EditorView(document: document, theme: theme)
+        new.scrollOffset = editor.scrollOffset
+        guard grid.split(pane, toward: direction, adding: new) != nil else {
+            // The window is as split as it gets.
+            try? document.closeView()
+            NSSound.beep()
+            return nil
+        }
+        adopt(new)
+        updateFading()
+        window?.makeFirstResponder(new)
+        onStateChange?()
+        return new
+    }
+
+    @objc public func splitRight(_: Any?) {
+        split(toward: .right)
+    }
+
+    @objc public func splitDown(_: Any?) {
+        split(toward: .down)
+    }
+
+    /// Closes the pane with the keyboard. The document stays open in the
+    /// others; the last pane goes with the window.
+    @objc public func closePane(_: Any?) {
+        guard editors.count > 1, let pane = grid.pane(of: editor) else {
+            guard let window else { return }
+            if windowShouldClose(window) { window.close() }
+            return
+        }
+        let closing = editor
+        guard let heir = grid.close(pane), let next = grid.view(for: heir) as? EditorView else { return }
+        closing.onChange = nil
+        closing.onFocus = nil
+        try? closing.document.closeView()
+        editor = next
+        updateFading()
+        window?.makeFirstResponder(next)
+        refresh()
+    }
+
+    /// Moves the keyboard to the pane across the focused pane's edge in
+    /// `direction`. False if there is none.
+    @discardableResult
+    public func focus(toward direction: PaneLayout.Direction) -> Bool {
+        guard let pane = grid.pane(of: editor),
+              let neighbor = grid.arrangement.neighbor(of: pane, toward: direction),
+              let view = grid.view(for: neighbor) as? EditorView
+        else { return false }
+        grid.unzoom()
+        window?.makeFirstResponder(view)
+        return true
+    }
+
+    @objc public func focusPaneLeft(_: Any?) {
+        focus(toward: .left)
+    }
+
+    @objc public func focusPaneRight(_: Any?) {
+        focus(toward: .right)
+    }
+
+    @objc public func focusPaneUp(_: Any?) {
+        focus(toward: .up)
+    }
+
+    @objc public func focusPaneDown(_: Any?) {
+        focus(toward: .down)
+    }
+
+    private func resize(toward direction: PaneLayout.Direction) {
+        guard let pane = grid.pane(of: editor) else { return }
+        grid.resize(pane, toward: direction, by: Self.resizeStep)
+    }
+
+    @objc public func resizePaneLeft(_: Any?) {
+        resize(toward: .left)
+    }
+
+    @objc public func resizePaneRight(_: Any?) {
+        resize(toward: .right)
+    }
+
+    @objc public func resizePaneUp(_: Any?) {
+        resize(toward: .up)
+    }
+
+    @objc public func resizePaneDown(_: Any?) {
+        resize(toward: .down)
+    }
+
+    @objc public func equalizePanes(_: Any?) {
+        grid.equalize()
+    }
+
+    /// Gives the pane with the keyboard the whole window, or gives it
+    /// back.
+    @objc public func zoomPane(_: Any?) {
+        guard let pane = grid.pane(of: editor) else { return }
+        grid.toggleZoom(pane)
+    }
+
+    /// Commands that need another pane are off while there is only one.
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)), #selector(focusPaneUp(_:)),
+             #selector(focusPaneDown(_:)), #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),
+             #selector(resizePaneUp(_:)), #selector(resizePaneDown(_:)), #selector(equalizePanes(_:)),
+             #selector(zoomPane(_:)):
+            editors.count > 1
+        default:
+            true
+        }
     }
 
     // MARK: What the window shows about the document
@@ -142,7 +323,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     /// Puts the caret at the start of `line` (counted from 0) and brings
-    /// it into view.
+    /// it into view, in the pane with the keyboard.
     public func goTo(line: UInt64) {
         _ = try? editorDocument.setCursor(TextPosition(line: line, column: 0))
         editor.documentDidChangeElsewhere()
@@ -150,30 +331,78 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     // MARK: Sessions
 
+    private static func point(_ offset: CGPoint) -> Session.Point {
+        Session.Point(x: offset.x, y: offset.y)
+    }
+
     /// This window as a saved session records it. Nil for a document that
     /// has never been saved: there is nothing to reopen.
     public func sessionWindow() -> Session.Window? {
         guard let window, let path = lastInfo?.path else { return nil }
         let frame = window.frame
+        let panes = editors
+        var split: Session.Split?
+        if panes.count > 1, let focus = panes.firstIndex(where: { $0 === editor }) {
+            split = Session.Split(
+                layout: grid.arrangement,
+                panes: panes.map { Session.Pane(caret: $0.caret, scroll: Self.point($0.scrollOffset)) },
+                focus: focus
+            )
+        }
         return Session.Window(
             path: path,
             frame: Session.Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
             caret: editor.caret,
-            scroll: Session.Point(x: editor.scrollOffset.x, y: editor.scrollOffset.y)
+            scroll: Self.point(editor.scrollOffset),
+            split: split
         )
     }
 
-    /// Puts the window, the caret, and the scroll position back where a
-    /// saved session had them, as far as that still makes sense.
+    /// Puts the window, its panes, and each pane's caret and scroll
+    /// position back where a saved session had them, as far as that
+    /// still makes sense.
     public func restore(_ saved: Session.Window) {
         let frame = NSRect(x: saved.frame.x, y: saved.frame.y, width: saved.frame.width, height: saved.frame.height)
         // Only onto a screen that is still there.
         if saved.frame.isUsable, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
             window?.setFrame(frame, display: false)
         }
-        _ = try? editorDocument.setCursor(saved.caret)
-        editor.documentDidChangeElsewhere()
-        editor.scrollOffset = CGPoint(x: saved.scroll.x, y: saved.scroll.y)
+        if let split = saved.split, restore(split) { return }
+        place(editor, caret: saved.caret, scroll: saved.scroll)
+    }
+
+    private func place(_ pane: EditorView, caret: TextPosition, scroll: Session.Point) {
+        _ = try? pane.document.setCursor(caret)
+        pane.documentDidChangeElsewhere()
+        pane.scrollOffset = CGPoint(x: scroll.x, y: scroll.y)
+    }
+
+    /// Splits a window that is still one pane the way `split` says.
+    /// False, with the window left as one pane, if that cannot be done.
+    private func restore(_ split: Session.Split) -> Bool {
+        guard split.isUsable, editors.count == 1 else { return false }
+        // This window's pane, and a new view of the document for each of
+        // the others.
+        var panes = [editor]
+        while panes.count < split.panes.count, let document = try? editor.document.openView() {
+            panes.append(EditorView(document: document, theme: theme))
+        }
+        guard panes.count == split.panes.count, grid.restore(split.layout, views: panes) else {
+            for pane in panes.dropFirst() { try? pane.document.closeView() }
+            return false
+        }
+        for pane in panes.dropFirst() { adopt(pane) }
+        updateFading()
+        // Sizes first: a scroll position only means something in a pane
+        // that has its size.
+        window?.layoutIfNeeded()
+        for (pane, saved) in zip(panes, split.panes) {
+            place(pane, caret: saved.caret, scroll: saved.scroll)
+        }
+        editor = panes[split.focus]
+        window?.makeFirstResponder(editor)
+        refresh()
+        return true
     }
 
     public func windowDidMove(_: Notification) {
@@ -237,6 +466,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         do {
             try editorDocument.reload()
             askedAboutDiskChange = false
+            for pane in editors where pane !== editor {
+                pane.documentChangedInAnotherView()
+            }
             editor.documentDidChangeElsewhere()
             refresh()
         } catch {
@@ -274,6 +506,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     public func windowWillClose(_: Notification) {
+        // Closing the document closes every pane's view of it.
         try? editorDocument.close()
         onClose?(self)
         onClose = nil

@@ -84,6 +84,12 @@ public struct GhosttyAppearance: Equatable, Sendable {
     public var windowPadding: WindowPadding
     /// `cursor-style`. A block by default.
     public var cursorStyle: CursorStyle
+    /// `unfocused-split-opacity`: how opaque a pane without the keyboard
+    /// is, from 0.15 to 1 (not faded at all). 0.7 by default.
+    public var unfocusedSplitOpacity: Double = 0.7
+    /// `split-divider-color`: the line between panes. Nil by default: the
+    /// caller picks one that suits the background.
+    public var splitDividerColor: RGBColor?
     /// The scheme for light mode and the one for dark mode.
     ///
     /// Nil when the configuration says nothing about that mode's colors:
@@ -158,6 +164,7 @@ private struct Resolver {
     private static let keys: Set<String> = [
         "font-family", "font-size", "adjust-cell-height", "background-opacity",
         "background-blur", "window-padding-x", "window-padding-y", "cursor-style", "theme",
+        "unfocused-split-opacity", "split-divider-color",
     ]
 
     mutating func apply(_ setting: GhosttyConfig.Setting) {
@@ -212,6 +219,14 @@ private struct Resolver {
             set(\.windowPadding.vertical, to: value, from: setting, parse: Self.padding)
         case "cursor-style":
             set(\.cursorStyle, to: value, from: setting) { GhosttyAppearance.CursorStyle(rawValue: $0) }
+        case "unfocused-split-opacity":
+            // Documented: "A value outside of the range 0.15 to 1 will be
+            // clamped to the nearest valid value."
+            set(\.unfocusedSplitOpacity, to: value, from: setting) { text in
+                Double(text).flatMap { $0.isFinite ? min(max($0, 0.15), 1) : nil }
+            }
+        case "split-divider-color":
+            set(\.splitDividerColor, to: value, from: setting) { RGBColor(hex: $0).map(Optional.some) }
         case "theme":
             if value.isEmpty {
                 theme = nil

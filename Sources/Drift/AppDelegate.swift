@@ -191,6 +191,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// File > Close when the key window is not an editor (the About
+    /// panel): an editor window answers this itself, pane by pane.
+    @objc func closePane(_: Any?) {
+        NSApp.keyWindow?.performClose(nil)
+    }
+
     @objc func openDocument(_: Any?) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true

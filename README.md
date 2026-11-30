@@ -5,8 +5,8 @@ from scratch: no Electron, no webview, no borrowed editor component.
 
 Status: M1 (the editor core) is under way. drift opens, edits, and saves
 real files: multiple cursors, undo, input methods, files in any common
-encoding. There is no syntax color, project view, or search yet; those
-are M3 to M5. The build plan is [docs/PLAN.md](docs/PLAN.md), and what
+encoding, and windows split into panes with Ghostty's split keys. There
+is no syntax color, project view, or search yet; those are M3 to M5. The build plan is [docs/PLAN.md](docs/PLAN.md), and what
 the M0 spikes found is in [docs/spikes](docs/spikes).
 
 ## Build and run

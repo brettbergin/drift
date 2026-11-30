@@ -3,7 +3,9 @@ import CDrift
 import CoreText
 import DriftCore
 
-/// The editor: one document, drawn and edited.
+/// The editor: one view of a document, drawn and edited. A window split
+/// into panes has one of these for each pane, all on the same document,
+/// each with its own cursors and scroll position.
 ///
 /// The view holds no text. Every frame it asks the engine for the lines on
 /// screen, with their carets and selections, and draws them with CoreText.
@@ -23,6 +25,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     /// Called after anything that changed the document or its cursors.
     public var onChange: ((EditorView) -> Void)?
+    /// Called when this view takes the keyboard.
+    public var onFocus: ((EditorView) -> Void)?
+    /// Whether to fade this view while it does not have the keyboard, as
+    /// Ghostty fades an unfocused split. For one pane among several.
+    public var fadesWhenUnfocused = false {
+        didSet { if fadesWhenUnfocused != oldValue { needsDisplay = true } }
+    }
     /// For benchmarks: called after each draw with how long it took, in
     /// milliseconds.
     public var onDraw: ((Double) -> Void)?
@@ -163,17 +172,33 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     /// Call after running commands on `document` directly, so the view
-    /// catches up with where the caret now is.
+    /// catches up with where its caret now is and scrolls to it.
     public func documentDidChangeElsewhere() {
-        if let state = document.state {
+        // Asked fresh, not taken from the last answer: a reload changes
+        // the text without answering as an edit does.
+        if let state = try? document.refresh() {
             adopt(state)
-        } else if let info = try? document.info() {
-            caret = info.caret
-            selection = info.selection
-            lines = info.lines
-            revealCaret()
-            needsDisplay = true
         }
+    }
+
+    /// Call when the text changed through another view of the document
+    /// (another pane). The engine has carried this view's cursors along;
+    /// this takes in where they are now and redraws. It does not scroll
+    /// to the caret, because this is not the pane being used, and it does
+    /// not report a change, because this view made none.
+    public func documentChangedInAnotherView() {
+        let caretTop = top(of: caret.line)
+        let caretWasOnScreen = caretTop + lineHeight > 0 && caretTop < bounds.height
+        guard let state = try? document.refresh() else { return }
+        let movedBy = CGFloat(state.caret.line) - CGFloat(caret.line)
+        caret = state.caret
+        selection = state.selection
+        lines = state.lines
+        // Lines added or removed above move the text this pane shows.
+        // Keep the caret where it is on screen, so the text around it
+        // stays put; setting the offset also keeps it inside the text.
+        scrollOffset = CGPoint(x: scroll.x, y: scroll.y + (caretWasOnScreen ? movedBy * lineHeight : 0))
+        needsDisplay = true
     }
 
     // MARK: Shaping
@@ -235,7 +260,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
 
     /// The shaped line `number`, fetched from the engine. Nil past the end.
     private func shapedLine(_ number: UInt64) -> CTLine? {
-        document.session.withViewport(document: document.id, firstLine: number, count: 1) { viewport -> CTLine? in
+        document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> CTLine? in
             viewport.line_count > 0 ? self.shape(viewport.lines[0]) : nil
         } ?? nil
     }
@@ -323,7 +348,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         // CoreText draws y-up; the view is flipped.
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
-        _ = document.session.withViewport(document: document.id, firstLine: firstVisibleLine, count: UInt32(visibleLineCount)) { viewport in
+        _ = document.session.withViewport(view: document.view, firstLine: firstVisibleLine, count: UInt32(visibleLineCount)) { viewport in
             for index in 0..<Int(viewport.line_count) {
                 let line = viewport.lines[index]
                 let number = viewport.first_line + UInt64(index)
@@ -394,6 +419,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
                 context.restoreGState()
             }
         }
+
+        // Ghostty dims an unfocused split by drawing its background color
+        // over it, as strong as unfocused-split-opacity leaves room for.
+        if fadesWhenUnfocused, !focused, theme.unfocusedOpacity < 1 {
+            context.setFillColor(theme.background.withAlphaComponent(1 - theme.unfocusedOpacity).cgColor)
+            context.fill(bounds)
+        }
     }
 
     // MARK: Focus and the blinking caret
@@ -401,6 +433,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     override public func becomeFirstResponder() -> Bool {
         startBlinking()
         needsDisplay = true
+        onFocus?(self)
         return true
     }
 

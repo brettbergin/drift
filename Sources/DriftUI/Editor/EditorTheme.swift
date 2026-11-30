@@ -30,6 +30,12 @@ public struct EditorTheme {
     public var marked: NSColor
     /// The status line under the editor.
     public var statusText: NSColor = Rice.subtext
+    /// The line between the panes of a split window (Ghostty's
+    /// split-divider-color).
+    public var divider: NSColor = NSColor(white: 0.36, alpha: 1)
+    /// How opaque a pane without the keyboard is in a split window, from
+    /// 0.15 to 1 for not faded at all (Ghostty's unfocused-split-opacity).
+    public var unfocusedOpacity: CGFloat = 0.7
 
     public static let standard = EditorTheme(
         font: Rice.mono(14),
@@ -77,6 +83,8 @@ extension EditorTheme {
             lineExtra = CGFloat(pixels) / 2
         }
         padding = CGPoint(x: appearance.windowPadding.left, y: appearance.windowPadding.top)
+        unfocusedOpacity = CGFloat(appearance.unfocusedSplitOpacity)
+        if let color = appearance.splitDividerColor { divider = NSColor(color) }
 
         let preferred = dark ? appearance.dark : appearance.light
         guard let scheme = preferred ?? appearance.dark ?? appearance.light else { return }
@@ -93,6 +101,9 @@ extension EditorTheme {
         caret = NSColor(scheme.cursor)
         marked = NSColor(scheme.color(for: .subtext))
         statusText = NSColor(scheme.color(for: .subtext))
+        // Ghostty picks a divider to suit the background when none is
+        // set; a faint line in the text color suits any background.
+        if appearance.splitDividerColor == nil { divider = text.withAlphaComponent(0.2) }
     }
 
     /// The first of `families` that is installed, else the system's
