@@ -1,0 +1,20 @@
+# Rust engine
+target/
+
+# SwiftPM / Xcode
+.build/
+.swiftpm/
+*.xcodeproj/
+DerivedData/
+
+# Assembled app, release artifacts, generated C header
+build/
+dist/
+
+# Locally built grammars and other vendored checkouts
+Vendor/
+
+.DS_Store
+
+# Written into the working directory by a local MCP server; not project data
+audit.log

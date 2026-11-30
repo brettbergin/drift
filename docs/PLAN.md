@@ -1,0 +1,518 @@
+# drift build plan
+
+Status: draft for approval, 2026-11-29. Nothing is built yet.
+
+## 1. Summary
+
+drift is a native macOS IDE: a Rust engine linked into a Swift/AppKit
+shell. We write the editor, the UI, the LSP client, the git layer, the
+search and index code, the source-to-sink analysis, and the updater
+ourselves. The only borrowed pieces are narrow libraries (tree-sitter, a
+regex engine) and external programs you already run (git, language
+servers).
+
+The build is eleven milestones. Each one ends with something you can use:
+
+| #   | Milestone                         | Size | Needs   |
+|-----|-----------------------------------|------|---------|
+| M0  | Skeleton and three spikes         | M    | -       |
+| M1  | Editor core and the rice          | XL   | M0      |
+| M2  | Releases and the Update button    | M    | M1      |
+| M3  | Syntax color for any language     | L    | M1      |
+| M4  | Open a folder, snap to project    | L    | M3      |
+| M5  | Global search                     | M    | M4      |
+| M6  | Quick Look and Quick Edit         | M    | M3      |
+| M7  | Navigation: LSP and symbol index  | XL   | M4      |
+| M8  | Git and worktrees                 | XL   | M4      |
+| M9  | Flow: source to sink              | XL   | M7      |
+| M10 | Open the extension API            | M    | M5      |
+
+M1 to M5 is the daily-driver threshold. After M5, M6/M7/M8 do not depend
+on each other and can be built in parallel in separate worktrees.
+
+Three things could change the plan, so M0 tests them before anything else
+is built (section 9):
+
+1. Quick Look. macOS lets an extension draw the space-bar preview, but
+   not edit in it, and it will not let us take over some file types.
+2. The render loop. Whether CoreText is fast enough or we need Metal.
+3. Unsigned distribution. Whether a self-signed build can load its Quick
+   Look extension and replace itself on update.
+
+## 2. Decisions
+
+Settled with you:
+
+| Topic     | Decision                                                       |
+|-----------|----------------------------------------------------------------|
+| Name      | drift. Repo brettbergin/drift, bundle id com.brettbergin.drift, launcher `drift` |
+| Platform  | macOS only                                                     |
+| Stack     | Rust engine + Swift/AppKit shell                               |
+| Rice      | Ghostty config as the theme source; glass and spring motion    |
+| Left out  | ghostgrid's auto-balanced pane grid; a built-in terminal       |
+
+Assumed (you did not object when I listed them; say so to change any):
+
+| Topic          | Assumption                                                |
+|----------------|-----------------------------------------------------------|
+| Source to sink | Call-path tracing first; SARIF import and value-level taint later |
+| Extensions     | In-repo feature folders now; same API over a socket later  |
+| Updates        | GitHub Releases, self-signed (no Apple Developer ID)       |
+| Editing        | Standard macOS keys; every action is a command, so a vim layer can be added |
+| Languages      | Python and TypeScript first (most of ~/code), then Swift, Go, Rust |
+| Hardware       | Apple Silicon only, macOS 14 or later (ghostgrid's floor)  |
+
+Not in the first version: debugger, AI features, remote/SSH editing,
+notebooks, right-to-left text, a plugin marketplace, Windows or Linux.
+
+## 3. What you asked for, and where it lands
+
+| You asked for                                  | How drift does it                                        | Where |
+|------------------------------------------------|----------------------------------------------------------|-------|
+| Fast, quickly referencing data in files        | Rust engine, rope with cheap snapshots, mmap, on-disk indexes, budgets in section 8 | M0, M1, M4, M5 |
+| Open a folder and it knows the project         | Detectors build a project profile; LSPs, tasks, and ignores follow from it | M4 |
+| Space bar in Finder gives a quick edit window  | Quick Look preview extension that hands off to a Quick Edit window | M0, M6 |
+| Global search: easy, responsive, highlightable | Streaming parallel search, matches highlighted in results and editors, pinned highlights | M5 |
+| Color syntax agnostic of language              | tree-sitter language packs plus a generic fallback highlighter | M3 |
+| Navigate source; LSP and tree-sitter; source to sink | Symbol index (instant) refined by LSP (precise); Flow view on top | M7, M9 |
+| Git: see the checkout, manage repo and worktrees | Own porcelain layer over the git CLI; graph, staging, worktree manager | M8 |
+| Update button that self-updates                | Own updater: check, download, verify signature, swap, relaunch, roll back | M0, M2 |
+| No existing framework; extensible, quick to add to | Dependency policy (section 5); every feature is one folder (section 6) | M1, M10 |
+| Rice'd like ghostgrid                          | Reads your Ghostty config; glass; ghostgrid's spring curves | M1 |
+
+## 4. Architecture
+
+```
++---------------------- Drift.app (one process) -----------------------+
+|                                                                      |
+|  Swift shell (AppKit)                                                |
+|    windows, editor view (CoreText), palettes, panels, rice           |
+|    text input (NSTextInputClient), menus, updater UI                 |
+|                         |                    ^                       |
+|        sync calls       |                    |   events (async)      |
+|        edit, viewport   v                    |   diagnostics, hits   |
+|  ------------------- C ABI: libdrift.a (the seam) ------------------ |
+|                                                                      |
+|  Rust engine                                                         |
+|    kernel: buffers, commands, event bus, jobs, settings              |
+|    features: syntax, workspace, index, search, lsp, git, flow        |
+|                                                                      |
++-----------+---------------------+--------------------+---------------+
+            |                     |                    |
+      language servers           git             tree-sitter grammars
+      (child processes)     (child process)      (signed dylibs in app)
+
+Other hosts of the same engine:
+  DriftQuickLook.appex   sandboxed Quick Look preview (highlight only)
+  drift (CLI)            open files, and run engine commands headless
+  drift-updater          swaps the app bundle and relaunches
+```
+
+Rules that hold the design together:
+
+- **The engine is in-process.** Typing is a synchronous call into Rust
+  and back in the same frame. A separate engine process with async
+  messages makes editing latency unpredictable, so we do not do that.
+- **The seam is narrow.** Two hot-path calls are plain C structs with
+  borrowed memory (apply an edit; fetch text and style runs for visible
+  lines). Everything else is one `send(command)` call and one event
+  callback carrying serialized messages.
+- **Protocol types are written once.** They live in Rust; an in-repo
+  generator writes the Swift mirror; `make check` fails if they differ.
+- **Background work reads snapshots.** The rope is persistent, so a
+  snapshot is a pointer copy. Parsing, search, indexing, LSP sync, and
+  flow analysis run on worker threads against snapshots and never block
+  typing.
+- **Everything is a command.** Menus, keys, the palette, the CLI, and
+  tests all invoke the same named commands (`git.stage_hunk`,
+  `flow.find_paths`). That is also what makes the IDE scriptable.
+- **No async runtime.** Threads and channels. Each language server gets a
+  reader and a writer thread.
+
+## 5. Dependency policy
+
+"No framework" means nothing we depend on gets to decide the architecture.
+
+| We write                                         | We borrow (narrow, replaceable)        | Never                         |
+|--------------------------------------------------|----------------------------------------|-------------------------------|
+| UI shell and every view                          | tree-sitter runtime and grammars       | Electron, Tauri, any webview  |
+| Text storage (rope), undo, selections            | regex + memchr                         | GPUI, egui, Qt                |
+| Text layout, rendering, input                    | gitignore matching (`ignore` crate)    | Monaco, CodeMirror, Scintilla |
+| LSP client (transport, lifecycle, sync)          | LSP type definitions (`lsp-types`)     | NSTextView as the editor      |
+| Git layer (drives the git CLI)                   | serde (JSON, TOML)                     | Sparkle                       |
+| Search, fuzzy match, indexes                     | Apple CryptoKit (signature checks)     | libgit2 as the git engine     |
+| Project detection, flow analysis                 |                                        | tower-lsp or any LSP framework |
+| Updater, extension API, Ghostty config reader    |                                        | An async runtime              |
+
+AppKit, CoreText, and Metal are the platform, not a framework choice.
+Adding a dependency outside the middle column needs a line in this table
+and a reason.
+
+## 6. Repository layout and the extension model
+
+```
+drift/
+  Makefile                 build, run, test, check, app, release, feature
+  Package.swift            Swift targets (root, like ghostgrid)
+  engine/
+    Cargo.toml             Rust workspace
+    crates/
+      drift-rope           text storage; byte, UTF-16, and line metrics
+      drift-buffer         buffers, edits, undo, selections, snapshots
+      drift-kernel         commands, event bus, jobs, settings, Feature trait
+      drift-ffi            the C ABI and protocol types (builds libdrift.a)
+      drift-cli            the headless `drift` binary
+    xtask/                 codegen (Swift protocol mirror), benches, release
+  features/                one folder per feature, built-ins included
+    syntax/  workspace/  search/  lsp/  git/  flow/  quicklook/  update/
+      feature.toml         id, commands, default keys, settings, panels
+      engine/              Rust crate (always)
+      ui/                  Swift module (only if generic panels do not fit)
+      tests/
+  packs/                   language packs: data, no code
+    python/  typescript/  swift/  ...
+      language.toml        globs, comment tokens, LSP command, project markers
+      queries/             highlights, locals, injections, tags (.scm)
+      flow.toml            source and sink catalog
+  Sources/
+    CDrift                 module map over the generated header + libdrift.a
+    DriftCore              AppKit-free Swift: engine wrapper, view models,
+                           Ghostty config reader, theme, updater logic
+    DriftUI                AppKit: windows, editor view, palettes, panels
+    Drift                  the app executable
+    DriftQuickLook         the Quick Look extension executable
+    drift-updater          bundle swap helper
+  Tests/
+  Resources/               Info.plist, entitlements
+  Scripts/                 bundle.sh, release.sh, make-icon.swift
+  .berg-runner/ci.yaml
+  docs/                    this plan, spike reports, extending.md
+```
+
+Adding a feature is the main thing this layout is built for:
+
+- `make feature NAME=todo` scaffolds `features/todo/` with a crate, a
+  manifest, a test, and registration. Built-in features use the same
+  mechanism; there is no private API they get and you do not.
+- A feature registers **contributions**: commands, keybindings, settings,
+  panels, palette sources, editor decorations (gutter marks, highlights,
+  inline text, overlays), status items, background jobs, file handlers.
+- The engine can describe a panel as data using generic kinds: list,
+  tree, table, text, diff, graph, form. The shell renders those natively.
+  A feature written only in Rust therefore ships a working UI with no
+  Swift. Custom Swift is for views the generic kinds cannot express.
+- A language is a pack, not a feature: grammar, queries, one TOML file.
+  Adding a language needs no Rust and no Swift.
+- Commands and events are serializable from day one, so M10 can expose
+  the same API over a Unix socket to external processes and agents
+  without redesign.
+
+## 7. Feature designs
+
+### 7.1 Editor core (M1)
+
+- **Storage:** our own B-tree rope tracking bytes, UTF-16 units, and
+  lines, because AppKit and LSP count in UTF-16 and tree-sitter counts in
+  bytes. Files open through mmap; the line index builds lazily.
+- **Editing:** multi-cursor, undo tree, atomic save, encoding and line
+  ending detection, external-change detection.
+- **View:** custom NSView. CoreText shapes each visible line (ligatures,
+  font fallback, emoji); lines are cached by revision. A renderer
+  protocol sits between layout and drawing so Metal can replace CoreText
+  if spike 2 says so.
+- **Input:** full NSTextInputClient (IME, dead keys, marked text). This is
+  where custom editors usually fail, so it is in M1, not later.
+- **Shell:** splits and tabs, command palette, keymap file, session
+  restore, `drift <path>` and `drift --wait <file>` (so git can use drift
+  as its editor).
+
+### 7.2 Rice (M1)
+
+- **Theme source:** your Ghostty config, read the way ghostgrid does:
+  `~/.config/ghostty/config.ghostty`, `config-file` includes (including
+  optional `?local.ghostty`), custom themes in `themes/`, and Ghostty's
+  bundled themes. Today that resolves to JetBrainsMono NF 14, Catppuccin
+  Latte (light) / Catppuccin Mocha Black (dark), padding 12/10, opacity
+  0.92, blur 20, bar cursor. Changes reload live.
+- **Syntax colors:** tree-sitter capture names map onto the theme's 16
+  colors plus foreground/background through one role table. Overrides go
+  in `~/.config/drift/theme.toml`.
+- **Chrome:** frosted glass behind the window (as ghostgrid), slim
+  headers, ghostgrid's accent roles (focus, success, failure, bell,
+  flash) taken from the theme, falling back to its Catppuccin values.
+- **Motion:** ghostgrid's curves and durations (Springy 0.46 s, Smooth
+  0.3 s, Off) for panels, palettes, and splits; flash on land; a slow
+  motion env var for tuning. A native cursor trail comes later.
+- **Config:** `~/.config/drift/` (config.toml, keys.toml, theme.toml).
+
+### 7.3 Syntax (M3)
+
+- tree-sitter parses incrementally off the main thread; highlighting
+  queries only the visible byte range; injections handle embedded
+  languages (SQL in Python strings, code blocks in Markdown).
+- Language detection: extension, file name, shebang, modeline, content.
+- **Agnostic means two things.** A language is added as data (a pack).
+  And a file with no pack still gets color from a generic highlighter
+  (strings, numbers, comments, brackets), so nothing opens as plain gray.
+- Grammars ship as signed dylibs inside the app and load on first use.
+- Also from the syntax tree: indentation, comment toggle, bracket match,
+  folding, expand-selection by node, outline.
+
+### 7.4 Workspace and project detection (M4)
+
+- Opening a folder runs detectors (declared in packs, plus code for the
+  hard cases) over marker files: pyproject.toml, package.json, go.mod,
+  Cargo.toml, Package.swift, Makefile, Dockerfile, workspace files for
+  monorepos.
+- The result is a **project profile**: languages by share, package
+  manager, interpreter or toolchain (.venv, uv, node version), build/test
+  and run tasks (Makefile targets, package scripts), language servers to
+  start, formatter and linter config, framework (FastAPI, Flask, Django,
+  Express, Next), sub-projects.
+- **Snapping** is everything that reads the profile: the right servers
+  start, tasks appear in the palette, indexing honors ignores, the header
+  shows what the project is, the flow catalogs for the detected framework
+  load.
+- File tree, fuzzy file finder (our matcher), FSEvents watcher, recents.
+
+### 7.5 Global search (M5)
+
+- Tier 1: parallel walk over the workspace honoring ignores, literal and
+  regex matching over mmap'd files, results streamed as found, every
+  keystroke cancels the previous search.
+- Tier 2, only if measurements require it: a persistent trigram index
+  kept current by the watcher, used to pick candidate files.
+- **Highlightable:** matches are highlighted in the result rows, in the
+  live preview, and in open editors. You can pin a term so it stays
+  highlighted everywhere in its own color; several pins at once is the
+  audit workflow (follow three identifiers through a codebase).
+- Filters (case, word, regex, globs, file types), replace across files
+  with a preview, results fully keyboard driven.
+
+### 7.6 Navigation and LSP (M7)
+
+- **Symbol index:** tree-sitter tag queries give definitions and
+  references by name for every pack. It answers instantly and works with
+  no language server.
+- **LSP client:** ours. Diagnostics, hover, definition, references,
+  implementations, call hierarchy, rename, completion, signature help,
+  code actions, formatting, semantic tokens over the tree-sitter colors.
+- The two are merged: the index answers first, LSP refines.
+- Servers are declared in packs and found on PATH or in the project
+  (.venv/bin, node_modules/.bin). A missing server shows its install
+  command; drift does not download servers on its own. Today this Mac
+  has sourcekit-lsp and clangd only; Python and TypeScript servers need
+  installing.
+- Jump list (back/forward), peek, breadcrumbs, go to symbol.
+
+### 7.7 Flow: source to sink (M9)
+
+- **Graph:** functions and call sites as nodes and edges. An edge is
+  resolved by LSP call hierarchy when a server supports it, otherwise by
+  name from the symbol index. Every edge carries its confidence.
+- **Catalogs:** each pack's `flow.toml` names sources (request
+  parameters, environment, files, argv) and sinks (SQL execution, command
+  execution, eval, file paths, outbound requests, template rendering) as
+  tree-sitter queries and symbol patterns, per framework. Per-project
+  overrides live in `.drift/flow.toml`. You can also mark any symbol as a
+  source or sink from the editor.
+- **Path search:** bounded search for the shortest few call paths from
+  sources to sinks; each hop is a call site with file and line.
+- **Flow view:** a stepper (source at the top, sink at the bottom, a code
+  excerpt per hop, arrow keys walk the path and the editor follows), a
+  graph canvas, and gutter marks in the editor. Paths export as Markdown
+  and as SARIF code flows for reports.
+- **Later, same viewer:** import CodeQL and Semgrep SARIF flows; then
+  value tracking inside each function to drop hops the data cannot
+  actually take, with a sanitizer catalog.
+- This is reachability, not proof. The UI says how each hop was resolved.
+
+### 7.8 Git and worktrees (M8)
+
+- **Engine:** the git CLI, driven by our own layer (`status
+  --porcelain=v2`, `cat-file --batch`, `worktree list --porcelain`,
+  `apply --cached` for hunks). Hooks, signing, credentials, and config
+  then behave exactly as in your terminal.
+- **See the checkout:** status tree, gutter diff against the index, diff
+  view with syntax color and intra-line changes, commit graph, blame,
+  file history, reflog.
+- **Manage the repo:** stage and unstage by hunk or line, commit and
+  amend, branches, stash, fetch/pull/push, conflict view.
+- **Worktrees:** one view of every worktree of the repo with branch,
+  dirty state, ahead/behind, and last commit; create (new branch from a
+  base, or an existing branch), open in a new window, remove, prune,
+  lock. One window per worktree.
+- **Guard rails:** destructive actions confirm first and say what is
+  lost; push never uses raw `--force`, only `--force-with-lease`.
+
+### 7.9 Quick Look and Quick Edit (M6)
+
+- A Quick Look preview extension draws the space-bar preview with the
+  same highlighter and renderer as the editor.
+- macOS does not support editing inside the preview: the extension is
+  sandboxed with read-only access to the file. So the preview hands off:
+  Edit (a button, and a key if the spike shows the extension receives
+  keys) opens **Quick Edit**, a small glass window on the same file.
+  Cmd+S saves, Esc closes, Cmd+Return opens the file's project in the
+  full IDE.
+- Known limits, measured in spike 1: `.ts` belongs to a system video
+  type; the system may keep some types (plain text, HTML) for itself;
+  extensions macOS does not know need type declarations in our
+  Info.plist.
+- If the spike shows the hand-off is too slow or too limited, the
+  fallback is an opt-in mode where drift takes Space in Finder directly
+  (needs Accessibility permission), plus a Finder Services entry.
+
+### 7.10 Updates (M2)
+
+- `make release` builds, signs the bundle, zips it, signs the zip with an
+  Ed25519 key you hold (Keychain, never the repo), and publishes a GitHub
+  Release.
+- The app checks the latest release on launch and daily. When there is a
+  newer version an **Update** button appears with the release notes.
+- Click: download, verify the Ed25519 signature against the public key
+  compiled into the app, verify the bundle's code signature, refuse
+  downgrades, then `drift-updater` waits for exit, swaps the bundle,
+  relaunches, and restores the session. If the new version fails to
+  start, it puts the old one back.
+- A private repo works through a token in the Keychain.
+
+## 8. Performance budgets
+
+Targets on this Mac (Apple Silicon). M0 measures what is achievable; from
+M1 on they are benchmarks that fail `make check` when they regress.
+
+| Operation                                        | Target             |
+|--------------------------------------------------|--------------------|
+| Launch to a usable window                        | 150 ms             |
+| Keystroke to pixels                              | 8 ms (one 120 Hz frame) |
+| Scrolling a 100k-line file                       | no dropped frames  |
+| Open a 1 GB file, first paint                    | 1 s                |
+| Reparse and recolor after an edit                | 2 ms typical       |
+| Fuzzy file finder over 500k paths, per keystroke | 16 ms              |
+| Global literal search, first results             | 50 ms              |
+| Global search over a 1 GB checkout, complete     | 1 s                |
+| Quick Look preview, file up to 1 MB              | 100 ms             |
+| Git status refresh                               | never blocks typing |
+
+## 9. Milestones
+
+Each milestone is delivered as small pull requests. Exit criteria are
+behaviors, written as tests before the code (section 10).
+
+**M0 - Skeleton and three spikes.**
+Install Rust. Cargo workspace, Package.swift, Makefile, bundle script,
+AGENTS.md, CI file. Then:
+1. *Quick Look spike:* an extension assembled by script and signed
+   ad hoc; a table of which file types preview (py, rs, go, ts, tsx,
+   json, yaml, toml, md, txt, sh, swift, Dockerfile, no extension);
+   whether the extension can hand off to the app, and how fast.
+2. *Render spike:* Rust-fed CoreText view scrolling a 100k-line source
+   file and a 1 GB log; keystroke-to-pixel timing; CoreText or Metal.
+3. *Update spike:* version 0.0.1 replaces itself with 0.0.2 from a local
+   release feed, with signature check and rollback.
+Exit: `make run` opens a glass window showing text from Rust; three
+reports with numbers in `docs/spikes/`; this plan updated with results.
+
+**M1 - Editor core and the rice.** Section 7.1 and 7.2.
+Exit: you can edit real files all day in drift: open, type (including
+IME), multi-cursor, undo, save, splits, palette, session restore, and it
+looks like your Ghostty. Budgets for launch, typing, and scrolling pass.
+
+**M2 - Releases and the Update button.** Section 7.10.
+Exit: a tagged release appears as an Update button in the running app
+and installs itself; a deliberately broken release rolls back. Every
+later milestone reaches you through this button.
+
+**M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
+JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
+Dockerfile, C, Make.
+Exit: every pack has a highlight snapshot test; an unknown file type
+still gets generic color; adding a pack touches only `packs/`.
+
+**M4 - Workspace and project detection.** Section 7.4.
+Exit: for a fixture repo of each kind (uv Python, npm TypeScript, Swift
+package, Go module, Cargo workspace, mixed monorepo) the profile matches
+the expected one, and the palette offers that project's tasks.
+
+**M5 - Global search.** Section 7.5.
+Exit: search budgets pass on a large fixture checkout; pinned highlights
+persist across files; replace-all previews before writing.
+
+**M6 - Quick Look and Quick Edit.** Section 7.9, built on spike 1.
+Exit: space bar on a supported file in Finder shows a highlighted
+preview within budget; Edit opens Quick Edit on that file; save writes
+the file.
+
+**M7 - Navigation.** Section 7.6.
+Exit: against a scripted fake server, every supported request round
+trips; against real Python and TypeScript servers, go to definition,
+references, and call hierarchy work in fixture projects; with no server
+the symbol index still answers.
+
+**M8 - Git and worktrees.** Section 7.8.
+Exit: in scripted fixture repos, status, staging by hunk, commit, branch,
+stash, and every worktree operation produce the same repository state as
+the equivalent git commands; destructive actions always confirm.
+
+**M9 - Flow.** Section 7.7.
+Exit: for small deliberately vulnerable fixture apps (Flask and Express
+to start), drift finds the known source-to-sink paths and no path in the
+fixed variants where the call is removed; paths export to SARIF.
+
+**M10 - Open the extension API.**
+`make feature` scaffolder and `docs/extending.md` are finished; the
+command and event bus is served on a Unix socket; `drift ctl <command>`
+drives a running IDE.
+Exit: a sample feature written outside the repo adds a command and a
+panel to a running drift without rebuilding it.
+
+## 10. Testing and CI
+
+- **Behavior first.** Each slice starts from a written contract and a
+  failing test; the test is not changed to make the code pass.
+- **Engine:** unit tests; property tests (rope against a plain string
+  model; edit then undo is identity); fuzzing for the rope and for every
+  parser of outside input (git output, LSP frames, Ghostty config);
+  snapshot tests for highlighting; fixture repos for project detection,
+  git, and flow; a scripted fake language server.
+- **Shell:** view models live in AppKit-free DriftCore and are unit
+  tested; rendered lines are compared against reference images; end to
+  end tests drive the app through its command bus.
+- **`make check`** is the one canonical gate: cargo fmt, clippy with
+  warnings as errors, cargo test, benchmarks against budgets, swift
+  build, swift test, shellcheck, assemble the app.
+- **CI:** berg-runner, as ghostgrid does. The engine has no macOS-only
+  code outside small adapters (file watching), so it builds and tests in
+  a Linux container. The app is checked by `make check` on a Mac until
+  there is a Mac agent.
+
+## 11. Risks
+
+| Risk                                                     | What we do about it                                   |
+|----------------------------------------------------------|-------------------------------------------------------|
+| Quick Look cannot edit, and cannot claim every file type | Spike first; hand-off design; opt-in Finder Space mode as fallback |
+| A custom text engine is a lot of surface (IME, emoji, fallback fonts, accessibility) | CoreText does shaping; IME is in M1; right-to-left and VoiceOver editing are deferred, not designed out |
+| Two toolchains and an FFI seam                           | Narrow seam, generated protocol types, engine tested alone in CI |
+| Call resolution in Python and TypeScript is imprecise    | Every hop labeled with how it was resolved; fixtures with known answers; never presented as proof |
+| No Apple Developer ID                                    | Spike checks the extension loads and updates work self-signed; other Macs may need a one-time approval; a Developer ID removes this risk |
+| Language servers must be installed per language          | Packs declare the install command; the symbol index covers the gap |
+| Size of the whole build                                  | Every milestone is usable on its own; M1-M5 is the point where drift replaces your editor |
+
+## 12. Questions that do not block M0
+
+1. Do you have, or want, an Apple Developer ID? It decides signing in M2
+   and removes the main Quick Look risk.
+2. Should brettbergin/drift on GitHub be public or private? Private works
+   but the updater then needs a token.
+3. Do you want vim keys? The command system allows it; it is not planned.
+4. Does work need Ruby or anything else not on this Mac? That sets pack
+   and catalog priority after Python and TypeScript.
+
+## 13. How we work in this repo
+
+- Branches are `brettbergin/<short-slug>`; implementation happens in
+  worktrees, not the primary checkout.
+- `make check` passes before any push. Two failed CI fix attempts, stop
+  and report.
+- Nothing is pushed, published, or released without you saying so.
