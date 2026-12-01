@@ -17,7 +17,10 @@ soft_wrap = true
   and on standard error, and changes nothing else: the other lines
   still apply.
 - The look (font, colors, padding, cursor) is not here. It comes from
-  your Ghostty config. Keys are in `keys.toml`; see [keys.md](keys.md).
+  your Ghostty config. View > Increase and Decrease Font Size (Cmd+=,
+  Cmd+-) change the editor's text size until drift quits, and Reset
+  Font Size (Cmd+0) puts it back to the config's. Keys are in
+  `keys.toml`; see [keys.md](keys.md).
 
 The file is TOML, of which drift reads tables, dotted keys, strings,
 numbers, booleans, and arrays.

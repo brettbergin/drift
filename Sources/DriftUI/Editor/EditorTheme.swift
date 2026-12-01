@@ -199,6 +199,14 @@ extension EditorTheme {
         if appearance.splitDividerColor == nil { divider = text.withAlphaComponent(0.2) }
     }
 
+    /// This look with its font at `size` points: the same face, and the
+    /// rest as it is.
+    public func withFontSize(_ size: CGFloat) -> EditorTheme {
+        var theme = self
+        theme.font = NSFontManager.shared.convert(font, toSize: size)
+        return theme
+    }
+
     /// The first of `families` that is installed, else the system's
     /// monospaced font.
     static func font(families: [String], size: CGFloat) -> NSFont {

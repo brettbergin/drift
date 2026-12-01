@@ -28,6 +28,10 @@ public struct ShellCommand {
 /// see: only the names matter here.
 @MainActor @objc public protocol AppActions {
     func checkForUpdates(_ sender: Any?)
+    /// The size of the editor's text, in every window.
+    func increaseFontSize(_ sender: Any?)
+    func decreaseFontSize(_ sender: Any?)
+    func resetFontSize(_ sender: Any?)
 }
 
 /// The menu bar, built in code (there is no nib), and the commands in it.
@@ -117,6 +121,12 @@ public enum MainMenu {
             // Xcode's key for Wrap Lines.
             ShellCommand("view.soft_wrap", "Soft Wrap", #selector(EditorWindowController.toggleSoftWrap(_:)), "ctrl+shift+cmd+l"),
             ShellCommand("view.language", "Set Language...", #selector(EditorWindowController.showSetLanguage(_:))),
+            nil,
+            // Ghostty's keys and names. The app delegate's: the size is
+            // every window's.
+            ShellCommand("view.increase_font_size", "Increase Font Size", #selector(AppActions.increaseFontSize(_:)), "cmd+="),
+            ShellCommand("view.decrease_font_size", "Decrease Font Size", #selector(AppActions.decreaseFontSize(_:)), "cmd+-"),
+            ShellCommand("view.reset_font_size", "Reset Font Size", #selector(AppActions.resetFontSize(_:)), "cmd+0"),
             nil,
             // Xcode's keys for folding are Cmd+Option+Left and Right,
             // which here move between panes.

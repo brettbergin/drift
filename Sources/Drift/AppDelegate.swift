@@ -35,8 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// when this run must not touch it (the smoke check).
     private var recentStore: RecentStore?
     private var recentItems = RecentItems()
-    /// The look every window uses, from the Ghostty config.
+    /// The look every window uses: the Ghostty config's, at the font
+    /// size chosen with View > Increase and Decrease Font Size.
     private var theme = EditorTheme.standard
+    /// The look as the Ghostty config gives it.
+    private var configTheme = EditorTheme.standard
+    /// The size chosen with the keys, if one is.
+    private var fontSize = FontSize()
     /// What the config last resolved to, so a change that changes
     /// nothing restyles nothing.
     private var lastLook: (appearance: GhosttyAppearance?, dark: Bool)?
@@ -520,6 +525,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         updates.checkNow(over: NSApp.keyWindow)
     }
 
+    /// View > Increase Font Size.
+    @objc func increaseFontSize(_: Any?) {
+        fontSize.increase(config: configFontSize)
+        restyle()
+    }
+
+    /// View > Decrease Font Size.
+    @objc func decreaseFontSize(_: Any?) {
+        fontSize.decrease(config: configFontSize)
+        restyle()
+    }
+
+    /// View > Reset Font Size.
+    @objc func resetFontSize(_: Any?) {
+        fontSize.reset()
+        restyle()
+    }
+
+    /// The size the Ghostty config gives the editor's text.
+    private var configFontSize: Double {
+        Double(configTheme.font.pointSize)
+    }
+
+    /// Gives every window the config's look at the size chosen, if one
+    /// is.
+    private func restyle() {
+        theme = fontSize.chosen.map { configTheme.withFontSize(CGFloat($0)) } ?? configTheme
+        for editor in editors { editor.theme = theme }
+    }
+
     /// Reads the Ghostty config again and restyles every window if what
     /// it says has changed. Called at launch, when the config's folders
     /// change, when drift becomes active, and when the Mac goes between
@@ -546,8 +581,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         lastLook = (look.appearance, look.dark)
         themeOverrides = overrides
-        theme = look.theme
-        for editor in editors { editor.theme = theme }
+        configTheme = look.theme
+        restyle()
     }
 
     /// Quitting asks each window with unsaved changes to a file, in turn.
@@ -1027,5 +1062,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private func fail(_ message: String) -> Never {
         FileHandle.standardError.write(Data((message + "\n").utf8))
         exit(1)
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    /// The font size items are off where they would do nothing: at the
+    /// largest and smallest sizes, and Reset while the config's size is
+    /// drawn. The delegate's other items are always on.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(increaseFontSize(_:)): fontSize.canIncrease(config: configFontSize)
+        case #selector(decreaseFontSize(_:)): fontSize.canDecrease(config: configFontSize)
+        case #selector(resetFontSize(_:)): fontSize.canReset
+        default: true
+        }
     }
 }

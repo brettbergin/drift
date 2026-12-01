@@ -236,4 +236,34 @@ struct EditorThemeTests {
         plain.theme = spaced.theme
         #expect(plain.lineHeight == spaced.lineHeight, "changing the theme takes effect")
     }
+
+    @Test("A look at another font size is the same face at that size, and the same otherwise")
+    func resized() throws {
+        let appearance = GhosttyAppearance(
+            fontFamilies: ["Menlo"], fontSize: 13, cellHeightAdjustment: .percent(10),
+            windowPadding: .init(left: 12, right: 12, top: 10, bottom: 10)
+        )
+        let theme = EditorTheme(appearance: appearance, dark: true)
+        let bigger = theme.withFontSize(20)
+        #expect(bigger.font.pointSize == 20)
+        #expect(bigger.font.fontName == theme.font.fontName, "the same face")
+        #expect(bigger.lineSpacing == theme.lineSpacing)
+        #expect(bigger.lineExtra == theme.lineExtra)
+        #expect(bigger.padding == theme.padding)
+        #expect(bigger.cursorStyle == theme.cursorStyle)
+        #expect(hex(bigger.text) == hex(theme.text))
+        #expect(hex(bigger.background) == hex(theme.background))
+        #expect(bigger.syntax.map(hex) == theme.syntax.map(hex))
+        #expect(theme.font.pointSize == 13, "the look it came from is as it was")
+        #expect(theme.withFontSize(9.5).font.pointSize == 9.5)
+
+        // A view given it draws taller lines, and a narrower one for less.
+        let document = try EditorDocument.untitled(in: EngineSession())
+        let view = EditorView(document: document, theme: theme)
+        let before = view.lineHeight
+        view.theme = bigger
+        #expect(view.lineHeight > before * 1.4)
+        view.theme = theme.withFontSize(8)
+        #expect(view.lineHeight < before * 0.7)
+    }
 }

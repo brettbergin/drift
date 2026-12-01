@@ -127,6 +127,9 @@ struct MainMenuTests {
         // answers is in `AppActions`, which it conforms to.
         let delegates: Set<String> = [
             "newDocument:", "openDocument:", NSStringFromSelector(#selector(AppActions.checkForUpdates(_:))),
+            NSStringFromSelector(#selector(AppActions.increaseFontSize(_:))),
+            NSStringFromSelector(#selector(AppActions.decreaseFontSize(_:))),
+            NSStringFromSelector(#selector(AppActions.resetFontSize(_:))),
         ]
         let answerers: [AnyClass] = [EditorWindowController.self, EditorView.self, NSApplication.self, NSWindow.self]
         for command in MainMenu.commands {
@@ -134,6 +137,31 @@ struct MainMenuTests {
             let answered = delegates.contains(name) || answerers.contains { $0.instancesRespond(to: command.action) }
             #expect(answered, "\(command.id) -> \(name)")
         }
+    }
+
+    @Test("Cmd+= and Cmd+- make the editor's text bigger and smaller, and Cmd+0 puts it back, in the View menu")
+    func fontSize() throws {
+        let menu = MainMenu.build(keymap: keymap())
+        let view = try #require(menu.items.first { $0.submenu?.title == "View" }?.submenu)
+        let expected: [(id: String, title: String, key: String, action: Selector)] = [
+            ("view.increase_font_size", "Increase Font Size", "=", #selector(AppActions.increaseFontSize(_:))),
+            ("view.decrease_font_size", "Decrease Font Size", "-", #selector(AppActions.decreaseFontSize(_:))),
+            ("view.reset_font_size", "Reset Font Size", "0", #selector(AppActions.resetFontSize(_:))),
+        ]
+        for (id, title, key, action) in expected {
+            let found = try item(id, in: menu)
+            #expect(found.title == title)
+            #expect(found.keyEquivalent == key, "\(id)")
+            #expect(found.keyEquivalentModifierMask == [.command], "\(id)")
+            // The app delegate's: the size is every window's.
+            #expect(found.action == action, "\(id)")
+            #expect(view.items.contains(found), "\(id) is in the View menu")
+        }
+        // Like any command, a keys file can move them.
+        let moved = MainMenu.build(keymap: keymap(#"view.increase_font_size = "cmd+shift+=""#))
+        let bigger = try item("view.increase_font_size", in: moved)
+        #expect(bigger.keyEquivalent == "=")
+        #expect(bigger.keyEquivalentModifierMask == [.command, .shift])
     }
 
     @Test("The palette lists the menus' commands with the keys the keymap gave them")
