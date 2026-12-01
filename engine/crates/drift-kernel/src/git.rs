@@ -25,21 +25,91 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use drift_git::{Change, Error, Git, NewWorktree, Push, Repo, Resolve, Side, graph};
+use drift_git::{
+    Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, changed,
+    graph,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::commands::parse;
+use crate::document::Document;
+use crate::viewport::{CHANGE_ADDED, CHANGE_MODIFIED, CHANGE_NONE, CHANGE_REMOVED, Viewport};
 use crate::{CommandError, CommandSpec, Engine};
+
+/// What git's index holds of an open document's file, and how the
+/// document's text stands against it.
+///
+/// The text is compared on a thread of its own, so what is known is of
+/// the text as it was a moment ago: `at` says which text.
+pub(crate) struct Tracked {
+    /// Which fetching of the index's text this is, so that a
+    /// comparison with an earlier one is not taken for one with this.
+    serial: u64,
+    /// The index's text of the file.
+    base: Arc<String>,
+    /// The runs of lines that differ, in order.
+    changes: Vec<Changed>,
+    /// The text `changes` is of: the document's generation and
+    /// revision then. None until it has been compared once.
+    at: Option<(u64, u64)>,
+    /// Whether a comparison is out.
+    comparing: bool,
+}
+
+impl Document {
+    /// Marks each line of `viewport` with how it stands against the
+    /// index, as last compared.
+    pub(crate) fn mark_changes(&self, viewport: &mut Viewport) {
+        let Some(tracked) = &self.tracked else {
+            return;
+        };
+        let changes = &tracked.changes;
+        for line in &mut viewport.lines {
+            // The first run that does not end before the line: a run
+            // of no lines (a removal) is at the line it is above.
+            let at = changes.partition_point(|run| run.line + run.count.max(1) <= line.number);
+            line.change = match changes.get(at) {
+                Some(run) if run.line > line.number => CHANGE_NONE,
+                Some(run) => match run.kind {
+                    ChangedKind::Added => CHANGE_ADDED,
+                    ChangedKind::Modified => CHANGE_MODIFIED,
+                    ChangedKind::Removed => CHANGE_REMOVED,
+                },
+                None => CHANGE_NONE,
+            };
+        }
+    }
+}
 
 /// What a piece of work came to.
 enum Answer {
     /// It was done, or looked up: this is what there is to say.
     Said(Value),
+    /// What the index holds of a document's file was looked up: none,
+    /// if the index has no such file. It is kept with the document.
+    Base {
+        /// The document.
+        doc: u64,
+        /// The index's text.
+        base: Option<String>,
+    },
+    /// A document's text was compared with what the index holds.
+    Lines {
+        /// The document.
+        doc: u64,
+        /// The fetching of the index's text it was compared with.
+        serial: u64,
+        /// The text that was compared: its generation and revision.
+        at: (u64, u64),
+        /// What differs.
+        changes: Vec<Changed>,
+    },
     /// It was not done: this is what to ask first.
     Ask {
         /// The question.
@@ -73,6 +143,9 @@ enum Lane {
     Here,
     /// What goes to a remote and may take as long as a network does.
     Remote,
+    /// Comparing texts, which asks nothing of git and is not to wait
+    /// behind anything that does.
+    Compare,
 }
 
 /// The work git is doing for the engine, and what has come of it.
@@ -86,6 +159,8 @@ pub(crate) struct GitWork {
     /// The git that was found, once it has been looked for.
     found: Option<Option<Git>>,
     last_request: u64,
+    /// How many times the index's text of a file has been kept.
+    last_serial: u64,
     /// A thread for each line of work of each repository, by the
     /// folder it was asked about.
     lines: HashMap<(PathBuf, Lane), Sender<Task>>,
@@ -104,6 +179,7 @@ impl Default for GitWork {
             env: Vec::new(),
             found: None,
             last_request: 0,
+            last_serial: 0,
             lines: HashMap::new(),
             finished,
             finish,
@@ -176,8 +252,15 @@ impl GitWork {
                 outcome,
             }
         });
+        self.send((folder, lane), task);
+        json!({"request": request})
+    }
+
+    /// Hands `task` to the thread of one line of work, started if this
+    /// is the first thing asked of it.
+    fn send(&mut self, line: (PathBuf, Lane), task: Task) {
         let finish = self.finish.clone();
-        let line = self.lines.entry((folder, lane)).or_insert_with(|| {
+        let line = self.lines.entry(line).or_insert_with(|| {
             let (send, tasks) = mpsc::channel::<Task>();
             thread::spawn(move || {
                 for task in tasks {
@@ -191,35 +274,6 @@ impl GitWork {
         // A line whose thread has gone cannot be: it ends only when
         // this end of it is let go.
         let _ = line.send(task);
-        json!({"request": request})
-    }
-
-    /// Takes in one finished piece of work as the events it is.
-    fn took(&mut self, done: Done) {
-        self.events.push_back(match &done.outcome {
-            Ok(Answer::Said(result)) => {
-                json!({"type": "answer", "request": done.request, "result": result})
-            }
-            Ok(Answer::Ask { message, detail }) => json!({
-                "type": "answer",
-                "request": done.request,
-                "result": {"confirm": {"message": message, "detail": detail}},
-            }),
-            Err(error) => {
-                json!({"type": "answer", "request": done.request, "error": refusal(error)})
-            }
-        });
-        if done.changed {
-            self.events
-                .push_back(json!({"type": "changed", "workspace": done.workspace}));
-        }
-    }
-
-    /// Takes in everything that has finished.
-    fn take_in(&mut self) {
-        while let Ok(done) = self.finished.try_recv() {
-            self.took(done);
-        }
     }
 
     /// Whether `request` has been answered and not yet handed over.
@@ -229,9 +283,12 @@ impl GitWork {
             .any(|event| event["type"] == "answer" && event["request"] == request)
     }
 
-    /// Hands over what has happened.
-    fn hand_over(&mut self) -> Value {
-        json!({"events": self.events.drain(..).collect::<Vec<Value>>()})
+    /// Whether a comparison of `doc` has come in and not yet been
+    /// handed over.
+    fn compared(&self, doc: u64) -> bool {
+        self.events
+            .iter()
+            .any(|event| event["type"] == "lines" && event["doc"] == doc)
     }
 
     /// Lets go of the lines of work for `folder`: it is no longer open.
@@ -267,6 +324,127 @@ fn counted(count: u32, one: &str, many: &str) -> String {
 const FOR_GOOD: &str = "This cannot be undone.";
 
 impl Engine {
+    /// Takes in one finished piece of work: as the events it is, and
+    /// for what is kept with a document, as that.
+    fn git_took(&mut self, done: Done) {
+        let answer =
+            |result: Value| json!({"type": "answer", "request": done.request, "result": result});
+        match done.outcome {
+            Ok(Answer::Said(result)) => self.git.events.push_back(answer(result)),
+            Ok(Answer::Ask { message, detail }) => self.git.events.push_back(answer(
+                json!({"confirm": {"message": message, "detail": detail}}),
+            )),
+            Ok(Answer::Base { doc, base }) => {
+                self.git
+                    .events
+                    .push_back(answer(json!({"tracked": base.is_some()})));
+                if let Some(document) = self.documents.get_mut(&doc) {
+                    self.git.last_serial += 1;
+                    let serial = self.git.last_serial;
+                    document.tracked = base.map(|base| Tracked {
+                        serial,
+                        base: Arc::new(base),
+                        changes: Vec::new(),
+                        at: None,
+                        comparing: false,
+                    });
+                    // What was marked is of another text of the index,
+                    // or of none: whoever draws it draws again.
+                    self.git
+                        .events
+                        .push_back(json!({"type": "lines", "doc": doc}));
+                }
+            }
+            Ok(Answer::Lines {
+                doc,
+                serial,
+                at,
+                changes,
+            }) => {
+                let current = self
+                    .documents
+                    .get_mut(&doc)
+                    .and_then(|document| document.tracked.as_mut())
+                    .filter(|tracked| tracked.serial == serial);
+                if let Some(tracked) = current {
+                    tracked.comparing = false;
+                    tracked.changes = changes;
+                    tracked.at = Some(at);
+                    self.git
+                        .events
+                        .push_back(json!({"type": "lines", "doc": doc}));
+                }
+            }
+            Err(error) => self.git.events.push_back(
+                json!({"type": "answer", "request": done.request, "error": refusal(&error)}),
+            ),
+        }
+        if done.changed {
+            self.git
+                .events
+                .push_back(json!({"type": "changed", "workspace": done.workspace}));
+        }
+    }
+
+    /// Takes in everything that has finished, and has every document
+    /// whose text has changed since it was last compared with the
+    /// index compared again: on a thread of its own, with a copy of
+    /// the text that is a pointer and not the text.
+    fn git_take_in(&mut self) {
+        while let Ok(done) = self.git.finished.try_recv() {
+            self.git_took(done);
+        }
+        let mut stale = Vec::new();
+        for document in self.documents.values_mut() {
+            let stamp = document.text_stamp();
+            let Some(tracked) = document.tracked.as_mut() else {
+                continue;
+            };
+            if tracked.comparing || tracked.at == Some(stamp) {
+                continue;
+            }
+            tracked.comparing = true;
+            stale.push((
+                document.id,
+                tracked.serial,
+                stamp,
+                Arc::clone(&tracked.base),
+                document.buffer.text().clone(),
+            ));
+        }
+        for (doc, serial, at, base, text) in stale {
+            let task: Task = Box::new(move || Done {
+                request: 0,
+                workspace: 0,
+                changed: false,
+                outcome: Ok(Answer::Lines {
+                    doc,
+                    serial,
+                    at,
+                    changes: changed(&base, &text.to_string()),
+                }),
+            });
+            self.git.send((PathBuf::new(), Lane::Compare), task);
+        }
+    }
+
+    /// Whether any document is being compared with the index.
+    fn git_is_comparing(&self) -> bool {
+        self.documents.values().any(|document| {
+            document
+                .tracked
+                .as_ref()
+                .is_some_and(|tracked| tracked.comparing)
+        })
+    }
+
+    /// Hands over what has happened, and says whether more is on its
+    /// way without being asked for.
+    fn git_hand_over(&mut self) -> Value {
+        let events: Vec<Value> = self.git.events.drain(..).collect();
+        json!({"events": events, "busy": self.git_is_comparing()})
+    }
+
     /// Starts `work` in the repository the open folder `workspace` is
     /// in.
     fn git_start(
@@ -534,6 +712,27 @@ fn git_discard_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
     engine.git_do(workspace, move |repo| {
         if confirmed {
             return repo.discard_hunk(&path, hunk).and_then(done);
+        }
+        ask(
+            format!("Discard this change to {path}?"),
+            format!("Its lines go back to what is staged. {FOR_GOOD}"),
+        )
+    })
+}
+
+/// Throws away some lines of a hunk of what is not staged of a file.
+/// Asks first.
+fn git_discard_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HunkArgs {
+        workspace,
+        path,
+        hunk,
+        lines,
+        confirmed,
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        if confirmed {
+            return repo.discard_lines(&path, hunk, &lines).and_then(done);
         }
         ask(
             format!("Discard this change to {path}?"),
@@ -1019,8 +1218,8 @@ fn git_resolve(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 /// What has happened since events were last asked for: answers, and
 /// repositories that may have changed.
 fn git_poll(engine: &mut Engine, _: Value) -> Result<Value, CommandError> {
-    engine.git.take_in();
-    Ok(engine.git.hand_over())
+    engine.git_take_in();
+    Ok(engine.git_hand_over())
 }
 
 fn usual_wait() -> u64 {
@@ -1028,9 +1227,67 @@ fn usual_wait() -> u64 {
 }
 
 #[derive(Deserialize)]
+struct TrackArgs {
+    workspace: u64,
+    doc: u64,
+}
+
+/// Has the engine keep what the index holds of an open document's
+/// file, and from then on mark the document's lines with how they
+/// stand against it. Asked again, it looks at the index again: for
+/// when something has been staged or committed. Answers whether the
+/// index has the file at all.
+fn git_track(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TrackArgs { workspace, doc } = parse(args)?;
+    let path = engine.document_mut(doc)?.path().map(Path::to_path_buf);
+    engine.git_read(workspace, move |repo| {
+        // A document in no file, or in one that is not the
+        // repository's, is in no index.
+        let inside = path
+            .as_deref()
+            .and_then(|path| path.strip_prefix(repo.root()).ok())
+            .map(|inside| inside.to_string_lossy().into_owned());
+        let base = match inside {
+            None => None,
+            Some(inside) => match repo.blob(&format!(":{inside}")) {
+                Ok(held) => Some(String::from_utf8_lossy(&held).into_owned()),
+                // git knows no such file.
+                Err(Error::Failed(_)) => None,
+                Err(other) => return Err(other),
+            },
+        };
+        Ok(Answer::Base { doc, base })
+    })
+}
+
+#[derive(Deserialize)]
+struct DocArgs {
+    doc: u64,
+}
+
+/// The runs of an open document's lines that are not as the index has
+/// them, as last compared; and whether that was of the text as it is
+/// now. Answers at once: comparing is not done here.
+fn git_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { doc } = parse(args)?;
+    let document = engine.document_mut(doc)?;
+    let stamp = document.text_stamp();
+    Ok(match &document.tracked {
+        None => json!({"tracked": false, "current": true, "changes": []}),
+        Some(tracked) => json!({
+            "tracked": true,
+            "current": tracked.at == Some(stamp),
+            "changes": tracked.changes,
+        }),
+    })
+}
+
+#[derive(Deserialize)]
 struct WaitArgs {
     /// The request to wait for. Without one, anything.
     request: Option<u64>,
+    /// The document to wait for a comparison of.
+    lines: Option<u64>,
     #[serde(default = "usual_wait")]
     timeout_ms: u64,
 }
@@ -1041,22 +1298,23 @@ struct WaitArgs {
 fn git_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let WaitArgs {
         request,
+        lines,
         timeout_ms,
     } = parse(args)?;
     let until = Instant::now() + Duration::from_millis(timeout_ms);
-    let git = &mut engine.git;
     loop {
-        git.take_in();
-        let ready = match request {
-            Some(request) => git.answered(request),
-            None => !git.events.is_empty(),
+        engine.git_take_in();
+        let ready = match (request, lines) {
+            (Some(request), _) => engine.git.answered(request),
+            (None, Some(doc)) => engine.git.compared(doc),
+            (None, None) => !engine.git.events.is_empty(),
         };
         let left = until.saturating_duration_since(Instant::now());
         if ready || left.is_zero() {
-            return Ok(git.hand_over());
+            return Ok(engine.git_hand_over());
         }
-        if let Ok(done) = git.finished.recv_timeout(left) {
-            git.took(done);
+        if let Ok(done) = engine.git.finished.recv_timeout(left) {
+            engine.git_took(done);
         }
     }
 }
@@ -1114,9 +1372,19 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: git_discard_hunk,
     },
     CommandSpec {
+        name: "git.discard_lines",
+        title: "Discard Lines",
+        run: git_discard_lines,
+    },
+    CommandSpec {
         name: "git.fetch",
         title: "Fetch",
         run: git_fetch,
+    },
+    CommandSpec {
+        name: "git.lines",
+        title: "Changed Lines",
+        run: git_lines,
     },
     CommandSpec {
         name: "git.log",
@@ -1202,6 +1470,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.switch",
         title: "Switch Branch",
         run: git_switch,
+    },
+    CommandSpec {
+        name: "git.track",
+        title: "Compare a Document with the Index",
+        run: git_track,
     },
     CommandSpec {
         name: "git.unstage",

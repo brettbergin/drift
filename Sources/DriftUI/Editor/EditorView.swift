@@ -1160,6 +1160,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                 context.textPosition = CGPoint(x: origin.x - characterWidth - labelWidth, y: baseline)
                 CTLineDraw(label, context)
                 drawFoldMark(line.fold, top: lineTop, in: context)
+                drawChangeMark(line.change, top: lineTop, height: lineHeight, in: context)
 
                 if line.is_long {
                     drawLongLine(
@@ -1268,6 +1269,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                 context.textPosition = CGPoint(x: origin.x - characterWidth - labelWidth, y: lineTop + ascent)
                 CTLineDraw(label, context)
                 drawFoldMark(line.fold, top: lineTop, in: context)
+                drawChangeMark(line.change, top: lineTop, height: CGFloat(rows) * lineHeight, in: context)
 
                 let spans = UnsafeBufferPointer(start: line.spans, count: Int(line.span_count))
                 let carets = UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count))
@@ -1391,6 +1393,22 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Whether this view has something folded under `line`.
     private func isFolded(_ line: UInt64) -> Bool {
         folds.hidden.contains { $0.lowerBound == line + 1 }
+    }
+
+    /// Draws, at the margin's outer edge, how a line stands against
+    /// what git's index holds: a bar down the side of a new or changed
+    /// line, as tall as the line is drawn, and a short stroke across
+    /// the top of a line that lines are gone from above.
+    private func drawChangeMark(_ change: UInt8, top lineTop: CGFloat, height: CGFloat, in context: CGContext) {
+        let kind = Int32(change)
+        guard kind != DRIFT_CHANGE_NONE, theme.changeMarks.count >= 3 else { return }
+        if kind == DRIFT_CHANGE_REMOVED {
+            context.setFillColor(theme.changeMarks[2].cgColor)
+            context.fill(CGRect(x: 1.5, y: lineTop, width: 7, height: 2))
+        } else {
+            context.setFillColor(theme.changeMarks[kind == DRIFT_CHANGE_ADDED ? 0 : 1].cgColor)
+            context.fill(CGRect(x: 1.5, y: lineTop, width: 2.5, height: height))
+        }
     }
 
     /// Draws a line's mark in the margin: an arrow across for a line

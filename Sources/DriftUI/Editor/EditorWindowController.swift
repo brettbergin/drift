@@ -157,6 +157,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// not said yet; and whether it is to be asked again when it has.
     var isAskingGitStatus = false
     var wantsGitStatusAgain = false
+    /// The revision each open document was at when git was last told
+    /// its text had changed, so that it is told of changes to the text
+    /// and not of every move of the caret.
+    var gitSeenRevision: [DocumentID: UInt64] = [:]
     /// How many times git has been asked how the repository stands:
     /// what tells a window that asked when it had no reason to from
     /// one that did not.
@@ -634,6 +638,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What was said about where the caret was is said no longer.
         notice = nil
         if view === editor { assistAfterChange() }
+        gitNotes(view.document)
         refresh()
     }
 
@@ -659,6 +664,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // After it is in front: what there is to say about its server
         // is said of the document being looked at.
         attachToServer(tab)
+        trackForGit(tab.document)
         return tab
     }
 
@@ -963,9 +969,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return workspace != nil
         case #selector(stageSelection(_:)), #selector(unstageSelection(_:)), #selector(stageAll(_:)),
              #selector(unstageAll(_:)), #selector(discardSelection(_:)), #selector(commitChanges(_:)),
-             #selector(amendCommit(_:)):
+             #selector(amendCommit(_:)), #selector(stageChange(_:)), #selector(discardChange(_:)):
             // Only a repository has anything to stage or commit.
             return gitStatus != nil
+        case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
+            return hasChangedLines
         case #selector(goToNextProblem(_:)), #selector(goToPreviousProblem(_:)):
             return hasProblemsHere
         case #selector(showCallers(_:)), #selector(showCallees(_:)), #selector(goToImplementation(_:)),

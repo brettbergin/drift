@@ -42,8 +42,9 @@ pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
 use search::Highlight;
 pub use syntax::PARSE_NOW_BYTES;
 pub use viewport::{
-    FOLD_CAN, FOLD_FOLDED, FOLD_NONE, LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET,
-    MARK_ERROR, MARK_FOUND, MARK_HINT, MARK_INFO, MARK_WARNING, MAX_LINE_BYTES, ViewLine, Viewport,
+    CHANGE_ADDED, CHANGE_MODIFIED, CHANGE_NONE, CHANGE_REMOVED, FOLD_CAN, FOLD_FOLDED, FOLD_NONE,
+    LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET, MARK_ERROR, MARK_FOUND, MARK_HINT,
+    MARK_INFO, MARK_WARNING, MAX_LINE_BYTES, ViewLine, Viewport,
 };
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.
@@ -76,7 +77,10 @@ pub fn version() -> &'static str {
 /// four kinds of their own; and marks can now lie over one another. A
 /// shell that took every kind past the first two for a pin would draw
 /// them as pins.
-pub const ABI_VERSION: u32 = 7;
+/// 8: a line says how it stands against what git's index holds of its
+/// file, in a byte that was padding. A shell built to read it would
+/// read, from an older engine's lines, whatever had been left there.
+pub const ABI_VERSION: u32 = 8;
 
 /// The name of each role a stretch of text can have, by number: what
 /// [`LineStyle::role`] counts in. The shell holds the same list.
@@ -360,6 +364,7 @@ impl Engine {
                 document.paint(viewport, &mut self.languages.borrow_mut());
                 document.mark(viewport, view, &self.highlights);
                 document.mark_folds(viewport, view);
+                document.mark_changes(viewport);
                 true
             }
             None => false,

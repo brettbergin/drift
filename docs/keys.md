@@ -133,6 +133,10 @@ terminal split an editor.
 | `git.stage_all` | Stage All | |
 | `git.unstage_all` | Unstage All | |
 | `git.discard` | Discard Changes...: throw away what is not staged of that file, putting it back as the index has it, or deleting it if git does not know it. Asks first, saying what goes: it cannot be undone | |
+| `git.next_change` | Next Change: go to the next run of lines that is not as git's index has it. Those lines are marked in the margin: a bar beside a new or changed line, a short stroke where lines are gone | `f7` |
+| `git.previous_change` | Previous Change | `shift+f7` |
+| `git.stage_change` | Stage Change: stage the change the caret is in, which is the run of lines marked there and no other. The file has to be saved: git stages what is on disk | |
+| `git.discard_change` | Discard Change...: throw away the change the caret is in, putting its lines back as the index has them. Asks first: it cannot be undone | |
 | `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `window.minimize` | Minimize | `cmd+m` |

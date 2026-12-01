@@ -27,10 +27,12 @@ are not installed, and drift does not fetch servers, so that clause
 has not run. What it owes is under M7. M8 is under way: the engine
 can do what section 7.8 lists by running git (`git.*`), each thing
 checked against git itself doing the same in a twin repository. Of
-that, a window shows where the checkout is and what has changed, and
-stages, unstages, discards, and commits by file. Hunks, a diff view,
-branches, stashes, history, and worktrees are in the engine and not
-yet in a window. Spike reports are in [spikes/](spikes/).
+that, a window shows where the checkout is and what has changed, marks
+the lines of a file that are not as the index has them, and stages,
+discards, and commits: by file, or the one change the caret is in. A
+view of a file's changes, branches, stashes, history, and worktrees
+are in the engine and not yet in a window. Spike reports are in
+[spikes/](spikes/).
 
 ## 1. Summary
 
@@ -588,6 +590,14 @@ As built so far, the engine's half:
   that is in an editor and in no file: the fewest lines that differ
   (Myers' method), until there are more than a thousand, when
   everything from the first difference to the last is one change.
+- **An open file is kept compared with the index** (`git.track`). The
+  engine holds the index's text of the file and compares the document
+  with it each time the text changes, on a thread of its own, with a
+  copy of the text that is a pointer and not the text. What it found
+  is on each line the shell is handed to draw (the ABI is 8), and is
+  of the text as it was a moment ago: `git.lines` says whether that is
+  the text as it is now. Comparing starts when events are asked for
+  (`git.poll`), which also says whether any is still going on.
 - **The graph** gives each commit a column. A line goes straight down
   to a commit's first parent, another parent takes the line already
   waiting for it or a free column, and lines waiting for the same
@@ -617,6 +627,19 @@ As built so far, in the editor:
   it said, never its advice.
 - **Discarding asks in an alert** whose first button, the one Return
   presses, is Cancel.
+- **Changed lines are marked in the margin**: a bar beside a new or a
+  changed line, down every row it takes, and a short stroke across the
+  top of a line that lines are gone from above. A window has each file
+  it opens compared, and again whenever git says how the repository
+  stands, since the index may have moved. It tells git when a file's
+  text changes, and not when only the caret moves.
+- **The change at the caret is the run of lines marked there**, not
+  git's hunk, which joins changes that are near each other.
+  `FileDiff.change(at:)` finds the run's lines in the hunk, and they
+  are staged or discarded by line. git works on the file on disk, so
+  a file with unsaved text has to be saved first.
+- **Files git writes are read again** if they are open and have
+  nothing unsaved in them; one with unsaved text is left as it is.
 
 ### 7.9 Quick Look and Quick Edit (M6)
 
@@ -1337,9 +1360,21 @@ is left. Committing and discarding were not done there, it being this
 repository; tests do both in repositories of their own, and nobody has
 yet seen the alert that discarding puts up.
 
+Built since: marks in the margin beside the lines that are not as the
+index has them, Next Change and Previous Change (F7, Shift+F7), and
+Stage Change and Discard Change for the change the caret is in.
+Looked at in the running app, on the same repository: the lines added
+to `docs/keys.md` for those commands had a green bar beside them and
+the lines above them none; Next Change went to the first of them; a
+letter typed into another line put a blue bar beside it within a
+moment, with nothing saved, and Undo took the bar away again. Staging
+and discarding a change were not done there; tests do both.
+
 Still owed by the editor's use of git:
-- **Hunks and lines are not staged from a window**, and there is no
-  view of a file's changes: both are in the engine.
+- **There is no view of a file's changes**, and what is staged cannot
+  be unstaged a change at a time: both are in the engine.
+- **A file with unsaved text cannot have a change staged or discarded
+  from it** until it is saved: git works on the file on disk.
 - **Branches, stashes, fetch, pull, push, the log and its graph,
   blame, the reflog, worktrees, and conflicts** are in the engine and
   in no window.
@@ -1351,11 +1386,11 @@ Still owed by the editor's use of git:
   watches does not hold the repository's own files.
 
 Still owed by the engine's half:
-- **Nothing marks the lines of an open file that have changed.** The
-  comparison is built and nothing calls it; a line carries no such
-  mark across the seam.
 - **The changes inside a line are not given with a diff.** `within` is
   built; `git.diff` does not use it.
+- **What the index holds of a file is fetched again for every open
+  file** each time a window asks how the repository stands, changed
+  or not.
 - **A fetch, a pull, or a push cannot be called off**, and says
   nothing of how far it has got.
 - **The log has never been timed.** It asks git for commits before

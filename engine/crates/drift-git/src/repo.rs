@@ -412,6 +412,23 @@ impl Repo {
         Ok(())
     }
 
+    /// Throws away some lines of a hunk of what is not staged of
+    /// `path`: `lines` count every line of the hunk from 0, and each
+    /// must be one that was added or removed. Gone for good.
+    pub fn discard_lines(&self, path: &str, hunk: usize, lines: &[usize]) -> Done {
+        // The file has all of the hunk's changes: the lines chosen are
+        // taken back off it, and the rest stay.
+        match self
+            .diff(path, Side::Worktree)?
+            .patch_of_lines(hunk, lines, Direction::Reverse)
+        {
+            Some(patch) => self
+                .feed(&["apply", "-R", "--whitespace=nowarn", "-"], &patch)
+                .map(drop),
+            None => refused("those are not changed lines that can be discarded"),
+        }
+    }
+
     /// Throws away one hunk of what is not staged of `path`. Gone for
     /// good.
     pub fn discard_hunk(&self, path: &str, hunk: usize) -> Done {

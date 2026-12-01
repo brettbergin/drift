@@ -190,6 +190,31 @@ public final class Git {
         /// What git says it is inside of: a function's first line.
         public var section: String
         public var lines: [Line]
+
+        public init(oldStart: Int, oldCount: Int, newStart: Int, newCount: Int, section: String, lines: [Line]) {
+            self.oldStart = oldStart
+            self.oldCount = oldCount
+            self.newStart = newStart
+            self.newCount = newCount
+            self.section = section
+            self.lines = lines
+        }
+    }
+
+    /// One change within a file's changes: a run of lines put in,
+    /// taken out, or both, with unchanged lines on either side. git's
+    /// hunks hold several when they are near each other.
+    public struct ChangeAt: Equatable, Sendable {
+        /// Which hunk it is in, from 0.
+        public var hunk: Int
+        /// Which of the hunk's lines it is, counting every line of the
+        /// hunk from 0.
+        public var lines: [Int]
+
+        public init(hunk: Int, lines: [Int]) {
+            self.hunk = hunk
+            self.lines = lines
+        }
     }
 
     /// The changes to one file.
@@ -202,6 +227,51 @@ public final class Git {
         /// Whether git does not know the file yet: its one hunk is all
         /// of it.
         public var untracked: Bool
+
+        public init(path: String, from: String?, hunks: [Hunk], binary: Bool, untracked: Bool) {
+            self.path = path
+            self.from = from
+            self.hunks = hunks
+            self.binary = binary
+            self.untracked = untracked
+        }
+
+        /// The change that line `line` of the file as it is now (from
+        /// 0) is in: one of its new or changed lines, or, for lines
+        /// that are gone, the line they were above. Nil if the line is
+        /// in no change.
+        public func change(at line: Int) -> ChangeAt? {
+            for (number, hunk) in hunks.enumerated() {
+                // The line of the file the next line of the hunk's new
+                // side is, from 0.
+                var next = max(hunk.newStart, 1) - 1
+                // The run being read: its lines, where it starts in the
+                // file, and how many lines of the file it is.
+                var run: (lines: [Int], start: Int, count: Int)?
+                // Whether `line` is in a run: one of its lines, or for
+                // a run of none, the line it is above.
+                func holds(_ run: (lines: [Int], start: Int, count: Int)) -> Bool {
+                    run.count > 0 ? (run.start..<run.start + run.count).contains(line) : line == run.start
+                }
+                for (index, each) in hunk.lines.enumerated() {
+                    if each.kind == .context {
+                        if let ended = run, holds(ended) { return ChangeAt(hunk: number, lines: ended.lines) }
+                        run = nil
+                        next += 1
+                        continue
+                    }
+                    var open = run ?? ([], next, 0)
+                    open.lines.append(index)
+                    if each.kind == .added {
+                        open.count += 1
+                        next += 1
+                    }
+                    run = open
+                }
+                if let ended = run, holds(ended) { return ChangeAt(hunk: number, lines: ended.lines) }
+            }
+            return nil
+        }
     }
 
     /// One commit.
@@ -329,11 +399,62 @@ public final class Git {
         case theirs
     }
 
+    /// A run of a document's lines that is not as the index has it.
+    public struct LineChange: Decodable, Equatable, Sendable {
+        public enum Kind: String, Decodable, Sendable {
+            /// New lines, where there were none.
+            case added
+            /// Lines in place of other lines.
+            case modified
+            /// Lines that are gone, with nothing in their place.
+            case removed
+        }
+
+        public var kind: Kind
+        /// Its first line, from 0. For lines that are gone, the line
+        /// they were above.
+        public var line: UInt64
+        /// How many lines it is. None, for lines that are gone.
+        public var count: UInt64
+        /// The first line of the index's text it stands in place of.
+        public var oldLine: UInt64
+        /// How many lines of the index's text it stands in place of.
+        public var oldCount: UInt64
+
+        public init(kind: Kind, line: UInt64, count: UInt64, oldLine: UInt64, oldCount: UInt64) {
+            self.kind = kind
+            self.line = line
+            self.count = count
+            self.oldLine = oldLine
+            self.oldCount = oldCount
+        }
+    }
+
+    /// How a document's lines stand against what the index holds of
+    /// its file, as last compared.
+    public struct LineChanges: Decodable, Equatable, Sendable {
+        /// Whether the engine keeps the index's text of the file: not,
+        /// until it is asked to, and not for a file the index has not.
+        public var tracked: Bool
+        /// Whether the comparison was of the text as it is now.
+        public var current: Bool
+        public var changes: [LineChange]
+
+        public init(tracked: Bool, current: Bool, changes: [LineChange]) {
+            self.tracked = tracked
+            self.current = current
+            self.changes = changes
+        }
+    }
+
     /// Something that happened that nobody asked for.
     public enum Event: Equatable, Sendable {
         /// The repository an open folder is in may have changed: what
         /// is shown of it is to be asked for again.
         case changed(workspace: UInt64)
+        /// A document has been compared with what the index holds of
+        /// its file: the marks beside its lines are to be drawn again.
+        case lines(document: DocumentID)
     }
 
     // MARK: State
@@ -346,8 +467,23 @@ public final class Git {
     private var observers: [ObserverID: ([Event]) -> Void] = [:]
     private var timer: Timer?
 
-    /// Whether anything asked has yet to be answered.
-    public var hasWork: Bool { !waiting.isEmpty }
+    /// Whether the engine said, when last asked, that it is comparing
+    /// a document with the index.
+    private var isComparing = false
+    /// Whether a document's text has changed since the engine was last
+    /// asked what has happened: asking is what has it compared.
+    private var expectsLines = false
+
+    /// Whether there is anything to hear: something asked and not yet
+    /// answered, or a document being compared, or about to be.
+    public var hasWork: Bool { !waiting.isEmpty || isComparing || expectsLines }
+
+    /// Says that the text of a document the engine compares with the
+    /// index has changed, so that there is something to listen for.
+    public func textChanged() {
+        expectsLines = true
+        if listensWhenAsked { listen() }
+    }
 
     /// Whether the timer is running.
     public var isListening: Bool { timer != nil }
@@ -374,6 +510,8 @@ public final class Git {
 
     private struct Polled: Decodable {
         var events: [JSONValue]
+        /// Whether a document is being compared with the index.
+        var busy: Bool
     }
 
     /// Takes in what has happened since the last time: gives each
@@ -381,7 +519,28 @@ public final class Git {
     @discardableResult
     public func pump() throws(EngineError) -> [Event] {
         let polled: Polled = try session.run(.gitPoll, NoArguments())
+        return took(polled)
+    }
+
+    /// Takes in what the engine handed over.
+    @discardableResult
+    private func took(_ polled: Polled) -> [Event] {
+        // Asking is what has the engine compare whatever has changed:
+        // from here on, what there is to hear is what it says it is
+        // doing.
+        expectsLines = false
+        isComparing = polled.busy
         return dispatch(polled.events)
+    }
+
+    /// Does not return until `document` has been compared with the
+    /// index, or `timeout` seconds have gone. For tests.
+    public func wait(forLinesOf document: EditorDocument, timeout: TimeInterval) throws(EngineError) {
+        struct Wait: Encodable {
+            var lines: DocumentID
+            var timeoutMs: Int
+        }
+        took(try session.run(.gitWait, Wait(lines: document.id, timeoutMs: Int(timeout * 1000))))
     }
 
     /// Pumps on a timer for as long as anything asked is unanswered.
@@ -406,8 +565,7 @@ public final class Git {
             var request: RequestID
             var timeoutMs: Int
         }
-        let polled: Polled = try session.run(.gitWait, Wait(request: request, timeoutMs: Int(timeout * 1000)))
-        dispatch(polled.events)
+        took(try session.run(.gitWait, Wait(request: request, timeoutMs: Int(timeout * 1000))))
     }
 
     /// Hands out what the engine said happened.
@@ -427,6 +585,8 @@ public final class Git {
                 }
             case "changed":
                 if let workspace = event["workspace"]?.unsigned { events.append(.changed(workspace: workspace)) }
+            case "lines":
+                if let document = event["doc"]?.unsigned { events.append(.lines(document: document)) }
             default:
                 continue
             }
@@ -509,6 +669,36 @@ public final class Git {
         of workspace: Workspace, then: @escaping (Result<Status, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         try ask(.gitStatus, In(workspace: workspace.id), read: { try $0.read(as: Status.self) }, then: then)
+    }
+
+    /// Has the engine keep what the index holds of `document`'s file,
+    /// and from then on compare the document with it as it changes.
+    /// Asked again, it looks at the index again. Answers whether the
+    /// index has the file at all.
+    @discardableResult
+    public func track(
+        _ document: EditorDocument, in workspace: Workspace, then: @escaping (Result<Bool, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        struct Track: Encodable {
+            var workspace: UInt64
+            var doc: DocumentID
+        }
+        struct Tracked: Decodable {
+            var tracked: Bool
+        }
+        return try ask(
+            .gitTrack, Track(workspace: workspace.id, doc: document.id), read: { try $0.read(as: Tracked.self).tracked },
+            then: then
+        )
+    }
+
+    /// How `document`'s lines stand against the index, as last
+    /// compared. Answers at once.
+    public func lines(of document: EditorDocument) throws(EngineError) -> LineChanges {
+        struct Doc: Encodable {
+            var doc: DocumentID
+        }
+        return try session.run(.gitLines, Doc(doc: document.id))
     }
 
     /// The changes to the file at `path` (from the repository's top
@@ -616,6 +806,19 @@ public final class Git {
     ) throws(EngineError) -> RequestID {
         try askFirst(
             .gitDiscardHunk, InHunk(workspace: workspace.id, path: path, hunk: hunk, confirmed: confirmed), then: then
+        )
+    }
+
+    /// Throws away some lines of a hunk of what is not staged of
+    /// `path`. Asks first.
+    @discardableResult
+    public func discardLines(
+        _ lines: [Int], ofHunk hunk: Int, of path: String, in workspace: Workspace, confirmed: Bool,
+        then: @escaping (Result<Asked, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try askFirst(
+            .gitDiscardLines, InHunk(workspace: workspace.id, path: path, hunk: hunk, lines: lines, confirmed: confirmed),
+            then: then
         )
     }
 

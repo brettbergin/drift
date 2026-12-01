@@ -29,8 +29,8 @@ fn engine_version_pointer_is_stable_across_calls() {
 #[test]
 fn abi_version_matches_the_kernel() {
     assert_eq!(drift_abi_version(), drift_kernel::ABI_VERSION);
-    // 7: a line's marks can be what a language server found wrong.
-    assert_eq!(drift_abi_version(), 7);
+    // 8: a line says how it stands against git's index.
+    assert_eq!(drift_abi_version(), 8);
 }
 
 /// A viewport as read back through its pointers: the header, the text of
@@ -259,6 +259,90 @@ fn a_line_says_which_it_is_and_whether_a_fold_starts_on_it() {
             (4, drift_kernel::FOLD_NONE)
         ],
         "what is folded is left out, and the lines after it keep their numbers"
+    );
+}
+
+#[test]
+fn a_line_says_how_it_stands_against_what_gits_index_holds() {
+    // A repository of one file, made with none of this machine's own
+    // git settings, with a line changed and a line added since.
+    let folder = std::env::temp_dir().join(format!("drift-ffi-lines-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("home")).unwrap();
+    std::fs::create_dir_all(folder.join("repo")).unwrap();
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    let home = folder.join("home").to_string_lossy().into_owned();
+    let told = [
+        ("HOME", home.as_str()),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_AUTHOR_NAME", "Ada"),
+        ("GIT_AUTHOR_EMAIL", "ada@example.com"),
+        ("GIT_COMMITTER_NAME", "Ada"),
+        ("GIT_COMMITTER_EMAIL", "ada@example.com"),
+    ];
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .current_dir(folder.join("repo"))
+            .args(args)
+            .envs(told)
+            .output()
+            .expect("git runs");
+        assert!(
+            ran.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    };
+    let file = folder.join("repo/a.txt");
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "first"]);
+    std::fs::write(&file, "one\n2\nthree\nfour\n").unwrap();
+
+    let engine = Handle::new();
+    let env: serde_json::Map<String, Value> = told
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), json!(value)))
+        .collect();
+    engine.result("git.configure", json!({"env": env}));
+    let workspace = engine.result("workspace.open", json!({"path": folder.join("repo")}))["id"]
+        .as_u64()
+        .expect("an id");
+    let doc = engine.result("doc.open", json!({"path": file}))["id"]
+        .as_u64()
+        .expect("an id");
+    let asked = engine.result("git.track", json!({"workspace": workspace, "doc": doc}));
+    engine.result(
+        "git.wait",
+        json!({"request": asked["request"], "timeout_ms": 30_000}),
+    );
+    for _ in 0..200 {
+        if engine.result("git.lines", json!({"doc": doc}))["current"] == true {
+            break;
+        }
+        engine.result("git.wait", json!({"lines": doc, "timeout_ms": 100}));
+    }
+
+    let mut viewport = DriftViewport::default();
+    // SAFETY: a live engine and a viewport to fill.
+    assert!(unsafe { drift_viewport(engine.0, doc, 0, 10, &mut viewport) });
+    let changes: Vec<u8> = (0..viewport.line_count as usize)
+        // SAFETY: `lines` holds `line_count` entries until the next call
+        // on this engine.
+        .map(|index| unsafe { &*viewport.lines.add(index) }.change)
+        .collect();
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(
+        changes,
+        vec![
+            drift_kernel::CHANGE_NONE,
+            drift_kernel::CHANGE_MODIFIED,
+            drift_kernel::CHANGE_NONE,
+            drift_kernel::CHANGE_ADDED,
+            drift_kernel::CHANGE_NONE,
+        ]
     );
 }
 

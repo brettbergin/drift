@@ -533,6 +533,77 @@ struct GitTests {
         #expect(reflog.first?.what.contains("merge side") == true)
     }
 
+    // MARK: Changed lines
+
+    /// Waits until the engine has compared `document` as it is now.
+    private func compared(_ document: EditorDocument, _ git: Git) throws {
+        let deadline = Date().addingTimeInterval(30)
+        while try !git.lines(of: document).current, Date() < deadline {
+            try git.wait(forLinesOf: document, timeout: 0.1)
+        }
+    }
+
+    @Test("A document's changed lines are known once the engine keeps what the index holds of its file")
+    func changedLines() throws {
+        let (fixture, git, workspace) = try opened()
+        try fixture.write("f.txt", GitFixture.twenty(line: 2, as: "line two") + "line 21\n")
+        let document = try EditorDocument.open(path: fixture.path("f.txt"), in: workspace.session)
+        #expect(try git.lines(of: document) == Git.LineChanges(tracked: false, current: true, changes: []), "nobody has asked")
+        #expect(try answered(git) { try git.track(document, in: workspace, then: $0) }.get())
+        try compared(document, git)
+        #expect(try git.lines(of: document) == Git.LineChanges(tracked: true, current: true, changes: [
+            Git.LineChange(kind: .modified, line: 1, count: 1, oldLine: 1, oldCount: 1),
+            Git.LineChange(kind: .added, line: 20, count: 1, oldLine: 20, oldCount: 0),
+        ]))
+        // A file git does not know has nothing to compare with.
+        try fixture.write("new.txt", "new\n")
+        let unknown = try EditorDocument.open(path: fixture.path("new.txt"), in: workspace.session)
+        #expect(try answered(git) { try git.track(unknown, in: workspace, then: $0) }.get() == false)
+        #expect(try git.lines(of: unknown).tracked == false)
+    }
+
+    @Test("What is typed is compared without being saved, and whoever observes is told when it has been")
+    func typedLines() throws {
+        let (_, git, workspace) = try opened()
+        let document = try EditorDocument.open(path: workspace.root + "/f.txt", in: workspace.session)
+        #expect(try answered(git) { try git.track(document, in: workspace, then: $0) }.get())
+        try compared(document, git)
+        var told: [Git.Event] = []
+        let watching = git.observe { told.append(contentsOf: $0) }
+        defer { git.stopObserving(watching) }
+        try document.insert("typed\n")
+        #expect(try git.lines(of: document).current == false, "typing does not wait to be compared")
+        #expect(!git.hasWork, "and nobody has said there is anything to hear")
+        git.textChanged()
+        #expect(git.hasWork, "now there is")
+        try compared(document, git)
+        #expect(try git.lines(of: document).changes == [Git.LineChange(kind: .added, line: 0, count: 1, oldLine: 0, oldCount: 0)])
+        #expect(told.contains(.lines(document: document.id)))
+        #expect(!git.hasWork)
+    }
+
+    @Test("While a comparison is out the timer goes on taking in what the engine says, and then stops")
+    func listeningForLines() throws {
+        let (_, git, workspace) = try opened()
+        let document = try EditorDocument.open(path: workspace.root + "/f.txt", in: workspace.session)
+        #expect(try answered(git) { try git.track(document, in: workspace, then: $0) }.get())
+        try compared(document, git)
+        git.listensWhenAsked = true
+        var told = false
+        let watching = git.observe { events in told = told || events.contains(.lines(document: document.id)) }
+        defer { git.stopObserving(watching) }
+        try document.insert("typed\n")
+        git.textChanged()
+        #expect(git.isListening, "an app's git listens when there is something to hear")
+        let deadline = Date().addingTimeInterval(20)
+        while git.isListening, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        #expect(told)
+        #expect(!git.isListening)
+        #expect(try git.lines(of: document).current)
+    }
+
     // MARK: Listening
 
     @Test("While something is asked a timer takes in what git says, and stops when everything is answered")
@@ -586,6 +657,50 @@ struct ChangesTests {
         let conflicted = status([entry("a", .unmerged, .unmerged, conflicted: true), entry("b", .none, .modified)])
         #expect(conflicted.summary == "main, 1 conflict, 2 changed")
         #expect(Git.Status(repository: false, root: "", head: Git.Head(), entries: []).summary == nil)
+    }
+
+    @Test("The change a line is in is the run of changed lines it belongs to, not the whole of git's hunk")
+    func changeAtALine() {
+        func line(_ kind: Git.Line.Kind, _ text: String) -> Git.Line {
+            Git.Line(kind: kind, text: text, noNewline: false)
+        }
+        // The second line changed; and, near enough to each other to
+        // be one hunk, a line put in after the tenth and the fifteenth
+        // taken out.
+        let first = Git.Hunk(oldStart: 1, oldCount: 5, newStart: 1, newCount: 5, section: "", lines: [
+            line(.context, "line 1"), line(.removed, "line 2"), line(.added, "line two"), line(.context, "line 3"),
+            line(.context, "line 4"), line(.context, "line 5"),
+        ])
+        let second = Git.Hunk(oldStart: 8, oldCount: 11, newStart: 8, newCount: 11, section: "", lines: [
+            line(.context, "line 8"), line(.context, "line 9"), line(.context, "line 10"),
+            line(.added, "line ten and a half"), line(.context, "line 11"), line(.context, "line 12"),
+            line(.context, "line 13"), line(.context, "line 14"), line(.removed, "line 15"), line(.context, "line 16"),
+            line(.context, "line 17"), line(.context, "line 18"),
+        ])
+        let diff = Git.FileDiff(path: "long.txt", from: nil, hunks: [first, second], binary: false, untracked: false)
+        #expect(diff.change(at: 1) == Git.ChangeAt(hunk: 0, lines: [1, 2]), "a line and what it replaced")
+        #expect(diff.change(at: 10) == Git.ChangeAt(hunk: 1, lines: [3]), "the line put in, and not the one taken out")
+        #expect(diff.change(at: 15) == Git.ChangeAt(hunk: 1, lines: [8]), "lines that are gone: at the line they were above")
+        for unchanged in [0, 2, 9, 11, 14, 16, 99] {
+            #expect(diff.change(at: unchanged) == nil, "line \(unchanged)")
+        }
+        // Several lines in place of one, at the top of a file.
+        let top = Git.Hunk(oldStart: 1, oldCount: 2, newStart: 1, newCount: 4, section: "", lines: [
+            line(.removed, "old"), line(.added, "new 1"), line(.added, "new 2"), line(.added, "new 3"), line(.context, "kept"),
+        ])
+        let grown = Git.FileDiff(path: "a", from: nil, hunks: [top], binary: false, untracked: false)
+        for inside in 0...2 {
+            #expect(grown.change(at: inside) == Git.ChangeAt(hunk: 0, lines: [0, 1, 2, 3]))
+        }
+        #expect(grown.change(at: 3) == nil)
+        // A change that is the last thing in its hunk: a file's last
+        // line.
+        let end = Git.Hunk(oldStart: 3, oldCount: 2, newStart: 3, newCount: 3, section: "", lines: [
+            line(.context, "kept"), line(.context, "last"), line(.added, "one more"),
+        ])
+        let longer = Git.FileDiff(path: "a", from: nil, hunks: [end], binary: false, untracked: false)
+        #expect(longer.change(at: 4) == Git.ChangeAt(hunk: 0, lines: [2]))
+        #expect(longer.change(at: 3) == nil)
     }
 
     @Test("Of what git said when it refused, the line that says why is the one for a status line")

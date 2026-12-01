@@ -101,6 +101,9 @@ extension EditorWindowController {
         case let .success(status):
             gitStatus = status.repository ? status : nil
             changesPanel.show(status)
+            // The index may have moved: what each open file is
+            // compared with is fetched again.
+            for tab in tabs { trackForGit(tab.document) }
         case let .failure(why):
             gitStatus = nil
             changesPanel.show(nil)
@@ -117,10 +120,148 @@ extension EditorWindowController {
         }
     }
 
-    /// Something was done to a repository through this engine.
+    /// Something was done to a repository through this engine, or a
+    /// document has been compared with the index.
     private func gitSaid(_ events: [Git.Event]) {
+        let mine = Set(tabs.map(\.id))
+        if events.contains(where: { if case let .lines(document) = $0 { mine.contains(document) } else { false } }) {
+            redrawEditors()
+        }
         guard let workspace, events.contains(.changed(workspace: workspace.id)) else { return }
+        // git may have written files: a discard, a branch switched to.
+        reloadFilesGitChanged()
         refreshGit()
+    }
+
+    /// Reads again every open file that has changed on disk and has
+    /// nothing unsaved in it.
+    private func reloadFilesGitChanged() {
+        var reloaded: [DocumentID] = []
+        for tab in tabs {
+            guard let info = try? tab.document.info(), info.disk == "changed", !info.dirty else { continue }
+            if (try? tab.document.reload()) != nil { reloaded.append(tab.id) }
+        }
+        if !reloaded.isEmpty { documentsWereReloaded(reloaded) }
+    }
+
+    // MARK: Changed lines
+
+    /// Has the engine keep what the index holds of `document`'s file,
+    /// and mark the document's lines with how they stand against it.
+    /// Asked again, the engine looks at the index again.
+    func trackForGit(_ document: EditorDocument) {
+        // A document that is in no file is in no index.
+        guard usesGit, gitStatus != nil, let workspace, let info = try? document.info(), info.path != nil else { return }
+        gitSeenRevision[document.id] = info.revision
+        // A file the index has not is nothing to say anything about.
+        askGit({ git, done in try git.track(document, in: workspace, then: done) }) { (_: Result<Bool, Git.Failure>) in }
+    }
+
+    /// Tells git that `document`'s text has changed, if it has: there
+    /// will be a comparison to hear of.
+    func gitNotes(_ document: EditorDocument) {
+        guard gitStatus != nil, let revision = (try? document.info())?.revision,
+              gitSeenRevision[document.id] != revision
+        else { return }
+        gitSeenRevision[document.id] = revision
+        git.textChanged()
+    }
+
+    /// The runs of lines of the document in front that are not as the
+    /// index has them.
+    private var changedRuns: [Git.LineChange] {
+        (try? git.lines(of: editorDocument))?.changes ?? []
+    }
+
+    /// Whether any line of the document in front is marked.
+    var hasChangedLines: Bool { !changedRuns.isEmpty }
+
+    /// Goes to the next run of changed lines after the caret, and
+    /// round to the first after the last.
+    @objc public func goToNextChange(_: Any?) {
+        let runs = changedRuns
+        guard let first = runs.first, let caret = try? editorDocument.info().caret else { return }
+        goTo(TextPosition(line: (runs.first { $0.line > caret.line } ?? first).line, column: 0))
+    }
+
+    /// Goes to the run of changed lines before the caret, and round to
+    /// the last before the first.
+    @objc public func goToPreviousChange(_: Any?) {
+        let runs = changedRuns
+        guard let last = runs.last, let caret = try? editorDocument.info().caret else { return }
+        goTo(TextPosition(line: (runs.last { $0.line < caret.line } ?? last).line, column: 0))
+    }
+
+    /// Finds the change the caret is in, in what git says has changed
+    /// in the file on disk, and hands it to `then`. Says why not, if
+    /// there is none to `verb`.
+    private func withChangeAtCaret(
+        to verb: String, then: @escaping (Git.ChangeAt, _ path: String, Workspace, _ line: UInt64) -> Void
+    ) {
+        guard let workspace, let status = gitStatus, let info = try? editorDocument.info(), let path = info.path,
+              path.hasPrefix(status.root + "/")
+        else {
+            say("There is no file here to \(verb) a change of")
+            return
+        }
+        // git works on the file, which is not yet what is typed here.
+        guard !info.dirty else {
+            say("Save first: git \(verb)s the file as it is on disk")
+            return
+        }
+        let inside = String(path.dropFirst(status.root.count + 1))
+        let line = info.caret.line
+        askGit({ git, done in try git.diff(of: inside, staged: false, in: workspace, then: done) }) { [weak self] answer in
+            switch answer {
+            case let .failure(why):
+                self?.say(why.said)
+            case let .success(diff):
+                guard let change = diff.change(at: Int(line)) else {
+                    self?.say("There is no change at the caret to \(verb)")
+                    return
+                }
+                then(change, inside, workspace, line)
+            }
+        }
+    }
+
+    /// Stages the change the caret is in: the run of new, changed, or
+    /// removed lines that is marked there, and no other.
+    @objc public func stageChange(_: Any?) {
+        withChangeAtCaret(to: "stage") { [weak self] change, path, workspace, line in
+            self?.askGit({ git, done in
+                try git.stageLines(change.lines, ofHunk: change.hunk, of: path, in: workspace, then: done)
+            }) { (answer: Result<Void, Git.Failure>) in
+                switch answer {
+                case .success: self?.say("Staged the change at line \(line + 1)")
+                case let .failure(why): self?.say(why.said)
+                }
+            }
+        }
+    }
+
+    /// Throws away the change the caret is in, once that has been
+    /// agreed to: its lines go back to what the index has.
+    @objc public func discardChange(_: Any?) {
+        withChangeAtCaret(to: "discard") { [weak self] change, path, workspace, line in
+            self?.discard(change, of: path, in: workspace, at: line, confirmed: false)
+        }
+    }
+
+    private func discard(_ change: Git.ChangeAt, of path: String, in workspace: Workspace, at line: UInt64, confirmed: Bool) {
+        askGit({ git, done in
+            try git.discardLines(change.lines, ofHunk: change.hunk, of: path, in: workspace, confirmed: confirmed, then: done)
+        }) { [weak self] (answer: Result<Git.Asked, Git.Failure>) in
+            guard let self else { return }
+            switch answer {
+            case let .failure(why):
+                say(why.said)
+            case .success(.done):
+                say("Discarded the change at line \(line + 1)")
+            case let .success(.ask(question)):
+                if confirmGit(question) { discard(change, of: path, in: workspace, at: line, confirmed: true) }
+            }
+        }
     }
 
     func stopHearingGit() {

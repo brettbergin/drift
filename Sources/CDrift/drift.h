@@ -108,7 +108,19 @@ typedef struct {
     uint64_t number; // which line of the document this is, from 0
     uint8_t fold;    // whether a fold starts here: DRIFT_FOLD_NONE, _CAN or _FOLDED;
                      // always DRIFT_FOLD_NONE for a slice
+    uint8_t change;  // how the line stands against what git's index holds of the
+                     // file: DRIFT_CHANGE_NONE, _ADDED, _MODIFIED or _REMOVED;
+                     // always DRIFT_CHANGE_NONE for a slice
 } DriftLine;
+
+// The line is as the index has it, or nobody has asked (git.track).
+#define DRIFT_CHANGE_NONE 0
+// The index has no such line.
+#define DRIFT_CHANGE_ADDED 1
+// The line is in place of one or more the index has.
+#define DRIFT_CHANGE_MODIFIED 2
+// Lines the index has are gone from just above this one.
+#define DRIFT_CHANGE_REMOVED 3
 
 // No fold starts on the line.
 #define DRIFT_FOLD_NONE 0

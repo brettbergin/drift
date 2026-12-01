@@ -259,6 +259,27 @@ fn discarding_a_file_git_does_not_know_removes_it() {
 }
 
 #[test]
+fn discarding_some_lines_of_a_hunk_leaves_its_other_changes_in_the_file() {
+    let (ours, gits) = twins(one_hunk_of_several_changes);
+    // The hunk is ` a`, `-b`, `+B1`, `+B2`, ` c`, `-d`, ` e`. Taking
+    // back the removal of d: d is in the file again, and the rest
+    // stays changed.
+    ours.repo().discard_lines("f.txt", 0, &[5]).unwrap();
+    gits.write("f.txt", "a\nB1\nB2\nc\nd\ne\n");
+    assert_eq!(ours.state(), gits.state());
+    assert_eq!(ours.read("f.txt"), "a\nB1\nB2\nc\nd\ne\n");
+    // And of what is left (` a`, `-b`, `+B1`, `+B2`, ` c`, ...), the
+    // removal of b and the first line put in its place.
+    ours.repo().discard_lines("f.txt", 0, &[1, 2]).unwrap();
+    gits.write("f.txt", "a\nb\nB2\nc\nd\ne\n");
+    assert_eq!(ours.state(), gits.state());
+    // Lines that are not changes are refused, and nothing goes.
+    let refused = ours.repo().discard_lines("f.txt", 0, &[0]);
+    assert!(matches!(refused, Err(Error::Refused(_))), "{refused:?}");
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
 fn discarding_one_hunk_leaves_the_other_change_in_the_file() {
     let (ours, gits) = twins(changed_in_two_places);
     ours.repo().discard_hunk("f.txt", 0).unwrap();

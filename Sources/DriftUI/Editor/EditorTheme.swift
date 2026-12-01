@@ -50,6 +50,18 @@ public struct EditorTheme {
     /// error, a warning, something to know, and a hint, in that order.
     public var problemMarks: [NSColor] = EditorTheme.standardProblems
 
+    /// What is drawn in the margin beside a line that is not as git's
+    /// index has it: for a new line, a changed one, and where lines
+    /// are gone, in that order.
+    public var changeMarks: [NSColor] = EditorTheme.standardChanges
+
+    /// Green, blue, and red.
+    public static let standardChanges: [NSColor] = [
+        NSColor(srgbRed: 0.45, green: 0.80, blue: 0.48, alpha: 1),
+        NSColor(srgbRed: 0.40, green: 0.65, blue: 0.96, alpha: 1),
+        NSColor(srgbRed: 0.95, green: 0.33, blue: 0.36, alpha: 1),
+    ]
+
     /// Red, yellow, blue, and gray.
     public static let standardProblems: [NSColor] = [
         NSColor(srgbRed: 0.95, green: 0.33, blue: 0.36, alpha: 1),
@@ -176,6 +188,9 @@ extension EditorTheme {
             // What is wrong, in the theme's red, yellow, and blue, and
             // a hint in the color of what matters less.
             problemMarks = [1, 3, 4].map { NSColor(scheme.palette[$0]) } + [NSColor(scheme.color(for: .subtext))]
+            // What git would call new, changed, and gone, in the
+            // theme's green, blue, and red.
+            changeMarks = [2, 4, 1].map { NSColor(scheme.palette[$0]) }
         }
         statusText = NSColor(scheme.color(for: .subtext))
         syntax = Self.syntaxColors(scheme, overrides: overrides, text: text)

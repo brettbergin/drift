@@ -98,6 +98,17 @@ pub const FOLD_CAN: u8 = 1;
 /// A line the view has folded something under.
 pub const FOLD_FOLDED: u8 = 2;
 
+/// A line that is as git's index has it, or of a document git is not
+/// asked about ([`ViewLine::change`]).
+pub const CHANGE_NONE: u8 = 0;
+/// A line the index does not have.
+pub const CHANGE_ADDED: u8 = 1;
+/// A line in place of one or more the index has.
+pub const CHANGE_MODIFIED: u8 = 2;
+/// A line above which lines the index has are gone, with nothing in
+/// their place.
+pub const CHANGE_REMOVED: u8 = 3;
+
 /// One line of a [`Viewport`], or one slice of a line. Its text, carets,
 /// and selections are read through the viewport.
 #[derive(Clone, Debug, Default)]
@@ -109,6 +120,10 @@ pub struct ViewLine {
     /// Whether a fold starts here: [`FOLD_NONE`], [`FOLD_CAN`], or
     /// [`FOLD_FOLDED`]. Always [`FOLD_NONE`] for a slice.
     pub fold: u8,
+    /// How the line stands against git's index: [`CHANGE_NONE`],
+    /// [`CHANGE_ADDED`], [`CHANGE_MODIFIED`], or [`CHANGE_REMOVED`].
+    /// Always [`CHANGE_NONE`] for a slice.
+    pub change: u8,
     /// Whether the line is longer than [`MAX_LINE_BYTES`]. In a viewport
     /// of lines a long line comes without its text, carets, and
     /// selections, which are asked for in slices
@@ -489,6 +504,7 @@ impl Viewport {
                 self.lines.push(ViewLine {
                     number: line as u64,
                     fold: FOLD_NONE,
+                    change: CHANGE_NONE,
                     long: true,
                     length: length as u64,
                     start: 0,
@@ -552,6 +568,7 @@ impl Viewport {
             self.lines.push(ViewLine {
                 number: line as u64,
                 fold: FOLD_NONE,
+                change: CHANGE_NONE,
                 long: false,
                 length: units(text) as u64,
                 start: 0,
@@ -656,6 +673,7 @@ impl Viewport {
         self.lines.push(ViewLine {
             number: line,
             fold: FOLD_NONE,
+            change: CHANGE_NONE,
             long: content.len() > MAX_LINE_BYTES,
             length: length as u64,
             start: (from_units - line_units) as u64,

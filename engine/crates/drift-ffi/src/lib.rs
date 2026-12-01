@@ -94,6 +94,11 @@ pub struct DriftLine {
     /// Whether a fold starts on this line: 0 no, 1 one could, 2 the
     /// view has one. Always 0 for a slice.
     pub fold: u8,
+    /// How the line stands against what git's index holds of the
+    /// file: 0 as it is there (or nobody asked), 1 new, 2 in place of
+    /// other lines, 3 the line that lines were taken from above.
+    /// Always 0 for a slice.
+    pub change: u8,
 }
 
 impl Default for DriftLine {
@@ -114,6 +119,7 @@ impl Default for DriftLine {
             start: 0,
             number: 0,
             fold: 0,
+            change: 0,
         }
     }
 }
@@ -143,6 +149,7 @@ fn lend(viewport: &Viewport, line: &drift_kernel::ViewLine) -> DriftLine {
         start: line.start,
         number: line.number,
         fold: line.fold,
+        change: line.change,
     }
 }
 

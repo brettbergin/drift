@@ -25,10 +25,12 @@ where a name is defined and used, who calls it, what it is, what could
 be typed, and for renames, fixes, and formatting (M7; run against
 clangd and sourcekit-lsp, not yet against Python or TypeScript
 servers). A window on a folder in a git repository says which branch
-is checked out, and Ctrl+Shift+G lists what has changed, to stage,
-unstage, discard, and commit by file (M8, under way: hunks, a view of
-a file's changes, branches, history, and worktrees are in the engine
-and not yet in a window). The build plan is
+is checked out, marks in the margin the lines that are not as git's
+index has them (F7 goes to the next), and with Ctrl+Shift+G lists what
+has changed, to stage, unstage, discard, and commit by file or by the
+change the caret is in (M8, under way: a view of a file's changes,
+branches, history, and worktrees are in the engine and not yet in a
+window). The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 

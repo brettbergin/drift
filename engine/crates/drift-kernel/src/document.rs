@@ -74,6 +74,10 @@ pub struct Document {
     /// the buffer's tracked ranges of that layer, in the order of the
     /// text.
     pub token_roles: Vec<Role>,
+    /// What git's index holds of the document's file, and how the text
+    /// stands against it, once the engine has been asked to keep that
+    /// (`git.track`).
+    pub tracked: Option<crate::git::Tracked>,
 }
 
 /// `base` with `over` laid on top: where the two disagree about a
@@ -158,6 +162,7 @@ impl Document {
             generation: 0,
             problems: Vec::new(),
             token_roles: Vec::new(),
+            tracked: None,
         }
     }
 
