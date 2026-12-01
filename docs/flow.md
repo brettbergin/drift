@@ -8,8 +8,28 @@ can be handed to that query". It does not say the data arrives, or
 arrives unchecked, and a check on the way does not remove the path.
 
 It is `engine/crates/drift-flow`, and the engine's `flow.*` commands.
-Python, JavaScript, TypeScript, and TSX have catalogs so far. No
-window shows a path yet (docs/PLAN.md, M9).
+Python, JavaScript, TypeScript, and TSX have catalogs so far.
+
+## In a window
+
+The Flow menu (docs/keys.md has every command):
+
+- **Find Flows** looks through the folder and lists what it finds
+  down the side. One path is open at a time, its steps under it:
+  source at the top, sink at the bottom, each with how it was worked
+  out and its line of code.
+- **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
+  path. The editor shows each step; the keyboard stays where it is.
+  In the list the arrows do the same, and Return on a step goes to
+  it. The open path's lines have a dot in the margin.
+- **Show Flow Graph** draws every path: a box for each function, the
+  ones that hold a source along the top. A line is a call, a dashed
+  line what is handed back, a dotted line a function written inside
+  another. Choosing a box goes to its function.
+- **Mark as a Source**, **Mark as a Sink** take the name at the
+  caret. **What Flow Looks For** lists the rules in force.
+- **Write Out as a Report**, **Write Out as SARIF** open what was
+  found as a document, to be saved wherever it is wanted.
 
 ## What a path is
 

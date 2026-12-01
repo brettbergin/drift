@@ -87,10 +87,33 @@ public struct FlowGraph: Equatable, Sendable {
         for index in nodes.indices { nodes[index].layer = layer[index] ?? 0 }
     }
 
-    /// The nodes of each layer, the top layer first, each in the order
-    /// its nodes were come to.
+    /// The nodes of each layer, the top layer first. The top layer is
+    /// in the order its nodes were come to. Each layer under it is in
+    /// the order of what reaches it from the layer above: a node goes
+    /// under the middle of the nodes that have a line to it, so that
+    /// lines cross as little as may be. What nothing above reaches
+    /// comes last, and what is otherwise the same keeps the order it
+    /// was come to in.
     public var layers: [[Int]] {
         guard let deepest = nodes.map(\.layer).max() else { return [] }
-        return (0...deepest).map { layer in nodes.indices.filter { nodes[$0].layer == layer } }
+        var layers: [[Int]] = []
+        for layer in 0...deepest {
+            let members = nodes.indices.filter { nodes[$0].layer == layer }
+            guard let above = layers.last else {
+                layers.append(members)
+                continue
+            }
+            // Where a node would sit: the middle of the places, in the
+            // layer above, of what has a line to it.
+            func under(_ node: Int) -> Double {
+                let places = edges.filter { $0.to == node }.compactMap { above.firstIndex(of: $0.from) }
+                return places.isEmpty ? .infinity : Double(places.reduce(0, +)) / Double(places.count)
+            }
+            let ordered = members.enumerated()
+                .map { (node: $0.element, under: under($0.element), found: $0.offset) }
+                .sorted { ($0.under, $0.found) < ($1.under, $1.found) }
+            layers.append(ordered.map(\.node))
+        }
+        return layers
     }
 }

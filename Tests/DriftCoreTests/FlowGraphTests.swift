@@ -79,9 +79,32 @@ struct FlowGraphTests {
         ])
         // A node is as far down as the shortest way to it from a source.
         #expect(graph.nodes.map(\.layer) == [0, 1, 1, 0], "run is one hop from search")
-        #expect(graph.layers == [[0, 3], [1, 2]])
+        #expect(graph.layers == [[0, 3], [2, 1]], "run is reached from the first source alone, find from both")
         #expect(graph.nodes.map(\.hasSource) == [true, false, false, true])
         #expect(graph.nodes.map(\.hasSink) == [false, false, true, false])
+    }
+
+    @Test("A layer is in the order of what reaches it from the layer above, so that lines cross as little as may be")
+    func order() {
+        // As a look finds them: the paths with no hops first, then the
+        // longer ones, whatever function they start in.
+        let notes: Function = ("app.py", "notes", 0)
+        let ping: Function = ("app.py", "ping", 10)
+        let list: Function = ("app.py", "list", 20)
+        let export: Function = ("app.py", "export", 30)
+        let forOwner: Function = ("db.py", "for_owner", 0)
+        let report: Function = ("reports.py", "report", 0)
+        let graph = FlowGraph([
+            path([notes]), path([ping]), path([list, forOwner]), path([export, report]), path([notes, find, run]),
+        ])
+        #expect(graph.nodes.map(\.title) == ["notes", "ping", "list", "for_owner", "export", "report", "find", "run"])
+        // `find` is under `notes`, the first source, and so comes
+        // first in its layer though it was found last.
+        #expect(graph.layers == [[0, 1, 2, 4], [6, 3, 5], [7]])
+        // What nothing in the layer above reaches comes after what
+        // something does, in the order it was found.
+        let ring = FlowGraph([path([search, find, run]), path([run, find, search])])
+        #expect(ring.layers == [[0, 2], [1]])
     }
 
     @Test("Functions are told apart by where they are, not by what they are called")
@@ -95,6 +118,11 @@ struct FlowGraphTests {
         #expect(graph.nodes.map(\.file) == ["app.py", "db.py", "other.py", "app.py", "app.py", "app.py"])
         #expect(graph.nodes.count == 6 && graph.nodes[5].at == nil, "the top of a file is nowhere in particular")
         #expect(graph.edges.map(\.to) == [1, 2, 1, 1, 1])
+        // The top of a file is one place, whether a path starts there
+        // or is handed back to it.
+        let back = FlowGraph([path([top, run]), path([search, top], [.returns])])
+        #expect(back.nodes.map(\.title) == ["the top of app.py", "run", "search"])
+        #expect(back.edges.map(\.to) == [1, 0])
     }
 
     @Test("A line goes the way the data goes, whatever kind of hop it is")

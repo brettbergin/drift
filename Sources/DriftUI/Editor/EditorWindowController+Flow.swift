@@ -1,0 +1,319 @@
+import AppKit
+import DriftCore
+
+// Flow in a window: the folder is looked through for the ways by calls
+// from sources to sinks, what was found is listed down the side in the
+// tree's place, a path is walked step by step with the editor
+// following, and what was found is drawn as a graph and written out.
+//
+// Nothing here waits on a look. It runs in the engine, off to one
+// side; a window asks now and then how it is getting on, and shows
+// what was found when it is done. What is found is reachability, not
+// proof, and nothing here words a path as more than that.
+
+extension EditorWindowController {
+    /// What the flow panel and its list do when used.
+    func wireFlows() {
+        let list = flowPanel.list
+        list.onShow = { [weak self] step in self?.show(step, takingTheKeyboard: false) }
+        list.onGo = { [weak self] step in self?.show(step, takingTheKeyboard: true) }
+        list.onLeave = { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(editor)
+        }
+        list.onChange = { [weak self] in self?.updateFlowMarks() }
+    }
+
+    // MARK: Looking
+
+    /// Sets a look through the folder going, calling off whatever look
+    /// there was. Whether it could be.
+    @discardableResult
+    private func lookForFlows() -> Bool {
+        guard let workspace else { return false }
+        flowTimer?.invalidate()
+        flowTimer = nil
+        do {
+            flowLook = try workspace.lookForFlows()
+        } catch {
+            say("The folder could not be looked through: \(error)")
+            return false
+        }
+        flowLooks += 1
+        flowShown = false
+        pollFlows()
+        return true
+    }
+
+    /// Asks how the look is getting on and shows it; and, the first
+    /// time it is found to be done, shows and says what it found. Asks
+    /// again in a moment if it is not done.
+    func pollFlows() {
+        guard let flowLook, let progress = try? flowLook.poll() else {
+            flowTimer?.invalidate()
+            flowTimer = nil
+            return
+        }
+        guard progress.done else {
+            flowPanel.show(progress)
+            if flowTimer == nil {
+                flowTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.pollFlows() }
+                }
+            }
+            return
+        }
+        flowTimer?.invalidate()
+        flowTimer = nil
+        guard !flowShown else { return }
+        flowShown = true
+        flowPanel.show(progress)
+        guard !progress.cancelled else { return }
+        flowFound = progress
+        flowCanvas?.graph = FlowGraph(progress.paths)
+        updateFlowMarks()
+        // What is wrong with the rules matters more than a count that
+        // was made without them.
+        let found = switch progress.paths.count {
+        case 0: "No flows found"
+        case 1: "1 flow found"
+        default: "\(progress.paths.count) flows found"
+        }
+        say(progress.problems.first ?? found)
+    }
+
+    /// Does not return until the look that is under way is over, and
+    /// what it found is shown. For tests.
+    func finishLookingForFlows() throws {
+        try flowLook?.wait()
+        pollFlows()
+    }
+
+    /// Looks through the folder for flows, and lists what is found
+    /// down the side, with the keyboard in the list.
+    @objc public func findFlows(_: Any?) {
+        guard workspace != nil else { return }
+        showSide(.flows)
+        window?.makeFirstResponder(flowPanel.list)
+        lookForFlows()
+    }
+
+    /// Puts what was found down the side, with the keyboard in the
+    /// list; and looks, if nothing has been looked for yet.
+    @objc public func showFlows(_: Any?) {
+        guard workspace != nil else { return }
+        guard flowLook != nil else {
+            findFlows(nil)
+            return
+        }
+        showSide(.flows)
+        window?.makeFirstResponder(flowPanel.list)
+    }
+
+    /// Calls off the look that is under way.
+    @objc public func stopLookingForFlows(_: Any?) {
+        guard flowTimer != nil else { return }
+        flowTimer?.invalidate()
+        flowTimer = nil
+        try? flowLook?.cancel()
+        flowLook = nil
+        flowPanel.summaryLabel.stringValue = "Stopped"
+    }
+
+    /// Lets go of whatever look there is, and of the graph.
+    func stopFlows() {
+        flowTimer?.invalidate()
+        flowTimer = nil
+        try? flowLook?.cancel()
+        closeFlowGraph()
+    }
+
+    // MARK: Walking a path
+
+    /// Shows a step: its file, with the caret where the step is. The
+    /// keyboard stays where it is unless it is to be taken.
+    private func show(_ step: Flow.Step, takingTheKeyboard: Bool) {
+        go(toFile: step.file, at: step.at.start, takingTheKeyboard: takingTheKeyboard)
+    }
+
+    /// Opens the file at `path` from the folder's root and puts the
+    /// caret at `position`.
+    private func go(toFile path: String, at position: TextPosition, takingTheKeyboard: Bool) {
+        guard let workspace else { return }
+        let had = window?.firstResponder
+        if takingTheKeyboard { recordJump() }
+        openFile(path)
+        let front = (try? editorDocument.info())?.path
+        guard front.flatMap(workspace.relativePath(of:)) == path else { return }
+        goTo(position)
+        window?.makeFirstResponder(takingTheKeyboard ? editor : had)
+    }
+
+    private func walkFlow(by delta: Int, atItsEnd said: String) {
+        guard !flowPanel.list.flows.paths.isEmpty else { return }
+        if !flowPanel.list.walk(by: delta) { say(said) }
+    }
+
+    /// Goes to the next step of the path that is open, toward its
+    /// sink. The editor follows; the keyboard stays where it is.
+    @objc public func nextFlowStep(_: Any?) {
+        walkFlow(by: 1, atItsEnd: "The path ends here")
+    }
+
+    /// Goes to the step before, toward the path's source.
+    @objc public func previousFlowStep(_: Any?) {
+        walkFlow(by: -1, atItsEnd: "The path starts here")
+    }
+
+    /// Marks, in each pane, the lines of the open path's steps that are
+    /// in the pane's file. A line two steps are on is marked as the
+    /// first of them.
+    func updateFlowMarks() {
+        let list = flowPanel.list.flows
+        let steps = list.open.map { list.paths[$0].steps } ?? []
+        for view in editors {
+            var marks: [UInt64: Flow.StepKind] = [:]
+            if !steps.isEmpty, let workspace, let path = (try? view.document.info())?.path,
+               let inside = workspace.relativePath(of: path) {
+                for step in steps where step.file == inside && marks[step.at.line] == nil {
+                    marks[step.at.line] = step.kind
+                }
+            }
+            if view.flowMarks != marks { view.flowMarks = marks }
+        }
+    }
+
+    // MARK: Writing out
+
+    /// Opens what was found, written out as `format`, as a document
+    /// that is in no file yet: to be read, and saved wherever it is
+    /// wanted. `like` is a name such a file would have, which says
+    /// what language it is in.
+    private func writeOutFlows(as format: Flow.Format, like: String) {
+        guard let flowLook, flowFound != nil else { return }
+        do {
+            let text = try flowLook.export(as: format)
+            open(try EditorDocument.untitled(in: editorDocument.session, text: text, like: like))
+            window?.makeFirstResponder(editor)
+        } catch {
+            say("What was found could not be written out: \(error)")
+        }
+    }
+
+    /// Opens what was found as a report in Markdown.
+    @objc public func exportFlowsAsReport(_: Any?) {
+        writeOutFlows(as: .markdown, like: "flows.md")
+    }
+
+    /// Opens what was found as SARIF.
+    @objc public func exportFlowsAsSARIF(_: Any?) {
+        writeOutFlows(as: .sarif, like: "flows.json")
+    }
+
+    // MARK: The rules
+
+    private func markForFlow(as what: Flow.Mark) {
+        guard let workspace else { return }
+        guard let name = (try? editorDocument.wordAtCaret()) ?? nil else {
+            say("No name at the caret")
+            return
+        }
+        do {
+            let marked = try workspace.markForFlow(name, as: what)
+            // Having looked before, look again by the new rule: what
+            // was found is no longer what there is to find. Said
+            // after, so that it is this that is read.
+            if marked.changed, flowLook != nil { lookForFlows() }
+            say(marked.changed ? "Marked \(name) as a \(what.rawValue)" : "\(name) is marked as a \(what.rawValue) already")
+        } catch {
+            say("\(name) could not be marked: \(error)")
+        }
+    }
+
+    /// Makes calls of the name at the caret sources, in the folder's
+    /// own rules.
+    @objc public func markAsFlowSource(_: Any?) {
+        markForFlow(as: .source)
+    }
+
+    /// Makes calls of the name at the caret sinks.
+    @objc public func markAsFlowSink(_: Any?) {
+        markForFlow(as: .sink)
+    }
+
+    /// What What Flow Looks For lists: every rule in force, language
+    /// by language, its sources and then its sinks.
+    func flowCatalogItems() -> [PaletteItem] {
+        guard let workspace, let catalog = try? workspace.flowCatalog() else { return [] }
+        func items(_ rules: [Flow.Rule], _ what: String, in language: Flow.Language) -> [PaletteItem] {
+            rules.map { rule in
+                let detail = [language.pack, what, rule.kind, rule.framework].compactMap(\.self).joined(separator: "   ")
+                return PaletteItem(title: rule.name, detail: detail) { [weak self] in
+                    self?.say("\(rule.name): a \(what) of the kind \(rule.kind), in \(language.pack)")
+                }
+            }
+        }
+        return catalog.languages.flatMap { language in
+            items(language.sources, "source", in: language) + items(language.sinks, "sink", in: language)
+        }
+    }
+
+    /// Lists the sources and sinks that are looked for in this folder.
+    @objc public func showFlowCatalog(_: Any?) {
+        guard workspace != nil else { return }
+        showList(flowCatalogItems(), placeholder: "What flow looks for", emptyMessage: "No language here has a catalog")
+    }
+
+    // MARK: The graph
+
+    /// Draws what was found as a graph, in a window of its own beside
+    /// this one. Choosing a box goes to its function.
+    @objc public func showFlowGraph(_: Any?) {
+        guard let found = flowFound, !found.paths.isEmpty else { return }
+        if let flowGraphPanel {
+            flowGraphPanel.orderFront(nil)
+            return
+        }
+        let canvas = FlowCanvasView(theme: theme)
+        canvas.onChoose = { [weak self] node in
+            guard let self else { return }
+            go(toFile: node.file, at: node.at?.start ?? TextPosition(line: 0, column: 0), takingTheKeyboard: true)
+            window?.makeKeyAndOrderFront(nil)
+        }
+        canvas.graph = FlowGraph(found.paths)
+        let scroll = NSScrollView()
+        scroll.documentView = canvas
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.backgroundColor = theme.background
+        // As large as what it draws, within what a window beside this
+        // one can reasonably be.
+        let wanted = canvas.wanted
+        let panel = NSPanel(
+            contentRect: NSRect(
+                x: 0, y: 0, width: min(max(wanted.width, 360), 900), height: min(max(wanted.height, 240), 640)
+            ),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false
+        )
+        panel.title = "Flow Graph"
+        panel.isReleasedWhenClosed = false
+        // It is this window's, and is looked at beside it: it does
+        // not go away when another app is come to.
+        panel.hidesOnDeactivate = false
+        panel.contentView = scroll
+        if let window {
+            // Over the panes' top right corner, clear of the list.
+            panel.setFrameTopLeftPoint(NSPoint(x: window.frame.maxX - panel.frame.width - 24, y: window.frame.maxY - 64))
+        }
+        flowGraphPanel = panel
+        panel.orderFront(nil)
+    }
+
+    /// Puts the graph away.
+    func closeFlowGraph() {
+        flowGraphPanel?.close()
+        flowGraphPanel = nil
+    }
+}

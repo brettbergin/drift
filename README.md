@@ -32,11 +32,13 @@ change the caret is in. The Git menu switches, makes, and deletes
 branches, stashes, fetches, pulls, pushes, lists the log and the
 reflog, says who last changed a line, and lists, makes, and removes
 worktrees, each of which opens in a window of its own (M8; a view of
-a file's changes and a drawn graph are owed). The engine can look
+a file's changes and a drawn graph are owed). Flow > Find Flows looks
 through a folder for the ways by calls from where a request's data
-comes in to SQL, a shell, a file's path, or a template, and write
-them out as SARIF (M9, under way: [docs/flow.md](docs/flow.md); no
-window shows them yet). The build plan is
+comes in to SQL, a shell, a file's path, or a template: it lists
+them, F9 walks one with the editor following, and they can be drawn
+as a graph and written out as a report or as SARIF (M9:
+[docs/flow.md](docs/flow.md); it follows calls, not values, and
+resolves them by name). The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 

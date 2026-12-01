@@ -326,6 +326,18 @@ extension Flow {
         public var truncated: Bool
         /// What was wrong with a catalog or the folder's own rules.
         public var problems: [String]
+
+        public init(
+            done: Bool, cancelled: Bool, files: Int, read: Int, paths: [Path], truncated: Bool, problems: [String]
+        ) {
+            self.done = done
+            self.cancelled = cancelled
+            self.files = files
+            self.read = read
+            self.paths = paths
+            self.truncated = truncated
+            self.problems = problems
+        }
     }
 
     /// What paths are written out as.

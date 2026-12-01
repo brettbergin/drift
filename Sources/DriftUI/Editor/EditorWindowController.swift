@@ -125,6 +125,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case search
         /// What has changed in the repository the folder is in.
         case changes
+        /// The ways from sources to sinks that were found in the folder.
+        case flows
     }
 
     /// What is down the side, while the sidebar shows.
@@ -146,6 +148,33 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let changesPanel = ChangesPanelView(theme: .standard)
     /// How wide the side is while it holds the changes panel.
     public static let changesWidth: CGFloat = 300
+
+    // Flow in this window: what is done with these is in
+    // EditorWindowController+Flow.swift.
+
+    /// What flow found in the folder, in the tree's place while that
+    /// is wanted.
+    public let flowPanel = FlowPanelView(theme: .standard)
+    /// How wide the side is while it holds the flow panel.
+    public static let flowWidth: CGFloat = 380
+    /// The look through the folder that is under way, or the last
+    /// that was.
+    var flowLook: FlowLook?
+    /// What the last look that finished found. Nil until one has.
+    public internal(set) var flowFound: Flow.Progress?
+    /// How many looks this window has started.
+    var flowLooks = 0
+    /// Whether what the look that is over found has been shown and
+    /// said: it is said once.
+    var flowShown = false
+    /// Asks now and then how the look is getting on.
+    var flowTimer: Timer?
+    /// The window the graph is drawn in, while it is up.
+    var flowGraphPanel: NSPanel?
+    /// The graph, while it is up.
+    var flowCanvas: FlowCanvasView? {
+        (flowGraphPanel?.contentView as? NSScrollView)?.documentView as? FlowCanvasView
+    }
     /// How the repository the folder is in stands, as last heard. Nil
     /// for a folder that is in none, and until git has said.
     public internal(set) var gitStatus: Git.Status?
@@ -253,10 +282,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sidebar.isHidden = !(shows && sideMode == .files)
         searchPanel.isHidden = !(shows && sideMode == .search)
         changesPanel.isHidden = !(shows && sideMode == .changes)
+        flowPanel.isHidden = !(shows && sideMode == .flows)
         let width: CGFloat = switch sideMode {
         case .files: Self.sidebarWidth
         case .search: Self.searchWidth
         case .changes: Self.changesWidth
+        case .flows: Self.flowWidth
         }
         sidebarWidthNow?.constant = shows ? width : 0
     }
@@ -274,7 +305,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private var keyboardIsInSide: Bool {
         guard let view = window?.firstResponder as? NSView else { return false }
         return view.isDescendant(of: sidebar) || view.isDescendant(of: searchPanel)
-            || view.isDescendant(of: changesPanel)
+            || view.isDescendant(of: changesPanel) || view.isDescendant(of: flowPanel)
     }
 
     /// Hides the sidebar, or brings it back.
@@ -478,8 +509,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         searchPanel.isHidden = true
         changesPanel.theme = theme
         changesPanel.isHidden = true
+        flowPanel.theme = theme
+        flowPanel.isHidden = true
         pinBar.theme = theme
-        for view in [sidebar, searchPanel, changesPanel, tabBar, grid, findBar, status, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, tabBar, grid, findBar, status, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -510,6 +543,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             changesPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
             changesPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             changesPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+            flowPanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            flowPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            flowPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            flowPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             tabBarHeight,
@@ -565,6 +602,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         wireSearch()
         wirePins()
         wireChanges()
+        wireFlows()
         refresh()
     }
 
@@ -612,6 +650,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             findBar.theme = newValue
             searchPanel.theme = newValue
             changesPanel.theme = newValue
+            flowPanel.theme = newValue
+            flowCanvas?.theme = newValue
             pinBar.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
@@ -1018,6 +1058,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return gitStatus?.entries.contains(where: \.conflicted) == true
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
+        case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)),
+             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)):
+            // Flows are looked for in a folder, by its rules.
+            return workspace != nil
+        case #selector(stopLookingForFlows(_:)):
+            return flowTimer != nil
+        case #selector(nextFlowStep(_:)), #selector(previousFlowStep(_:)):
+            // There is a path to walk only once one has been found.
+            return !flowPanel.list.flows.paths.isEmpty
+        case #selector(exportFlowsAsReport(_:)), #selector(exportFlowsAsSARIF(_:)):
+            // What was found can be written out, even if it is nothing.
+            return flowFound != nil
+        case #selector(showFlowGraph(_:)):
+            return flowFound?.paths.isEmpty == false
         case #selector(goToNextProblem(_:)), #selector(goToPreviousProblem(_:)):
             return hasProblemsHere
         case #selector(showCallers(_:)), #selector(showCallees(_:)), #selector(goToImplementation(_:)),
@@ -1057,6 +1111,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func refresh() {
         guard let window, let info = try? editorDocument.info() else { return }
         lastInfo = info
+        // Whichever file a pane shows now has its own steps marked.
+        updateFlowMarks()
         // A file that was only being looked at, once typed in, is open
         // to stay.
         if info.dirty { currentTab.isPreview = false }
@@ -1736,6 +1792,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         running = [:]
         stopHearingServers()
         stopHearingGit()
+        stopFlows()
         if let statusRoomObserver { NotificationCenter.default.removeObserver(statusRoomObserver) }
         statusRoomObserver = nil
         navigationTimer?.invalidate()

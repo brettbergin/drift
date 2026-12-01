@@ -57,7 +57,7 @@ struct MainMenuTests {
     func menus() throws {
         let menu = MainMenu.build(keymap: keymap())
         #expect(menu.items.map { $0.submenu?.title ?? "" } == [
-            "drift", "File", "Edit", "Selection", "View", "Go", "Project", "Git", "Window",
+            "drift", "File", "Edit", "Selection", "View", "Go", "Project", "Git", "Flow", "Window",
         ])
         for command in MainMenu.commands {
             let found = try item(command.id, in: menu)

@@ -1161,6 +1161,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                 CTLineDraw(label, context)
                 drawFoldMark(line.fold, top: lineTop, in: context)
                 drawChangeMark(line.change, top: lineTop, height: lineHeight, in: context)
+                drawFlowMark(number, top: lineTop, in: context)
 
                 if line.is_long {
                     drawLongLine(
@@ -1270,6 +1271,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                 CTLineDraw(label, context)
                 drawFoldMark(line.fold, top: lineTop, in: context)
                 drawChangeMark(line.change, top: lineTop, height: CGFloat(rows) * lineHeight, in: context)
+                drawFlowMark(number, top: lineTop, in: context)
 
                 let spans = UnsafeBufferPointer(start: line.spans, count: Int(line.span_count))
                 let carets = UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count))
@@ -1393,6 +1395,28 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Whether this view has something folded under `line`.
     private func isFolded(_ line: UInt64) -> Bool {
         folds.hidden.contains { $0.lowerBound == line + 1 }
+    }
+
+    /// The lines that are steps of the flow path that is open, and
+    /// what each is: marked in the margin. By line, counted from 0.
+    public var flowMarks: [UInt64: Flow.StepKind] = [:] {
+        didSet { if flowMarks != oldValue { needsDisplay = true } }
+    }
+
+    /// Where a line's flow mark is drawn: a dot in the margin, inside
+    /// the bar that says how the line stands against git, on the
+    /// line's first row.
+    func flowMarkFrame(top lineTop: CGFloat) -> CGRect {
+        let side = min(6, (lineHeight * 0.42).rounded())
+        return CGRect(x: 6, y: lineTop + ((lineHeight - side) / 2).rounded(), width: side, height: side)
+    }
+
+    /// Draws the mark of a line that is a step of the flow path that
+    /// is open: a dot in the color of what the step is.
+    private func drawFlowMark(_ line: UInt64, top lineTop: CGFloat, in context: CGContext) {
+        guard let kind = flowMarks[line] else { return }
+        context.setFillColor(FlowListView.color(for: kind, in: theme).cgColor)
+        context.fillEllipse(in: flowMarkFrame(top: lineTop))
     }
 
     /// Draws, at the margin's outer edge, how a line stands against

@@ -205,6 +205,23 @@ public enum MainMenu {
             ShellCommand("git.worktree_unlock", "Unlock Worktree...", #selector(EditorWindowController.unlockWorktree(_:))),
             ShellCommand("git.worktree_prune", "Prune Worktrees", #selector(EditorWindowController.pruneWorktrees(_:))),
         ]),
+        ("Flow", [
+            ShellCommand("flow.find", "Find Flows", #selector(EditorWindowController.findFlows(_:))),
+            ShellCommand("flow.show", "Show Flows", #selector(EditorWindowController.showFlows(_:))),
+            ShellCommand("flow.stop", "Stop Looking", #selector(EditorWindowController.stopLookingForFlows(_:))),
+            nil,
+            // Beside F7 and F8, which go through changes and problems.
+            ShellCommand("flow.next_step", "Next Step", #selector(EditorWindowController.nextFlowStep(_:)), "f9"),
+            ShellCommand("flow.previous_step", "Previous Step", #selector(EditorWindowController.previousFlowStep(_:)), "shift+f9"),
+            ShellCommand("flow.graph", "Show Flow Graph", #selector(EditorWindowController.showFlowGraph(_:))),
+            nil,
+            ShellCommand("flow.mark_source", "Mark as a Source", #selector(EditorWindowController.markAsFlowSource(_:))),
+            ShellCommand("flow.mark_sink", "Mark as a Sink", #selector(EditorWindowController.markAsFlowSink(_:))),
+            ShellCommand("flow.catalog", "What Flow Looks For...", #selector(EditorWindowController.showFlowCatalog(_:))),
+            nil,
+            ShellCommand("flow.export_report", "Write Out as a Report", #selector(EditorWindowController.exportFlowsAsReport(_:))),
+            ShellCommand("flow.export_sarif", "Write Out as SARIF", #selector(EditorWindowController.exportFlowsAsSARIF(_:))),
+        ]),
         ("Window", [
             ShellCommand("window.minimize", "Minimize", #selector(NSWindow.performMiniaturize(_:)), "cmd+m"),
             ShellCommand("window.zoom", "Zoom", #selector(NSWindow.performZoom(_:))),

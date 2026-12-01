@@ -35,9 +35,12 @@ back, fetches, pulls, and pushes, lists the log, a file's history, and
 the reflog, says who last changed a line, settles a conflict by taking
 a side, and lists, makes, removes, locks, and forgets worktrees. A
 view of a file's changes and a drawn graph are owed, with the rest
-under M8. M9 is under way: the engine finds the ways by calls from
-sources to sinks (`flow.*`, section 7.7), and the test its exit names
-passes on it; no window shows a path yet. Spike reports are in
+under M8. M9 is built to its exit: the engine finds the ways by calls
+from sources to sinks (`flow.*`, section 7.7), and the test its exit
+names passes on it; a window lists what was found, walks a path step
+by step with the editor following, marks the path's lines, draws the
+graph, and writes the paths out. Edges are resolved by name only, and
+the rest of what it owes is under M9. Spike reports are in
 [spikes/](spikes/).
 
 ## 1. Summary
@@ -575,6 +578,40 @@ it):
 - **`drift-syntax` runs a query that is not one of a pack's four**
   (`Language::pattern`, `Syntax::find`): what a catalog's queries are
   run by.
+
+As built, in the editor (a Flow menu; `docs/keys.md` has each command):
+
+- **Find Flows looks through the folder** and lists what it finds
+  down the side, in the tree's place (`FlowPanelView`). The look runs
+  in the engine; the window asks ten times a second how it is getting
+  on, says so, and says what was found once, when it is done. A
+  problem with the rules is said before the count.
+- **The list is the stepper.** A path is a row: what it is called,
+  and under that how long it is and how far to trust it. One path at
+  a time is open, with its steps under it, source at the top and sink
+  at the bottom: each says what it is and where, how it was worked
+  out, and its line of code. The model has no AppKit in it
+  (`FlowList`), and keeps the selection on its path when a look is
+  made again.
+- **Walking a path moves the editor, not the keyboard.** Next Step
+  and Previous Step (F9, Shift+F9), and the arrows in the list, show
+  each step's file with the caret on the step; Return on a step goes
+  there for good.
+- **The open path's lines are marked in the margin**: a dot in the
+  color of what the step is, in whichever pane shows the file.
+- **The graph is a window of its own** (`FlowCanvasView`, of the
+  model `FlowGraph`): a box for each function a path goes through,
+  the functions that hold a source along the top and each of the rest
+  as far down as the shortest way to it. A layer is in the order of
+  what reaches it, so that lines cross as little as may be. A call is
+  a line, what is handed back a dashed one, a function written inside
+  another a dotted one. Choosing a box goes to its function.
+- **What was found is written out into a document**, in no file yet:
+  a report in Markdown, or SARIF. Saving it is the person's to do,
+  where they want it.
+- **Mark as a Source and Mark as a Sink** take the name at the caret,
+  write the folder's `.drift/flow.toml`, and look again if a look has
+  been made. What Flow Looks For lists the rules in force.
 
 ### 7.8 Git and worktrees (M8)
 
@@ -1544,8 +1581,9 @@ Exit: for small deliberately vulnerable fixture apps (Flask and Express
 to start), drift finds the known source-to-sink paths and no path in the
 fixed variants where the call is removed; paths export to SARIF.
 
-Under way. Built: the engine's half (section 7.7, [flow.md](flow.md)).
-The exit is `engine/crates/drift-flow/tests/apps.rs`: a small Flask
+Built to its exit: the engine's half and the editor's (section 7.7,
+[flow.md](flow.md)). The exit is
+`engine/crates/drift-flow/tests/apps.rs`: a small Flask
 app and a small Express app written to be wrong, read by the catalogs
 the packs really have, in which every way from a request to SQL, a
 shell, a file's path, and a template is listed and has to be found,
@@ -1553,9 +1591,34 @@ no more and no fewer; the same apps with those calls taken out, in
 which none may be; and each written out as SARIF with a result to a
 path. The apps are in `tests/apps` and are read, never run.
 
-Not built: anything in a window. The stepper, the graph canvas, the
-marks in the gutter, and marking a symbol from the editor are all
-owed, so M9 is not done.
+Looked at in the running app, on the Flask fixture: Find Flows said
+"5 paths, in 3 files" and listed the five, the first open; Next Step
+put the caret on the source in `app.py` with a dot beside its line
+and another beside the sink's; Show Flow Graph drew the four routes
+that read a request along the top and what they call under them, and
+choosing `run` went to it in `db.py`. Looking changed three things.
+A path's row and a step's row each had everything on one line, cut
+to a few letters in a panel that wide: a path's row is now two lines
+and a step's three, each with the row's width. The graph's second
+row was in the order its functions were found, so its lines crossed:
+a layer is now in the order of what reaches it. And the graph's
+window was a fixed size with scroll bars it did not need: it is now
+the size of its graph. Marking a name and writing out were not tried
+there, the fixtures being files this repository keeps; tests do
+both.
+
+Still owed by the editor's use of flow:
+- **A look is made when it is asked for**, not when a file changes:
+  what is listed is as the folder was.
+- **The graph is of every path at once**: it does not pick out the
+  one that is open, and a hop's line cannot be chosen.
+- **A mark cannot be taken back from a window**, and a rule cannot be
+  switched off from the list of rules: both are edits to
+  `.drift/flow.toml`.
+- **A mark is of a name**, wherever it is called, not of the one
+  symbol the caret was on.
+- **The dot in the margin** shares it with the line's number in a
+  file of many thousand lines.
 
 Still owed by the engine's half:
 - **No language server is asked who calls whom.** Every edge is by

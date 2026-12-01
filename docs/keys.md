@@ -163,6 +163,17 @@ terminal split an editor.
 | `git.worktree_lock` | Lock Worktree...: list the worktrees that are not locked; choosing one locks it, so that it is neither removed nor forgotten | |
 | `git.worktree_unlock` | Unlock Worktree...: list the worktrees that are locked; choosing one unlocks it | |
 | `git.worktree_prune` | Prune Worktrees: forget the worktrees whose folders are gone | |
+| `flow.find` | Find Flows: look through the folder for the ways, by calls, from where a stranger's data comes in to where it must not reach unchecked, and list them down the side in the tree's place. It is reachability, not proof: calls are followed, values are not (docs/flow.md). Text that is not saved is looked through as it is | |
+| `flow.show` | Show Flows: put what was found down the side again, without looking again; or look, if nothing has been looked for. In the list the arrows move, Return opens or closes a path and on a step goes to it, and the editor follows a step that is come to | |
+| `flow.stop` | Stop Looking: call off a look that is under way | |
+| `flow.next_step` | Next Step: go to the next step of the path that is open, toward its sink. The editor shows the step; the keyboard stays where it is | `f9` |
+| `flow.previous_step` | Previous Step: toward its source | `shift+f9` |
+| `flow.graph` | Show Flow Graph: draw what was found, a box for each function a path goes through, the functions that hold a source along the top and what they reach under them. A line is a call, a dashed line what is handed back, a dotted line a function written inside another. Choosing a box goes to its function | |
+| `flow.mark_source` | Mark as a Source: make calls of the name at the caret sources, in the folder's own rules (`.drift/flow.toml`), and look again if a look has been made | |
+| `flow.mark_sink` | Mark as a Sink: the same, as sinks | |
+| `flow.catalog` | What Flow Looks For...: list the sources and sinks in force in this folder, each with its language and its kind | |
+| `flow.export_report` | Write Out as a Report: open what was found as a report in Markdown, a document in no file yet, to be saved wherever it is wanted | |
+| `flow.export_sarif` | Write Out as SARIF: the same, as SARIF 2.1.0, a result for each path with the path as its code flow | |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |
