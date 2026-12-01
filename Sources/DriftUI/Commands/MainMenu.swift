@@ -157,6 +157,19 @@ public enum MainMenu {
             ShellCommand("task.run", "Run Task...", #selector(EditorWindowController.showRunTask(_:)), "cmd+shift+b"),
             ShellCommand("task.stop", "Stop Task", #selector(EditorWindowController.stopTask(_:))),
         ]),
+        ("Git", [
+            // VS Code's key for its source control view.
+            ShellCommand("git.changes", "Show Changes", #selector(EditorWindowController.showChanges(_:)), "ctrl+shift+g"),
+            nil,
+            ShellCommand("git.stage", "Stage", #selector(EditorWindowController.stageSelection(_:))),
+            ShellCommand("git.unstage", "Unstage", #selector(EditorWindowController.unstageSelection(_:))),
+            ShellCommand("git.stage_all", "Stage All", #selector(EditorWindowController.stageAll(_:))),
+            ShellCommand("git.unstage_all", "Unstage All", #selector(EditorWindowController.unstageAll(_:))),
+            ShellCommand("git.discard", "Discard Changes...", #selector(EditorWindowController.discardSelection(_:))),
+            nil,
+            ShellCommand("git.commit", "Commit", #selector(EditorWindowController.commitChanges(_:))),
+            ShellCommand("git.amend", "Amend Last Commit", #selector(EditorWindowController.amendCommit(_:))),
+        ]),
         ("Window", [
             ShellCommand("window.minimize", "Minimize", #selector(NSWindow.performMiniaturize(_:)), "cmd+m"),
             ShellCommand("window.zoom", "Zoom", #selector(NSWindow.performZoom(_:))),

@@ -127,6 +127,14 @@ terminal split an editor.
 | `problem.list` | Show Problems...: a list of what language servers have found wrong in every file, the worst first in each; choosing one goes to it | `cmd+shift+m` |
 | `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
+| `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a line for a commit's message above. In the list the arrows move, Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
+| `git.stage` | Stage: stage the file selected in the list of changes, or with the keyboard in the editor the file in front | |
+| `git.unstage` | Unstage: take that file back out of what is staged, leaving it as it is | |
+| `git.stage_all` | Stage All | |
+| `git.unstage_all` | Unstage All | |
+| `git.discard` | Discard Changes...: throw away what is not staged of that file, putting it back as the index has it, or deleting it if git does not know it. Asks first, saying what goes: it cannot be undone | |
+| `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same | |
+| `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |

@@ -84,6 +84,22 @@ fn amending_replaces_the_last_commit() {
 }
 
 #[test]
+fn amending_with_no_message_keeps_the_message_the_commit_had() {
+    let (ours, gits) = twins(|fixture| {
+        one_commit(fixture);
+        fixture.write("a.txt", "one, changed\n");
+        fixture.commit("second, with a message worth keeping");
+        fixture.write("b.txt", "forgotten\n");
+        fixture.git(&["add", "b.txt"]);
+    });
+    let made = ours.repo().commit("", true).unwrap();
+    gits.git(&["commit", "-q", "--amend", "--no-edit"]);
+    assert_eq!(ours.state(), gits.state());
+    assert_eq!(made.subject, "second, with a message worth keeping");
+    assert_eq!(ours.git(&["rev-list", "--count", "HEAD"]).trim(), "2");
+}
+
+#[test]
 fn with_nothing_staged_there_is_nothing_to_commit_and_git_says_so() {
     let (ours, gits) = twins(|fixture| {
         one_commit(fixture);

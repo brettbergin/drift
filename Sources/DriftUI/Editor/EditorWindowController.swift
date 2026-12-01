@@ -123,6 +123,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case files
         /// The search of the folder.
         case search
+        /// What has changed in the repository the folder is in.
+        case changes
     }
 
     /// What is down the side, while the sidebar shows.
@@ -135,6 +137,39 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// How wide the side is while it holds the search panel: a line
     /// of a result needs more room than a file's name.
     public static let searchWidth: CGFloat = 340
+
+    // git in this window: what is done with these is in
+    // EditorWindowController+Git.swift.
+
+    /// What has changed in the repository, in the tree's place while
+    /// that is wanted.
+    public let changesPanel = ChangesPanelView(theme: .standard)
+    /// How wide the side is while it holds the changes panel.
+    public static let changesWidth: CGFloat = 300
+    /// How the repository the folder is in stands, as last heard. Nil
+    /// for a folder that is in none, and until git has said.
+    public internal(set) var gitStatus: Git.Status?
+    /// What git has been asked for this window and has not answered.
+    var gitAsked: Set<Git.RequestID> = []
+    /// Tells this window when a repository changes.
+    var gitObserver: Git.ObserverID?
+    /// Whether git has been asked how the repository stands and has
+    /// not said yet; and whether it is to be asked again when it has.
+    var isAskingGitStatus = false
+    var wantsGitStatusAgain = false
+    /// How many times git has been asked how the repository stands:
+    /// what tells a window that asked when it had no reason to from
+    /// one that did not.
+    var gitStatusAskings = 0
+    /// Whether it has been said that there is no git.
+    var toldNoGit = false
+    /// Whether this window asks git anything.
+    public var usesGit = true
+    /// Puts a question to the person before something that cannot be
+    /// undone, and says whether they agreed. A test answers for them.
+    lazy var confirmGit: (Git.Question) -> Bool = { [weak self] question in
+        EditorWindowController.askInAnAlert(question, over: self?.window)
+    }
 
     /// How wide the sidebar is now: nothing while it is hidden.
     private var sidebarWidthNow: NSLayoutConstraint?
@@ -167,6 +202,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         layOutSidebar()
         revealed = nil
         refresh()
+        // And how the repository it is in stands, if it is in one.
+        gitStatus = nil
+        refreshGit()
         // What was open before the window had a folder may be a file
         // of it.
         attachToServers()
@@ -204,7 +242,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let shows = workspace != nil && wantsSidebar
         sidebar.isHidden = !(shows && sideMode == .files)
         searchPanel.isHidden = !(shows && sideMode == .search)
-        sidebarWidthNow?.constant = shows ? (sideMode == .search ? Self.searchWidth : Self.sidebarWidth) : 0
+        changesPanel.isHidden = !(shows && sideMode == .changes)
+        let width: CGFloat = switch sideMode {
+        case .files: Self.sidebarWidth
+        case .search: Self.searchWidth
+        case .changes: Self.changesWidth
+        }
+        sidebarWidthNow?.constant = shows ? width : 0
     }
 
     /// Puts `mode` down the side, and shows the side if it was hidden.
@@ -220,6 +264,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private var keyboardIsInSide: Bool {
         guard let view = window?.firstResponder as? NSView else { return false }
         return view.isDescendant(of: sidebar) || view.isDescendant(of: searchPanel)
+            || view.isDescendant(of: changesPanel)
     }
 
     /// Hides the sidebar, or brings it back.
@@ -262,6 +307,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             try? workspace.refresh()
         }
         loadProfile(tries: 100)
+        // What changed may be what git would say has changed.
+        refreshGit()
     }
 
     /// Asks what kind of project the folder is, and asks again shortly
@@ -401,8 +448,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let searchPanel = search.panel
         searchPanel.theme = theme
         searchPanel.isHidden = true
+        changesPanel.theme = theme
+        changesPanel.isHidden = true
         pinBar.theme = theme
-        for view in [sidebar, searchPanel, tabBar, grid, findBar, status, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, tabBar, grid, findBar, status, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -428,6 +477,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             searchPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
             searchPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             searchPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+            // And the changes panel.
+            changesPanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            changesPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            changesPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            changesPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             tabBarHeight,
@@ -475,6 +529,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         wireFindBar()
         wireSearch()
         wirePins()
+        wireChanges()
         refresh()
     }
 
@@ -521,6 +576,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             fileTree.theme = newValue
             findBar.theme = newValue
             searchPanel.theme = newValue
+            changesPanel.theme = newValue
             pinBar.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
@@ -901,9 +957,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             item.state = workspace != nil && wantsSidebar ? .on : .off
             return workspace != nil
         case #selector(showFindInFiles(_:)), #selector(showFiles(_:)), #selector(findReferences(_:)),
-             #selector(showGoToSymbolInFolder(_:)):
-            // And only a folder to search, or to know the names of.
+             #selector(showGoToSymbolInFolder(_:)), #selector(showChanges(_:)):
+            // And only a folder to search, or to know the names of, or
+            // to have changes in.
             return workspace != nil
+        case #selector(stageSelection(_:)), #selector(unstageSelection(_:)), #selector(stageAll(_:)),
+             #selector(unstageAll(_:)), #selector(discardSelection(_:)), #selector(commitChanges(_:)),
+             #selector(amendCommit(_:)):
+            // Only a repository has anything to stage or commit.
+            return gitStatus != nil
         case #selector(goToNextProblem(_:)), #selector(goToPreviousProblem(_:)):
             return hasProblemsHere
         case #selector(showCallers(_:)), #selector(showCallees(_:)), #selector(goToImplementation(_:)),
@@ -951,7 +1013,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
-        status.stringValue = [notice, wrong, Self.statusLine(info)].compactMap(\.self).joined(separator: "   ")
+        status.stringValue = [notice, wrong, Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
+            .joined(separator: "   ")
         reloadTabBar()
         revealCurrent()
         updateFindLabel()
@@ -1618,6 +1681,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         for entry in running.values { stop(entry) }
         running = [:]
         stopHearingServers()
+        stopHearingGit()
         navigationTimer?.invalidate()
         closeAssist()
         // What this window was picking out is no longer wanted.
@@ -1634,6 +1698,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     // MARK: Changes made by something else
 
     public func windowDidBecomeKey(_: Notification) {
+        // What was done to the repository while the window was away:
+        // in a terminal, as like as not.
+        refreshGit()
         guard let info = try? editorDocument.info(), info.disk == "changed" else { return }
         if !info.dirty {
             // Nothing of ours to lose: just show what is on disk now.

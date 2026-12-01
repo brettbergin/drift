@@ -426,16 +426,22 @@ impl Repo {
     // Commits.
 
     /// Commits what is staged with `message`, or with `amend` puts it
-    /// and the message in place of the last commit. The commit made.
+    /// and the message in place of the last commit; amending with no
+    /// message keeps the one the commit had. The commit made.
     pub fn commit(&self, message: &str, amend: bool) -> Done<Commit> {
-        if message.trim().is_empty() {
-            return refused("a commit needs a message");
+        match (message.trim().is_empty(), amend) {
+            (true, false) => return refused("a commit needs a message"),
+            (true, true) => {
+                self.run(&["commit", "-q", "--amend", "--no-edit"])?;
+            }
+            (false, _) => {
+                let mut args = vec!["commit", "-q", "-F", "-"];
+                if amend {
+                    args.push("--amend");
+                }
+                self.feed(&args, message.as_bytes())?;
+            }
         }
-        let mut args = vec!["commit", "-q", "-F", "-"];
-        if amend {
-            args.push("--amend");
-        }
-        self.feed(&args, message.as_bytes())?;
         self.log(1, 0, false, None)?
             .into_iter()
             .next()

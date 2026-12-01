@@ -25,10 +25,12 @@ fixes, and formatting. It has run against clangd and sourcekit-lsp,
 which this Mac has. The Python and TypeScript servers the exit names
 are not installed, and drift does not fetch servers, so that clause
 has not run. What it owes is under M7. M8 is under way: the engine
-can do what section 7.8 lists by running git (`git.*`), and each thing
-it does is checked against git itself doing the same in a twin
-repository; nothing in the editor uses it yet. Spike reports are in
-[spikes/](spikes/).
+can do what section 7.8 lists by running git (`git.*`), each thing
+checked against git itself doing the same in a twin repository. Of
+that, a window shows where the checkout is and what has changed, and
+stages, unstages, discards, and commits by file. Hunks, a diff view,
+branches, stashes, history, and worktrees are in the engine and not
+yet in a window. Spike reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -590,6 +592,31 @@ As built so far, the engine's half:
   to a commit's first parent, another parent takes the line already
   waiting for it or a free column, and lines waiting for the same
   commit meet at it.
+
+As built so far, in the editor:
+
+- `Git` (DriftCore) is the commands as the shell uses them, one for a
+  session: asking gives back a number and calls a handler when the
+  answer comes, and a timer takes answers in only while something
+  asked is unanswered. A command that may have to be asked about
+  answers `.ask` with the engine's question, having done nothing.
+- **A window asks how its repository stands** when it is put on a
+  folder, when something in the folder changes, when it comes to the
+  front, and when it is told the repository was changed through this
+  engine. One asking at a time: wanted again meanwhile, it is asked
+  once more when the answer comes.
+- **Where the checkout is** is at the end of the status line: the
+  branch, how far it is ahead and behind, and how much has changed.
+- **The changes panel** (`ChangesPanelView`) goes where the tree is:
+  a line for a commit's message, where the checkout is, and the files
+  in conflict, then staged, then not, by path. Its list is a model
+  with no AppKit in it (`ChangesList`), whose selection stays on its
+  file when the file moves from one part to another.
+- **What git refuses is said in one line** (`Git.Failure.said`): the
+  line git marks `fatal:` or `error:`, or failing that the last thing
+  it said, never its advice.
+- **Discarding asks in an alert** whose first button, the one Return
+  presses, is Cancel.
 
 ### 7.9 Quick Look and Quick Edit (M6)
 
@@ -1288,8 +1315,40 @@ up with the same refs, index, status, stashes, worktrees, and files
 (`engine/crates/drift-git/tests`). Status is read from git's second
 format and checked against its first. Each destructive command is
 tested to change nothing until it is told it was asked about
-(`engine/crates/drift-kernel/tests/git.rs`). **The editor does not use
-any of it yet**: no window shows a branch or a change.
+(`engine/crates/drift-kernel/tests/git.rs`).
+
+Built, in the editor: a window on a folder that is in a repository
+says where the checkout is at the end of its status line. Show Changes
+(Ctrl+Shift+G) puts what has changed down the side. Stage, Unstage,
+Stage All, Unstage All, Discard Changes, Commit, and Amend Last Commit
+are in a Git menu; they act on the file selected in the list, or with
+the keyboard in the editor on the file in front. In the list Space
+stages or unstages, Return opens, and Delete discards, which asks
+first.
+
+Looked at in the running app, on the repository drift is written in:
+the status line said `brettbergin/m3-syntax, 14 changed`; the panel
+listed the fourteen; Space staged one, which moved under a Staged
+heading with the selection still on it, and Space again put it back;
+Return opened it. Looking found one fault: two long names in one
+folder were cut to the same text, since a name and its folder were
+shortened as one. A name now has the room it needs and the folder what
+is left. Committing and discarding were not done there, it being this
+repository; tests do both in repositories of their own, and nobody has
+yet seen the alert that discarding puts up.
+
+Still owed by the editor's use of git:
+- **Hunks and lines are not staged from a window**, and there is no
+  view of a file's changes: both are in the engine.
+- **Branches, stashes, fetch, pull, push, the log and its graph,
+  blame, the reflog, worktrees, and conflicts** are in the engine and
+  in no window.
+- **A commit's message is one line.**
+- **The tree does not show which files have changed.**
+- **Nothing turns git off**: there is no setting for it.
+- **A window on a folder inside a repository does not see a commit
+  made in a terminal** until it comes to the front: the folder it
+  watches does not hold the repository's own files.
 
 Still owed by the engine's half:
 - **Nothing marks the lines of an open file that have changed.** The

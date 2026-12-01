@@ -103,6 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         reloadTheme()
         if !options.contains("--smoke"), !options.contains("--benchmark"), !options.contains("--benchmark-preview") {
             findLanguageServers()
+            // What git says is taken in while anything asked of it is
+            // unanswered.
+            session?.git.listensWhenAsked = true
+        } else {
+            usesGit = false
         }
         // Light and dark each have their own scheme.
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
@@ -327,6 +332,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// missing.
     private var knowsWhereToolsAre = false
 
+    /// Whether windows ask git anything: not while the app is only
+    /// being started to be measured or checked.
+    private var usesGit = true
+
     /// Asks the person's login shell where their tools are, away from
     /// the main thread, and has the windows show their files to
     /// language servers once it is known. An app started from the Dock
@@ -339,6 +348,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                     guard let self else { return }
                     if let folders {
                         try? self.session?.languageServers.configure(path: folders)
+                        // git is looked for in the same places: the
+                        // one a person installed, before the system's.
+                        try? self.session?.git.configure(path: folders)
+                        for editor in self.editors { editor.refreshGit() }
                     } else {
                         DriftLog.note("the shell did not say where tools are; servers are looked for on the app's own path", category: "lsp")
                     }
@@ -715,6 +728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // A window from a saved session is then put back as it was.
         controller.wrapsLines = settings.softWrap
         controller.usesLanguageServers = settings.languageServers && knowsWhereToolsAre
+        controller.usesGit = usesGit
         controller.onClose = { [weak self] closed in
             guard let self else { return }
             editors.removeAll { $0 === closed }

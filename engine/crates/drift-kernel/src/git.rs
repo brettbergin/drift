@@ -551,7 +551,8 @@ struct CommitArgs {
     amend: bool,
 }
 
-/// Commits what is staged. Its answer is the commit.
+/// Commits what is staged. Its answer is the commit. Amending with an
+/// empty message keeps the message the last commit had.
 fn git_commit(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let CommitArgs {
         workspace,

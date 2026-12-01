@@ -1,0 +1,378 @@
+import AppKit
+import DriftCore
+
+/// What has changed in a checkout, drawn: a heading for each part
+/// (conflicts, staged, changes) and a line for each file under it, with
+/// a letter for what happened to it. Clicking a file selects it and a
+/// double click opens it. With the keyboard, the arrows move, Return
+/// opens, Space stages or unstages, and Delete discards.
+///
+/// It is as tall as its lines, and is meant to sit in a scroll view.
+@MainActor
+public final class ChangesListView: NSView {
+    /// A line of the list as it is drawn.
+    enum DisplayLine: Equatable {
+        /// A part's name, and how many files are in it.
+        case heading(String, Int)
+        /// The row of `changes` with this number.
+        case file(Int)
+    }
+
+    static let rowHeight: CGFloat = 22
+    /// Space above the first line.
+    private static let top: CGFloat = 4
+
+    /// The files, and which is selected.
+    public var changes = ChangesList(Git.Status(repository: false, root: "", head: Git.Head(), entries: [])) {
+        didSet { fit() }
+    }
+
+    public var theme: EditorTheme {
+        didSet { needsDisplay = true }
+    }
+
+    /// Open the file.
+    var onOpen: ((ChangesList.Row) -> Void)?
+    /// Stage it if it is not staged, unstage it if it is.
+    var onToggle: ((ChangesList.Row) -> Void)?
+    /// Throw its changes away.
+    var onDiscard: ((ChangesList.Row) -> Void)?
+    /// Give the editor the keyboard.
+    var onLeave: (() -> Void)?
+
+    public init(theme: EditorTheme) {
+        self.theme = theme
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override public var isFlipped: Bool { true }
+    override public var acceptsFirstResponder: Bool { true }
+
+    /// What is drawn, a line at a time: each part that has files, under
+    /// its heading.
+    var lines: [DisplayLine] {
+        var lines: [DisplayLine] = []
+        for section in ChangesList.Section.allCases {
+            let rows = changes.rows.indices.filter { changes.rows[$0].section == section }
+            guard !rows.isEmpty else { continue }
+            lines.append(.heading(section.title, rows.count))
+            lines.append(contentsOf: rows.map(DisplayLine.file))
+        }
+        return lines
+    }
+
+    /// Makes the view as tall as its lines, and at least as tall as the
+    /// scroll view it is in.
+    private func fit() {
+        let wanted = CGFloat(lines.count) * Self.rowHeight + 2 * Self.top
+        let height = max(wanted, enclosingScrollView?.contentSize.height ?? 0)
+        if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
+        needsDisplay = true
+    }
+
+    override public func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        fit()
+    }
+
+    override public func resize(withOldSuperviewSize oldSize: NSSize) {
+        super.resize(withOldSuperviewSize: oldSize)
+        fit()
+    }
+
+    override public func becomeFirstResponder() -> Bool {
+        needsDisplay = true
+        return true
+    }
+
+    override public func resignFirstResponder() -> Bool {
+        needsDisplay = true
+        return true
+    }
+
+    // MARK: Where things are
+
+    /// Where line number `index` is, in this view.
+    func lineFrame(_ index: Int) -> CGRect {
+        CGRect(x: 0, y: Self.top + CGFloat(index) * Self.rowHeight, width: bounds.width, height: Self.rowHeight)
+    }
+
+    private func line(at point: CGPoint) -> DisplayLine? {
+        let index = Int(((point.y - Self.top) / Self.rowHeight).rounded(.down))
+        let lines = lines
+        return point.y >= Self.top && lines.indices.contains(index) ? lines[index] : nil
+    }
+
+    // MARK: Acting
+
+    /// What a click at `point` does: on a file's line, selects it.
+    func click(at point: CGPoint) {
+        guard case let .file(row) = line(at: point) else { return }
+        changes.select(row)
+    }
+
+    /// Moves the selection as an arrow key would, and keeps it in view.
+    func move(by delta: Int) {
+        changes.move(by: delta)
+        if let selection = changes.selection, let line = lines.firstIndex(of: .file(selection)) {
+            scrollToVisible(lineFrame(line))
+        }
+    }
+
+    /// Opens the selected file.
+    func openSelected() {
+        if let row = changes.selected { onOpen?(row) }
+    }
+
+    /// Stages the selected file, or unstages it if it is staged.
+    func toggleSelected() {
+        if let row = changes.selected { onToggle?(row) }
+    }
+
+    /// Throws away the selected file's changes: whoever does it asks
+    /// first.
+    func discardSelected() {
+        if let row = changes.selected { onDiscard?(row) }
+    }
+
+    override public func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        click(at: convert(event.locationInWindow, from: nil))
+        if event.clickCount == 2 { openSelected() }
+    }
+
+    override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    override public func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .upArrow: move(by: -1)
+        case .downArrow: move(by: 1)
+        case .carriageReturn, .enter: openSelected()
+        case .delete, .backspace, .deleteForward: discardSelected()
+        default:
+            if event.charactersIgnoringModifiers == " " {
+                toggleSelected()
+            } else if event.keyCode == 53 {
+                onLeave?()
+            } else {
+                super.keyDown(with: event)
+            }
+        }
+    }
+
+    // MARK: Drawing
+
+    /// How the room on a file's line is shared between its name and
+    /// the folder written after it. The name has what it needs, since
+    /// it is the name that tells one file from another; the folder has
+    /// what is left, or nothing if that is too little to read.
+    static func share(name: CGFloat, folder: CGFloat, of room: CGFloat) -> (name: CGFloat, folder: CGFloat) {
+        let named = min(name, room)
+        let left = room - named - nameToFolder
+        return (named, left >= leastFolder ? min(folder, left) : 0)
+    }
+
+    /// The space between a name and its folder, and the least room a
+    /// folder is worth writing in.
+    private static let nameToFolder: CGFloat = 8
+    private static let leastFolder: CGFloat = 28
+
+    /// The color a file's letter is drawn in: added and unknown as
+    /// what is new, deleted and in conflict as what is wrong, the rest
+    /// as what has changed.
+    private func color(for letter: String) -> NSColor {
+        switch letter {
+        case "A", "?": theme.problemMarks.indices.contains(2) ? theme.problemMarks[2] : theme.text
+        case "D", "U": theme.problemMarks.first ?? theme.text
+        default: theme.problemMarks.indices.contains(1) ? theme.problemMarks[1] : theme.text
+        }
+    }
+
+    override public func draw(_ dirty: NSRect) {
+        let focused = window?.firstResponder === self
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        let fromTheFront = NSMutableParagraphStyle()
+        fromTheFront.lineBreakMode = .byTruncatingHead
+        for (index, line) in lines.enumerated() {
+            let frame = lineFrame(index)
+            guard frame.intersects(dirty) else { continue }
+            switch line {
+            case let .heading(title, count):
+                let text = NSAttributedString(string: "\(title)  \(count)", attributes: [
+                    .font: Rice.mono(11), .foregroundColor: theme.statusText,
+                ])
+                text.draw(at: CGPoint(x: 12, y: frame.midY - text.size().height / 2 + 1))
+            case let .file(number):
+                let row = changes.rows[number]
+                if number == changes.selection {
+                    let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+                    theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
+                    pill.fill()
+                }
+                let letter = NSAttributedString(string: row.letter, attributes: [
+                    .font: Rice.mono(12), .foregroundColor: color(for: row.letter),
+                ])
+                let height = letter.size().height
+                letter.draw(at: CGPoint(x: 14, y: frame.midY - height / 2))
+                // The name, and fainter after it the folder it is in:
+                // cut at its front, where folders are most alike.
+                let name = NSAttributedString(string: row.name, attributes: [
+                    .font: Rice.mono(12), .foregroundColor: theme.text.withAlphaComponent(0.9), .paragraphStyle: style,
+                ])
+                let folder = NSAttributedString(string: row.folder, attributes: [
+                    .font: Rice.mono(11), .foregroundColor: theme.statusText, .paragraphStyle: fromTheFront,
+                ])
+                let room = Self.share(
+                    name: ceil(name.size().width), folder: ceil(folder.size().width), of: max(0, frame.maxX - 42)
+                )
+                name.draw(in: CGRect(x: 32, y: frame.midY - height / 2, width: room.name, height: height))
+                if room.folder > 0 {
+                    folder.draw(in: CGRect(
+                        x: 32 + room.name + Self.nameToFolder, y: frame.midY - height / 2 + 1, width: room.folder, height: height
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// The changes panel: down the left of a window on a folder, in the
+/// tree's place. A line for a commit's message with the button that
+/// commits, one line on where the checkout is, and the list of what has
+/// changed.
+///
+/// It holds what was typed and says what was pressed. Asking git is the
+/// window's business.
+@MainActor
+public final class ChangesPanelView: NSView, NSTextFieldDelegate {
+    private let messageBox: BoxedField
+    /// What to say of the commit.
+    public var messageField: NSTextField { messageBox.field }
+    public let commitButton: ChipButton
+    /// Where the checkout is: "main, 2 ahead, 3 changed".
+    public let summaryLabel = NSTextField(labelWithString: "")
+    /// What has changed.
+    public let list: ChangesListView
+    private let scroll = NSScrollView()
+
+    /// Commit what is staged with the message.
+    var onCommit: (() -> Void)?
+    /// Give the editor the keyboard.
+    var onLeave: (() -> Void)?
+
+    public var theme: EditorTheme {
+        didSet {
+            messageBox.theme = theme
+            commitButton.theme = theme
+            list.theme = theme
+            summaryLabel.textColor = theme.statusText
+            needsDisplay = true
+        }
+    }
+
+    public init(theme: EditorTheme) {
+        self.theme = theme
+        messageBox = BoxedField(placeholder: "Message for a commit", theme: theme)
+        commitButton = ChipButton("Commit", tip: "Commit what is staged", theme: theme)
+        list = ChangesListView(theme: theme)
+        super.init(frame: .zero)
+
+        summaryLabel.font = Rice.mono(11)
+        summaryLabel.textColor = theme.statusText
+        summaryLabel.lineBreakMode = .byTruncatingTail
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        list.autoresizingMask = [.width]
+        scroll.documentView = list
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        for view in [messageBox, commitButton, summaryLabel, scroll] { addSubview(view) }
+        commitButton.target = self
+        commitButton.action = #selector(commitPressed(_:))
+        messageField.delegate = self
+
+        let edge: CGFloat = 10
+        NSLayoutConstraint.activate([
+            messageBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            messageBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge),
+            commitButton.leadingAnchor.constraint(equalTo: messageBox.trailingAnchor, constant: 6),
+            commitButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            commitButton.centerYAnchor.constraint(equalTo: messageBox.centerYAnchor),
+
+            summaryLabel.topAnchor.constraint(equalTo: messageBox.bottomAnchor, constant: 8),
+            summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge + 2),
+            summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            summaryLabel.heightAnchor.constraint(equalToConstant: 14),
+
+            scroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 4),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        // A panel with no width yet must not show its insides.
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable)
+    public required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override public func draw(_ dirty: NSRect) {
+        // The line between the panel and the panes.
+        theme.divider.withAlphaComponent(0.6).setFill()
+        NSRect(x: bounds.maxX - 1, y: dirty.minY, width: 1, height: dirty.height).fill()
+    }
+
+    /// Shows how the repository stands: what has changed, and where
+    /// the checkout is. Nil, or a status of no repository, is a folder
+    /// that is in none.
+    func show(_ status: Git.Status?) {
+        guard let status, status.repository, let summary = status.summary else {
+            list.changes.update(Git.Status(repository: false, root: "", head: Git.Head(), entries: []))
+            summaryLabel.stringValue = "This folder is not in a git repository"
+            return
+        }
+        list.changes.update(status)
+        summaryLabel.stringValue = status.entries.isEmpty ? "\(summary), nothing changed" : summary
+    }
+
+    /// Puts the keyboard in the list, on a file.
+    func enterList() {
+        window?.makeFirstResponder(list)
+        if list.changes.selection == nil { list.move(by: 1) }
+    }
+
+    @objc private func commitPressed(_: Any?) {
+        onCommit?()
+    }
+
+    /// Return commits; the down arrow goes into the list; Escape gives
+    /// the editor the keyboard.
+    public func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch NSStringFromSelector(selector) {
+        case "insertNewline:":
+            onCommit?()
+            return true
+        case "moveDown:":
+            enterList()
+            return true
+        case "cancelOperation:":
+            onLeave?()
+            return true
+        default:
+            return false
+        }
+    }
+}

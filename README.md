@@ -24,7 +24,11 @@ fetches one): what they find wrong is underlined, and they are asked
 where a name is defined and used, who calls it, what it is, what could
 be typed, and for renames, fixes, and formatting (M7; run against
 clangd and sourcekit-lsp, not yet against Python or TypeScript
-servers). There is no git yet (M8). The build plan is
+servers). A window on a folder in a git repository says which branch
+is checked out, and Ctrl+Shift+G lists what has changed, to stage,
+unstage, discard, and commit by file (M8, under way: hunks, a view of
+a file's changes, branches, history, and worktrees are in the engine
+and not yet in a window). The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 

@@ -30,6 +30,9 @@ public final class EngineSession {
     /// session hears.
     public private(set) lazy var languageServers = LanguageServers(session: self)
 
+    /// The session's git: what every window of the session asks.
+    public private(set) lazy var git = Git(session: self)
+
     // MARK: Commands
 
     private struct Request<Arguments: Encodable>: Encodable {
