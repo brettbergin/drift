@@ -874,7 +874,7 @@ fn track(said: &str) -> (u32, u32) {
 /// Each line of the file is a line that names its commit and its
 /// number, then (the first time a commit is met) lines about the
 /// commit, then the line itself after a tab.
-fn blame_lines(printed: &[u8]) -> Vec<BlameLine> {
+pub(crate) fn blame_lines(printed: &[u8]) -> Vec<BlameLine> {
     #[derive(Default, Clone)]
     struct About {
         author: String,

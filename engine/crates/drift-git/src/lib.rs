@@ -27,6 +27,9 @@ mod repo;
 mod run;
 mod status;
 
+#[cfg(test)]
+mod random_tests;
+
 pub use diff::{Direction, FileDiff, Hunk, Line, LineKind};
 pub use lines::{Changed, ChangedKind, changed, within};
 pub use log::{Commit, GraphRow, graph};
