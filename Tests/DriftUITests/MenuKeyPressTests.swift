@@ -12,6 +12,9 @@ import Testing
 @MainActor
 @Suite("Menu keys, pressed")
 struct MenuKeyPressTests {
+    private static let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
     private func window(_ text: String) throws -> EditorWindowController {
         _ = NSApplication.shared
         let controller = EditorWindowController(
@@ -84,6 +87,26 @@ struct MenuKeyPressTests {
         // With Shift a letter arrives as a capital.
         #expect(try press("D", code: 2, [.command, .shift], in: menu))
         #expect(controller.editors.count == 2, "Split Down")
+    }
+
+    @Test("F12 goes to a definition, and Control+- and Control+Shift+- go back and forward")
+    func navigationKeys() throws {
+        // A document that is its own folder, as far as names go: line 0
+        // defines `one`, and line 2 calls it.
+        let controller = try window("def one():\n    pass\none()\n")
+        try controller.editorDocument.session.configureSyntax(
+            packs: Self.root.appendingPathComponent("packs"), grammars: Self.root.appendingPathComponent("build/grammars")
+        )
+        try controller.editorDocument.setLanguage("python")
+        controller.goTo(TextPosition(line: 2, column: 1))
+        let menu = menu(aimedAt: [controller.editor, controller])
+        #expect(try press("F12", code: 111, [], in: menu))
+        #expect(try controller.editorDocument.info().caret == TextPosition(line: 0, column: 4))
+        #expect(try press("-", code: 27, [.control], in: menu))
+        #expect(try controller.editorDocument.info().caret == TextPosition(line: 2, column: 1))
+        // With Shift the key arrives as an underscore.
+        #expect(try press("_", code: 27, [.control, .shift], in: menu))
+        #expect(try controller.editorDocument.info().caret == TextPosition(line: 0, column: 4))
     }
 
     @Test("A key no command has does nothing")

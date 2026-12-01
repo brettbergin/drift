@@ -25,6 +25,9 @@ pub struct Found {
     pub positions: Vec<usize>,
     /// Higher is better. Only comparable between matches of one query.
     pub score: i64,
+    /// Which of the paths that were looked through this is, from 0:
+    /// for a list in which two can be alike, such as names.
+    pub index: usize,
 }
 
 /// What a query found.
@@ -349,10 +352,12 @@ pub fn rank<S: AsRef<str> + Sync>(paths: &[S], query: &str, limit: usize) -> Ran
             matches: paths
                 .iter()
                 .take(limit)
-                .map(|path| Found {
+                .enumerate()
+                .map(|(index, path)| Found {
                     path: path.as_ref().to_string(),
                     positions: Vec::new(),
                     score: 0,
+                    index,
                 })
                 .collect(),
             total: paths.len(),
@@ -422,6 +427,7 @@ pub fn rank<S: AsRef<str> + Sync>(paths: &[S], query: &str, limit: usize) -> Ran
                 path: path.to_string(),
                 positions: in_utf16(path, &places),
                 score,
+                index,
             }
         })
         .collect();

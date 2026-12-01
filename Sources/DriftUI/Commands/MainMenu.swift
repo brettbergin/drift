@@ -134,6 +134,11 @@ public enum MainMenu {
             ShellCommand("go.line", "Go to Line...", #selector(EditorWindowController.showGoToLine(_:)), "ctrl+g"),
             ShellCommand("go.symbol", "Go to Symbol...", #selector(EditorWindowController.showGoToSymbol(_:)), "cmd+shift+o"),
             ShellCommand("go.matching_bracket", "Go to Matching Bracket", #selector(EditorView.goToMatchingBracket(_:)), "cmd+shift+\\"),
+            ShellCommand("go.definition", "Go to Definition", #selector(EditorWindowController.goToDefinition(_:)), "f12"),
+            ShellCommand("go.references", "Find References", #selector(EditorWindowController.findReferences(_:)), "shift+f12"),
+            ShellCommand("go.symbol_in_folder", "Go to Symbol in Folder...", #selector(EditorWindowController.showGoToSymbolInFolder(_:)), "cmd+opt+o"),
+            ShellCommand("go.back", "Back", #selector(EditorWindowController.goBack(_:)), "ctrl+-"),
+            ShellCommand("go.forward", "Forward", #selector(EditorWindowController.goForward(_:)), "ctrl+shift+-"),
         ]),
         ("Project", [
             ShellCommand("task.run", "Run Task...", #selector(EditorWindowController.showRunTask(_:)), "cmd+shift+b"),

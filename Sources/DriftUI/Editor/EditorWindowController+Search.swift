@@ -88,6 +88,7 @@ extension EditorWindowController {
     /// gives way to the next one looked at.
     func showHit(_ path: String, _ hit: SearchHit, takeKeyboard: Bool) {
         guard let workspace, let window else { return }
+        if takeKeyboard { recordJump() }
         let keyboard = window.firstResponder
         guard let document = try? EditorDocument.open(path: workspace.path(of: path), in: workspace.session) else {
             // Gone, or not readable, since it was found. Opening it to

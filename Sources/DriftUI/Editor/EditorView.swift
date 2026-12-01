@@ -34,6 +34,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Called when Escape is pressed with only one cursor. True if
     /// whoever listens used the key.
     public var onEscape: ((EditorView) -> Bool)?
+    /// Called after a click with Command held has put the caret where
+    /// it was made.
+    public var onCommandClick: ((EditorView) -> Void)?
     /// Whether the view only shows its text: a preview. It moves,
     /// selects, copies, folds, and scrolls as ever; it takes no typing,
     /// deleting, pasting, or undoing, and draws no caret.
@@ -1997,6 +2000,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         let position = self.position(at: point)
         if event.modifierFlags.contains(.option) {
             perform { try document.addCursor(position) }
+            return
+        }
+        if event.modifierFlags.contains(.command), event.clickCount == 1 {
+            perform { try document.setCursor(position) }
+            onCommandClick?(self)
             return
         }
         switch event.clickCount {

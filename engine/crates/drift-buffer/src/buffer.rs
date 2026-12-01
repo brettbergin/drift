@@ -10,7 +10,8 @@ use std::ops::Range;
 use drift_rope::Rope;
 
 use crate::boundary::{
-    find, floor_grapheme, next_grapheme, prev_grapheme, word_around, word_left, word_right,
+    Class, chars_backward, chars_forward, class, find, floor_grapheme, next_grapheme,
+    prev_grapheme, word_around, word_left, word_right,
 };
 use crate::edit::{Bias, Changes, Edit, TextChange, Transaction};
 use crate::history::{EditKind, History, Step};
@@ -770,6 +771,38 @@ impl Buffer {
     pub fn select_all(&mut self) {
         self.views[self.current] = Selections::single(Selection::new(0, self.text.len_bytes()));
         self.history.seal();
+    }
+
+    /// The word `offset` is in, or is at the end of: letters, digits,
+    /// and underscores, which is what a name is made of. None where
+    /// there is no word: in space, or among punctuation.
+    #[must_use]
+    pub fn word_at(&self, offset: usize) -> Option<Range<usize>> {
+        let text = &self.text;
+        let offset = text.floor_char_boundary(offset.min(text.len_bytes()));
+        let is_word = |ch: char| class(ch) == Class::Word;
+        let in_word = text.char_at(offset).is_some_and(is_word);
+        let after_word = chars_backward(text, offset)
+            .next()
+            .is_some_and(|(_, ch)| is_word(ch));
+        if !in_word && !after_word {
+            return None;
+        }
+        let mut start = offset;
+        for (at, ch) in chars_backward(text, offset) {
+            if !is_word(ch) {
+                break;
+            }
+            start = at;
+        }
+        let mut end = offset;
+        for (at, ch) in chars_forward(text, offset) {
+            if !is_word(ch) {
+                break;
+            }
+            end = at + ch.len_utf8();
+        }
+        Some(start..end)
     }
 
     /// Selects the word at `offset`, as a double click does.

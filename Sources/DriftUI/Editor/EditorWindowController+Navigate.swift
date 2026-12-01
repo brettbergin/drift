@@ -1,0 +1,216 @@
+import AppKit
+import DriftCore
+
+// Getting around by name: Go to Definition, Find References, Go to
+// Symbol in Folder, and Back and Forward through the places jumps were
+// made from.
+//
+// All of it goes by the folder's symbol index, which knows names and
+// not meanings: what is found is everything called that, and which of
+// several is meant is a guess the window makes only when it is a safe
+// one (`DefinitionChoice`).
+
+extension EditorWindowController {
+    // MARK: Places
+
+    /// Where the caret is, as somewhere to come back to.
+    func currentPlace() -> JumpPlace? {
+        guard let info = try? editorDocument.info() else { return nil }
+        return JumpPlace(path: info.path, document: editorDocument.id, position: info.caret)
+    }
+
+    /// A jump is about to be made from where the caret is.
+    func recordJump() {
+        if let here = currentPlace() {
+            jumps.record(leaving: here)
+        }
+    }
+
+    /// Goes to the start of `line`, counted from 0, remembering where
+    /// from.
+    func jump(toLine line: UInt64) {
+        recordJump()
+        goTo(line: line)
+    }
+
+    /// Goes to `position` in the document in front, remembering where
+    /// from.
+    func jump(to position: TextPosition) {
+        recordJump()
+        goTo(position)
+    }
+
+    /// Opens the folder's file at `path`, remembering where from.
+    func jump(toFile path: String) {
+        recordJump()
+        openFile(path)
+    }
+
+    /// Shows `place`: its file, opened again if its tab was closed,
+    /// with the caret where it was. False if it can no longer be gone
+    /// to: a file that is gone, a document that was thrown away.
+    private func show(_ place: JumpPlace) -> Bool {
+        if let path = place.path {
+            guard let document = try? EditorDocument.open(path: path, in: editorDocument.session) else { return false }
+            openInPlaceOfBlank(document)
+        } else {
+            guard let tab = tabs.first(where: { $0.id == place.document }) else { return false }
+            select(tab)
+        }
+        goTo(place.position)
+        window?.makeFirstResponder(editor)
+        return true
+    }
+
+    /// Goes back to where the last jump was made from.
+    @objc public func goBack(_: Any?) {
+        guard let here = currentPlace() else { return }
+        while let place = jumps.back(from: here) {
+            if show(place) { return }
+        }
+    }
+
+    /// Goes forward again, to where Back was pressed.
+    @objc public func goForward(_: Any?) {
+        while let place = jumps.forward() {
+            if show(place) { return }
+        }
+    }
+
+    // MARK: Go to Definition
+
+    /// The name at the caret and what to do about its definitions, or
+    /// nil where there is no name.
+    ///
+    /// A document that is not one of the folder's files answers for
+    /// what it defines itself, ahead of the folder; its own definitions
+    /// have no path.
+    func definitionChoice() -> (name: String, choice: DefinitionChoice)? {
+        guard let name = (try? editorDocument.wordAtCaret()) ?? nil, let info = try? editorDocument.info() else {
+            return nil
+        }
+        let inFolder = info.path.flatMap { workspace?.relativePath(of: $0) }
+        var definitions: [FolderSymbol] = []
+        if inFolder == nil {
+            let own = (try? editorDocument.outline()) ?? []
+            definitions = own.filter { $0.name == name }.map {
+                FolderSymbol(name: $0.name, kind: $0.kind, path: "", line: $0.line, column: $0.column)
+            }
+        }
+        if let workspace, let found = try? workspace.definitions(of: name, near: inFolder) {
+            definitions += found.definitions
+        }
+        return (name, DefinitionChoice.among(definitions, from: inFolder ?? "", at: info.caret))
+    }
+
+    /// Goes to `symbol`, remembering where from. A symbol with no path
+    /// is in the document in front.
+    func jump(to symbol: FolderSymbol) {
+        recordJump()
+        if !symbol.path.isEmpty {
+            guard let workspace else { return }
+            openFile(symbol.path)
+            // A file that could not be opened has said so; the caret
+            // of whatever is in front stays where it is.
+            guard (try? editorDocument.info())?.path == workspace.path(of: symbol.path) else { return }
+        }
+        goTo(symbol.position)
+        window?.makeFirstResponder(editor)
+    }
+
+    /// `symbols` as rows of a list: each its name, with what it is and
+    /// where beside it. Choosing one goes to it.
+    func definitionItems(_ symbols: [FolderSymbol]) -> [PaletteItem] {
+        symbols.map { symbol in
+            let detail = symbol.path.isEmpty ? "\(symbol.kind)   Ln \(symbol.line + 1)" : SymbolRows.detail(symbol)
+            return PaletteItem(title: symbol.name, detail: detail) { [weak self] in self?.jump(to: symbol) }
+        }
+    }
+
+    /// Goes to where the name at the caret is defined. One definition
+    /// is gone to; so is the one in the file being read; several that
+    /// are no likelier than each other are a list to choose from.
+    @objc public func goToDefinition(_: Any?) {
+        guard let asked = definitionChoice() else {
+            say("No name at the caret")
+            return
+        }
+        switch asked.choice {
+        case .none:
+            say("No definition of \(asked.name)")
+        case .here:
+            say("\(asked.name) is defined here")
+        case let .go(symbol):
+            jump(to: symbol)
+        case let .choose(symbols):
+            showList(definitionItems(symbols), placeholder: "Definitions of \(asked.name)", emptyMessage: nil)
+        }
+    }
+
+    // MARK: Go to Symbol in Folder
+
+    /// What the folder defines that `query` fits, best first, as rows
+    /// of a list: each a name, with what it is and where beside it.
+    func folderSymbolResults(_ query: String) -> [PaletteModel.Result] {
+        guard let workspace, let found = try? workspace.symbols(matching: query, limit: 50) else { return [] }
+        return found.symbols.map { symbol in
+            // The engine counts a name's letters in UTF-16 units; a row
+            // marks characters.
+            var places: [Int: Int] = [:]
+            var units = 0
+            for (index, character) in symbol.name.enumerated() {
+                places[units] = index
+                units += character.utf16.count
+            }
+            let item = PaletteItem(title: symbol.name, detail: SymbolRows.detail(symbol)) { [weak self] in
+                self?.jump(to: symbol)
+            }
+            return PaletteModel.Result(item: item, positions: symbol.positions.compactMap { places[$0] })
+        }
+    }
+
+    /// What Go to Symbol in Folder shows: a list that asks the folder
+    /// what it defines as you type.
+    func symbolFinder() -> PaletteModel {
+        guard workspace != nil else {
+            return PaletteModel(items: [], emptyMessage: "Open a folder to find what it defines")
+        }
+        let model = PaletteModel { [weak self] query in self?.folderSymbolResults(query) ?? [] }
+        model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
+        return model
+    }
+
+    /// Opens a list of what the folder's files define; choosing one
+    /// goes to it.
+    @objc public func showGoToSymbolInFolder(_: Any?) {
+        guard let window, palette == nil else { return }
+        let controller = PaletteController(model: symbolFinder(), theme: theme, placeholder: "Go to a symbol in the folder")
+        controller.onClose = { [weak self] in self?.palette = nil }
+        palette = controller
+        controller.show(over: window)
+    }
+
+    // MARK: Find References
+
+    /// Looks through the folder for the name at the caret, whole and as
+    /// it is written, and lists what it finds in the search panel, with
+    /// the keyboard in the list.
+    ///
+    /// It is a search for the word, so it finds the name wherever it is
+    /// written, in a comment as much as in a call.
+    @objc public func findReferences(_: Any?) {
+        guard workspace != nil else { return }
+        guard let name = (try? editorDocument.wordAtCaret()) ?? nil else {
+            say("No name at the caret")
+            return
+        }
+        let panel = searchPanel
+        panel.field.stringValue = name
+        panel.regexButton.isOn = false
+        panel.caseButton.isOn = true
+        panel.wordButton.isOn = true
+        showSide(.search)
+        search.start()
+        window?.makeFirstResponder(panel.list)
+    }
+}

@@ -16,8 +16,10 @@ under M5. That is the daily-driver threshold, except for what M1 to M5
 still owe. M6 is built and measured, and has not been looked at: the
 space-bar preview shows a file in its language inside its budget and
 hands it to Quick Edit, by what its log says; nobody has yet seen it
-in the panel. What it owes is under M6. Spike reports are in
-[spikes/](spikes/).
+in the panel. What it owes is under M6. M7 is under way: the symbol
+index is built, and Go to Definition, Find References, Go to Symbol in
+Folder, and Back and Forward go by it; no language server is spoken to
+yet. Spike reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -400,6 +402,27 @@ every pane of every window draws them from the same place.
   installing.
 - Jump list (back/forward), peek, breadcrumbs, go to symbol.
 
+As built so far, the half that needs no server:
+
+- The index is in the kernel (`symbols.*`). Each file a pack can read
+  is parsed with the pack's grammar and asked what it defines, as a
+  document's outline is, on threads of its own; a file that has not
+  changed since it was last asked is not asked again, and what is open
+  and unsaved answers for its own file. Answers come from the last
+  pass that finished, so a name is found a moment late and never half
+  found.
+- It knows names, not meanings. Two things called the same are two
+  definitions of one name, so Go to Definition goes to the only
+  definition, or to the one in the file being read, and puts up a list
+  when several are no likelier than each other (`DefinitionChoice`).
+  That guess is what a server will replace.
+- References are a search, not an index: Find References is Find in
+  Files for the whole name, capitals and all, in the search panel. It
+  finds the name in a comment as readily as in a call. The plan said
+  tag queries would give references; they give calls only, which is
+  less than the search finds and no more exact.
+- Back and Forward (`JumpList`) work as a browser's do. A place is a
+  line of a file; it does not follow edits made above it.
 ### 7.7 Flow: source to sink (M9)
 
 - **Graph:** functions and call sites as nodes and edges. An edge is
@@ -1025,6 +1048,29 @@ Exit: against a scripted fake server, every supported request round
 trips; against real Python and TypeScript servers, go to definition,
 references, and call hierarchy work in fixture projects; with no server
 the symbol index still answers.
+
+Under way. Built: the symbol index, and the commands that go by it
+alone (`go.definition`, F12 or a click with Command held;
+`go.references`, Shift+F12; `go.symbol_in_folder`, Cmd+Opt+O;
+`go.back` and `go.forward`, Ctrl+- and Ctrl+Shift+-). The last clause
+of the exit is met: with no server the index answers. Looked at in the
+running app on a folder of a Python, a Rust, and a TypeScript file:
+the list of the folder's symbols narrowed as typed, Go to Definition
+opened the one file that defines a name with the caret on it, Back
+returned, and Find References listed five places in four files.
+
+Still owed by this half:
+- **Peek and breadcrumbs.** Neither is built. The outline knows where
+  a thing's name is and not where the thing ends, which breadcrumbs
+  need.
+- **A place does not follow edits.** Back goes to the line a jump was
+  made from by its number; lines added above it since move what is
+  there.
+- **The list of symbols does not refill while the folder is still
+  being read.** It asks again when you type, as the file finder does.
+- **The index is never measured.** `make bench` does not hold it to a
+  limit, and nothing says how long a large folder takes.
+- **A file over 2 MB defines nothing**, as far as the index knows.
 
 **M8 - Git and worktrees.** Section 7.8.
 Exit: in scripted fixture repos, status, staging by hunk, commit, branch,

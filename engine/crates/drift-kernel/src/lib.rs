@@ -22,6 +22,7 @@ mod document;
 mod estimate;
 mod fold;
 mod search;
+mod symbols;
 mod syntax;
 mod viewport;
 mod workspace;
@@ -131,6 +132,9 @@ pub struct Engine {
     searches: BTreeMap<u64, (u64, Search)>,
     /// What is picked out in every document's text, by slot.
     highlights: BTreeMap<u8, Highlight>,
+    /// What each open folder's files define, by the folder's id. Made
+    /// the first time it is asked for.
+    symbols: BTreeMap<u64, symbols::SymbolIndex>,
 }
 
 impl Default for Engine {
@@ -152,12 +156,14 @@ impl Engine {
             workspaces: BTreeMap::new(),
             searches: BTreeMap::new(),
             highlights: BTreeMap::new(),
+            symbols: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()
             .chain(workspace::COMMANDS)
             .chain(search::COMMANDS)
             .chain(fold::COMMANDS)
+            .chain(symbols::COMMANDS)
         {
             engine.register(*command);
         }

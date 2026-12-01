@@ -547,6 +547,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // Escape in the text puts the find bar away, and closes a
         // Quick Edit window.
         pane.onEscape = { [weak self] _ in self?.escapePressed() ?? false }
+        // A click with Command held, which has put the caret there,
+        // goes to the definition of what was clicked.
+        pane.onCommandClick = { [weak self] _ in self?.goToDefinition(nil) }
     }
 
     /// Only one pane among several fades when it loses the keyboard.
@@ -563,6 +566,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             && other.document.state?.revision != revision {
             other.documentChangedInAnotherView()
         }
+        // What was said about where the caret was is said no longer.
+        notice = nil
         refresh()
     }
 
@@ -592,6 +597,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func select(_ tab: WindowTab) {
         guard tabs.contains(where: { $0 === tab }), let pane = grid.pane(of: editor) else { return }
         show(tab, in: pane)
+        notice = nil
         refresh()
         onStateChange?()
     }
@@ -701,6 +707,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
         }
         stop(running.removeValue(forKey: tab.id))
+        // A document with no file cannot be come back to once closed.
+        jumps.forget { $0.path == nil && $0.document == tab.id }
         // Closing the document closes every view of it.
         try? tab.document.close()
         tabs.remove(at: index)
@@ -878,9 +886,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // There is a sidebar to show only on a folder.
             item.state = workspace != nil && wantsSidebar ? .on : .off
             return workspace != nil
-        case #selector(showFindInFiles(_:)), #selector(showFiles(_:)):
-            // And only a folder to search.
+        case #selector(showFindInFiles(_:)), #selector(showFiles(_:)), #selector(findReferences(_:)),
+             #selector(showGoToSymbolInFolder(_:)):
+            // And only a folder to search, or to know the names of.
             return workspace != nil
+        case #selector(goBack(_:)):
+            return jumps.canGoBack
+        case #selector(goForward(_:)):
+            return jumps.canGoForward
         case #selector(clearPins(_:)):
             return !pinBar.pins.isEmpty
         case #selector(openInFullWindow(_:)):
@@ -907,7 +920,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.title = currentTab.title
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
-        status.stringValue = Self.statusLine(info)
+        status.stringValue = [notice, Self.statusLine(info)].compactMap(\.self).joined(separator: "   ")
         reloadTabBar()
         revealCurrent()
         updateFindLabel()
@@ -933,7 +946,29 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     // MARK: The palette
 
-    private var palette: PaletteController?
+    /// The places jumps were made from: where Back goes (see
+    /// EditorWindowController+Navigate.swift).
+    var jumps = JumpList()
+
+    /// Something to say at the start of the status line until the
+    /// caret next moves: that a name has no definition, say.
+    private(set) var notice: String?
+
+    /// Says `notice` in the status line until the caret next moves.
+    func say(_ notice: String) {
+        self.notice = notice
+        refresh()
+    }
+
+    var palette: PaletteController?
+
+    /// Whether a list is up over the window, waiting for a choice.
+    var isShowingPalette: Bool { palette != nil }
+
+    /// Puts away whatever list is up, choosing nothing.
+    func dismissPalette() {
+        palette?.close()
+    }
 
     /// Opens the command palette: everything in the menus, by typing.
     @objc public func showCommandPalette(_: Any?) {
@@ -949,7 +984,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         guard let window, palette == nil, let menu = NSApp.mainMenu else { return }
         let skipped = [#selector(showCommandPalette(_:)), #selector(showGoToLine(_:))]
         let model = PaletteModel(items: PaletteItem.items(from: menu, skipping: skipped))
-        model.onGoToLine = { [weak self] line in self?.goTo(line: line) }
+        model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         let controller = PaletteController(model: model, theme: theme)
         controller.onClose = { [weak self] in self?.palette = nil }
         palette = controller
@@ -973,7 +1008,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 units += character.utf16.count
             }
             let marked = match.positions.compactMap { places[$0 - before] }
-            let item = PaletteItem(title: name, detail: folder) { [weak self] in self?.openFile(match.path) }
+            let item = PaletteItem(title: name, detail: folder) { [weak self] in self?.jump(toFile: match.path) }
             return PaletteModel.Result(item: item, positions: marked)
         }
     }
@@ -985,7 +1020,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return PaletteModel(items: [], emptyMessage: "Open a folder to find files in it")
         }
         let model = PaletteModel { [weak self] query in self?.fileResults(query) ?? [] }
-        model.onGoToLine = { [weak self] line in self?.goTo(line: line) }
+        model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         return model
     }
 
@@ -1124,7 +1159,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     func symbolItems() -> [PaletteItem] {
         let symbols = (try? editorDocument.outline()) ?? []
         return Outline.rows(symbols).map { row in
-            PaletteItem(title: row.title, detail: row.detail) { [weak self] in self?.goTo(row.position) }
+            PaletteItem(title: row.title, detail: row.detail) { [weak self] in self?.jump(to: row.position) }
         }
     }
 
@@ -1171,10 +1206,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         showList(languageItems(), placeholder: "Set the language", emptyMessage: nil)
     }
 
-    private func showList(_ items: [PaletteItem], placeholder: String, emptyMessage: String?) {
+    func showList(_ items: [PaletteItem], placeholder: String, emptyMessage: String?) {
         guard let window, palette == nil else { return }
         let model = PaletteModel(items: items, emptyMessage: emptyMessage)
-        model.onGoToLine = { [weak self] line in self?.goTo(line: line) }
+        model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         let controller = PaletteController(model: model, theme: theme, placeholder: placeholder)
         controller.onClose = { [weak self] in self?.palette = nil }
         palette = controller
@@ -1453,16 +1488,24 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    private func show(_ error: any Error, doing what: String) {
+    /// Says that something could not be done, and why. An alert,
+    /// unless a test listens instead: an alert nobody can answer stops
+    /// a test for good.
+    public var tell: (_ message: String, _ detail: String) -> Void = { message, detail in
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "drift could not \(what) \"\(window?.title ?? "this document")\"."
-        if case let EngineError.command(_, message) = error {
-            alert.informativeText = message
-        } else {
-            alert.informativeText = "\(error)"
-        }
+        alert.messageText = message
+        alert.informativeText = detail
         alert.runModal()
+    }
+
+    func show(_ error: any Error, doing what: String) {
+        let message = "drift could not \(what) \"\(window?.title ?? "this document")\"."
+        if case let EngineError.command(_, detail) = error {
+            tell(message, detail)
+        } else {
+            tell(message, "\(error)")
+        }
     }
 
     // MARK: Closing

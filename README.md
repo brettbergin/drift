@@ -15,8 +15,11 @@ finder, what kind of project it is, and its tasks. Find works in a
 document and across the folder, with replace in both and pins that
 keep a term picked out everywhere. The installed app previews source
 files when you press Space in Finder and opens them in a small Quick
-Edit window (M6: built and measured, not yet looked at). There is no
-language server and no git yet; those are M7 and M8. The build plan is
+Edit window (M6: built and measured, not yet looked at). F12 goes to
+where a name is defined in the folder, by an index of what every file
+defines; Shift+F12 lists where it is used, Cmd+Opt+O finds a symbol by
+typing, and Ctrl+- goes back. There is no language server yet (the
+rest of M7) and no git (M8). The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 

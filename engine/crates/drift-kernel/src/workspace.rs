@@ -85,6 +85,9 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     let WorkspaceArgs { workspace } = parse(args)?;
     engine.workspace(workspace)?;
     engine.workspaces.remove(&workspace);
+    // And what its files define: letting go of that calls off any pass
+    // over them.
+    engine.symbols.remove(&workspace);
     Ok(Value::Null)
 }
 
