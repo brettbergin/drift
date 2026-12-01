@@ -16,10 +16,16 @@ under M5. That is the daily-driver threshold, except for what M1 to M5
 still owe. M6 is built and measured, and has not been looked at: the
 space-bar preview shows a file in its language inside its budget and
 hands it to Quick Edit, by what its log says; nobody has yet seen it
-in the panel. What it owes is under M6. M7 is under way: the symbol
-index is built, and Go to Definition, Find References, Go to Symbol in
-Folder, and Back and Forward go by it; no language server is spoken to
-yet. Spike reports are in [spikes/](spikes/).
+in the panel. What it owes is under M6. M7 is built, with one clause
+of its exit unmet: an index of names answers at once, and a window
+starts the language servers its folder's packs name, shows what they
+find wrong, and asks them where a name is defined and used, who calls
+it, what it is, and what could be typed, and makes their renames,
+fixes, and formatting. It has run against clangd and sourcekit-lsp,
+which this Mac has. The Python and TypeScript servers the exit names
+are not installed, and drift does not fetch servers, so that clause
+has not run. What it owes is under M7. Spike reports are in
+[spikes/](spikes/).
 
 ## 1. Summary
 
@@ -462,6 +468,42 @@ As built, the engine's half of the client:
   writes down everything it is sent. The exit's "every supported
   request round trips" is `engine/crates/drift-kernel/tests/lsp.rs`
   against it.
+
+As built, the editor's half:
+
+- **A window shows a server the files of its folder.** A file opened
+  inside the folder a window is on is shown to its language's server
+  (`LanguageServers` in DriftCore, `EditorWindowController+Servers`).
+  A file opened on its own gets none, and neither does a Quick Edit
+  window: a server is started for a project, and a lone file's folder
+  may be anything.
+- **Servers are looked for where the shell would look.** An app
+  started from Finder is given a search path with none of the user's
+  tools on it, so drift asks the login shell for its own, once, off the
+  main thread (`ShellPath`), tells the engine, and only then lets
+  windows start servers. `languages.servers = false` starts none.
+- **The index answers when the server does not.** Go to Definition
+  asks the server and waits 0.6 seconds; if it says nothing, refuses,
+  or has not answered by then, the index answers as it did before
+  there was a server. Find References asks the server, and with
+  nothing from it is the search for the whole name. Implementations,
+  type definitions, and callers have no such second answer: with no
+  server those commands are dimmed.
+- **What is wrong is drawn under its text**, a wavy line for an error
+  or a warning and dots for the rest, counted in the status line,
+  stepped through, and listed for the whole folder.
+- **A hover, a signature, and the completions are small windows by the
+  caret.** A hover's Markdown is shown as plain text with its marks
+  taken off (`HoverText`); drift has nothing that renders Markdown.
+  Completions narrow in the editor as more is typed (what starts with
+  it, then what holds its letters in order), and the server is asked
+  again only when it said it held some back (`CompletionList`).
+- **An edit that reaches a file that is not open asks first.** It is
+  written to disk, where no window's undo reaches.
+- **Answers are read through `JSONValue`**, whose objects are coded as
+  dictionaries so that the session's snake-case key handling leaves a
+  server's own keys alone.
+
 ### 7.7 Flow: source to sink (M9)
 
 - **Graph:** functions and call sites as nodes and edges. An edge is
@@ -1088,8 +1130,9 @@ trips; against real Python and TypeScript servers, go to definition,
 references, and call hierarchy work in fixture projects; with no server
 the symbol index still answers.
 
-Under way. Built: the symbol index, and the commands that go by it
-alone (`go.definition`, F12 or a click with Command held;
+Built, with the second clause of the exit unmet (the real Python and
+TypeScript servers, below). Built first: the symbol index, and the
+commands that go by it alone (`go.definition`, F12 or a click with Command held;
 `go.references`, Shift+F12; `go.symbol_in_folder`, Cmd+Opt+O;
 `go.back` and `go.forward`, Ctrl+- and Ctrl+Shift+-). The last clause
 of the exit is met: with no server the index answers. Looked at in the
@@ -1107,8 +1150,34 @@ tokens; and so do the things a server asks of its client. Against the
 real servers this Mac has: clangd went to a definition, listed four
 uses, named both callers of a function, said what a name is, renamed a
 function in four places, and reported an undeclared name at its line
-and column; sourcekit-lsp went to a definition. **The editor does not
-use any of it yet**: no window starts a server.
+and column; sourcekit-lsp went to a definition.
+
+Built, in the editor (section 7.6): a window on a folder starts the
+servers its files' packs name. What one finds wrong is underlined,
+counted in the status line, stepped through (F8, Shift+F8), and listed
+(Cmd+Shift+M). Go to Definition, Go to Implementation (Cmd+F12), Go to
+Type Definition, Find References, and Show Callers (Ctrl+Shift+H) and
+Callees ask the server. Hover (Cmd+Shift+I, or the pointer at rest),
+signature help, and completions (as a name is typed, or Ctrl+Space)
+come up by the caret. Rename Symbol (F2), Quick Fix (Cmd+.), and Format
+Document (Ctrl+Shift+F) make the server's edits, and Restart Language
+Servers starts them again. With no server, or a slow or silent one, Go
+to Definition and Find References answer as they did before.
+
+Looked at in the running app against clangd, on a C file in a folder:
+an undeclared name was underlined in red and the status line said
+`1 error`; hover said what a function is; F12 went to its definition;
+typing three letters of a name brought up a list, Return took `helper`
+from it, and clangd's next findings (`2 errors, 1 warning`) showed at
+once. Looking found four faults no test had: the hover went away when
+another app came forward, a pointer at rest put away a hover asked for
+by key, a hover showed its Markdown marks, and the selected completion
+could not be read. Each now has a test that fails without its fix;
+the first checks what AppKit is told, since a test cannot leave its
+app.
+Rename, quick fix, formatting,
+callers, the problems list, and semantic colors have not been looked
+at in the running app; tests drive them against the scripted server.
 
 Still owed by the client:
 - **Python and TypeScript, which the exit names, have never run.**
@@ -1129,6 +1198,21 @@ Still owed by the client:
   grammar already colors.
 - **drift keeps no settings for servers.** One that asks for its
   configuration is told there is none.
+
+Still owed by the editor's use of servers:
+- **A file opened on its own gets no server**, and neither does a
+  Quick Edit window. Only the files of a window's folder do.
+- **A server's own trigger characters are not read.** Signature help
+  is asked for after `(` and `,`, and completions after `.` and as a
+  name is typed, whatever the server says sets it off.
+- **A completion shows its name, its kind, and what the server puts
+  beside it, not its documentation.**
+- **A hover is plain text.** Markdown's marks are taken off, not
+  rendered: no bold, no links.
+- **Only clangd has been looked at in the running app**, and of what
+  it does only the errors, hover, definition, and completion.
+- **Nothing lists the servers and how each is doing.** One that is
+  missing or has stopped is said once in the status line.
 
 Still owed by the half that needs no server:
 - **Peek and breadcrumbs.** Neither is built. The outline knows where

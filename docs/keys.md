@@ -107,11 +107,24 @@ terminal split an editor.
 | `go.line` | Go to Line... | `ctrl+g` |
 | `go.symbol` | Go to Symbol...: a list of what the file defines (functions, classes, headings); choosing one goes to it | `cmd+shift+o` |
 | `go.matching_bracket` | Go to Matching Bracket: each cursor by a bracket goes to just before its partner | `cmd+shift+\` |
-| `go.definition` | Go to Definition: go to where the name at the caret is defined in the folder. One definition is gone to, and so is the one in the file being read; several that are no likelier than each other are a list. A click on a name with Command held does the same | `f12` |
-| `go.references` | Find References: look through the folder for the name at the caret, whole and as it is written, and list every place in the search panel | `shift+f12` |
+| `go.definition` | Go to Definition: go to where the name at the caret is defined. The file's language server is asked, if it has one; if that has nothing to say, or takes too long, the folder's own index of names answers: one definition is gone to, and so is the one in the file being read; several that are no likelier than each other are a list. A click on a name with Command held does the same | `f12` |
+| `go.references` | Find References: list every place the name at the caret is used, in the search panel: where the file's language server says, or with no server every place in the folder the name is written, whole and as it is | `shift+f12` |
+| `go.implementation` | Go to Implementation: where the name at the caret is implemented, as its language server has it | `cmd+f12` |
+| `go.type_definition` | Go to Type Definition: where the type of the name at the caret is defined, as its language server has it | |
+| `go.callers` | Show Callers: a list of who calls the function at the caret, as its language server has it; choosing one goes to where it calls | `ctrl+shift+h` |
+| `go.callees` | Show Callees: a list of whom the function at the caret calls; choosing one goes to it | |
 | `go.symbol_in_folder` | Go to Symbol in Folder...: a list of what the folder's files define that narrows as you type some of a name | `cmd+opt+o` |
 | `go.back` | Back: return to where the last jump was made from (a definition, a symbol, a line, a file, a search result) | `ctrl+-` |
 | `go.forward` | Forward: go again to where Back was pressed | `ctrl+shift+-` |
+| `code.hover` | Show Hover: say, in a panel by the caret, what is wrong there and what the file's language server says of the name; so does resting the pointer on a name | `cmd+shift+i` |
+| `code.complete` | Complete: list what the file's language server says could be typed at the caret. The list also comes up as you type a name, and narrows as you type more; Return or Tab takes the one selected, Escape puts it away | `ctrl+space` |
+| `code.rename` | Rename Symbol...: change the name at the caret everywhere its language server says it is used. A change to a file that is not open is asked about first, since it is written to disk | `f2` |
+| `code.quick_fix` | Quick Fix...: a list of what the file's language server offers to do about what is selected, or where the caret is | `cmd+.` |
+| `code.format` | Format Document: lay the file out as its language server would; one step to undo | `ctrl+shift+f` |
+| `code.restart_servers` | Restart Language Servers: let every language server go and start them again | |
+| `problem.next` | Next Problem: go to the next thing a language server found wrong in the file, and say what it is in the status line | `f8` |
+| `problem.previous` | Previous Problem | `shift+f8` |
+| `problem.list` | Show Problems...: a list of what language servers have found wrong in every file, the worst first in each; choosing one goes to it | `cmd+shift+m` |
 | `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
 | `window.minimize` | Minimize | `cmd+m` |

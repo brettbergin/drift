@@ -37,6 +37,20 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Called after a click with Command held has put the caret where
     /// it was made.
     public var onCommandClick: ((EditorView) -> Void)?
+    /// Called after something is typed: a key, or what an input method
+    /// made of several. Not for a paste.
+    public var onType: ((EditorView, String) -> Void)?
+    /// Asked before a key that moves the caret, breaks the line,
+    /// indents, or cancels does so, with the command's name
+    /// (`moveDown:`): true if whoever listens used the key, as a list
+    /// of completions under the caret does.
+    public var onAssistKey: ((EditorView, String) -> Bool)?
+    /// Called when the pointer has rested over the text for a moment,
+    /// with where in the text it is.
+    public var onPointerRest: ((EditorView, TextPosition) -> Void)?
+    private var restTimer: Timer?
+    /// How long the pointer rests before that is said, in seconds.
+    static let restDelay: TimeInterval = 0.6
     /// Whether the view only shows its text: a preview. It moves,
     /// selects, copies, folds, and scrolls as ever; it takes no typing,
     /// deleting, pasting, or undoing, and draws no caret.
@@ -1012,6 +1026,12 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         rect(at: caret)
     }
 
+    /// Where a caret at `position` would be drawn, in view coordinates:
+    /// where something about that place goes.
+    public func rect(of position: TextPosition) -> NSRect {
+        rect(at: position)
+    }
+
     /// Where a caret at `position` is drawn, in view coordinates.
     private func rect(at position: TextPosition) -> NSRect {
         if wrapsLines {
@@ -1477,6 +1497,39 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         context.fillPath()
     }
 
+    /// Draws what a language server found wrong as a line under the
+    /// text in `cells`: wavy for an error or a warning, dotted for what
+    /// is less than that, in the theme's color for how bad it is
+    /// (`rank`: 0 for an error, up to 3 for a hint).
+    private func drawProblemMark(_ rank: Int, under cells: CGRect, in context: CGContext) {
+        guard theme.problemMarks.indices.contains(rank), cells.width > 0 else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setStrokeColor(theme.problemMarks[rank].cgColor)
+        context.setLineWidth(1)
+        // The view is flipped: the bottom of the line is its largest y.
+        let base = cells.maxY - 2
+        let path = CGMutablePath()
+        if rank < 2 {
+            // Up and down, two points to a stroke.
+            let (step, rise): (CGFloat, CGFloat) = (2, 1.5)
+            var x = cells.minX
+            var up = false
+            path.move(to: CGPoint(x: x, y: base + rise))
+            while x < cells.maxX {
+                x = min(x + step, cells.maxX)
+                path.addLine(to: CGPoint(x: x, y: up ? base + rise : base - rise))
+                up.toggle()
+            }
+        } else {
+            context.setLineDash(phase: 0, lengths: [1.5, 2])
+            path.move(to: CGPoint(x: cells.minX, y: base))
+            path.addLine(to: CGPoint(x: cells.maxX, y: base))
+        }
+        context.addPath(path)
+        context.strokePath()
+    }
+
     /// Draws one mark behind the text it is on, which is in `cells`: a
     /// bracket and its partner in a box, what is being looked for and
     /// what is pinned each on a color of its own.
@@ -1487,8 +1540,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             return
         }
         if kind >= DRIFT_MARK_ERROR {
-            // What a language server found wrong is drawn under the
-            // text, not behind it.
+            drawProblemMark(Int(kind - DRIFT_MARK_ERROR), under: cells, in: context)
             return
         }
         let color: NSColor
@@ -1732,6 +1784,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// that has no meaning here is ignored.
     override public func doCommand(by selector: Selector) {
         let name = NSStringFromSelector(selector)
+        if let onAssistKey, onAssistKey(self, name) { return }
         if isReadOnly, Self.deletions[name] != nil || Self.edits.contains(name) {
             return
         }
@@ -1891,6 +1944,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         } else {
             perform { try document.insert(text) }
         }
+        onType?(self, text)
     }
 
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -2061,11 +2115,27 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     }
 
     override public func mouseMoved(with event: NSEvent) {
-        isPointerInMargin = convert(event.locationInWindow, from: nil).x < textOrigin.x
+        let point = convert(event.locationInWindow, from: nil)
+        isPointerInMargin = point.x < textOrigin.x
+        // Resting on the text for a moment asks about what is there.
+        restTimer?.invalidate()
+        restTimer = nil
+        guard onPointerRest != nil, !isPointerInMargin, bounds.contains(point) else { return }
+        restTimer = Timer.scheduledTimer(withTimeInterval: Self.restDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerRested(at: point) }
+        }
+    }
+
+    /// The pointer has been at `point` for a moment.
+    private func pointerRested(at point: NSPoint) {
+        guard window?.isKeyWindow == true else { return }
+        onPointerRest?(self, position(at: point))
     }
 
     override public func mouseExited(with _: NSEvent) {
         isPointerInMargin = false
+        restTimer?.invalidate()
+        restTimer = nil
     }
 
     override public func scrollWheel(with event: NSEvent) {

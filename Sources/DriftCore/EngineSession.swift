@@ -26,6 +26,10 @@ public final class EngineSession {
         drift_engine_free(handle)
     }
 
+    /// The session's language servers: the one set every window of the
+    /// session hears.
+    public private(set) lazy var languageServers = LanguageServers(session: self)
+
     // MARK: Commands
 
     private struct Request<Arguments: Encodable>: Encodable {

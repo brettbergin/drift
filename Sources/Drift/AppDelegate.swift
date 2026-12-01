@@ -101,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         reloadKeys()
         reloadSettings()
         reloadTheme()
+        if !options.contains("--smoke"), !options.contains("--benchmark"), !options.contains("--benchmark-preview") {
+            findLanguageServers()
+        }
         // Light and dark each have their own scheme.
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.reloadTheme() }
@@ -311,6 +314,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             for editor in editors { editor.wrapsLines = settings.softWrap }
         }
         updates?.asksByItself = settings.checksForUpdates
+        if settings.languageServers != before.languageServers {
+            useLanguageServers()
+        }
+    }
+
+    // MARK: Language servers
+
+    /// Whether the search path of the person's shell has been asked
+    /// for and answered, or given up on. Until then no window shows a
+    /// file to a server: a server that is there would be said to be
+    /// missing.
+    private var knowsWhereToolsAre = false
+
+    /// Asks the person's login shell where their tools are, away from
+    /// the main thread, and has the windows show their files to
+    /// language servers once it is known. An app started from the Dock
+    /// is given a search path with nothing a person installed on it.
+    private func findLanguageServers() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let folders = ShellPath.ask()
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if let folders {
+                        try? self.session?.languageServers.configure(path: folders)
+                    } else {
+                        DriftLog.note("the shell did not say where tools are; servers are looked for on the app's own path", category: "lsp")
+                    }
+                    self.knowsWhereToolsAre = true
+                    self.useLanguageServers()
+                }
+            }
+        }
+    }
+
+    /// Has every window use language servers, or not, as the settings
+    /// say; and lets them all go if not.
+    private func useLanguageServers() {
+        let wanted = settings.languageServers && knowsWhereToolsAre
+        for editor in editors {
+            editor.usesLanguageServers = wanted
+            if wanted { editor.attachToServers() }
+        }
+        if !settings.languageServers { try? session?.languageServers.stop() }
     }
 
     // MARK: Languages
@@ -667,6 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         let controller = EditorWindowController(document: document, theme: theme)
         // A window from a saved session is then put back as it was.
         controller.wrapsLines = settings.softWrap
+        controller.usesLanguageServers = settings.languageServers && knowsWhereToolsAre
         controller.onClose = { [weak self] closed in
             guard let self else { return }
             editors.removeAll { $0 === closed }

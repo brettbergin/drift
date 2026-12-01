@@ -33,6 +33,9 @@ TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/
 # makes everything that imports CDrift rebuild and relink.
 engine:
 	$(CARGO) build $(CARGO_FLAGS) -p drift-ffi $(if $(filter release,$(CONFIG)),--release)
+	@# The scripted language server the shell's tests start. Not part
+	@# of the app, so not built for a release.
+	$(if $(filter release,$(CONFIG)),,$(CARGO) build $(CARGO_FLAGS) -p drift-kernel --bin drift-fake-lsp)
 	@mkdir -p build/engine
 	@if ! cmp -s $(ENGINE_LIB) $(LINKED_LIB); then \
 		cp $(ENGINE_LIB) $(LINKED_LIB); \

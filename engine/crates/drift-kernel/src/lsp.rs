@@ -17,7 +17,7 @@
 //! it was found in, so that it moves as the text does until the server
 //! says again.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use drift_buffer::{Buffer, IndentStyle, file};
 use drift_lsp::client::{Client, Event, RpcError, State, initialize_params};
-use drift_lsp::read::{self, Diagnostic, Severity, Span, TextEdit, WorkspaceEdit};
+use drift_lsp::read::{self, Diagnostic, Location, Severity, Span, TextEdit, WorkspaceEdit};
 use drift_lsp::uri::file_uri;
 use drift_rope::Rope;
 use drift_syntax::Role;
@@ -132,6 +132,25 @@ enum What {
 }
 
 impl What {
+    /// Everything that can be asked for by name, in the order it is
+    /// listed in.
+    const ASKED: &[What] = &[
+        Self::Hover,
+        Self::Definition,
+        Self::TypeDefinition,
+        Self::Implementation,
+        Self::References,
+        Self::Completion,
+        Self::SignatureHelp,
+        Self::Rename,
+        Self::CodeActions,
+        Self::Format,
+        Self::CallHierarchy,
+        Self::IncomingCalls,
+        Self::OutgoingCalls,
+        Self::Execute,
+    ];
+
     /// What an answer says it is an answer to.
     fn name(self) -> &'static str {
         match self {
@@ -258,6 +277,14 @@ impl Server {
             State::Stopped => ("stopped", None),
             State::Failed(why) => ("failed", Some(why.clone())),
         };
+        // What it can be asked, once it has said what it can do.
+        let can: Option<Vec<&str>> = (*self.client.state() == State::Running).then(|| {
+            What::ASKED
+                .iter()
+                .filter(|what| self.can(**what))
+                .map(|what| what.name())
+                .collect()
+        });
         json!({
             "id": self.id,
             "name": self.name,
@@ -265,6 +292,7 @@ impl Server {
             "state": state,
             "message": message,
             "progress": self.progress.values().next(),
+            "can": can,
         })
     }
 
@@ -544,6 +572,38 @@ fn in_bytes(text: &Rope, edits: &[TextEdit]) -> Vec<(std::ops::Range<usize>, Str
             (start..end.max(start), edit.text.clone())
         })
         .collect()
+}
+
+/// A line longer than this is shown in part: the part around the place
+/// on it that is being shown.
+const MOST_LINE_SHOWN: usize = 300;
+
+/// The line of `text` numbered `line`, to show a place on it at
+/// `column`: the line, and where in it the place is, in UTF-16 units.
+/// Of a very long line, the part around the place. None if there is no
+/// such line.
+fn line_around(text: &Rope, line: u64, column: u64) -> Option<(String, u64)> {
+    let number = usize::try_from(line).ok()?;
+    if number >= text.len_lines() {
+        return None;
+    }
+    let range = text.line_range(number);
+    let at = offset_in(text, line, column);
+    let (start, end) = if range.len() <= MOST_LINE_SHOWN {
+        (range.start, range.end)
+    } else {
+        // Some of what is before it, to read it by, and more of what
+        // is after.
+        let start =
+            text.floor_char_boundary(at.saturating_sub(MOST_LINE_SHOWN / 4).max(range.start));
+        let end = text.floor_char_boundary((start + MOST_LINE_SHOWN).min(range.end));
+        (start, end)
+    };
+    let before = text.slice_to_string(start..at.clamp(start, end));
+    Some((
+        text.slice_to_string(start..end),
+        before.encode_utf16().count() as u64,
+    ))
 }
 
 /// Why changes could not be made to a text.
@@ -1102,6 +1162,43 @@ impl Engine {
             .push_back(json!({"type": "tokens", "doc": id}));
     }
 
+    /// `places`, each with the line it is on, to show: as the text is
+    /// in the editor for a file that is open, and as it is on disk for
+    /// one that is not.
+    fn lsp_shown(&self, places: &[Location]) -> Vec<Value> {
+        // Each file that is not open is read once.
+        let mut read: HashMap<&str, Option<Rope>> = HashMap::new();
+        places
+            .iter()
+            .map(|place| {
+                let path = Path::new(&place.path);
+                let open = self
+                    .documents
+                    .values()
+                    .find(|document| document.path() == Some(path))
+                    .map(|document| document.buffer.text());
+                let text = match open {
+                    Some(text) => Some(text),
+                    None => read
+                        .entry(place.path.as_str())
+                        .or_insert_with(|| {
+                            file::load(path)
+                                .ok()
+                                .filter(|loaded| !loaded.is_binary)
+                                .map(|loaded| loaded.text)
+                        })
+                        .as_ref(),
+                };
+                let around =
+                    text.and_then(|text| line_around(text, place.span.line, place.span.column));
+                let mut shown = to_json(place);
+                shown["text"] = json!(around.as_ref().map(|(line, _)| line));
+                shown["text_column"] = json!(around.as_ref().map(|(_, column)| column));
+                shown
+            })
+            .collect()
+    }
+
     /// What a server answered, in drift's shape for what was asked.
     fn lsp_result(&mut self, asked: &Asked, value: &Value) -> Value {
         let server = asked.server;
@@ -1124,7 +1221,7 @@ impl Engine {
         match asked.what {
             What::Hover => to_json(&read::hover(value)),
             What::Definition | What::TypeDefinition | What::Implementation | What::References => {
-                json!({"locations": read::locations(value)})
+                json!({"locations": self.lsp_shown(&read::locations(value))})
             }
             What::Completion => to_json(&read::completions(value)),
             What::SignatureHelp => to_json(&read::signature_help(value)),

@@ -725,6 +725,8 @@ fn where_a_name_is_defined_declared_and_implemented_are_places() {
             json!({"locations": [{
                 "path": project.path("b.demo"),
                 "line": 0, "column": 0, "end_line": 0, "end_column": 5,
+                // And the line it is on, to show.
+                "text": "other", "text_column": 0,
             }]}),
             "{command}"
         );
@@ -770,6 +772,59 @@ fn references_are_places_with_or_without_the_definition_itself() {
         sent[1]["params"]["context"],
         json!({"includeDeclaration": false})
     );
+}
+
+#[test]
+fn a_place_comes_with_its_line_to_show_as_the_text_is_now() {
+    let long = format!("{}needle{}\n", "x".repeat(500), "y".repeat(500));
+    let project = Project::new(
+        json!({
+            "capabilities": {"referencesProvider": true},
+            "replies": {"textDocument/references": {"result": [
+                {"uri": "$uri", "range": range(1, 6, 1, 11)},
+                {"uri": "$root/b.demo", "range": range(1, 4, 1, 9)},
+                {"uri": "$root/long.demo", "range": range(0, 500, 0, 506)},
+                {"uri": "$root/gone.demo", "range": range(0, 0, 0, 1)},
+            ]}},
+        }),
+        &[
+            ("a.demo", A),
+            ("b.demo", "first\n    total here\n"),
+            ("long.demo", &long),
+        ],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    // What is open is shown as it is in the editor, saved or not.
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 0}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "  "}),
+    );
+    let asked = run(&mut engine, "lsp.references", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    let found = got["result"]["locations"].as_array().unwrap();
+    assert_eq!(found.len(), 4);
+    assert_eq!(found[0]["text"], "  print(total)");
+    assert_eq!(found[0]["text_column"], 6);
+    // What is not open is read from its file.
+    assert_eq!(found[1]["text"], "    total here");
+    assert_eq!(found[1]["text_column"], 4);
+    // Of a very long line, the part around the place, and where the
+    // place is in that part.
+    let text = found[2]["text"].as_str().unwrap();
+    let at = found[2]["text_column"].as_u64().unwrap() as usize;
+    assert!(text.len() < 400, "{} bytes", text.len());
+    assert_eq!(&text[at..at + 6], "needle");
+    assert!(at > 0, "something before it, to read it by");
+    // A file that is not there has no line to show, and is still a place.
+    assert_eq!(found[3]["text"], Value::Null);
+    assert_eq!(found[3]["path"], project.path("gone.demo"));
 }
 
 #[test]
@@ -1084,6 +1139,39 @@ fn what_a_server_said_it_cannot_do_is_not_asked_of_it() {
     assert_eq!(
         methods(&sent),
         vec!["initialize", "initialized", "textDocument/didOpen"]
+    );
+}
+
+#[test]
+fn a_server_says_what_it_can_be_asked_once_it_has_said_what_it_can_do() {
+    let project = Project::new(
+        json!({"capabilities": {
+            "hoverProvider": true,
+            "definitionProvider": {"workDoneProgress": true},
+            "referencesProvider": false,
+            "callHierarchyProvider": true,
+        }}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(opened["server"]["can"], Value::Null, "not known yet");
+    events_until(&mut engine, is_running);
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(
+        status["servers"][0]["can"],
+        json!([
+            "hover",
+            "definition",
+            "call_hierarchy",
+            "incoming_calls",
+            "outgoing_calls"
+        ])
     );
 }
 

@@ -167,6 +167,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         layOutSidebar()
         revealed = nil
         refresh()
+        // What was open before the window had a folder may be a file
+        // of it.
+        attachToServers()
     }
 
     /// Opens the file at `path`, a path from the folder's root, in a
@@ -550,6 +553,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // A click with Command held, which has put the caret there,
         // goes to the definition of what was clicked.
         pane.onCommandClick = { [weak self] _ in self?.goToDefinition(nil) }
+        // What is typed may ask a language server something; a list of
+        // completions takes the keys that are its own; and a pointer
+        // at rest asks what is under it.
+        pane.onType = { [weak self] view, text in self?.typed(text, in: view) }
+        pane.onAssistKey = { [weak self] view, key in self?.assistKey(key, in: view) ?? false }
+        pane.onPointerRest = { [weak self] view, position in self?.pointerRested(at: position, in: view) }
     }
 
     /// Only one pane among several fades when it loses the keyboard.
@@ -568,6 +577,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         // What was said about where the caret was is said no longer.
         notice = nil
+        if view === editor { assistAfterChange() }
         refresh()
     }
 
@@ -590,12 +600,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let current = tabs.firstIndex { $0 === currentTab } ?? tabs.count - 1
         tabs.insert(tab, at: current + 1)
         select(tab)
+        // After it is in front: what there is to say about its server
+        // is said of the document being looked at.
+        attachToServer(tab)
         return tab
     }
 
     /// Shows `tab`'s document in the pane with the keyboard.
     public func select(_ tab: WindowTab) {
         guard tabs.contains(where: { $0 === tab }), let pane = grid.pane(of: editor) else { return }
+        closeAssist()
         show(tab, in: pane)
         notice = nil
         refresh()
@@ -890,6 +904,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(showGoToSymbolInFolder(_:)):
             // And only a folder to search, or to know the names of.
             return workspace != nil
+        case #selector(goToNextProblem(_:)), #selector(goToPreviousProblem(_:)):
+            return hasProblemsHere
+        case #selector(showCallers(_:)), #selector(showCallees(_:)), #selector(goToImplementation(_:)),
+             #selector(goToTypeDefinition(_:)):
+            // Only a language server knows these.
+            return servers.isServing(editorDocument)
+        case #selector(renameSymbol(_:)):
+            return canAskServer(.rename)
+        case #selector(quickFix(_:)):
+            return canAskServer(.codeActions)
+        case #selector(formatDocument(_:)):
+            return canAskServer(.format)
+        case #selector(restartLanguageServers(_:)):
+            return servers.canRestart
+        case #selector(askForCompletions(_:)):
+            return canAskServer(.completion)
         case #selector(goBack(_:)):
             return jumps.canGoBack
         case #selector(goForward(_:)):
@@ -920,7 +950,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.title = currentTab.title
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
-        status.stringValue = [notice, Self.statusLine(info)].compactMap(\.self).joined(separator: "   ")
+        let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
+        status.stringValue = [notice, wrong, Self.statusLine(info)].compactMap(\.self).joined(separator: "   ")
         reloadTabBar()
         revealCurrent()
         updateFindLabel()
@@ -949,6 +980,61 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The places jumps were made from: where Back goes (see
     /// EditorWindowController+Navigate.swift).
     var jumps = JumpList()
+
+    /// What a language server has been asked for this window and not
+    /// yet answered: where a name is, or who calls it (see
+    /// EditorWindowController+ServerNavigate.swift).
+    var pendingNavigation: LanguageServers.RequestID?
+    /// What to do if the server asked has nothing to say.
+    var navigationFallback: (() -> Void)?
+    /// Counts the askings, so that an answer knows whether it is still
+    /// the one wanted.
+    var navigationToken = 0
+    var navigationTimer: Timer?
+    /// What is being shown, or asked for, by the caret: a hover, a
+    /// signature, completions (see EditorWindowController+Assist.swift).
+    var assist = AssistState()
+    /// The panel by the caret that says something.
+    let tip = TipController()
+    /// The panel under the caret that lists what could be typed.
+    let completionPanel = CompletionController()
+
+    /// A change a language server has been asked for and has not yet
+    /// answered: a rename, a fix, a reformat (see
+    /// EditorWindowController+ServerEdit.swift).
+    var pendingEdit: LanguageServers.RequestID?
+    /// The name Rename Symbol was last asked about.
+    var renameStart: String?
+    /// The fixes last put up as a list to choose from.
+    var lastActions: [LanguageServers.CodeAction]?
+    /// Asks before a change by a language server that writes files
+    /// that are not open. An alert, unless a test answers for it.
+    public var confirmEdit: (EditQuestion) -> Bool = { question in
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = question.message
+        alert.informativeText = question.detail
+        alert.addButton(withTitle: "Change")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// The places last put up as a list to choose from.
+    var lastPlaces: [LanguageServers.Location]?
+    /// The calls last put up as a list to choose from.
+    var lastCalls: [LanguageServers.Call]?
+
+    /// Whether this window shows its files to language servers. The
+    /// app turns it off where the settings say to, and until it knows
+    /// where a person's servers are to be found.
+    public var usesLanguageServers = true
+
+    /// How this window is told what the language servers say, while it
+    /// is (see EditorWindowController+Servers.swift).
+    var serverObserver: LanguageServers.ObserverID?
+    /// The languages whose server was found to be missing and said so:
+    /// it is said once.
+    var toldMissing: Set<String> = []
 
     /// Something to say at the start of the status line until the
     /// caret next moves: that a name has no definition, say.
@@ -1531,6 +1617,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func windowWillClose(_: Notification) {
         for entry in running.values { stop(entry) }
         running = [:]
+        stopHearingServers()
+        navigationTimer?.invalidate()
+        closeAssist()
         // What this window was picking out is no longer wanted.
         search.stop()
         if !findBar.isHidden || showsSearch { try? editorDocument.session.clearHighlight(slot: 0) }

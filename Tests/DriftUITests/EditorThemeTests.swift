@@ -22,6 +22,26 @@ struct EditorThemeTests {
         return String(format: "#%02x%02x%02x", Int((rgb.redComponent * 255).rounded()), Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
     }
 
+    @Test("A selected row of a list is a selection: it takes the color text has on one, where the theme has one")
+    func rowColors() {
+        var theme = EditorTheme.standard
+        theme.text = NSColor(srgbRed: 0.9, green: 0.9, blue: 0.9, alpha: 1)
+        theme.statusText = NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+        theme.selectionText = NSColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1)
+        // A row that is not selected: the text's color, a little back.
+        #expect(hex(theme.rowColors(selected: false).text) == "#e6e6e6")
+        #expect(theme.rowColors(selected: false).text.alphaComponent < 1)
+        #expect(hex(theme.rowColors(selected: false).detail) == "#808080")
+        // One that is: what reads on a selection.
+        #expect(hex(theme.rowColors(selected: true).text) == "#1a1a1a")
+        #expect(hex(theme.rowColors(selected: true).detail) == "#1a1a1a")
+        #expect(theme.rowColors(selected: true).detail.alphaComponent < 1)
+        // A theme that does not say: the text's own color, at full.
+        theme.selectionText = nil
+        #expect(hex(theme.rowColors(selected: true).text) == "#e6e6e6")
+        #expect(theme.rowColors(selected: true).text.alphaComponent == 1)
+    }
+
     @Test("Every syntax role has its color from the scheme, with theme.toml's on top")
     func syntaxColors() throws {
         var appearance = GhosttyAppearance()

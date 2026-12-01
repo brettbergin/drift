@@ -32,6 +32,17 @@ struct SettingsTests {
         #expect(settings("[editor]\nsoft_wrap = true\n").diagnostics.isEmpty)
     }
 
+    @Test("Whether language servers are started is read from the languages table, and they are unless it says not")
+    func languageServers() {
+        #expect(Settings().languageServers)
+        #expect(!settings("[languages]\nservers = false\n").languageServers)
+        #expect(settings("languages.servers = true").languageServers)
+        #expect(settings("[languages]\nservers = false\n").diagnostics.isEmpty)
+        let wrong = settings("[languages]\nservers = \"no\"\n")
+        #expect(wrong.languageServers, "a value that is not one changes nothing")
+        #expect(wrong.diagnostics.map(\.message) == ["languages.servers is true or false, without quotes"])
+    }
+
     @Test("Settings that say the same are equal, however the file was written")
     func equality() {
         #expect(settings("[editor]\nsoft_wrap = true") == settings("# mine\neditor.soft_wrap = true"))

@@ -1,0 +1,360 @@
+import AppKit
+import DriftCore
+
+// What a language server says while you read and type, in small panels
+// by the caret: what a name is (hover), how a function is called
+// (signature help), and what could be typed next (completion).
+//
+// The server is asked and never waited for. Each asking has a number;
+// an answer whose number is no longer the latest of its kind, or that
+// is about somewhere the caret no longer is, is not shown.
+
+/// What a window is in the middle of showing, or asking, by the caret.
+struct AssistState {
+    enum Tip {
+        case hover
+        case signature
+    }
+
+    /// What the panel that says something is saying.
+    var tip: Tip?
+    /// Whether what it is saying was asked for by the pointer coming
+    /// to rest, and not from the keyboard.
+    var tipByPointer = false
+    /// The line the panel is about: a signature is put away when the
+    /// caret leaves it.
+    var tipLine: UInt64 = 0
+    var pendingHover: LanguageServers.RequestID?
+    var pendingSignature: LanguageServers.RequestID?
+    var pendingCompletion: LanguageServers.RequestID?
+    /// The last thing asked, of any kind.
+    var last: LanguageServers.RequestID?
+    /// Counts the askings of each kind, so that an answer knows whether
+    /// it is still the one wanted.
+    var hoverToken = 0
+    var signatureToken = 0
+    var completionToken = 0
+    /// The completions on offer, while there are any.
+    var completions: CompletionList?
+    /// The revision of the text the list was last fitted to: the same
+    /// revision at the next change means the caret moved, and no more.
+    var revision: UInt64 = 0
+}
+
+extension EditorWindowController {
+    /// What a language server was last asked for the caret and has not
+    /// yet answered.
+    var pendingAssist: LanguageServers.RequestID? {
+        [assist.pendingHover, assist.pendingSignature, assist.pendingCompletion].contains(assist.last) ? assist.last : nil
+    }
+
+    var isShowingTip: Bool { tip.isShown }
+    var tipText: String? { tip.text }
+    var tipEmphasis: NSRange? { tip.emphasis }
+
+    var isShowingCompletions: Bool { assist.completions != nil }
+    var completionSelection: Int { assist.completions?.selection ?? 0 }
+
+    /// The completions on offer, as the list shows them: each with what
+    /// kind of thing it is and what the server adds.
+    var completionRows: [CompletionRow] {
+        (assist.completions?.shown ?? []).map { item in
+            CompletionRow(label: item.label, detail: [item.kind, item.detail].compactMap(\.self).joined(separator: "   "))
+        }
+    }
+
+    // MARK: The panel that says something
+
+    /// Where on the screen a place in the pane with the keyboard is, in
+    /// the window's coordinates: where a panel about it goes.
+    private func anchor(at position: TextPosition) -> NSRect {
+        editor.convert(editor.rect(of: position), to: nil)
+    }
+
+    private func showTip(_ text: String, emphasis: NSRange? = nil, as kind: AssistState.Tip, at position: TextPosition) {
+        guard let window else { return }
+        tip.show(text, emphasis: emphasis, by: anchor(at: position), above: kind == .signature, over: window, theme: theme)
+        assist.tip = kind
+        assist.tipLine = position.line
+    }
+
+    private func closeTip() {
+        tip.close()
+        assist.tip = nil
+    }
+
+    // MARK: Hover
+
+    /// Shows what there is to say about the name at the caret: what is
+    /// wrong there, and what its language server says of it.
+    @objc public func showHover(_: Any?) {
+        guard let caret = try? editorDocument.info().caret else { return }
+        hover(at: caret, quietly: false)
+    }
+
+    /// The pointer has rested over `position` in `view`: what there is
+    /// to say about it is shown, if there is anything.
+    func pointerRested(at position: TextPosition, in view: EditorView) {
+        guard view === editor, !isShowingCompletions, palette == nil else { return }
+        // What the keyboard asked to see stays until the keyboard, or
+        // the caret, says otherwise.
+        if isShowingTip, !assist.tipByPointer { return }
+        hover(at: position, quietly: true)
+    }
+
+    /// Shows what is wrong at `position` at once, and asks the server
+    /// what it says of the name there. `quietly`, having nothing to
+    /// show is not worth saying.
+    private func hover(at position: TextPosition, quietly: Bool) {
+        let wrong = ((try? servers.diagnostics(of: editorDocument)) ?? [])
+            .filter { $0.contains(position) }.map(\.said).joined(separator: "\n")
+        cancelHover()
+        closeTip()
+        assist.tipByPointer = quietly
+        if !wrong.isEmpty { showTip(wrong, as: .hover, at: position) }
+        guard canAskServer(.hover), let server = servers.server(for: editorDocument)?.name else {
+            if wrong.isEmpty, !quietly { say("Nothing to say here") }
+            return
+        }
+        let token = assist.hoverToken
+        assist.pendingHover = try? servers.hover(in: editorDocument, at: position) { [weak self] answer in
+            MainActor.assumeIsolated {
+                self?.hoverAnswered(answer, asking: token, at: position, with: wrong, quietly: quietly, by: server)
+            }
+        }
+        assist.last = assist.pendingHover
+    }
+
+    private func cancelHover() {
+        if let pending = assist.pendingHover { servers.cancel(pending) }
+        assist.pendingHover = nil
+        assist.hoverToken += 1
+    }
+
+    private func hoverAnswered(
+        _ answer: Result<LanguageServers.Hover?, LanguageServers.Failure>, asking token: Int, at position: TextPosition,
+        with wrong: String, quietly: Bool, by server: String
+    ) {
+        guard token == assist.hoverToken else { return }
+        assist.pendingHover = nil
+        let said = ((try? answer.get()) ?? nil).map { HoverText.shown($0) } ?? ""
+        let all = [wrong, said].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if all.isEmpty {
+            if !quietly { say("\(server) has nothing to say here") }
+        } else {
+            showTip(all, as: .hover, at: position)
+        }
+    }
+
+    // MARK: Signatures
+
+    /// Asks how the function being called at the caret is called.
+    private func askSignature() {
+        guard canAskServer(.signatureHelp), let caret = try? editorDocument.info().caret else { return }
+        if let pending = assist.pendingSignature { servers.cancel(pending) }
+        assist.signatureToken += 1
+        let token = assist.signatureToken
+        assist.pendingSignature = try? servers.signatureHelp(in: editorDocument, at: nil) { [weak self] answer in
+            MainActor.assumeIsolated { self?.signatureAnswered(answer, asking: token, at: caret) }
+        }
+        assist.last = assist.pendingSignature
+    }
+
+    private func signatureAnswered(
+        _ answer: Result<LanguageServers.SignatureHelp?, LanguageServers.Failure>, asking token: Int, at position: TextPosition
+    ) {
+        guard token == assist.signatureToken else { return }
+        assist.pendingSignature = nil
+        guard let help = (try? answer.get()) ?? nil, let signature = HoverText.signature(help),
+              (try? editorDocument.info().caret.line) == position.line
+        else {
+            if assist.tip == .signature { closeTip() }
+            return
+        }
+        let picked = signature.parameter.map { NSRange(location: $0.lowerBound, length: $0.count) }
+        showTip(signature.text, emphasis: picked, as: .signature, at: position)
+    }
+
+    // MARK: Completion
+
+    private static func isNameCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character == "_"
+    }
+
+    /// What has been typed of the word the caret is at the end of:
+    /// where it starts, and its letters.
+    private func wordBeforeCaret() -> (start: TextPosition, typed: String)? {
+        guard let info = try? editorDocument.info(), info.selection.start == info.selection.end else { return nil }
+        let caret = info.caret
+        let lineStart = info.selection.end - caret.column
+        guard let before = try? editorDocument.text(in: TextRange(start: lineStart, end: info.selection.end)) else { return nil }
+        let typed = String(before.reversed().prefix(while: Self.isNameCharacter).reversed())
+        return (TextPosition(line: caret.line, column: caret.column - UInt64(typed.utf16.count)), typed)
+    }
+
+    /// What has been typed since the word at `anchor` began, if the
+    /// caret is still at the end of that word.
+    private func typed(since anchor: TextPosition) -> String? {
+        guard let word = wordBeforeCaret(), word.start.line == anchor.line, word.start.column <= anchor.column,
+              let caret = try? editorDocument.info().caret, caret.column >= anchor.column
+        else { return nil }
+        // The word may start before the anchor (a server's own range);
+        // what counts is from the anchor on.
+        let skipped = Int(anchor.column - word.start.column)
+        let units = Array(word.typed.utf16)
+        guard skipped <= units.count else { return nil }
+        return String(decoding: units[skipped...], as: UTF16.self)
+    }
+
+    /// Asks what could be typed at the caret. `trigger` is the key that
+    /// asked, if it was one the server wants to hear of.
+    private func askCompletion(trigger: String?) {
+        guard canAskServer(.completion), let word = wordBeforeCaret() else { return }
+        if let pending = assist.pendingCompletion { servers.cancel(pending) }
+        assist.completionToken += 1
+        let token = assist.completionToken
+        // After a key such as a full stop, the word starts at the caret.
+        let anchor = trigger == nil ? word.start : (try? editorDocument.info().caret) ?? word.start
+        assist.pendingCompletion = try? servers.completion(in: editorDocument, at: nil, trigger: trigger) { [weak self] answer in
+            MainActor.assumeIsolated { self?.completionAnswered(answer, asking: token, from: anchor) }
+        }
+        assist.last = assist.pendingCompletion
+    }
+
+    private func completionAnswered(
+        _ answer: Result<LanguageServers.Completions, LanguageServers.Failure>, asking token: Int, from anchor: TextPosition
+    ) {
+        guard token == assist.completionToken else { return }
+        assist.pendingCompletion = nil
+        // More may have been typed since it was asked; and the caret
+        // may have gone, in which case this is for nobody.
+        guard case let .success(completions) = answer, let typed = typed(since: anchor) else {
+            closeCompletions()
+            return
+        }
+        let list = CompletionList(completions, anchor: anchor, prefix: typed)
+        guard !list.isEmpty else {
+            closeCompletions()
+            return
+        }
+        assist.completions = list
+        assist.revision = (try? editorDocument.info().revision) ?? 0
+        showCompletions()
+    }
+
+    private func showCompletions() {
+        guard let window, let list = assist.completions else { return }
+        completionPanel.show(completionRows, selection: list.selection, by: anchor(at: list.anchor), over: window, theme: theme)
+    }
+
+    private func closeCompletions() {
+        if let pending = assist.pendingCompletion { servers.cancel(pending) }
+        assist.pendingCompletion = nil
+        assist.completionToken += 1
+        assist.completions = nil
+        completionPanel.close()
+    }
+
+    /// Asks the file's language server what could be typed at the
+    /// caret.
+    @objc public func askForCompletions(_: Any?) {
+        askCompletion(trigger: nil)
+    }
+
+    /// Puts the selected completion in place of what was typed of it.
+    private func acceptCompletion() {
+        guard let list = assist.completions, let item = list.selected, let info = try? editorDocument.info(),
+              let path = info.path
+        else { return }
+        let edits = list.edits(for: item, caret: info.caret)
+        closeCompletions()
+        _ = try? servers.apply(LanguageServers.WorkspaceEdit(files: [LanguageServers.FileEdit(path: path, edits: edits)]))
+    }
+
+    // MARK: What the pane tells the window
+
+    /// Something was typed in `view`: a key, not a paste.
+    func typed(_ text: String, in view: EditorView) {
+        guard view === editor, text.count == 1, let key = text.first, servers.isServing(editorDocument) else { return }
+        if key == "(" || key == "," {
+            askSignature()
+        } else if key == ")", assist.tip == .signature {
+            closeTip()
+        }
+        if Self.isNameCharacter(key) {
+            // A list that is all of it only narrows, which the change
+            // itself has done; one that is not is asked for again.
+            if assist.completions == nil || assist.completions?.incomplete == true { askCompletion(trigger: nil) }
+        } else if key == "." {
+            askCompletion(trigger: ".")
+        } else {
+            closeCompletions()
+        }
+    }
+
+    /// The text or the caret of the pane with the keyboard changed.
+    func assistAfterChange() {
+        // What was said of where the caret was is no longer about
+        // where it is.
+        if assist.tip == .hover { closeTip() }
+        cancelHover()
+        if assist.tip == .signature, (try? editorDocument.info().caret.line) != assist.tipLine { closeTip() }
+        guard var list = assist.completions else { return }
+        let revision = (try? editorDocument.info().revision) ?? 0
+        // The same text: the caret moved, and the list is not about
+        // where it went.
+        guard revision != assist.revision, let typed = typed(since: list.anchor) else {
+            closeCompletions()
+            return
+        }
+        list.narrow(to: typed)
+        guard !list.isEmpty else {
+            closeCompletions()
+            return
+        }
+        assist.completions = list
+        assist.revision = revision
+        showCompletions()
+    }
+
+    /// A key that would move the caret, break the line, indent, or
+    /// cancel, pressed in `view`: taken by the list of completions if
+    /// it is up, and by a panel if Escape. Whether it was taken.
+    func assistKey(_ name: String, in view: EditorView) -> Bool {
+        guard view === editor else { return false }
+        if var list = assist.completions {
+            switch name {
+            case "moveUp:", "moveDown:":
+                list.move(by: name == "moveUp:" ? -1 : 1)
+                assist.completions = list
+                showCompletions()
+                return true
+            case "insertNewline:", "insertTab:":
+                acceptCompletion()
+                return true
+            case "cancelOperation:":
+                closeCompletions()
+                return true
+            default:
+                return false
+            }
+        }
+        if name == "cancelOperation:", isShowingTip {
+            cancelHover()
+            closeTip()
+            return true
+        }
+        return false
+    }
+
+    /// Puts away everything by the caret: the window is closing, or
+    /// showing another document.
+    func closeAssist() {
+        cancelHover()
+        closeTip()
+        closeCompletions()
+        if let pending = assist.pendingSignature { servers.cancel(pending) }
+        assist.pendingSignature = nil
+        assist.signatureToken += 1
+    }
+}

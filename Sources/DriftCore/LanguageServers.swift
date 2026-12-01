@@ -1,0 +1,992 @@
+import Foundation
+
+/// The language servers of one engine, as the shell sees them.
+///
+/// The engine starts a server when a document is shown to it, keeps the
+/// server's copy of the text current, and never waits: what is asked
+/// here answers at once with a number, and the answer comes later, as
+/// an event. `pump` takes in what has happened, hands each answer to
+/// whoever asked, and tells whoever is observing the rest: what a
+/// server found wrong, that one started or died, what one said. A
+/// window calls `listen`, which pumps on a timer for as long as there
+/// is a server to hear from.
+///
+/// One of these belongs to a session (`EngineSession.languageServers`),
+/// so every window of the app hears the same servers.
+public final class LanguageServers {
+    /// The engine these are the servers of. Held weakly, since it is
+    /// the engine that holds these: asked anything after the engine has
+    /// gone, they say it is not there.
+    private weak var owner: EngineSession?
+
+    init(session: EngineSession) {
+        owner = session
+    }
+
+    private var session: EngineSession {
+        get throws(EngineError) {
+            guard let owner else { throw .unavailable }
+            return owner
+        }
+    }
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    // MARK: What the engine says
+
+    /// How a server is doing.
+    public enum State: String, Decodable, Sendable {
+        case starting
+        case running
+        case stopped
+        case failed
+    }
+
+    /// A server that has been started.
+    public struct Server: Decodable, Equatable, Sendable {
+        public var id: UInt64
+        public var name: String
+        /// The folder it serves.
+        public var root: String
+        public var state: State
+        /// Why it failed, if it did.
+        public var message: String?
+        /// What it is in the middle of, if it has said.
+        public var progress: String?
+        /// What it can be asked. Nil until it has said what it can do.
+        public var can: [String]?
+    }
+
+    /// A server a pack names whose program was not found.
+    public struct Missing: Decodable, Equatable, Sendable {
+        public var name: String
+        /// The pack that names it.
+        public var language: String
+        /// The program that was looked for.
+        public var program: String
+        /// The command a person would run to get it.
+        public var install: String?
+
+        public init(name: String, language: String, program: String, install: String?) {
+            self.name = name
+            self.language = language
+            self.program = program
+            self.install = install
+        }
+
+        /// What to tell a person about it, in a line.
+        public static func notice(for missing: Missing) -> String {
+            guard let install = missing.install else { return "\(missing.name) is not installed" }
+            return "\(missing.name) is not installed. To get it: \(install)"
+        }
+    }
+
+    /// What showing a document to its server came to.
+    public struct Shown: Decodable, Equatable, Sendable {
+        /// The server it was shown to.
+        public var server: Server?
+        /// The server it would have been shown to, were it installed.
+        public var missing: Missing?
+        /// Why a server that was found could not be started.
+        public var problem: String?
+    }
+
+    public struct Status: Decodable, Equatable, Sendable {
+        public var servers: [Server]
+        public var missing: [Missing]
+    }
+
+    /// A stretch of text: from a line and column up to another.
+    public struct Span: Codable, Equatable, Sendable {
+        public var line: UInt64
+        public var column: UInt64
+        public var endLine: UInt64
+        public var endColumn: UInt64
+
+        public init(line: UInt64, column: UInt64, endLine: UInt64, endColumn: UInt64) {
+            self.line = line
+            self.column = column
+            self.endLine = endLine
+            self.endColumn = endColumn
+        }
+
+        public var start: TextPosition { TextPosition(line: line, column: column) }
+        public var end: TextPosition { TextPosition(line: endLine, column: endColumn) }
+    }
+
+    /// A stretch of a file.
+    public struct Location: Decodable, Equatable, Sendable {
+        /// The file, by its whole path.
+        public var path: String
+        public var line: UInt64
+        public var column: UInt64
+        public var endLine: UInt64
+        public var endColumn: UInt64
+        /// The line it is on, to show; of a very long line, the part
+        /// around it. Nil if the file could not be read.
+        public var text: String?
+        /// Where it starts in `text`, in UTF-16 units.
+        public var textColumn: Int?
+
+        public init(
+            path: String, line: UInt64, column: UInt64, endLine: UInt64, endColumn: UInt64, text: String? = nil,
+            textColumn: Int? = nil
+        ) {
+            self.path = path
+            self.line = line
+            self.column = column
+            self.endLine = endLine
+            self.endColumn = endColumn
+            self.text = text
+            self.textColumn = textColumn
+        }
+
+        public var position: TextPosition { TextPosition(line: line, column: column) }
+    }
+
+    /// What a server says about the thing at a place.
+    public struct Hover: Decodable, Equatable, Sendable {
+        public var text: String
+        /// Whether `text` is Markdown, and not text to show as it is.
+        public var markdown: Bool
+        /// The stretch it is about, if the server said.
+        public var span: Span?
+
+        public init(text: String, markdown: Bool, span: Span?) {
+            self.text = text
+            self.markdown = markdown
+            self.span = span
+        }
+    }
+
+    public enum Severity: String, Decodable, Sendable {
+        case error
+        case warning
+        case info
+        case hint
+    }
+
+    /// Something wrong with a stretch of text.
+    public struct Diagnostic: Decodable, Equatable, Sendable {
+        public var line: UInt64
+        public var column: UInt64
+        public var endLine: UInt64
+        public var endColumn: UInt64
+        public var severity: Severity
+        public var message: String
+        /// Who says: the tool's name.
+        public var source: String?
+        /// The tool's name or number for this kind of thing.
+        public var code: String?
+
+        public init(
+            line: UInt64, column: UInt64, endLine: UInt64, endColumn: UInt64, severity: Severity, message: String,
+            source: String?, code: String?
+        ) {
+            self.line = line
+            self.column = column
+            self.endLine = endLine
+            self.endColumn = endColumn
+            self.severity = severity
+            self.message = message
+            self.source = source
+            self.code = code
+        }
+
+        public var position: TextPosition { TextPosition(line: line, column: column) }
+    }
+
+    /// What is wrong with one file.
+    public struct FileProblems: Decodable, Equatable, Sendable {
+        public var path: String
+        /// The document, if the file is open.
+        public var document: DocumentID?
+        public var errors: Int
+        public var warnings: Int
+        public var diagnostics: [Diagnostic]
+
+        private enum CodingKeys: String, CodingKey {
+            case path, errors, warnings, diagnostics
+            case document = "doc"
+        }
+    }
+
+    public struct ProblemCount: Equatable, Sendable {
+        public var errors: Int
+        public var warnings: Int
+
+        public init(errors: Int, warnings: Int) {
+            self.errors = errors
+            self.warnings = warnings
+        }
+    }
+
+    /// One change to a document: a stretch of it, and what goes there.
+    public struct TextEdit: Codable, Equatable, Sendable {
+        public var line: UInt64
+        public var column: UInt64
+        public var endLine: UInt64
+        public var endColumn: UInt64
+        public var text: String
+
+        public init(line: UInt64, column: UInt64, endLine: UInt64, endColumn: UInt64, text: String) {
+            self.line = line
+            self.column = column
+            self.endLine = endLine
+            self.endColumn = endColumn
+            self.text = text
+        }
+    }
+
+    /// The changes to one file.
+    public struct FileEdit: Codable, Equatable, Sendable {
+        public var path: String
+        public var edits: [TextEdit]
+
+        public init(path: String, edits: [TextEdit]) {
+            self.path = path
+            self.edits = edits
+        }
+    }
+
+    /// Changes across files: a rename, a fix.
+    public struct WorkspaceEdit: Codable, Equatable, Sendable {
+        public var files: [FileEdit]
+        /// What the server asked for that drift does not do, in words.
+        public var unsupported: [String]
+
+        public init(files: [FileEdit], unsupported: [String] = []) {
+            self.files = files
+            self.unsupported = unsupported
+        }
+
+        /// How many changes there are, in all the files together.
+        public var editCount: Int { files.reduce(0) { $0 + $1.edits.count } }
+
+        /// How far it reaches, as a sentence ends: "in 3 places in 2
+        /// files", or with one file "in 2 places".
+        public var extent: String {
+            let places = editCount == 1 ? "in 1 place" : "in \(editCount) places"
+            return files.count > 1 ? "\(places) in \(files.count) files" : places
+        }
+    }
+
+    /// What was done with an edit across files.
+    public struct Applied: Decodable, Equatable, Sendable {
+        public struct Failed: Decodable, Equatable, Sendable {
+            public var path: String
+            public var why: String
+        }
+
+        /// The open documents that were changed.
+        public var changed: [DocumentID]
+        /// The files that were written.
+        public var written: [String]
+        public var failed: [Failed]
+    }
+
+    /// One thing a completion offers.
+    public struct CompletionItem: Decodable, Equatable, Sendable {
+        /// What the list shows.
+        public var label: String
+        public var kind: String?
+        public var detail: String?
+        public var documentation: String?
+        /// What choosing it inserts.
+        public var insert: String
+        /// The stretch that what is inserted replaces; where none is
+        /// given, the word being typed.
+        public var replace: Span?
+        /// What the list is ordered by.
+        public var sort: String
+        /// What typing is matched against.
+        public var filter: String
+        /// Changes elsewhere that come with it: an import.
+        public var extra: [TextEdit]
+        public var preselect: Bool
+
+        public init(
+            label: String, kind: String?, detail: String?, documentation: String?, insert: String, replace: Span?,
+            sort: String, filter: String, extra: [TextEdit], preselect: Bool
+        ) {
+            self.label = label
+            self.kind = kind
+            self.detail = detail
+            self.documentation = documentation
+            self.insert = insert
+            self.replace = replace
+            self.sort = sort
+            self.filter = filter
+            self.extra = extra
+            self.preselect = preselect
+        }
+    }
+
+    public struct Completions: Decodable, Equatable, Sendable {
+        public var items: [CompletionItem]
+        /// Whether typing more should ask again.
+        public var incomplete: Bool
+
+        public init(items: [CompletionItem], incomplete: Bool) {
+            self.items = items
+            self.incomplete = incomplete
+        }
+    }
+
+    /// One way a function can be called.
+    public struct Signature: Decodable, Equatable, Sendable {
+        public var label: String
+        public var documentation: String?
+        /// Where each parameter is in the label: a start and an end, in
+        /// UTF-16 units.
+        public var parameters: [[UInt64]]
+
+        public init(label: String, documentation: String?, parameters: [[UInt64]]) {
+            self.label = label
+            self.documentation = documentation
+            self.parameters = parameters
+        }
+    }
+
+    public struct SignatureHelp: Decodable, Equatable, Sendable {
+        public var signatures: [Signature]
+        /// Which of them fits what has been typed.
+        public var active: Int
+        /// Which of its parameters is being typed, if that is known.
+        public var activeParameter: Int?
+
+        public init(signatures: [Signature], active: Int, activeParameter: Int?) {
+            self.signatures = signatures
+            self.active = active
+            self.activeParameter = activeParameter
+        }
+    }
+
+    /// Something a server offers to do about a stretch of text.
+    public struct CodeAction: Decodable, Equatable, Sendable {
+        public var title: String
+        public var kind: String?
+        /// Whether the server would pick this one.
+        public var preferred: Bool
+        /// The changes it makes, if it is changes.
+        public var edit: WorkspaceEdit?
+        /// What its server is to run, if it is that: kept as the server
+        /// gave it.
+        public var command: JSONValue?
+        /// Why it cannot be done now, if it cannot.
+        public var disabled: String?
+        /// Whose it is.
+        public var server: UInt64
+    }
+
+    /// A function, as a call hierarchy knows it.
+    public struct CallItem: Decodable, Equatable, Sendable {
+        public var name: String
+        public var kind: String
+        public var detail: String?
+        public var path: String
+        /// Where its name is.
+        public var line: UInt64
+        public var column: UInt64
+        public var endLine: UInt64
+        public var endColumn: UInt64
+        /// The item as the server gave it, which is what it is asked
+        /// about again.
+        public var raw: JSONValue
+        /// Whose it is.
+        public var server: UInt64
+
+        public var position: TextPosition { TextPosition(line: line, column: column) }
+    }
+
+    /// A function that calls, or is called by, another.
+    public struct Call: Decodable, Equatable, Sendable {
+        public var item: CallItem
+        /// Where the calls are, in the caller.
+        public var sites: [Span]
+    }
+
+    /// What formatting came to.
+    public struct Formatted: Decodable, Equatable, Sendable {
+        /// Whether the text was changed. Not if more was typed before
+        /// the server answered.
+        public var applied: Bool
+        public var edits: Int
+
+        public init(applied: Bool, edits: Int) {
+            self.applied = applied
+            self.edits = edits
+        }
+    }
+
+    /// Why a request has no answer.
+    public struct Failure: Error, Equatable, Sendable {
+        public var message: String
+
+        public init(message: String) {
+            self.message = message
+        }
+    }
+
+    public enum Level: String, Sendable {
+        case error
+        case warning
+        case info
+        case log
+    }
+
+    /// Something that happened, other than an answer.
+    public enum Event: Equatable, Sendable {
+        /// A server started, or died.
+        case server(id: UInt64, name: String, state: State, message: String?)
+        /// A server said what is wrong with a file, or that nothing is.
+        case diagnostics(path: String, document: DocumentID?, errors: Int, warnings: Int)
+        /// A server said something to the person.
+        case message(server: UInt64, level: Level, text: String)
+        /// A server said how far it has got. All nil when it is done.
+        case progress(server: UInt64, title: String?, message: String?, percent: Int?)
+        /// A server changed files of its own accord (a command it was
+        /// asked to run does this).
+        case edited(changed: [DocumentID], written: [String])
+        /// A server said what the names in a document are: its colors
+        /// have changed.
+        case tokens(document: DocumentID)
+    }
+
+    public typealias RequestID = UInt64
+    public typealias ObserverID = UUID
+
+    // MARK: What is kept here
+
+    /// Who is waiting for each answer.
+    private var waiting: [RequestID: (Result<JSONValue, Failure>) -> Void] = [:]
+    private var observers: [ObserverID: ([Event]) -> Void] = [:]
+    /// The documents that have been shown to a server, and which.
+    private var serving: [DocumentID: UInt64] = [:]
+    /// The servers that have been started and not seen to stop, with
+    /// what each can be asked once that is known.
+    private var live: [UInt64: Server] = [:]
+    /// How much is wrong with each open document, as last heard.
+    private var counts: [DocumentID: ProblemCount] = [:]
+    private var timer: Timer?
+
+    // MARK: Servers
+
+    private struct Doc: Encodable {
+        var doc: DocumentID
+    }
+
+    private struct NoArguments: Encodable {}
+
+    /// Shows `document` to the server for its language, starting one if
+    /// need be. A document no server serves is shown to none.
+    @discardableResult
+    public func open(_ document: EditorDocument) throws(EngineError) -> Shown {
+        let shown: Shown = try session.run(.lspOpen, Doc(doc: document.id))
+        if let server = shown.server, server.state != .failed, server.state != .stopped {
+            serving[document.id] = server.id
+            live[server.id] = server
+        }
+        return shown
+    }
+
+    /// Whether `document` has a server to ask.
+    public func isServing(_ document: EditorDocument) -> Bool {
+        serving[document.id].map { live[$0] != nil } ?? false
+    }
+
+    /// The server `document` has to ask, if it has one.
+    public func server(for document: EditorDocument) -> Server? {
+        serving[document.id].flatMap { live[$0] }
+    }
+
+    /// Whether any server has been started and not stopped: whether
+    /// there is anything to listen for.
+    public var hasServers: Bool { !live.isEmpty }
+
+    /// Whether there is anything to start again: a document that has
+    /// been shown to a server, whether or not that server still runs.
+    public var canRestart: Bool { !serving.isEmpty }
+
+    public func status() throws(EngineError) -> Status {
+        let status: Status = try session.run(.lspStatus, NoArguments())
+        for server in status.servers where live[server.id] != nil {
+            live[server.id] = server
+        }
+        return status
+    }
+
+    /// Says where servers' programs are looked for after a project's
+    /// own folders, and how long a server is given to answer.
+    public func configure(path: [String]? = nil, timeout: TimeInterval? = nil) throws(EngineError) {
+        struct Configure: Encodable {
+            var path: [String]?
+            var timeoutMs: Int?
+        }
+        let _: Nothing = try session.run(
+            .lspConfigure, Configure(path: path, timeoutMs: timeout.map { Int($0 * 1000) })
+        )
+    }
+
+    /// Lets every server go.
+    public func stop() throws(EngineError) {
+        let _: Nothing = try session.run(.lspStop, NoArguments())
+        live.removeAll()
+        serving.removeAll()
+        stopListening()
+    }
+
+    /// Lets every server go and starts them again, each with what it
+    /// had been shown.
+    public func restart() throws(EngineError) {
+        let shown = Array(serving.keys)
+        let _: Nothing = try session.run(.lspRestart, NoArguments())
+        live.removeAll()
+        serving.removeAll()
+        for id in shown {
+            // A document that has since closed is no longer anyone's.
+            guard let again = try? session.run(.lspOpen, Doc(doc: id), as: Shown.self), let server = again.server else {
+                continue
+            }
+            serving[id] = server.id
+            live[server.id] = server
+        }
+    }
+
+    /// What can be asked of a server.
+    public enum Capability: String, Sendable {
+        case hover
+        case definition
+        case typeDefinition = "type_definition"
+        case implementation
+        case references
+        case completion
+        case signatureHelp = "signature_help"
+        case rename
+        case codeActions = "code_actions"
+        case format
+        case callHierarchy = "call_hierarchy"
+    }
+
+    /// Whether `document`'s server can be asked `what`. A server that
+    /// has not yet said what it can do is taken to be able to.
+    public func can(_ what: Capability, for document: EditorDocument) -> Bool {
+        guard let server = serving[document.id].flatMap({ live[$0] }) else { return false }
+        return server.can?.contains(what.rawValue) ?? true
+    }
+
+    // MARK: Events
+
+    /// Has `handler` told of everything that happens, other than
+    /// answers. Keep what this gives back to stop it.
+    public func observe(_ handler: @escaping ([Event]) -> Void) -> ObserverID {
+        let id = ObserverID()
+        observers[id] = handler
+        return id
+    }
+
+    public func stopObserving(_ id: ObserverID) {
+        observers[id] = nil
+    }
+
+    private struct Polled: Decodable {
+        var events: [JSONValue]
+    }
+
+    /// Takes in what has happened since the last time: gives each
+    /// answer to whoever asked, and tells the observers the rest.
+    /// What was typed reaches the servers here too.
+    @discardableResult
+    public func pump() throws(EngineError) -> [Event] {
+        let polled: Polled = try session.run(.lspPoll, NoArguments())
+        return dispatch(polled.events)
+    }
+
+    /// Pumps on a timer for as long as there is a server to hear from.
+    public func listen(every interval: TimeInterval = 0.05) {
+        guard timer == nil, hasServers else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            _ = try? pump()
+            if !hasServers { stopListening() }
+        }
+    }
+
+    public func stopListening() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    /// Whether the timer is running.
+    public var isListening: Bool { timer != nil }
+
+    /// Does not return until `request` has been answered or `timeout`
+    /// seconds have gone. For tests; a window listens.
+    public func wait(for request: RequestID, timeout: TimeInterval) throws(EngineError) {
+        struct Wait: Encodable {
+            var request: RequestID
+            var timeoutMs: Int
+        }
+        let polled: Polled = try session.run(.lspWait, Wait(request: request, timeoutMs: Int(timeout * 1000)))
+        dispatch(polled.events)
+    }
+
+    /// Does not return until `done` says so of the events seen since
+    /// this was called, or `timeout` seconds have gone. Whether it did.
+    /// For tests.
+    @discardableResult
+    public func waitForEvents(timeout: TimeInterval, until done: ([Event]) -> Bool) throws(EngineError) -> Bool {
+        struct Wait: Encodable {
+            var timeoutMs: Int
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        var seen: [Event] = []
+        while true {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { return false }
+            let polled: Polled = try session.run(.lspWait, Wait(timeoutMs: max(1, Int(left * 1000))))
+            seen.append(contentsOf: dispatch(polled.events))
+            if !seen.isEmpty, done(seen) { return true }
+        }
+    }
+
+    /// Hands out what the engine said happened.
+    @discardableResult
+    private func dispatch(_ raw: [JSONValue]) -> [Event] {
+        var events: [Event] = []
+        for event in raw {
+            switch event["type"]?.string {
+            case "answer":
+                guard let request = event["request"]?.unsigned, let then = waiting.removeValue(forKey: request) else {
+                    continue
+                }
+                if let why = event["error"]?.string {
+                    then(.failure(Failure(message: why)))
+                } else {
+                    then(.success(event["result"] ?? .null))
+                }
+            case "server":
+                guard let id = event["id"]?.unsigned, let state = event["state"]?.string.flatMap(State.init(rawValue:)) else {
+                    continue
+                }
+                if state == .failed || state == .stopped {
+                    live[id] = nil
+                } else if live[id] != nil {
+                    // Running: it has said what it can do, which asking
+                    // how the servers are takes in.
+                    _ = try? status()
+                }
+                events.append(.server(
+                    id: id, name: event["name"]?.string ?? "", state: state, message: event["message"]?.string
+                ))
+            case "diagnostics":
+                let document = event["doc"]?.unsigned
+                let count = ProblemCount(
+                    errors: Int(event["errors"]?.unsigned ?? 0), warnings: Int(event["warnings"]?.unsigned ?? 0)
+                )
+                if let document { counts[document] = count }
+                events.append(.diagnostics(
+                    path: event["path"]?.string ?? "", document: document, errors: count.errors, warnings: count.warnings
+                ))
+            case "message":
+                events.append(.message(
+                    server: event["server"]?.unsigned ?? 0,
+                    level: event["level"]?.string.flatMap(Level.init(rawValue:)) ?? .info,
+                    text: event["text"]?.string ?? ""
+                ))
+            case "progress":
+                events.append(.progress(
+                    server: event["server"]?.unsigned ?? 0, title: event["title"]?.string,
+                    message: event["message"]?.string, percent: event["percent"]?.unsigned.map(Int.init)
+                ))
+            case "edited":
+                events.append(.edited(
+                    changed: event["changed"]?.array?.compactMap(\.unsigned) ?? [],
+                    written: event["written"]?.array?.compactMap(\.string) ?? []
+                ))
+            case "tokens":
+                if let document = event["doc"]?.unsigned { events.append(.tokens(document: document)) }
+            default:
+                continue
+            }
+        }
+        if !events.isEmpty {
+            for observer in observers.values {
+                observer(events)
+            }
+        }
+        return events
+    }
+
+    // MARK: Asking
+
+    private struct Place_: Encodable {
+        var doc: DocumentID
+        var view: ViewID
+        var line: UInt64?
+        var column: UInt64?
+        var name: String?
+        var trigger: String?
+        var includeDeclaration: Bool?
+
+        init(_ document: EditorDocument, _ position: TextPosition?) {
+            doc = document.id
+            view = document.view
+            line = position?.line
+            column = position?.column
+        }
+    }
+
+    private struct Asked: Decodable {
+        var request: RequestID
+    }
+
+    /// Asks, and has `then` called with the answer read as a `T` when
+    /// it comes.
+    private func ask<T>(
+        _ command: EngineCommand, _ arguments: some Encodable, read: @escaping (JSONValue) throws -> T,
+        then: @escaping (Result<T, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        let asked: Asked = try session.run(command, arguments)
+        waiting[asked.request] = { answer in
+            then(answer.flatMap { value in
+                do {
+                    return .success(try read(value))
+                } catch {
+                    return .failure(Failure(message: "drift could not read the server's answer: \(error)"))
+                }
+            })
+        }
+        return asked.request
+    }
+
+    /// Calls a request off. Whoever asked is never answered.
+    public func cancel(_ request: RequestID) {
+        struct Cancel: Encodable {
+            var request: RequestID
+        }
+        waiting[request] = nil
+        let _: Nothing? = try? session.run(.lspCancel, Cancel(request: request))
+    }
+
+    /// What the server says about the name at `position`, or at the
+    /// caret.
+    @discardableResult
+    public func hover(
+        in document: EditorDocument, at position: TextPosition?, then: @escaping (Result<Hover?, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try ask(.lspHover, Place_(document, position), read: { $0.isNull ? nil : try $0.read(as: Hover.self) }, then: then)
+    }
+
+    /// A kind of place a name has.
+    public enum Place: Sendable {
+        case definition
+        case typeDefinition
+        case implementation
+        case references
+
+        var command: EngineCommand {
+            switch self {
+            case .definition: .lspDefinition
+            case .typeDefinition: .lspTypeDefinition
+            case .implementation: .lspImplementation
+            case .references: .lspReferences
+            }
+        }
+
+        /// What a server has to be able to do to say.
+        public var capability: Capability {
+            switch self {
+            case .definition: .definition
+            case .typeDefinition: .typeDefinition
+            case .implementation: .implementation
+            case .references: .references
+            }
+        }
+    }
+
+    private struct Locations: Decodable {
+        var locations: [Location]
+    }
+
+    /// Where the name at `position`, or at the caret, is defined, or
+    /// used, as the server has it.
+    @discardableResult
+    public func places(
+        _ kind: Place, in document: EditorDocument, at position: TextPosition?,
+        then: @escaping (Result<[Location], Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try ask(kind.command, Place_(document, position), read: { try $0.read(as: Locations.self).locations }, then: then)
+    }
+
+    /// What could be typed at `position`, or at the caret. `trigger` is
+    /// the key that asked, if a key did.
+    @discardableResult
+    public func completion(
+        in document: EditorDocument, at position: TextPosition?, trigger: String? = nil,
+        then: @escaping (Result<Completions, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        var place = Place_(document, position)
+        place.trigger = trigger
+        return try ask(.lspCompletion, place, read: { try $0.read(as: Completions.self) }, then: then)
+    }
+
+    /// How the function being called at `position`, or at the caret, is
+    /// called.
+    @discardableResult
+    public func signatureHelp(
+        in document: EditorDocument, at position: TextPosition?, then: @escaping (Result<SignatureHelp?, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try ask(
+            .lspSignatureHelp, Place_(document, position),
+            read: { $0.isNull ? nil : try $0.read(as: SignatureHelp.self) }, then: then
+        )
+    }
+
+    private struct Renamed: Decodable {
+        var edit: WorkspaceEdit
+    }
+
+    /// What calling the name at `position` `name` would change. It
+    /// changes nothing: `apply` does.
+    @discardableResult
+    public func rename(
+        in document: EditorDocument, at position: TextPosition?, to name: String,
+        then: @escaping (Result<WorkspaceEdit, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        var place = Place_(document, position)
+        place.name = name
+        return try ask(.lspRename, place, read: { try $0.read(as: Renamed.self).edit }, then: then)
+    }
+
+    private struct Actions: Decodable {
+        var actions: [CodeAction]
+    }
+
+    /// What the server offers to do about what is selected in
+    /// `document`.
+    @discardableResult
+    public func codeActions(
+        in document: EditorDocument, then: @escaping (Result<[CodeAction], Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try ask(.lspCodeActions, Place_(document, nil), read: { try $0.read(as: Actions.self).actions }, then: then)
+    }
+
+    /// Has `action`'s server run the command the action holds. An
+    /// action that is changes is made with `apply`; one may be both.
+    @discardableResult
+    public func run(_ action: CodeAction, then: @escaping (Result<Void, Failure>) -> Void) throws(EngineError) -> RequestID {
+        struct Execute: Encodable {
+            var server: UInt64
+            var command: String
+            var arguments: JSONValue?
+        }
+        guard let name = action.command?["command"]?.string else {
+            throw .command(code: "bad_arguments", message: "\(action.title) has no command to run")
+        }
+        return try ask(
+            .lspExecute, Execute(server: action.server, command: name, arguments: action.command?["arguments"]),
+            read: { _ in }, then: then
+        )
+    }
+
+    /// Has `document` laid out as its language's formatter would. The
+    /// change is made to the text when the answer comes.
+    @discardableResult
+    public func format(
+        _ document: EditorDocument, then: @escaping (Result<Formatted, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        let id = document.id
+        return try ask(.lspFormat, Place_(document, nil), read: { try $0.read(as: Formatted.self) }, then: { [weak self] answer in
+            if case let .success(done) = answer, done.applied { self?.tell(.edited(changed: [id], written: [])) }
+            then(answer)
+        })
+    }
+
+    private struct Items: Decodable {
+        var items: [CallItem]
+    }
+
+    /// The function at `position`, or at the caret, as somewhere a call
+    /// hierarchy can start.
+    @discardableResult
+    public func callHierarchy(
+        in document: EditorDocument, at position: TextPosition?, then: @escaping (Result<[CallItem], Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try ask(.lspCallHierarchy, Place_(document, position), read: { try $0.read(as: Items.self).items }, then: then)
+    }
+
+    public enum CallDirection: Sendable {
+        /// Who calls it.
+        case incoming
+        /// Whom it calls.
+        case outgoing
+    }
+
+    private struct Calls: Decodable {
+        var calls: [Call]
+    }
+
+    /// Who calls `item`, or whom it calls.
+    @discardableResult
+    public func calls(
+        _ direction: CallDirection, of item: CallItem, then: @escaping (Result<[Call], Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        struct Of: Encodable {
+            var server: UInt64
+            var item: JSONValue
+        }
+        return try ask(
+            direction == .incoming ? .lspIncomingCalls : .lspOutgoingCalls, Of(server: item.server, item: item.raw),
+            read: { try $0.read(as: Calls.self).calls }, then: then
+        )
+    }
+
+    // MARK: Changes and what is wrong
+
+    /// Makes an edit across files: to what is open, in place and as one
+    /// step to undo; to what is not, on disk.
+    public func apply(_ edit: WorkspaceEdit) throws(EngineError) -> Applied {
+        struct Apply: Encodable {
+            var edit: WorkspaceEdit
+        }
+        let applied: Applied = try session.run(.lspApply, Apply(edit: edit))
+        tell(.edited(changed: applied.changed, written: applied.written))
+        return applied
+    }
+
+    /// Tells the observers of something that was done here and not by
+    /// a server: every window showing what changed shows the change.
+    private func tell(_ event: Event) {
+        if case let .edited(changed, written) = event, changed.isEmpty, written.isEmpty { return }
+        for observer in observers.values {
+            observer([event])
+        }
+    }
+
+    private struct Found: Decodable {
+        var diagnostics: [Diagnostic]
+    }
+
+    /// What is wrong with `document`, where its text is now, in the
+    /// order of the text.
+    public func diagnostics(of document: EditorDocument) throws(EngineError) -> [Diagnostic] {
+        try session.run(.lspDiagnostics, Doc(doc: document.id), as: Found.self).diagnostics
+    }
+
+    private struct Files: Decodable {
+        var files: [FileProblems]
+    }
+
+    /// What is wrong, in every file a server has said anything about.
+    public func problems() throws(EngineError) -> [FileProblems] {
+        try session.run(.lspProblems, NoArguments(), as: Files.self).files
+    }
+
+    /// How much is wrong with `document`, as last heard.
+    public func problemCount(in document: EditorDocument) -> ProblemCount {
+        counts[document.id] ?? ProblemCount(errors: 0, warnings: 0)
+    }
+}

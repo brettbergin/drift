@@ -27,4 +27,5 @@ numbers, booleans, and arrays.
 | Setting | Does | Without it |
 |---|---|---|
 | `updates.check` | Whether drift asks for a newer release by itself, when it starts and once a day. With `false` it asks only when you choose drift > Check for Updates. A build that was not made as a release never asks. | `true` |
+| `languages.servers` | Whether drift starts the language servers its packs name, for the files of a folder a window is on. With `false` none is started and those running are let go; going to a definition and finding references still work, from drift's own index of names. drift never fetches a server: one that is not installed is named in the status line with the command to get it. | `true` |
 | `editor.soft_wrap` | Whether a window wraps lines too long for its panes. A window you open starts this way; View > Soft Wrap then switches that window alone, and a window that comes back from your last session comes back as it was. | `false` |

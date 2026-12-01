@@ -1,0 +1,236 @@
+import Foundation
+import Testing
+@testable import DriftCore
+
+/// What a language server says about a place, made ready to show: a
+/// hover's text, a call's signature, what is wrong there, and a list
+/// of completions that narrows as more is typed.
+@Suite("Assist")
+struct AssistTests {
+    typealias Servers = LanguageServers
+
+    private func hover(_ text: String, markdown: Bool = true) -> Servers.Hover {
+        Servers.Hover(text: text, markdown: markdown, span: nil)
+    }
+
+    // MARK: A hover's text
+
+    @Test("Markdown's fences are taken off, and what was in them stays")
+    func fences() {
+        #expect(HoverText.shown(hover("```python\ndef f(x) -> int\n```\n\nDoes f.")) == "def f(x) -> int\n\nDoes f.")
+        #expect(HoverText.shown(hover("~~~\ncode\n~~~")) == "code")
+        #expect(HoverText.shown(hover("a\n```\nb\n```\nc")) == "a\nb\nc")
+    }
+
+    @Test("Outside code, Markdown's marks are taken off: a heading's hashes, a rule, the ticks round a name, an escape")
+    func marks() {
+        // What clangd says of a function.
+        let said = "### function `twice`  \n\n---\n\u{2192} `int`  \nParameters:  \n- `int value`\n\n---\n```cpp\nstatic int twice(int value)\n```"
+        #expect(HoverText.shown(hover(said)) == """
+        function twice
+
+        \u{2192} int
+        Parameters:
+        - int value
+
+        static int twice(int value)
+        """)
+        #expect(HoverText.shown(hover("a\\_name and 2 \\* 3")) == "a_name and 2 * 3")
+        #expect(HoverText.shown(hover("***\n# Title\n___")) == "Title")
+    }
+
+    @Test("Inside code, nothing is taken for a mark")
+    func marksInCode() {
+        #expect(HoverText.shown(hover("```c\n# define X `y`\n---\nint \\_a;\n```")) == "# define X `y`\n---\nint \\_a;")
+    }
+
+    @Test("Text that is not Markdown is shown as it is")
+    func plain() {
+        #expect(HoverText.shown(hover("```not a fence", markdown: false)) == "```not a fence")
+    }
+
+    @Test("Space around it goes, and a run of empty lines is one")
+    func space() {
+        #expect(HoverText.shown(hover("\n\n  f(x)  \n\n\n\nDoes f.\n\n")) == "f(x)\n\nDoes f.")
+    }
+
+    @Test("Very long text is cut, and says that it was")
+    func long() {
+        let text = (1...100).map { "line \($0)" }.joined(separator: "\n")
+        let shown = HoverText.shown(hover(text, markdown: false), lines: 5)
+        #expect(shown == "line 1\nline 2\nline 3\nline 4\nline 5\n...")
+        #expect(HoverText.shown(hover("one\ntwo", markdown: false), lines: 2) == "one\ntwo", "what fits is not cut")
+    }
+
+    // MARK: A signature
+
+    private func help(_ signatures: [Servers.Signature], active: Int = 0, parameter: Int? = nil) -> Servers.SignatureHelp {
+        Servers.SignatureHelp(signatures: signatures, active: active, activeParameter: parameter)
+    }
+
+    @Test("A signature is shown as the call is written, with where the parameter being typed is")
+    func signature() {
+        let print = Servers.Signature(label: "print(value, sep)", documentation: nil, parameters: [[6, 11], [13, 16]])
+        #expect(HoverText.signature(help([print], parameter: 1)) == HoverText.Signature(text: "print(value, sep)", parameter: 13..<16))
+        #expect(HoverText.signature(help([print], parameter: 0))?.parameter == 6..<11)
+        #expect(HoverText.signature(help([print]))?.parameter == nil, "not known")
+        #expect(HoverText.signature(help([print], parameter: 7))?.parameter == nil, "past the last one")
+    }
+
+    @Test("Of several signatures, the one that fits what has been typed is shown")
+    func activeSignature() {
+        let one = Servers.Signature(label: "f(a)", documentation: nil, parameters: [[2, 3]])
+        let two = Servers.Signature(label: "f(a, b)", documentation: nil, parameters: [[2, 3], [5, 6]])
+        #expect(HoverText.signature(help([one, two], active: 1, parameter: 1))?.text == "f(a, b)")
+        #expect(HoverText.signature(help([one, two], active: 9))?.text == "f(a)", "one that is not there is the first")
+        #expect(HoverText.signature(help([])) == nil)
+    }
+
+    // MARK: What is wrong at a place
+
+    private func problem(
+        _ line: UInt64, _ column: UInt64, _ endColumn: UInt64, _ severity: Servers.Severity, _ message: String,
+        source: String? = nil, code: String? = nil
+    ) -> Servers.Diagnostic {
+        Servers.Diagnostic(
+            line: line, column: column, endLine: line, endColumn: endColumn, severity: severity, message: message,
+            source: source, code: code
+        )
+    }
+
+    @Test("Something wrong is said in a line: how bad, what, and who says")
+    func said() {
+        #expect(problem(0, 0, 3, .error, "undefined name", source: "demo", code: "E1").said == "error: undefined name (demo E1)")
+        #expect(problem(0, 0, 3, .warning, "unused", source: "demo").said == "warning: unused (demo)")
+        #expect(problem(0, 0, 3, .hint, "could be shorter").said == "hint: could be shorter")
+        #expect(problem(0, 0, 3, .info, "first line\nand more").said == "info: first line")
+    }
+
+    @Test("What is wrong at a place is whatever that place is in, or at either end of")
+    func problemsAtAPlace() {
+        let all = [
+            problem(1, 6, 11, .error, "one"),
+            problem(1, 0, 20, .warning, "whole line"),
+            problem(2, 0, 3, .error, "elsewhere"),
+        ]
+        func at(_ line: UInt64, _ column: UInt64) -> [String] {
+            all.filter { $0.contains(TextPosition(line: line, column: column)) }.map(\.message)
+        }
+        #expect(at(1, 8) == ["one", "whole line"])
+        #expect(at(1, 6) == ["one", "whole line"], "at its start")
+        #expect(at(1, 11) == ["one", "whole line"], "at its end")
+        #expect(at(1, 12) == ["whole line"])
+        #expect(at(0, 8) == [])
+        // One over several lines holds every place between its ends.
+        let wide = Servers.Diagnostic(
+            line: 1, column: 5, endLine: 3, endColumn: 2, severity: .error, message: "wide", source: nil, code: nil
+        )
+        #expect(wide.contains(TextPosition(line: 2, column: 0)))
+        #expect(!wide.contains(TextPosition(line: 1, column: 4)))
+        #expect(!wide.contains(TextPosition(line: 3, column: 3)))
+    }
+
+    // MARK: Completions
+
+    private func item(
+        _ label: String, sort: String? = nil, filter: String? = nil, insert: String? = nil, replace: Servers.Span? = nil,
+        extra: [Servers.TextEdit] = [], preselect: Bool = false
+    ) -> Servers.CompletionItem {
+        Servers.CompletionItem(
+            label: label, kind: nil, detail: nil, documentation: nil, insert: insert ?? label, replace: replace,
+            sort: sort ?? label, filter: filter ?? label, extra: extra, preselect: preselect
+        )
+    }
+
+    private func list(_ items: [Servers.CompletionItem], prefix: String = "", incomplete: Bool = false) -> CompletionList {
+        CompletionList(
+            Servers.Completions(items: items, incomplete: incomplete), anchor: TextPosition(line: 4, column: 2), prefix: prefix
+        )
+    }
+
+    @Test("With nothing typed, everything is offered in the order the server sorts by")
+    func everything() {
+        let offered = list([item("zeta", sort: "1"), item("alpha", sort: "2"), item("beta", sort: "2")])
+        #expect(offered.shown.map(\.label) == ["zeta", "alpha", "beta"])
+        #expect(offered.selection == 0)
+        #expect(offered.selected?.label == "zeta")
+        #expect(!offered.isEmpty)
+    }
+
+    @Test("What is typed narrows the list: what starts with it first, then what holds its letters in order")
+    func narrowing() {
+        var offered = list([item("append"), item("clear"), item("pop"), item("copy"), item("PREPEND")])
+        offered.narrow(to: "p")
+        #expect(offered.shown.map(\.label) == ["pop", "PREPEND", "append", "copy"])
+        offered.narrow(to: "pe")
+        #expect(offered.shown.map(\.label) == ["PREPEND", "append"], "capitals do not matter; `copy` has no e after its p")
+        offered.narrow(to: "pex")
+        #expect(offered.isEmpty)
+        #expect(offered.selected == nil)
+        // Less typed (a letter deleted) widens it again.
+        offered.narrow(to: "p")
+        #expect(offered.shown.count == 4)
+    }
+
+    @Test("A list made with something already typed starts narrowed")
+    func startsNarrowed() {
+        #expect(list([item("append"), item("clear")], prefix: "cl").shown.map(\.label) == ["clear"])
+    }
+
+    @Test("What typing is matched against is what the server says, not what the list shows")
+    func filterText() {
+        var offered = list([item("to_string()", filter: "to_string"), item("total")])
+        offered.narrow(to: "to_s")
+        #expect(offered.shown.map(\.label) == ["to_string()"])
+    }
+
+    @Test("The selection starts on what the server would pick, moves, and stops at the ends")
+    func selecting() {
+        var offered = list([item("a"), item("b", preselect: true), item("c")])
+        #expect(offered.selected?.label == "b")
+        offered.move(by: 1)
+        #expect(offered.selected?.label == "c")
+        offered.move(by: 5)
+        #expect(offered.selected?.label == "c")
+        offered.move(by: -9)
+        #expect(offered.selected?.label == "a")
+    }
+
+    @Test("Narrowing keeps what is selected selected while it is still offered")
+    func selectionThroughNarrowing() {
+        var offered = list([item("pop"), item("push"), item("append")])
+        #expect(offered.shown.map(\.label) == ["append", "pop", "push"])
+        offered.move(by: 2)
+        #expect(offered.selected?.label == "push")
+        offered.narrow(to: "p")
+        #expect(offered.selected?.label == "push")
+        offered.narrow(to: "po")
+        #expect(offered.selected?.label == "pop", "gone, so the first")
+    }
+
+    @Test("Choosing one replaces what has been typed of the word with what it inserts")
+    func choosing() {
+        let offered = list([item("append(object)", insert: "append")], prefix: "ap")
+        let edits = offered.edits(for: offered.shown[0], caret: TextPosition(line: 4, column: 4))
+        #expect(edits == [Servers.TextEdit(line: 4, column: 2, endLine: 4, endColumn: 4, text: "append")])
+    }
+
+    @Test("One that says what it replaces replaces that, up to the caret, and brings its other changes")
+    func choosingWithARange() {
+        let also = Servers.TextEdit(line: 0, column: 0, endLine: 0, endColumn: 0, text: "import x\n")
+        let ranged = item(
+            "x.append", replace: Servers.Span(line: 4, column: 0, endLine: 4, endColumn: 3), extra: [also]
+        )
+        let offered = list([ranged], prefix: "a")
+        // More has been typed since the server answered: the caret is
+        // past where its range ended.
+        let edits = offered.edits(for: ranged, caret: TextPosition(line: 4, column: 5))
+        #expect(edits == [Servers.TextEdit(line: 4, column: 0, endLine: 4, endColumn: 5, text: "x.append"), also])
+    }
+
+    @Test("Whether typing more should ask the server again")
+    func incomplete() {
+        #expect(list([item("a")], incomplete: true).incomplete)
+        #expect(!list([item("a")]).incomplete)
+    }
+}

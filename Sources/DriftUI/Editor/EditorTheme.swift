@@ -37,6 +37,26 @@ public struct EditorTheme {
     /// What pinned text is drawn on: a color for each pin, taken round
     /// again if there are more pins than colors.
     public var pinMarks: [NSColor] = EditorTheme.standardPins
+    /// The colors of a row of a list (the palette's, the completions'):
+    /// its text, and what is said beside it. A selected row is drawn on
+    /// the selection's color, and so in the color text has on a
+    /// selection, where the theme has one.
+    public func rowColors(selected: Bool) -> (text: NSColor, detail: NSColor) {
+        guard selected else { return (text.withAlphaComponent(0.82), statusText) }
+        return (selectionText ?? text, (selectionText ?? statusText).withAlphaComponent(0.7))
+    }
+
+    /// What is drawn under text a language server says is wrong: for an
+    /// error, a warning, something to know, and a hint, in that order.
+    public var problemMarks: [NSColor] = EditorTheme.standardProblems
+
+    /// Red, yellow, blue, and gray.
+    public static let standardProblems: [NSColor] = [
+        NSColor(srgbRed: 0.95, green: 0.33, blue: 0.36, alpha: 1),
+        NSColor(srgbRed: 0.93, green: 0.76, blue: 0.30, alpha: 1),
+        NSColor(srgbRed: 0.40, green: 0.65, blue: 0.96, alpha: 1),
+        NSColor(white: 0.62, alpha: 1),
+    ]
     /// The pin colors when the Ghostty theme gives none.
     public static let standardPins: [NSColor] = [
         NSColor(srgbRed: 0.35, green: 0.78, blue: 0.98, alpha: 0.38),
@@ -153,6 +173,9 @@ extension EditorTheme {
         if scheme.palette.count >= 16 {
             foundMark = NSColor(scheme.palette[3]).withAlphaComponent(0.38)
             pinMarks = [6, 5, 2, 4, 1, 14, 13, 10].map { NSColor(scheme.palette[$0]).withAlphaComponent(0.38) }
+            // What is wrong, in the theme's red, yellow, and blue, and
+            // a hint in the color of what matters less.
+            problemMarks = [1, 3, 4].map { NSColor(scheme.palette[$0]) } + [NSColor(scheme.color(for: .subtext))]
         }
         statusText = NSColor(scheme.color(for: .subtext))
         syntax = Self.syntaxColors(scheme, overrides: overrides, text: text)

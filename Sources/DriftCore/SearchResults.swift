@@ -30,6 +30,41 @@ public struct SearchResults {
 
     public init() {}
 
+    /// Places a language server gave, as the results of a search: by
+    /// file in the order the files first came, each file's places in
+    /// the order of its text. A file under `root` is named from there,
+    /// as a search names it; one outside it by its whole path.
+    public init(places: [LanguageServers.Location], under root: String?) {
+        let prefix = root.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        func named(_ path: String) -> String {
+            guard let prefix, path.hasPrefix(prefix) else { return path }
+            return String(path.dropFirst(prefix.count))
+        }
+        var order: [String] = []
+        var byFile: [String: [SearchHit]] = [:]
+        for place in places {
+            let path = named(place.path)
+            if byFile[path] == nil { order.append(path) }
+            // What is on one line is that long; what runs on is taken
+            // to the end of the line it starts on.
+            let text = place.text ?? ""
+            let length = place.endLine == place.line
+                ? Int(place.endColumn) - Int(place.column)
+                : text.utf16.count - (place.textColumn ?? 0)
+            byFile[path, default: []].append(SearchHit(
+                line: place.line, column: place.column, length: max(0, length), text: text,
+                textColumn: place.textColumn ?? 0, replaced: nil
+            ))
+        }
+        let files = order.map { path in
+            SearchFile(path: path, hits: (byFile[path] ?? []).sorted { ($0.line, $0.column) < ($1.line, $1.column) })
+        }
+        add(SearchProgress(
+            files: files, done: true, cancelled: false, truncated: false, searchedFiles: files.count,
+            matchedFiles: files.count, matches: places.count
+        ))
+    }
+
     /// How many files with matches have been taken in: where to ask the
     /// search from for what is new.
     public var received: Int { files.count }

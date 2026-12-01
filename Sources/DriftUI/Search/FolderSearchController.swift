@@ -171,6 +171,32 @@ public final class FolderSearchController {
         poll()
     }
 
+    /// Says that `server` is being asked, in place of a list.
+    public func showAsking(_ server: String) {
+        stop()
+        query = nil
+        panel.list.results = SearchResults()
+        panel.summaryLabel.toolTip = nil
+        panel.summaryLabel.stringValue = "Asking \(server)..."
+    }
+
+    /// Lists `places`, which are where `server` says `name` is used, in
+    /// place of a search. What is picked out in the text is the name,
+    /// as a search for it would pick it out; typing in the panel is a
+    /// search again.
+    public func show(places: [LanguageServers.Location], of name: String, by server: String) {
+        stop()
+        let listed = SearchResults(places: places, under: workspace?.root)
+        panel.list.results = listed
+        query = SearchQuery(pattern: name, caseSensitive: true, wholeWord: true)
+        let references = "\(listed.matchCount) reference\(listed.matchCount == 1 ? "" : "s")"
+        let files = "\(listed.matchedFileCount) file\(listed.matchedFileCount == 1 ? "" : "s")"
+        panel.summaryLabel.toolTip = nil
+        panel.summaryLabel.stringValue = "\(references) in \(files), by \(server)"
+        highlight()
+        onHighlightChange?()
+    }
+
     /// Calls the search off. What is in the list stays.
     public func stop() {
         timer?.invalidate()

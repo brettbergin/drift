@@ -127,14 +127,13 @@ extension EditorWindowController {
         }
     }
 
-    /// Goes to where the name at the caret is defined. One definition
-    /// is gone to; so is the one in the file being read; several that
-    /// are no likelier than each other are a list to choose from.
-    @objc public func goToDefinition(_: Any?) {
-        guard let asked = definitionChoice() else {
-            say("No name at the caret")
-            return
-        }
+    /// Goes to where the folder's index of names says a name is
+    /// defined, `asked` being what it said. One definition is gone to;
+    /// so is the one in the file being read; several that are no
+    /// likelier than each other are a list to choose from. (The command
+    /// itself asks a language server first:
+    /// EditorWindowController+ServerNavigate.swift.)
+    func goToDefinition(byIndex asked: (name: String, choice: DefinitionChoice)) {
         switch asked.choice {
         case .none:
             say("No definition of \(asked.name)")
@@ -192,25 +191,27 @@ extension EditorWindowController {
 
     // MARK: Find References
 
-    /// Looks through the folder for the name at the caret, whole and as
-    /// it is written, and lists what it finds in the search panel, with
-    /// the keyboard in the list.
-    ///
-    /// It is a search for the word, so it finds the name wherever it is
-    /// written, in a comment as much as in a call.
-    @objc public func findReferences(_: Any?) {
-        guard workspace != nil else { return }
-        guard let name = (try? editorDocument.wordAtCaret()) ?? nil else {
-            say("No name at the caret")
-            return
-        }
+    /// Has the search panel ask for `name`, whole and as it is written.
+    func setSearchPanel(for name: String) {
         let panel = searchPanel
         panel.field.stringValue = name
         panel.regexButton.isOn = false
         panel.caseButton.isOn = true
         panel.wordButton.isOn = true
+    }
+
+    /// Looks through the folder for `name`, whole and as it is written,
+    /// and lists what it finds in the search panel, with the keyboard
+    /// in the list.
+    ///
+    /// It is a search for the word, so it finds the name wherever it is
+    /// written, in a comment as much as in a call. (The command itself
+    /// asks a language server first:
+    /// EditorWindowController+ServerNavigate.swift.)
+    func searchForReferences(_ name: String) {
+        setSearchPanel(for: name)
         showSide(.search)
         search.start()
-        window?.makeFirstResponder(panel.list)
+        window?.makeFirstResponder(searchPanel.list)
     }
 }

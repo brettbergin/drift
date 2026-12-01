@@ -18,8 +18,13 @@ files when you press Space in Finder and opens them in a small Quick
 Edit window (M6: built and measured, not yet looked at). F12 goes to
 where a name is defined in the folder, by an index of what every file
 defines; Shift+F12 lists where it is used, Cmd+Opt+O finds a symbol by
-typing, and Ctrl+- goes back. There is no language server yet (the
-rest of M7) and no git (M8). The build plan is
+typing, and Ctrl+- goes back. A window on a folder starts the
+language servers its languages name, if they are installed (drift never
+fetches one): what they find wrong is underlined, and they are asked
+where a name is defined and used, who calls it, what it is, what could
+be typed, and for renames, fixes, and formatting (M7; run against
+clangd and sourcekit-lsp, not yet against Python or TypeScript
+servers). There is no git yet (M8). The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 

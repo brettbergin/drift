@@ -90,7 +90,10 @@ extension EditorWindowController {
         guard let workspace, let window else { return }
         if takeKeyboard { recordJump() }
         let keyboard = window.firstResponder
-        guard let document = try? EditorDocument.open(path: workspace.path(of: path), in: workspace.session) else {
+        // From the folder's root, as a search names files; or whole,
+        // for a place a language server named outside the folder.
+        let whole = path.hasPrefix("/") ? path : workspace.path(of: path)
+        guard let document = try? EditorDocument.open(path: whole, in: workspace.session) else {
             // Gone, or not readable, since it was found. Opening it to
             // stay says why.
             if takeKeyboard { openFile(path) }
