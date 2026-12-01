@@ -36,7 +36,8 @@ public final class FlowListView: NSView {
     }
 
     public var theme: EditorTheme {
-        didSet { needsDisplay = true }
+        // Its rows are as tall as the look's size makes them.
+        didSet { fit() }
     }
 
     /// Show a step in the editor, which keeps what keyboard it has.
@@ -61,14 +62,26 @@ public final class FlowListView: NSView {
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
 
+    /// How tall a path's row is, and a step's, at the look's size.
+    var pathRowHeight: CGFloat {
+        theme.scaled(Self.pathHeight)
+    }
+
+    var stepRowHeight: CGFloat {
+        theme.scaled(Self.stepHeight)
+    }
+
+    /// The space above the first row, at the look's size.
+    private var top: CGFloat { theme.scaled(Self.top) }
+
     private func height(of row: FlowList.Row) -> CGFloat {
-        if case .path = row { Self.pathHeight } else { Self.stepHeight }
+        if case .path = row { pathRowHeight } else { stepRowHeight }
     }
 
     /// Makes the view as tall as its rows, and at least as tall as the
     /// scroll view it is in.
     private func fit() {
-        let wanted = flows.rows.reduce(2 * Self.top) { $0 + height(of: $1) }
+        let wanted = flows.rows.reduce(2 * top) { $0 + height(of: $1) }
         let height = max(wanted, enclosingScrollView?.contentSize.height ?? 0)
         if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
         needsDisplay = true
@@ -99,7 +112,7 @@ public final class FlowListView: NSView {
     /// Where row number `index` is, in this view.
     func lineFrame(_ index: Int) -> CGRect {
         let rows = flows.rows
-        let above = rows.prefix(max(0, index)).reduce(Self.top) { $0 + height(of: $1) }
+        let above = rows.prefix(max(0, index)).reduce(top) { $0 + height(of: $1) }
         let tall = rows.indices.contains(index) ? height(of: rows[index]) : 0
         return CGRect(x: 0, y: above, width: bounds.width, height: tall)
     }
@@ -203,34 +216,37 @@ public final class FlowListView: NSView {
         cutAtItsEnd.lineBreakMode = .byTruncatingTail
         func text(_ string: String, _ size: CGFloat, _ color: NSColor) -> NSAttributedString {
             NSAttributedString(string: string, attributes: [
-                .font: Rice.mono(size), .foregroundColor: color, .paragraphStyle: cutAtItsEnd,
+                .font: theme.mono(size), .foregroundColor: color, .paragraphStyle: cutAtItsEnd,
             ])
         }
+        // Everything in a row is as much bigger as its height.
+        let scale = theme.scale
+        let lineStep = Self.lineStep * scale
         let rows = flows.rows
         for (index, row) in rows.enumerated() {
             let frame = lineFrame(index)
             guard frame.intersects(dirty) else { continue }
             if index == flows.selection {
-                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5 * scale, dy: 1), xRadius: 5 * scale, yRadius: 5 * scale)
                 theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
                 pill.fill()
             }
-            let right = frame.maxX - 12
+            let right = frame.maxX - 12 * scale
             switch row {
             case let .path(number):
                 let path = flows.paths[number]
                 // An arrow: down for the path that is open, across for
                 // one that is closed.
                 let arrow = NSBezierPath()
-                let center = CGPoint(x: 15, y: frame.minY + 12)
+                let center = CGPoint(x: 15 * scale, y: frame.minY + 12 * scale)
                 if flows.open == number {
-                    arrow.move(to: CGPoint(x: center.x - 3.5, y: center.y - 2))
-                    arrow.line(to: CGPoint(x: center.x + 3.5, y: center.y - 2))
-                    arrow.line(to: CGPoint(x: center.x, y: center.y + 3))
+                    arrow.move(to: CGPoint(x: center.x - 3.5 * scale, y: center.y - 2 * scale))
+                    arrow.line(to: CGPoint(x: center.x + 3.5 * scale, y: center.y - 2 * scale))
+                    arrow.line(to: CGPoint(x: center.x, y: center.y + 3 * scale))
                 } else {
-                    arrow.move(to: CGPoint(x: center.x - 2, y: center.y - 3.5))
-                    arrow.line(to: CGPoint(x: center.x + 3, y: center.y))
-                    arrow.line(to: CGPoint(x: center.x - 2, y: center.y + 3.5))
+                    arrow.move(to: CGPoint(x: center.x - 2 * scale, y: center.y - 3.5 * scale))
+                    arrow.line(to: CGPoint(x: center.x + 3 * scale, y: center.y))
+                    arrow.line(to: CGPoint(x: center.x - 2 * scale, y: center.y + 3.5 * scale))
                 }
                 arrow.close()
                 theme.statusText.setFill()
@@ -238,33 +254,38 @@ public final class FlowListView: NSView {
                 let title = text(path.title, 12, theme.text.withAlphaComponent(0.92))
                 let summary = text(path.summary, 11, theme.statusText)
                 let height = title.size().height
-                title.draw(in: CGRect(x: 26, y: frame.minY + 4, width: right - 26, height: height))
-                summary.draw(in: CGRect(x: 26, y: frame.minY + 4 + Self.lineStep, width: right - 26, height: height))
+                let start = 26 * scale
+                title.draw(in: CGRect(x: start, y: frame.minY + 4 * scale, width: right - start, height: height))
+                summary.draw(in: CGRect(x: start, y: frame.minY + 4 * scale + lineStep, width: right - start, height: height))
             case let .step(number, stepNumber):
                 let step = flows.paths[number].steps[stepNumber]
                 // A mark for what the step is, and the line of the
                 // path down to the next.
-                let mark = CGRect(x: 23, y: frame.minY + 8, width: 6, height: 6)
+                let mark = CGRect(x: 23 * scale, y: frame.minY + 8 * scale, width: 6 * scale, height: 6 * scale)
                 Self.color(for: step.kind, in: theme).setFill()
                 NSBezierPath(ovalIn: mark).fill()
                 if step.kind != .sink {
                     theme.statusText.withAlphaComponent(0.4).setFill()
-                    NSRect(x: mark.midX - 0.5, y: mark.maxY + 2, width: 1, height: frame.maxY - mark.maxY - 2).fill()
+                    NSRect(
+                        x: mark.midX - 0.5 * scale, y: mark.maxY + 2 * scale, width: scale,
+                        height: frame.maxY - mark.maxY - 2 * scale
+                    ).fill()
                 }
                 // What it is, with where it is at the row's end; how it
                 // was worked out; its line of code.
                 let place = text(step.place, 11, theme.statusText)
                 let title = text(step.title, 12, theme.text.withAlphaComponent(0.9))
                 let height = title.size().height
+                let start = 36 * scale
                 let shared = PaletteRow.share(
-                    title: ceil(title.size().width), detail: ceil(place.size().width), of: right - 36
+                    title: ceil(title.size().width), detail: ceil(place.size().width), of: right - start
                 )
-                title.draw(in: CGRect(x: 36, y: frame.minY + 3, width: shared.title, height: height))
-                place.draw(in: CGRect(x: right - shared.detail, y: frame.minY + 4, width: shared.detail, height: height))
+                title.draw(in: CGRect(x: start, y: frame.minY + 3 * scale, width: shared.title, height: height))
+                place.draw(in: CGRect(x: right - shared.detail, y: frame.minY + 4 * scale, width: shared.detail, height: height))
                 let detail = text(step.detail, 11, theme.statusText)
-                detail.draw(in: CGRect(x: 36, y: frame.minY + 3 + Self.lineStep, width: right - 36, height: height))
+                detail.draw(in: CGRect(x: start, y: frame.minY + 3 * scale + lineStep, width: right - start, height: height))
                 let code = text(step.text, 11, theme.text.withAlphaComponent(0.62))
-                code.draw(in: CGRect(x: 36, y: frame.minY + 3 + 2 * Self.lineStep, width: right - 36, height: height))
+                code.draw(in: CGRect(x: start, y: frame.minY + 3 * scale + 2 * lineStep, width: right - start, height: height))
             }
         }
     }
@@ -289,9 +310,18 @@ public final class FlowPanelView: NSView {
     public var theme: EditorTheme {
         didSet {
             list.theme = theme
-            summaryLabel.textColor = theme.statusText
+            restyleSummary()
             needsDisplay = true
         }
+    }
+
+    /// How tall the summary is, which the look says.
+    private var summaryHeight: NSLayoutConstraint?
+
+    private func restyleSummary() {
+        summaryLabel.font = theme.mono(11)
+        summaryLabel.textColor = theme.statusText
+        summaryHeight?.constant = theme.scaled(14)
     }
 
     public init(theme: EditorTheme) {
@@ -299,8 +329,6 @@ public final class FlowPanelView: NSView {
         list = FlowListView(theme: theme)
         super.init(frame: .zero)
 
-        summaryLabel.font = Rice.mono(11)
-        summaryLabel.textColor = theme.statusText
         summaryLabel.lineBreakMode = .byTruncatingTail
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
         summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -315,11 +343,14 @@ public final class FlowPanelView: NSView {
 
         for view in [summaryLabel, scroll] { addSubview(view) }
         let edge: CGFloat = 10
+        let summaryHeight = summaryLabel.heightAnchor.constraint(equalToConstant: 14)
+        self.summaryHeight = summaryHeight
+        restyleSummary()
         NSLayoutConstraint.activate([
             summaryLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge + 2),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
-            summaryLabel.heightAnchor.constraint(equalToConstant: 14),
+            summaryHeight,
 
             scroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),

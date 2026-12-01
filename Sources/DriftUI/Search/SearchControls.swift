@@ -43,12 +43,7 @@ public final class ChipButton: NSButton {
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
-        if let symbol {
-            let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
-            image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-                .withSymbolConfiguration(configuration)
-            imagePosition = .imageOnly
-        }
+        if symbol != nil { imagePosition = .imageOnly }
         restyle()
     }
 
@@ -57,11 +52,13 @@ public final class ChipButton: NSButton {
         fatalError("init(coder:) is not supported")
     }
 
-    /// How wide and tall it is: its words and a little room.
+    /// How wide and tall it is: its words and a little room, as big as
+    /// its look draws them.
     override public var intrinsicContentSize: NSSize {
-        if symbol != nil { return NSSize(width: 22, height: 20) }
-        let width = (label as NSString).size(withAttributes: [.font: Rice.mono(11, weight: .medium)]).width
-        return NSSize(width: ceil(width) + 12, height: 20)
+        let height = theme.scaled(20)
+        if symbol != nil { return NSSize(width: theme.scaled(22), height: height) }
+        let width = (label as NSString).size(withAttributes: [.font: theme.mono(11, weight: .medium)]).width
+        return NSSize(width: ceil(width) + theme.scaled(12), height: height)
     }
 
     /// Draws it as its state says. A press changes the state without
@@ -69,13 +66,19 @@ public final class ChipButton: NSButton {
     public func restyle() {
         let on = isSwitch && state == .on
         let color = on ? theme.text : (isSwitch ? theme.statusText : theme.text.withAlphaComponent(0.86))
+        layer?.cornerRadius = 4 * theme.scale
         layer?.backgroundColor = theme.text.withAlphaComponent(on ? 0.2 : (isSwitch || symbol != nil ? 0 : 0.08)).cgColor
         contentTintColor = symbol == nil ? nil : theme.statusText
-        if symbol == nil {
+        if let symbol {
+            let configuration = NSImage.SymbolConfiguration(pointSize: 10 * theme.scale, weight: .medium)
+            image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+                .withSymbolConfiguration(configuration)
+        } else {
             attributedTitle = NSAttributedString(
-                string: label, attributes: [.font: Rice.mono(11, weight: .medium), .foregroundColor: color]
+                string: label, attributes: [.font: theme.mono(11, weight: .medium), .foregroundColor: color]
             )
         }
+        invalidateIntrinsicContentSize()
     }
 }
 
@@ -85,6 +88,8 @@ public final class ChipButton: NSButton {
 public final class BoxedField: NSView {
     public let field = NSTextField()
     private let placeholder: String
+    /// How tall the box is, which its look says.
+    private var height: NSLayoutConstraint?
 
     public var theme: EditorTheme {
         didSet { restyle() }
@@ -100,7 +105,6 @@ public final class BoxedField: NSView {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = Rice.mono(12)
         field.lineBreakMode = .byTruncatingTail
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
@@ -110,11 +114,13 @@ public final class BoxedField: NSView {
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(field)
+        let height = heightAnchor.constraint(equalToConstant: 22)
+        self.height = height
         NSLayoutConstraint.activate([
             field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 22),
+            height,
         ])
         restyle()
     }
@@ -125,11 +131,14 @@ public final class BoxedField: NSView {
     }
 
     private func restyle() {
+        layer?.cornerRadius = 5 * theme.scale
         layer?.backgroundColor = theme.text.withAlphaComponent(0.08).cgColor
+        height?.constant = theme.scaled(22)
+        field.font = theme.mono(12)
         field.textColor = theme.text
         field.placeholderAttributedString = NSAttributedString(
             string: placeholder,
-            attributes: [.font: Rice.mono(12), .foregroundColor: theme.statusText.withAlphaComponent(0.7)]
+            attributes: [.font: theme.mono(12), .foregroundColor: theme.statusText.withAlphaComponent(0.7)]
         )
     }
 

@@ -310,7 +310,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case .flows: Self.flowWidth
         case .feature: Self.featureWidth
         }
-        sidebarWidthNow?.constant = shows ? width : 0
+        // As much wider as the look draws what is in it bigger.
+        sidebarWidthNow?.constant = shows ? theme.scaled(width) : 0
     }
 
     /// Whether there is anything to put down the side: a folder's
@@ -552,7 +553,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sidebar.autohidesScrollers = true
         sidebar.scrollerStyle = .overlay
         sidebar.isHidden = true
-        findBar.theme = theme
+        // The find bar keeps its size whatever the text's.
+        findBar.theme = theme.unscaled
         findBar.isHidden = true
         let searchPanel = search.panel
         searchPanel.theme = theme
@@ -675,7 +677,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let shows = tabs.count > 1
         if tabBar.isHidden == shows {
             tabBar.isHidden = !shows
-            tabBarHeight?.constant = shows ? TabBarView.height : 0
+            tabBarHeight?.constant = shows ? tabBar.barHeight : 0
         }
     }
 
@@ -704,7 +706,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
             tabBar.theme = newValue
             fileTree.theme = newValue
-            findBar.theme = newValue
+            // The find bar is under the panes, and keeps its size.
+            findBar.theme = newValue.unscaled
             searchPanel.theme = newValue
             changesPanel.theme = newValue
             flowPanel.theme = newValue
@@ -713,6 +716,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             pinBar.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
+            // The side and the tab bar are as big as the look makes them.
+            layOutSidebar()
+            if !tabBar.isHidden { tabBarHeight?.constant = tabBar.barHeight }
         }
     }
 

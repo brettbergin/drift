@@ -28,8 +28,14 @@ public final class ChangesListView: NSView {
     }
 
     public var theme: EditorTheme {
-        didSet { needsDisplay = true }
+        // Its lines are as tall as the look's size makes them.
+        didSet { fit() }
     }
+
+    /// How tall a line is, and the space above the first, at the look's
+    /// size.
+    private var rowHeight: CGFloat { theme.scaled(Self.rowHeight) }
+    private var top: CGFloat { theme.scaled(Self.top) }
 
     /// Open the file.
     var onOpen: ((ChangesList.Row) -> Void)?
@@ -69,7 +75,7 @@ public final class ChangesListView: NSView {
     /// Makes the view as tall as its lines, and at least as tall as the
     /// scroll view it is in.
     private func fit() {
-        let wanted = CGFloat(lines.count) * Self.rowHeight + 2 * Self.top
+        let wanted = CGFloat(lines.count) * rowHeight + 2 * top
         let height = max(wanted, enclosingScrollView?.contentSize.height ?? 0)
         if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
         needsDisplay = true
@@ -99,13 +105,13 @@ public final class ChangesListView: NSView {
 
     /// Where line number `index` is, in this view.
     func lineFrame(_ index: Int) -> CGRect {
-        CGRect(x: 0, y: Self.top + CGFloat(index) * Self.rowHeight, width: bounds.width, height: Self.rowHeight)
+        CGRect(x: 0, y: top + CGFloat(index) * rowHeight, width: bounds.width, height: rowHeight)
     }
 
     private func line(at point: CGPoint) -> DisplayLine? {
-        let index = Int(((point.y - Self.top) / Self.rowHeight).rounded(.down))
+        let index = Int(((point.y - top) / rowHeight).rounded(.down))
         let lines = lines
-        return point.y >= Self.top && lines.indices.contains(index) ? lines[index] : nil
+        return point.y >= top && lines.indices.contains(index) ? lines[index] : nil
     }
 
     // MARK: Acting
@@ -199,42 +205,48 @@ public final class ChangesListView: NSView {
         style.lineBreakMode = .byTruncatingMiddle
         let fromTheFront = NSMutableParagraphStyle()
         fromTheFront.lineBreakMode = .byTruncatingHead
+        // Everything across a line is as much bigger as its height.
+        let scale = theme.scale
         for (index, line) in lines.enumerated() {
             let frame = lineFrame(index)
             guard frame.intersects(dirty) else { continue }
             switch line {
             case let .heading(title, count):
                 let text = NSAttributedString(string: "\(title)  \(count)", attributes: [
-                    .font: Rice.mono(11), .foregroundColor: theme.statusText,
+                    .font: theme.mono(11), .foregroundColor: theme.statusText,
                 ])
-                text.draw(at: CGPoint(x: 12, y: frame.midY - text.size().height / 2 + 1))
+                text.draw(at: CGPoint(x: 12 * scale, y: frame.midY - text.size().height / 2 + scale))
             case let .file(number):
                 let row = changes.rows[number]
                 if number == changes.selection {
-                    let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+                    let pill = NSBezierPath(
+                        roundedRect: frame.insetBy(dx: 5 * scale, dy: 1), xRadius: 5 * scale, yRadius: 5 * scale
+                    )
                     theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
                     pill.fill()
                 }
                 let letter = NSAttributedString(string: row.letter, attributes: [
-                    .font: Rice.mono(12), .foregroundColor: color(for: row.letter),
+                    .font: theme.mono(12), .foregroundColor: color(for: row.letter),
                 ])
                 let height = letter.size().height
-                letter.draw(at: CGPoint(x: 14, y: frame.midY - height / 2))
+                letter.draw(at: CGPoint(x: 14 * scale, y: frame.midY - height / 2))
                 // The name, and fainter after it the folder it is in:
                 // cut at its front, where folders are most alike.
                 let name = NSAttributedString(string: row.name, attributes: [
-                    .font: Rice.mono(12), .foregroundColor: theme.text.withAlphaComponent(0.9), .paragraphStyle: style,
+                    .font: theme.mono(12), .foregroundColor: theme.text.withAlphaComponent(0.9), .paragraphStyle: style,
                 ])
                 let folder = NSAttributedString(string: row.folder, attributes: [
-                    .font: Rice.mono(11), .foregroundColor: theme.statusText, .paragraphStyle: fromTheFront,
+                    .font: theme.mono(11), .foregroundColor: theme.statusText, .paragraphStyle: fromTheFront,
                 ])
+                let start = 32 * scale
                 let room = Self.share(
-                    name: ceil(name.size().width), folder: ceil(folder.size().width), of: max(0, frame.maxX - 42)
+                    name: ceil(name.size().width), folder: ceil(folder.size().width), of: max(0, frame.maxX - start - 10 * scale)
                 )
-                name.draw(in: CGRect(x: 32, y: frame.midY - height / 2, width: room.name, height: height))
+                name.draw(in: CGRect(x: start, y: frame.midY - height / 2, width: room.name, height: height))
                 if room.folder > 0 {
                     folder.draw(in: CGRect(
-                        x: 32 + room.name + Self.nameToFolder, y: frame.midY - height / 2 + 1, width: room.folder, height: height
+                        x: start + room.name + Self.nameToFolder, y: frame.midY - height / 2 + scale, width: room.folder,
+                        height: height
                     ))
                 }
             }
@@ -271,9 +283,18 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
             messageBox.theme = theme
             commitButton.theme = theme
             list.theme = theme
-            summaryLabel.textColor = theme.statusText
+            restyleSummary()
             needsDisplay = true
         }
+    }
+
+    /// How tall the summary is, which the look says.
+    private var summaryHeight: NSLayoutConstraint?
+
+    private func restyleSummary() {
+        summaryLabel.font = theme.mono(11)
+        summaryLabel.textColor = theme.statusText
+        summaryHeight?.constant = theme.scaled(14)
     }
 
     public init(theme: EditorTheme) {
@@ -283,8 +304,6 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
         list = ChangesListView(theme: theme)
         super.init(frame: .zero)
 
-        summaryLabel.font = Rice.mono(11)
-        summaryLabel.textColor = theme.statusText
         summaryLabel.lineBreakMode = .byTruncatingTail
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
         summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -303,6 +322,9 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
         messageField.delegate = self
 
         let edge: CGFloat = 10
+        let summaryHeight = summaryLabel.heightAnchor.constraint(equalToConstant: 14)
+        self.summaryHeight = summaryHeight
+        restyleSummary()
         NSLayoutConstraint.activate([
             messageBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             messageBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge),
@@ -313,7 +335,7 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
             summaryLabel.topAnchor.constraint(equalTo: messageBox.bottomAnchor, constant: 8),
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge + 2),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
-            summaryLabel.heightAnchor.constraint(equalToConstant: 14),
+            summaryHeight,
 
             scroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),

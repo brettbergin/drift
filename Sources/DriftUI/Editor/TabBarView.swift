@@ -30,9 +30,10 @@ public final class TabBarView: NSView {
         }
     }
 
-    /// How tall the bar is.
+    /// How tall the bar is, at its usual size; `barHeight` is at its
+    /// look's.
     public static let height: CGFloat = 28
-    /// How wide a tab is when there is room.
+    /// How wide a tab is when there is room, at the usual size.
     public static let widestTab: CGFloat = 180
     /// Space at each end of the bar.
     private static let inset: CGFloat = 8
@@ -78,13 +79,26 @@ public final class TabBarView: NSView {
 
     // MARK: Where things are
 
+    /// How tall the bar is, at its look's size.
+    public var barHeight: CGFloat {
+        theme.scaled(Self.height)
+    }
+
+    /// What a tab's name is drawn in: a little heavier on the tab that
+    /// is shown, slanted on one only being looked at.
+    func titleFont(for item: Item) -> NSFont {
+        let font = theme.mono(11.5, weight: item.isCurrent ? .medium : .regular)
+        return item.isPreview ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+    }
+
     /// Where each tab is, in this view.
     func tabFrames() -> [CGRect] {
         guard !items.isEmpty else { return [] }
-        let room = max(0, bounds.width - 2 * Self.inset)
-        let width = min(Self.widestTab, room / CGFloat(items.count))
+        let inset = theme.scaled(Self.inset)
+        let room = max(0, bounds.width - 2 * inset)
+        let width = min(theme.scaled(Self.widestTab), room / CGFloat(items.count))
         return items.indices.map { index in
-            CGRect(x: Self.inset + CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+            CGRect(x: inset + CGFloat(index) * width, y: 0, width: width, height: bounds.height)
         }
     }
 
@@ -93,12 +107,10 @@ public final class TabBarView: NSView {
         let frames = tabFrames()
         guard frames.indices.contains(index) else { return .zero }
         let tab = frames[index]
+        let size = theme.scaled(Self.closeSize)
         // On a tab too narrow for a name and a mark, the mark gives way.
-        guard tab.width >= Self.closeSize * 3 else { return .zero }
-        return CGRect(
-            x: tab.maxX - Self.closeSize - 6, y: tab.midY - Self.closeSize / 2, width: Self.closeSize,
-            height: Self.closeSize
-        )
+        guard tab.width >= size * 3 else { return .zero }
+        return CGRect(x: tab.maxX - size - 6 * theme.scale, y: tab.midY - size / 2, width: size, height: size)
     }
 
     private func tab(at point: CGPoint) -> Int? {
@@ -151,11 +163,15 @@ public final class TabBarView: NSView {
 
     override public func draw(_: NSRect) {
         let frames = tabFrames()
+        // Everything across a tab is as much bigger as the bar.
+        let scale = theme.scale
         for (index, item) in items.enumerated() {
             let frame = frames[index]
             if item.isCurrent {
                 // The shown tab sits on the editor's own current-line tint.
-                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 2, dy: 4), xRadius: 6, yRadius: 6)
+                let pill = NSBezierPath(
+                    roundedRect: frame.insetBy(dx: 2 * scale, dy: 4 * scale), xRadius: 6 * scale, yRadius: 6 * scale
+                )
                 theme.text.withAlphaComponent(0.10).setFill()
                 pill.fill()
             }
@@ -164,36 +180,35 @@ public final class TabBarView: NSView {
             let showsClose = closes != .zero && (hovered == index || item.isCurrent)
 
             // A dot before the name while there is something unsaved.
-            var textStart = frame.minX + 12
+            var textStart = frame.minX + 12 * scale
             if item.isDirty {
-                let dot = CGRect(x: textStart, y: frame.midY - 3, width: 6, height: 6)
+                let dot = CGRect(x: textStart, y: frame.midY - 3 * scale, width: 6 * scale, height: 6 * scale)
                 color.withAlphaComponent(0.8).setFill()
                 NSBezierPath(ovalIn: dot).fill()
-                textStart += 12
+                textStart += 12 * scale
             }
 
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingMiddle
-            var font = Rice.mono(11.5, weight: item.isCurrent ? .medium : .regular)
             // A file only being looked at: its name slants.
-            if item.isPreview { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+            let font = titleFont(for: item)
             let title = NSAttributedString(string: item.title, attributes: [
                 .font: font, .foregroundColor: color, .paragraphStyle: style,
                 // For a font with no slanted face of its own.
                 .obliqueness: item.isPreview && !font.fontDescriptor.symbolicTraits.contains(.italic) ? 0.18 : 0,
             ])
-            let textEnd = (closes == .zero ? frame.maxX : closes.minX) - 6
+            let textEnd = (closes == .zero ? frame.maxX : closes.minX) - 6 * scale
             let height = title.size().height
             title.draw(in: CGRect(x: textStart, y: frame.midY - height / 2, width: max(0, textEnd - textStart), height: height))
 
             if showsClose {
-                let mark = closes.insetBy(dx: 5, dy: 5)
+                let mark = closes.insetBy(dx: 5 * scale, dy: 5 * scale)
                 let cross = NSBezierPath()
                 cross.move(to: CGPoint(x: mark.minX, y: mark.minY))
                 cross.line(to: CGPoint(x: mark.maxX, y: mark.maxY))
                 cross.move(to: CGPoint(x: mark.maxX, y: mark.minY))
                 cross.line(to: CGPoint(x: mark.minX, y: mark.maxY))
-                cross.lineWidth = 1.2
+                cross.lineWidth = 1.2 * scale
                 cross.lineCapStyle = .round
                 color.withAlphaComponent(0.75).setStroke()
                 cross.stroke()

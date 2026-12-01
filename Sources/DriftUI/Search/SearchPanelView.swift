@@ -42,9 +42,18 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
             for box in [findBox, replaceBox, filesBox] { box.theme = theme }
             for chip in chips { chip.theme = theme }
             list.theme = theme
-            summaryLabel.textColor = theme.statusText
+            restyleSummary()
             needsDisplay = true
         }
+    }
+
+    /// How tall the summary is, which the look says.
+    private var summaryHeight: NSLayoutConstraint?
+
+    private func restyleSummary() {
+        summaryLabel.font = theme.mono(11)
+        summaryLabel.textColor = theme.statusText
+        summaryHeight?.constant = theme.scaled(14)
     }
 
     private var chips: [ChipButton] { [caseButton, wordButton, regexButton, replaceAllButton] }
@@ -61,8 +70,6 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         list = SearchResultsView(theme: theme)
         super.init(frame: .zero)
 
-        summaryLabel.font = Rice.mono(11)
-        summaryLabel.textColor = theme.statusText
         summaryLabel.lineBreakMode = .byTruncatingTail
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
         summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -89,6 +96,9 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         filesField.nextKeyView = field
 
         let edge: CGFloat = 10
+        let summaryHeight = summaryLabel.heightAnchor.constraint(equalToConstant: 14)
+        self.summaryHeight = summaryHeight
+        restyleSummary()
         NSLayoutConstraint.activate([
             findBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             findBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge),
@@ -113,7 +123,7 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
             summaryLabel.topAnchor.constraint(equalTo: filesBox.bottomAnchor, constant: 8),
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge + 2),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
-            summaryLabel.heightAnchor.constraint(equalToConstant: 14),
+            summaryHeight,
 
             scroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),

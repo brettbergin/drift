@@ -27,8 +27,16 @@ public final class SearchResultsView: NSView {
     }
 
     public var theme: EditorTheme {
-        didSet { needsDisplay = true }
+        // Its rows are as tall as the look's size makes them.
+        didSet { fit() }
     }
+
+    /// How tall a row is, the space above the first, and where a
+    /// match's number ends and its line starts, at the look's size.
+    private var rowHeight: CGFloat { theme.scaled(Self.rowHeight) }
+    private var top: CGFloat { theme.scaled(Self.top) }
+    private var numberEnd: CGFloat { theme.scaled(Self.numberEnd) }
+    private var indent: CGFloat { theme.scaled(Self.indent) }
 
     /// The selection came to a match: show it, and leave the keyboard
     /// here.
@@ -55,7 +63,7 @@ public final class SearchResultsView: NSView {
     /// Makes the view as tall as its rows, and at least as tall as the
     /// scroll view it is in.
     private func fit() {
-        let rows = CGFloat(results.rows.count) * Self.rowHeight + 2 * Self.top
+        let rows = CGFloat(results.rows.count) * rowHeight + 2 * top
         let height = max(rows, enclosingScrollView?.contentSize.height ?? 0)
         if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
         needsDisplay = true
@@ -85,12 +93,12 @@ public final class SearchResultsView: NSView {
 
     /// Where row number `index` is, in this view.
     func rowFrame(_ index: Int) -> CGRect {
-        CGRect(x: 0, y: Self.top + CGFloat(index) * Self.rowHeight, width: bounds.width, height: Self.rowHeight)
+        CGRect(x: 0, y: top + CGFloat(index) * rowHeight, width: bounds.width, height: rowHeight)
     }
 
     private func row(at point: CGPoint) -> Int? {
-        let index = Int(((point.y - Self.top) / Self.rowHeight).rounded(.down))
-        return point.y >= Self.top && results.rows.indices.contains(index) ? index : nil
+        let index = Int(((point.y - top) / rowHeight).rounded(.down))
+        return point.y >= top && results.rows.indices.contains(index) ? index : nil
     }
 
     // MARK: Acting
@@ -189,7 +197,7 @@ public final class SearchResultsView: NSView {
     /// becomes after it.
     private func text(of hit: SearchHit) -> NSMutableAttributedString {
         let plain: [NSAttributedString.Key: Any] = [
-            .font: Rice.mono(11.5), .foregroundColor: theme.text.withAlphaComponent(0.8),
+            .font: theme.mono(11.5), .foregroundColor: theme.text.withAlphaComponent(0.8),
         ]
         let excerpt = hit.excerpt()
         let shown = NSMutableAttributedString(string: excerpt.text, attributes: plain)
@@ -202,13 +210,13 @@ public final class SearchResultsView: NSView {
                 .backgroundColor: theme.foundMark.withAlphaComponent(0.2),
             ], range: match)
             let becomes = NSAttributedString(string: replaced, attributes: [
-                .font: Rice.mono(11.5, weight: .medium), .foregroundColor: theme.text,
+                .font: theme.mono(11.5, weight: .medium), .foregroundColor: theme.text,
                 .backgroundColor: (theme.pinMarks.dropFirst(2).first ?? theme.foundMark),
             ])
             shown.insert(becomes, at: match.location + match.length)
         } else {
             shown.addAttributes([
-                .font: Rice.mono(11.5, weight: .medium), .foregroundColor: theme.text,
+                .font: theme.mono(11.5, weight: .medium), .foregroundColor: theme.text,
                 .backgroundColor: theme.foundMark,
             ], range: match)
         }
@@ -219,11 +227,13 @@ public final class SearchResultsView: NSView {
         let focused = window?.firstResponder === self
         let truncating = NSMutableParagraphStyle()
         truncating.lineBreakMode = .byTruncatingTail
+        // Everything across a row is as much bigger as its height.
+        let scale = theme.scale
         for (index, row) in results.rows.enumerated() {
             let frame = rowFrame(index)
             guard frame.intersects(dirty) else { continue }
             if index == results.selection {
-                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5 * scale, dy: 1), xRadius: 5 * scale, yRadius: 5 * scale)
                 theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
                 pill.fill()
             }
@@ -231,53 +241,54 @@ public final class SearchResultsView: NSView {
             case let .file(path, count, isCollapsed):
                 // A small arrow: across for put away, down for open.
                 let mark = NSBezierPath()
-                let center = CGPoint(x: 16, y: frame.midY)
+                let center = CGPoint(x: 16 * scale, y: frame.midY)
                 if isCollapsed {
-                    mark.move(to: CGPoint(x: center.x - 2, y: center.y - 3.5))
-                    mark.line(to: CGPoint(x: center.x + 2, y: center.y))
-                    mark.line(to: CGPoint(x: center.x - 2, y: center.y + 3.5))
+                    mark.move(to: CGPoint(x: center.x - 2 * scale, y: center.y - 3.5 * scale))
+                    mark.line(to: CGPoint(x: center.x + 2 * scale, y: center.y))
+                    mark.line(to: CGPoint(x: center.x - 2 * scale, y: center.y + 3.5 * scale))
                 } else {
-                    mark.move(to: CGPoint(x: center.x - 3.5, y: center.y - 2))
-                    mark.line(to: CGPoint(x: center.x, y: center.y + 2))
-                    mark.line(to: CGPoint(x: center.x + 3.5, y: center.y - 2))
+                    mark.move(to: CGPoint(x: center.x - 3.5 * scale, y: center.y - 2 * scale))
+                    mark.line(to: CGPoint(x: center.x, y: center.y + 2 * scale))
+                    mark.line(to: CGPoint(x: center.x + 3.5 * scale, y: center.y - 2 * scale))
                 }
-                mark.lineWidth = 1.2
+                mark.lineWidth = 1.2 * scale
                 mark.lineCapStyle = .round
                 mark.lineJoinStyle = .round
                 theme.text.withAlphaComponent(0.7).setStroke()
                 mark.stroke()
 
                 let number = NSAttributedString(string: "\(count)", attributes: [
-                    .font: Rice.mono(10.5), .foregroundColor: theme.statusText,
+                    .font: theme.mono(10.5), .foregroundColor: theme.statusText,
                 ])
                 let numberSize = number.size()
-                number.draw(at: CGPoint(x: frame.maxX - 12 - numberSize.width, y: frame.midY - numberSize.height / 2))
+                number.draw(at: CGPoint(x: frame.maxX - 12 * scale - numberSize.width, y: frame.midY - numberSize.height / 2))
 
                 let name = (path as NSString).lastPathComponent
                 let folder = (path as NSString).deletingLastPathComponent
                 let title = NSMutableAttributedString(string: name, attributes: [
-                    .font: Rice.mono(12, weight: .medium), .foregroundColor: theme.text,
+                    .font: theme.mono(12, weight: .medium), .foregroundColor: theme.text,
                 ])
                 if !folder.isEmpty {
                     title.append(NSAttributedString(string: "  \(folder)", attributes: [
-                        .font: Rice.mono(10.5), .foregroundColor: theme.statusText.withAlphaComponent(0.8),
+                        .font: theme.mono(10.5), .foregroundColor: theme.statusText.withAlphaComponent(0.8),
                     ]))
                 }
                 title.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: title.length))
                 let height = title.size().height
-                let room = max(0, frame.maxX - 12 - numberSize.width - 8 - 28)
-                title.draw(in: CGRect(x: 28, y: frame.midY - height / 2, width: room, height: height))
+                let start = 28 * scale
+                let room = max(0, frame.maxX - 12 * scale - numberSize.width - 8 * scale - start)
+                title.draw(in: CGRect(x: start, y: frame.midY - height / 2, width: room, height: height))
             case let .hit(_, hit):
                 let number = NSAttributedString(string: "\(hit.line + 1)", attributes: [
-                    .font: Rice.mono(10.5), .foregroundColor: theme.statusText.withAlphaComponent(0.7),
+                    .font: theme.mono(10.5), .foregroundColor: theme.statusText.withAlphaComponent(0.7),
                 ])
                 let numberSize = number.size()
-                number.draw(at: CGPoint(x: Self.numberEnd - numberSize.width, y: frame.midY - numberSize.height / 2))
+                number.draw(at: CGPoint(x: numberEnd - numberSize.width, y: frame.midY - numberSize.height / 2))
                 let line = text(of: hit)
                 line.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: line.length))
                 let height = line.size().height
                 line.draw(in: CGRect(
-                    x: Self.indent, y: frame.midY - height / 2, width: max(0, frame.maxX - Self.indent - 10), height: height
+                    x: indent, y: frame.midY - height / 2, width: max(0, frame.maxX - indent - 10 * scale), height: height
                 ))
             }
         }

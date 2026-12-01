@@ -28,6 +28,11 @@ public struct EditorTheme {
     public var caret: NSColor
     /// The cursor's shape (Ghostty's cursor-style).
     public var cursorStyle = GhosttyAppearance.CursorStyle.bar
+    /// How much bigger than their usual size the side of a window and
+    /// its tabs are drawn: 1 at the font size the Ghostty config gives,
+    /// and as much bigger or smaller as View > Increase and Decrease
+    /// Font Size make the text.
+    public var scale: CGFloat = 1
     /// The underline under text an input method is still composing.
     public var marked: NSColor
     /// What the bracket by the caret and its partner are drawn on.
@@ -200,10 +205,31 @@ extension EditorTheme {
     }
 
     /// This look with its font at `size` points: the same face, and the
-    /// rest as it is.
+    /// side and the tabs bigger or smaller by as much (`scale`).
     public func withFontSize(_ size: CGFloat) -> EditorTheme {
         var theme = self
         theme.font = NSFontManager.shared.convert(font, toSize: size)
+        if font.pointSize > 0 { theme.scale = scale * size / font.pointSize }
+        return theme
+    }
+
+    /// drift's own font at `size` points, as big as this look draws
+    /// the side and the tabs.
+    public func mono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        Rice.mono(size * scale, weight: weight)
+    }
+
+    /// A length of the side or the tabs, as big as this look draws
+    /// them, to a whole point.
+    public func scaled(_ length: CGFloat) -> CGFloat {
+        (length * scale).rounded()
+    }
+
+    /// This look with the side and the tabs at their usual size: for
+    /// what does not grow with the text, like the find bar.
+    public var unscaled: EditorTheme {
+        var theme = self
+        theme.scale = 1
         return theme
     }
 

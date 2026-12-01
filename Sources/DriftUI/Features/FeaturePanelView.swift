@@ -24,8 +24,15 @@ public final class FeatureListView: NSView {
     }
 
     public var theme: EditorTheme {
-        didSet { needsDisplay = true }
+        // Its rows and words are as big as the look's size makes them.
+        didSet { fit() }
     }
+
+    /// How tall a row is, the space above the first, and beside the
+    /// words, at the look's size.
+    private var rowHeight: CGFloat { theme.scaled(Self.rowHeight) }
+    private var top: CGFloat { theme.scaled(Self.top) }
+    private var edge: CGFloat { theme.scaled(Self.edge) }
 
     /// A row was chosen.
     var onChoose: ((Features.Item) -> Void)?
@@ -50,13 +57,13 @@ public final class FeatureListView: NSView {
     /// A text panel's words, as they are drawn: wrapped at words.
     private var words: NSAttributedString {
         NSAttributedString(string: shown.text, attributes: [
-            .font: Rice.mono(12), .foregroundColor: theme.text.withAlphaComponent(0.9),
+            .font: theme.mono(12), .foregroundColor: theme.text.withAlphaComponent(0.9),
         ])
     }
 
     /// How wide the words of a text may be.
     private var textWidth: CGFloat {
-        max(0, bounds.width - 2 * Self.edge)
+        max(0, bounds.width - 2 * edge)
     }
 
     /// How tall a text is, wrapped to this view's width.
@@ -69,7 +76,7 @@ public final class FeatureListView: NSView {
     /// Makes the view as tall as what it shows, and at least as tall as
     /// the scroll view it is in.
     private func fit() {
-        let wanted = 2 * Self.top + max(textHeight, CGFloat(shown.items.count) * Self.rowHeight)
+        let wanted = 2 * top + max(textHeight, CGFloat(shown.items.count) * rowHeight)
         let height = max(wanted, enclosingScrollView?.contentSize.height ?? 0)
         if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
         needsDisplay = true
@@ -98,8 +105,8 @@ public final class FeatureListView: NSView {
 
     /// Where row number `index` is, in this view.
     func lineFrame(_ index: Int) -> CGRect {
-        let tall = shown.items.indices.contains(index) ? Self.rowHeight : 0
-        return CGRect(x: 0, y: Self.top + CGFloat(max(0, index)) * Self.rowHeight, width: bounds.width, height: tall)
+        let tall = shown.items.indices.contains(index) ? rowHeight : 0
+        return CGRect(x: 0, y: top + CGFloat(max(0, index)) * rowHeight, width: bounds.width, height: tall)
     }
 
     private func row(at point: CGPoint) -> Int? {
@@ -159,7 +166,7 @@ public final class FeatureListView: NSView {
     override public func draw(_ dirty: NSRect) {
         if !shown.text.isEmpty {
             words.draw(
-                with: CGRect(x: Self.edge, y: Self.top, width: textWidth, height: textHeight),
+                with: CGRect(x: edge, y: top, width: textWidth, height: textHeight),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]
             )
             return
@@ -169,14 +176,15 @@ public final class FeatureListView: NSView {
         cutAtItsEnd.lineBreakMode = .byTruncatingTail
         func text(_ string: String, _ size: CGFloat, _ color: NSColor) -> NSAttributedString {
             NSAttributedString(string: string, attributes: [
-                .font: Rice.mono(size), .foregroundColor: color, .paragraphStyle: cutAtItsEnd,
+                .font: theme.mono(size), .foregroundColor: color, .paragraphStyle: cutAtItsEnd,
             ])
         }
+        let scale = theme.scale
         for (index, item) in shown.items.enumerated() {
             let frame = lineFrame(index)
             guard frame.intersects(dirty) else { continue }
             if index == shown.selection {
-                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5 * scale, dy: 1), xRadius: 5 * scale, yRadius: 5 * scale)
                 theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
                 pill.fill()
             }
@@ -185,12 +193,12 @@ public final class FeatureListView: NSView {
             // row of the palette does.
             let title = text(item.title, 12, theme.text.withAlphaComponent(0.92))
             let detail = text(item.detail, 11, theme.statusText)
-            let room = frame.width - 2 * Self.edge
+            let room = frame.width - 2 * edge
             let shared = PaletteRow.share(title: ceil(title.size().width), detail: ceil(detail.size().width), of: room)
             let height = title.size().height
             let y = frame.minY + (frame.height - height) / 2
-            title.draw(in: CGRect(x: Self.edge, y: y, width: shared.title, height: height))
-            detail.draw(in: CGRect(x: frame.maxX - Self.edge - shared.detail, y: y + 1, width: shared.detail, height: height))
+            title.draw(in: CGRect(x: edge, y: y, width: shared.title, height: height))
+            detail.draw(in: CGRect(x: frame.maxX - edge - shared.detail, y: y + scale, width: shared.detail, height: height))
         }
     }
 }
@@ -210,9 +218,18 @@ public final class FeaturePanelView: NSView {
     public var theme: EditorTheme {
         didSet {
             list.theme = theme
-            titleLabel.textColor = theme.statusText
+            restyleTitle()
             needsDisplay = true
         }
+    }
+
+    /// How tall the title is, which the look says.
+    private var titleHeight: NSLayoutConstraint?
+
+    private func restyleTitle() {
+        titleLabel.font = theme.mono(11)
+        titleLabel.textColor = theme.statusText
+        titleHeight?.constant = theme.scaled(14)
     }
 
     public init(theme: EditorTheme) {
@@ -220,8 +237,6 @@ public final class FeaturePanelView: NSView {
         list = FeatureListView(theme: theme)
         super.init(frame: .zero)
 
-        titleLabel.font = Rice.mono(11)
-        titleLabel.textColor = theme.statusText
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -236,11 +251,14 @@ public final class FeaturePanelView: NSView {
 
         for view in [titleLabel, scroll] { addSubview(view) }
         let edge: CGFloat = 10
+        let titleHeight = titleLabel.heightAnchor.constraint(equalToConstant: 14)
+        self.titleHeight = titleHeight
+        restyleTitle()
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge + 2),
             titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
-            titleLabel.heightAnchor.constraint(equalToConstant: 14),
+            titleHeight,
 
             scroll.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),

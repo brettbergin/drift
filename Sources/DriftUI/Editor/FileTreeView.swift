@@ -32,7 +32,8 @@ public final class FileTreeView: NSView {
     }
 
     public var theme: EditorTheme {
-        didSet { needsDisplay = true }
+        // Its rows are as tall as the look's size makes them.
+        didSet { fit() }
     }
 
     /// Called with a file that was clicked, or chosen with Return.
@@ -54,7 +55,7 @@ public final class FileTreeView: NSView {
     /// Makes the view as tall as its rows, and at least as tall as the
     /// scroll view it is in.
     private func fit() {
-        let rows = CGFloat(tree.rows.count) * Self.rowHeight + 2 * Self.top
+        let rows = CGFloat(tree.rows.count) * rowHeight + 2 * top
         let height = max(rows, enclosingScrollView?.contentSize.height ?? 0)
         if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
         needsDisplay = true
@@ -72,14 +73,24 @@ public final class FileTreeView: NSView {
 
     // MARK: Where things are
 
+    /// What an entry's name is drawn in.
+    var nameFont: NSFont {
+        theme.mono(12)
+    }
+
+    /// How tall a row is, and the space above the first, at the look's
+    /// size.
+    private var rowHeight: CGFloat { theme.scaled(Self.rowHeight) }
+    private var top: CGFloat { theme.scaled(Self.top) }
+
     /// Where row number `index` is, in this view.
     func rowFrame(_ index: Int) -> CGRect {
-        CGRect(x: 0, y: Self.top + CGFloat(index) * Self.rowHeight, width: bounds.width, height: Self.rowHeight)
+        CGRect(x: 0, y: top + CGFloat(index) * rowHeight, width: bounds.width, height: rowHeight)
     }
 
     private func row(at point: CGPoint) -> Int? {
-        let index = Int(((point.y - Self.top) / Self.rowHeight).rounded(.down))
-        return point.y >= Self.top && tree.rows.indices.contains(index) ? index : nil
+        let index = Int(((point.y - top) / rowHeight).rounded(.down))
+        return point.y >= top && tree.rows.indices.contains(index) ? index : nil
     }
 
     // MARK: Acting
@@ -157,32 +168,34 @@ public final class FileTreeView: NSView {
         NSRect(x: bounds.maxX - 1, y: dirty.minY, width: 1, height: dirty.height).fill()
 
         let focused = window?.firstResponder === self
+        // Everything across a row is as much bigger as its height.
+        let scale = theme.scale
         for (index, row) in tree.rows.enumerated() {
             let frame = rowFrame(index)
             guard frame.intersects(dirty) else { continue }
             if index == tree.selection {
-                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+                let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5 * scale, dy: 1), xRadius: 5 * scale, yRadius: 5 * scale)
                 theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
                 pill.fill()
             }
             let isFolder = row.entry.kind == .folder
             let color = (isFolder ? theme.text : theme.text.withAlphaComponent(0.86))
                 .withAlphaComponent(row.entry.ignored ? 0.4 : (isFolder ? 1 : 0.86))
-            let x = 12 + CGFloat(row.depth) * Self.indent
+            let x = (12 + CGFloat(row.depth) * Self.indent) * scale
             if isFolder {
                 // A small arrow: across for closed, down for open.
                 let mark = NSBezierPath()
-                let center = CGPoint(x: x + 4, y: frame.midY)
+                let center = CGPoint(x: x + 4 * scale, y: frame.midY)
                 if row.isExpanded {
-                    mark.move(to: CGPoint(x: center.x - 3.5, y: center.y - 2))
-                    mark.line(to: CGPoint(x: center.x, y: center.y + 2))
-                    mark.line(to: CGPoint(x: center.x + 3.5, y: center.y - 2))
+                    mark.move(to: CGPoint(x: center.x - 3.5 * scale, y: center.y - 2 * scale))
+                    mark.line(to: CGPoint(x: center.x, y: center.y + 2 * scale))
+                    mark.line(to: CGPoint(x: center.x + 3.5 * scale, y: center.y - 2 * scale))
                 } else {
-                    mark.move(to: CGPoint(x: center.x - 2, y: center.y - 3.5))
-                    mark.line(to: CGPoint(x: center.x + 2, y: center.y))
-                    mark.line(to: CGPoint(x: center.x - 2, y: center.y + 3.5))
+                    mark.move(to: CGPoint(x: center.x - 2 * scale, y: center.y - 3.5 * scale))
+                    mark.line(to: CGPoint(x: center.x + 2 * scale, y: center.y))
+                    mark.line(to: CGPoint(x: center.x - 2 * scale, y: center.y + 3.5 * scale))
                 }
-                mark.lineWidth = 1.2
+                mark.lineWidth = 1.2 * scale
                 mark.lineCapStyle = .round
                 mark.lineJoinStyle = .round
                 color.withAlphaComponent(0.7).setStroke()
@@ -191,11 +204,13 @@ public final class FileTreeView: NSView {
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingMiddle
             let name = NSAttributedString(string: row.entry.name, attributes: [
-                .font: Rice.mono(12), .foregroundColor: color, .paragraphStyle: style,
+                .font: nameFont, .foregroundColor: color, .paragraphStyle: style,
             ])
             let height = name.size().height
-            let start = x + 14
-            name.draw(in: CGRect(x: start, y: frame.midY - height / 2, width: max(0, frame.maxX - start - 10), height: height))
+            let start = x + 14 * scale
+            name.draw(in: CGRect(
+                x: start, y: frame.midY - height / 2, width: max(0, frame.maxX - start - 10 * scale), height: height
+            ))
         }
     }
 }
