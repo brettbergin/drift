@@ -35,6 +35,7 @@ public struct Settings: Equatable, Sendable {
         Setting(name: "editor.soft_wrap", summary: "whether a window wraps lines too long for its panes", standard: "false"),
         Setting(name: "updates.check", summary: "whether drift asks for a newer release by itself", standard: "true"),
         Setting(name: "languages.servers", summary: "whether drift starts the language servers its packs name", standard: "true"),
+        Setting(name: "control.socket", summary: "whether drift listens on its socket for programs that drive it", standard: "true"),
     ]
 
     /// `editor.soft_wrap`: whether a window you open wraps lines too
@@ -49,6 +50,10 @@ public struct Settings: Equatable, Sendable {
     /// `languages.servers`: whether drift starts the language servers
     /// its packs name, for the files of a folder a window is on.
     public var languageServers = true
+
+    /// `control.socket`: whether drift listens on its socket for
+    /// programs that drive it and add to it (`drift ctl`, features).
+    public var controlSocket = true
 
     /// What is wrong with the file, in the order of its lines.
     public private(set) var diagnostics: [Diagnostic] = []
@@ -84,6 +89,14 @@ public struct Settings: Equatable, Sendable {
                 } else {
                     problems.append(Diagnostic(
                         line: entry.line, message: "languages.servers is true or false, without quotes"
+                    ))
+                }
+            case "control.socket":
+                if case let .boolean(value) = entry.value {
+                    controlSocket = value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "control.socket is true or false, without quotes"
                     ))
                 }
             default:

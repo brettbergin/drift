@@ -127,6 +127,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case changes
         /// The ways from sources to sinks that were found in the folder.
         case flows
+        /// A panel that a feature added.
+        case feature
     }
 
     /// What is down the side, while the sidebar shows.
@@ -157,6 +159,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let flowPanel = FlowPanelView(theme: .standard)
     /// How wide the side is while it holds the flow panel.
     public static let flowWidth: CGFloat = 380
+    // Features in this window: what is done with these is in
+    // EditorWindowController+Features.swift.
+
+    /// The control channel, which knows what features have added. The
+    /// app gives it to each window, and takes it away when it stops
+    /// listening.
+    public weak var control: ControlServer? {
+        didSet { featuresChanged() }
+    }
+
+    /// A feature's panel, in the tree's place while one is wanted.
+    public let featurePanel = FeaturePanelView(theme: .standard)
+    /// How wide the side is while it holds a feature's panel.
+    public static let featureWidth: CGFloat = 300
+    /// Which feature's panel the side holds, if it holds one.
+    public internal(set) var featurePanelShown: String?
+
     /// The look through the folder that is under way, or the last
     /// that was.
     var flowLook: FlowLook?
@@ -278,18 +297,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Shows the sidebar if there is a folder and it is wanted, and
     /// gives the panes the room if not.
     private func layOutSidebar() {
-        let shows = workspace != nil && wantsSidebar
+        let shows = hasSide && wantsSidebar
         sidebar.isHidden = !(shows && sideMode == .files)
         searchPanel.isHidden = !(shows && sideMode == .search)
         changesPanel.isHidden = !(shows && sideMode == .changes)
         flowPanel.isHidden = !(shows && sideMode == .flows)
+        featurePanel.isHidden = !(shows && sideMode == .feature)
         let width: CGFloat = switch sideMode {
         case .files: Self.sidebarWidth
         case .search: Self.searchWidth
         case .changes: Self.changesWidth
         case .flows: Self.flowWidth
+        case .feature: Self.featureWidth
         }
         sidebarWidthNow?.constant = shows ? width : 0
+    }
+
+    /// Whether there is anything to put down the side: a folder's
+    /// tree and what goes in its place, or a feature's panel, which
+    /// needs no folder.
+    private var hasSide: Bool {
+        workspace != nil || sideMode == .feature
+    }
+
+    /// Gives the side back to the folder's tree if `mode` has it:
+    /// what was there has gone. A side that was put away stays away.
+    func leaveSide(_ mode: SideMode) {
+        guard sideMode == mode else { return }
+        sideMode = .files
+        layOutSidebar()
+        onStateChange?()
     }
 
     /// Puts `mode` down the side, and shows the side if it was hidden.
@@ -306,6 +343,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         guard let view = window?.firstResponder as? NSView else { return false }
         return view.isDescendant(of: sidebar) || view.isDescendant(of: searchPanel)
             || view.isDescendant(of: changesPanel) || view.isDescendant(of: flowPanel)
+            || view.isDescendant(of: featurePanel)
     }
 
     /// Hides the sidebar, or brings it back.
@@ -335,6 +373,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tab.info = (try? tab.document.info()) ?? tab.info
             tab.askedAboutDiskChange = false
         }
+        refresh()
+    }
+
+    /// The engine did something a program outside drift asked of it,
+    /// to any document or none: every view takes in what its document
+    /// holds now, without being moved, and the title, the tabs, and
+    /// the status line are brought up to date.
+    public func engineWasAskedFromOutside() {
+        for views in paneViews.values {
+            for view in views.values { view.documentChangedInAnotherView() }
+        }
+        for tab in tabs { tab.info = (try? tab.document.info()) ?? tab.info }
         refresh()
     }
 
@@ -511,8 +561,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         changesPanel.isHidden = true
         flowPanel.theme = theme
         flowPanel.isHidden = true
+        featurePanel.theme = theme
+        featurePanel.isHidden = true
         pinBar.theme = theme
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, tabBar, grid, findBar, status, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, grid, findBar, status, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -547,6 +599,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             flowPanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
             flowPanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             flowPanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+            featurePanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            featurePanel.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            featurePanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            featurePanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             tabBarHeight,
@@ -603,6 +659,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         wirePins()
         wireChanges()
         wireFlows()
+        wireFeatures()
         refresh()
     }
 
@@ -651,6 +708,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             searchPanel.theme = newValue
             changesPanel.theme = newValue
             flowPanel.theme = newValue
+            featurePanel.theme = newValue
             flowCanvas?.theme = newValue
             pinBar.theme = newValue
             grid.dividerColor = newValue.divider
@@ -1030,9 +1088,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case #selector(stopTask(_:)):
             return running[currentTab.id] != nil
         case #selector(toggleSidebar(_:)):
-            // There is a sidebar to show only on a folder.
-            item.state = workspace != nil && wantsSidebar ? .on : .off
-            return workspace != nil
+            // There is a side to show only on a folder, or while a
+            // feature's panel is what it holds.
+            item.state = hasSide && wantsSidebar ? .on : .off
+            return hasSide
+        case #selector(showFeaturePanel(_:)):
+            // A panel there is: its feature may have gone since the
+            // menu was made.
+            guard let id = item.representedObject as? String else { return false }
+            return control?.features.panel(id) != nil
         case #selector(showFindInFiles(_:)), #selector(showFiles(_:)), #selector(findReferences(_:)),
              #selector(showGoToSymbolInFolder(_:)), #selector(showChanges(_:)):
             // And only a folder to search, or to know the names of, or
@@ -1214,7 +1278,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private(set) var notice: String?
 
     /// Says `notice` in the status line until the caret next moves.
-    func say(_ notice: String) {
+    public func say(_ notice: String) {
         self.notice = notice
         refresh()
     }

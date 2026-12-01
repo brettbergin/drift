@@ -26,7 +26,7 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types
+	release release-key publish check-update grammars pack-types feature
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -145,6 +145,13 @@ publish:
 # rollback. Builds four release apps under build/; windows open and close.
 check-update:
 	Scripts/check-update.sh
+
+# Starts a feature: a program outside drift that adds commands and
+# panels to a drift that is running (docs/extending.md). It is made in
+# features/ here unless DIR names another folder, which may be anywhere:
+# a feature is not built with drift.
+feature:
+	@Scripts/feature.sh "$(NAME)" $(if $(DIR),"$(DIR)")
 
 fmt:
 	$(CARGO) fmt $(CARGO_FLAGS) --all

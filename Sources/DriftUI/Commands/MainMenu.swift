@@ -243,6 +243,63 @@ public enum MainMenu {
         commands.first { $0.id == id }
     }
 
+    /// The commands as a program outside drift is told of them: each
+    /// with its id, its title, and the key `keymap` gives it.
+    public static func described(keymap: Keymap) -> [ControlShell.Command] {
+        commands.map { ControlShell.Command(id: $0.id, title: $0.title, key: keymap.key(for: $0.id)?.description) }
+    }
+
+    /// The item for the command `id` in a menu bar that `build` made.
+    public static func item(for id: String, in menuBar: NSMenu) -> NSMenuItem? {
+        for top in menuBar.items {
+            if let found = top.submenu?.items.first(where: { $0.identifier?.rawValue == id }) { return found }
+        }
+        return nil
+    }
+
+    /// Who answers `action`, asked from `start` up: each responder in
+    /// turn, a window's delegate after the window, and then the app
+    /// and its delegate. It is the path a menu's choice
+    /// takes, but from a view that is named: a program outside drift
+    /// asks while drift is behind other apps, when no window is the
+    /// key one.
+    private static func answerer(of action: Selector, from start: NSResponder?) -> AnyObject? {
+        var responder = start
+        while let current = responder {
+            if current.responds(to: action) { return current }
+            // A window's controller comes after it in the chain; its
+            // delegate need not be in the chain at all.
+            if let window = current as? NSWindow, let delegate = window.delegate, delegate.responds(to: action) {
+                return delegate
+            }
+            responder = current.nextResponder
+        }
+        let app = NSApplication.shared
+        if app.responds(to: action) { return app }
+        if let delegate = app.delegate, delegate.responds(to: action) { return delegate }
+        return nil
+    }
+
+    /// Runs the command `id` as choosing it from `menuBar` would: it
+    /// goes to whoever answers it, asked from `start` up (the view with
+    /// the keyboard in the window in front, its window, the app), if
+    /// they say it has something to act on now.
+    ///
+    /// `perform` is handed the doing of it, to do now or a little
+    /// later: a command may put up a sheet or end drift, and whoever
+    /// asked is better answered first.
+    public static func run(
+        _ id: String, in menuBar: NSMenu, from start: NSResponder?,
+        perform: (@escaping @MainActor () -> Void) -> Void = { $0() }
+    ) -> ControlShell.Ran {
+        guard let command = command(id) else { return .noSuchCommand }
+        let item = item(for: id, in: menuBar) ?? NSMenuItem(title: command.title, action: command.action, keyEquivalent: "")
+        guard let target = answerer(of: command.action, from: start) else { return .notNow }
+        if let validator = target as? any NSMenuItemValidation, !validator.validateMenuItem(item) { return .notNow }
+        perform { NSApplication.shared.sendAction(command.action, to: target, from: item) }
+        return .ran
+    }
+
     /// The menu bar, with each command on the key `keymap` gives it.
     public static func build(keymap: Keymap) -> NSMenu {
         let main = NSMenu()
@@ -254,6 +311,7 @@ public enum MainMenu {
                     continue
                 }
                 let item = NSMenuItem(title: command.title, action: command.action, keyEquivalent: "")
+                item.identifier = NSUserInterfaceItemIdentifier(command.id)
                 if let chord = keymap.key(for: command.id) {
                     item.keyEquivalent = chord.menuKeyEquivalent
                     item.keyEquivalentModifierMask = chord.menuModifierMask

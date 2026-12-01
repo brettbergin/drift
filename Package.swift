@@ -48,6 +48,14 @@ let package = Package(
             path: "Sources/drift-wait",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // `drift ctl <command>`: runs one command in a running drift,
+        // over its socket, and prints the answer.
+        .executableTarget(
+            name: "drift-ctl",
+            dependencies: ["DriftCore"],
+            path: "Sources/drift-ctl",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         // The Quick Look preview extension. An app extension has no main():
         // the system's NSExtensionMain is its entry point. Scripts/bundle.sh
         // wraps the binary in an .appex, which SwiftPM cannot produce.

@@ -62,10 +62,11 @@ if [[ $CONFIG == release ]]; then
 fi
 
 # The helpers: one swaps the bundle during an update, one is what
-# `drift --wait` runs.
+# `drift --wait` runs, and one is what `drift ctl` runs.
 mkdir -p "$APP/Contents/Helpers"
 cp "$BIN/drift-updater" "$APP/Contents/Helpers/drift-updater"
 cp "$BIN/drift-wait" "$APP/Contents/Helpers/drift-wait"
+cp "$BIN/drift-ctl" "$APP/Contents/Helpers/drift-ctl"
 
 # The language packs (data: a language.toml and queries each, and a
 # flow.toml where a pack has one) and the grammars `make grammars`
@@ -128,5 +129,6 @@ for grammar in "$APP"/Contents/Frameworks/grammars/*.dylib; do
 done
 codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-updater" >/dev/null
 codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-wait" >/dev/null
+codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-ctl" >/dev/null
 codesign --force --sign "$IDENTITY" "$APP" >/dev/null
 echo "Built $APP ($VERSION build $BUILD, $CONFIG)"

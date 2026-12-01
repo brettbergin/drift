@@ -6,6 +6,9 @@
 #   drift folder           open a window on the folder
 #   drift --wait file...   open each file in a window of its own, and
 #                          return when the windows are closed
+#   drift ctl <command> [<arguments, as a JSON object>]
+#                          run a command in the drift that is running and
+#                          print its answer (docs/extending.md)
 #
 # With --wait a program can use drift as its editor:
 #   git config --global core.editor "drift --wait"
@@ -18,8 +21,25 @@ set -euo pipefail
 APP="${DRIFT_APP:-/Applications/drift.app}"
 
 usage() {
-  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
 }
+
+# `drift ctl`: what follows is for a drift that is running, and is the
+# helper's to read. None of it is a file to open (a file called ctl is
+# opened as ./ctl).
+if [[ ${1:-} == ctl ]]; then
+  shift
+  if [[ ! -d $APP ]]; then
+    echo "drift: $APP is not installed; run make install in the drift repository" >&2
+    exit 69
+  fi
+  helper="$APP/Contents/Helpers/drift-ctl"
+  if [[ ! -x $helper ]]; then
+    echo "drift: $APP is too old for ctl; run make install in the drift repository" >&2
+    exit 69
+  fi
+  exec "$helper" "$@"
+fi
 
 wait=0
 files=()

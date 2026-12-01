@@ -43,6 +43,20 @@ struct SettingsTests {
         #expect(wrong.diagnostics.map(\.message) == ["languages.servers is true or false, without quotes"])
     }
 
+    @Test("Whether drift listens on its socket is read from the control table, and it does unless it says not")
+    func controlSocket() {
+        #expect(Settings().controlSocket)
+        #expect(!settings("[control]\nsocket = false\n").controlSocket)
+        #expect(settings("control.socket = true").controlSocket)
+        #expect(settings("[control]\nsocket = false\n").diagnostics.isEmpty)
+        #expect(settings("[control]\nsocket = false\n") != Settings())
+        let wrong = settings("[control]\nsocket = \"off\"\n")
+        #expect(wrong.controlSocket, "a value that is not one changes nothing")
+        #expect(wrong.diagnostics.map(\.message) == ["control.socket is true or false, without quotes"])
+        let listed = Settings.all.first { $0.name == "control.socket" }
+        #expect(listed?.standard == "true")
+    }
+
     @Test("Settings that say the same are equal, however the file was written")
     func equality() {
         #expect(settings("[editor]\nsoft_wrap = true") == settings("# mine\neditor.soft_wrap = true"))

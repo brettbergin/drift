@@ -21,6 +21,7 @@ milestone you are in.
 | `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
 | `make release` | Build and sign a release into `dist/`; publishes nothing (see `docs/releasing.md`) |
 | `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
+| `make feature NAME=x` | Start a feature in `features/x`, or under `DIR=`: a program outside drift that adds commands and panels to a drift that is running (`docs/extending.md`) |
 
 Always build through make. Bare `swift build` links whatever engine was
 staged last and does not notice Rust changes. Rust comes from rustup
@@ -105,6 +106,17 @@ staged last and does not notice Rust changes. Rust comes from rustup
   ask, saying what would be lost. Write a new one the same way, with a
   test that asking changes nothing. Nothing may tell git to force a
   push except with `--force-with-lease`.
+- **What a program outside drift can ask is in `docs/extending.md`.**
+  The socket (`ControlSocket` and `ControlServer`, in DriftCore)
+  carries every engine command as it is, so a new engine command needs
+  nothing there. A command that is the shell's to do (`app.*`) or that
+  adds to drift (`feature.*`, `panel.*`) is a case in `ControlServer`
+  and a row in that document. Whoever can open the socket can do what
+  the user can: it stays the user's alone, and nothing may listen
+  anywhere wider. A test listens on a socket of its own in a temporary
+  folder, never at `~/Library/Application Support/drift/ctl.sock`,
+  which a drift the owner is running may hold; a drift started with
+  `DRIFT_SESSION_FILE` listens beside that file for the same reason.
 - **A language's files are previewed because its pack says so.** The
   types the Quick Look extension is offered, the types the app
   declares, and what it opens are built into the bundle from the

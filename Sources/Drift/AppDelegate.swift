@@ -58,6 +58,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private var updates: UpdateController?
     private var watchedKeysDirectory: URL?
     private var appearanceObserver: NSKeyValueObservation?
+    /// The socket that programs outside drift drive it and add to it
+    /// by (`drift ctl`, features). Nil when the settings say not to
+    /// listen, when another drift has the socket, and in a run that is
+    /// only a check.
+    private var control: ControlServer?
+    /// The Features menu: what those programs have added.
+    private var featuresMenu: FeaturesMenu?
+    /// Whether this run listens at all: not a smoke check or a benchmark.
+    private var mayListen = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // False when drift was started to open something: a file, which
@@ -106,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             // What git says is taken in while anything asked of it is
             // unanswered.
             session?.git.listensWhenAsked = true
+            mayListen = true
+            useControlSocket()
         } else {
             usesGit = false
         }
@@ -221,6 +232,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     }
 
     func applicationWillTerminate(_: Notification) {
+        // The socket's file goes with the drift that made it.
+        control?.stop()
         saveSession()
         // Whoever is waiting on a window has waited long enough.
         for token in waiters.values.joined() { announce(.closed, for: token) }
@@ -277,6 +290,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             let menu = MainMenu.build(keymap: keymap)
             NSApp.mainMenu = menu
             NSApp.windowsMenu = menu.items.first { $0.submenu?.title == "Window" }?.submenu
+            // A bar made again has what features added put back in it.
+            featuresMenu?.update(menu)
         }
 
         // The file's folder, or until there is one, the nearest folder
@@ -321,6 +336,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         updates?.asksByItself = settings.checksForUpdates
         if settings.languageServers != before.languageServers {
             useLanguageServers()
+        }
+        if settings.controlSocket != before.controlSocket {
+            useControlSocket()
+        }
+    }
+
+    // MARK: The control channel
+
+    /// Listens on the socket for programs that drive drift and add to
+    /// it, or stops listening, as the settings say.
+    private func useControlSocket() {
+        let wanted = mayListen && settings.controlSocket
+        if wanted, control == nil, let session {
+            var shell = ControlShell(
+                say: { [weak self] text in self?.frontEditor()?.say(text) },
+                commands: { [weak self] in
+                    MainMenu.described(keymap: self?.keymap ?? Keymap(defaults: MainMenu.keymapDefaults, file: nil))
+                },
+                run: { [weak self] id in self?.runFromOutside(id) ?? .notNow },
+                // A program's asking does not take the keyboard from
+                // whoever is typing.
+                showPanel: { [weak self] id in self?.frontEditor()?.showFeaturePanel(id: id, takingKeyboard: false) }
+            )
+            shell.windows = { [weak self] in
+                guard let self else { return [] }
+                let front = frontEditor()
+                // The one in front first.
+                let inOrder = editors.filter { $0 === front } + editors.filter { $0 !== front }
+                return inOrder.map { $0.described(front: $0 === front) }
+            }
+            shell.open = { [weak self] path in self?.openFromOutside(path) ?? false }
+            shell.engineAsked = { [weak self] in
+                for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside() }
+            }
+            do {
+                let server = try ControlServer(path: Control.socketPath(), session: session, shell: shell)
+                server.features.onChange = { [weak self] in self?.featuresChanged() }
+                control = server
+                featuresMenu = FeaturesMenu(server: server)
+                for editor in editors { editor.control = server }
+                DriftLog.note("listening for programs on the socket", category: "control")
+            } catch {
+                // Another drift may have it: this one goes on without.
+                DriftLog.problem("not listening for programs on the socket", detail: "\(error)", category: "control")
+            }
+        } else if !wanted, let server = control {
+            // What programs had added goes, and with it the menu and
+            // any panel a window showed.
+            server.stop()
+            control = nil
+            featuresMenu = nil
+            for editor in editors { editor.control = nil }
+            DriftLog.note("stopped listening for programs on the socket", category: "control")
+        }
+    }
+
+    /// What features have added has changed: the menu and the windows
+    /// show it as it is now.
+    private func featuresChanged() {
+        if let menu = NSApp.mainMenu { featuresMenu?.update(menu) }
+        for editor in editors { editor.featuresChanged() }
+    }
+
+    /// Opens the file or the folder at `path` for a program outside
+    /// drift, as the launcher does: a file as a tab of the window in
+    /// front, a folder in a window on it. Whether it could.
+    private func openFromOutside(_ path: String) -> Bool {
+        askedToOpen = true
+        return open(path: path) != nil
+    }
+
+    /// Runs one of the menus' commands for a program outside drift, in
+    /// the window in front, as choosing it there would. drift may be
+    /// behind other apps when it is asked, with no window the key one,
+    /// so the asking starts at that window's view with the keyboard.
+    ///
+    /// The command is done a moment after it is said to be run: one
+    /// that puts up a sheet, or ends drift, does not keep whoever asked
+    /// waiting for the answer.
+    private func runFromOutside(_ id: String) -> ControlShell.Ran {
+        guard let menu = NSApp.mainMenu else { return .notNow }
+        let window = frontEditor()?.window
+        return MainMenu.run(id, in: menu, from: window?.firstResponder ?? window) { work in
+            DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
         }
     }
 
@@ -729,6 +828,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         controller.wrapsLines = settings.softWrap
         controller.usesLanguageServers = settings.languageServers && knowsWhereToolsAre
         controller.usesGit = usesGit
+        controller.control = control
         controller.onClose = { [weak self] closed in
             guard let self else { return }
             editors.removeAll { $0 === closed }

@@ -40,8 +40,14 @@ from sources to sinks (`flow.*`, section 7.7), and the test its exit
 names passes on it; a window lists what was found, walks a path step
 by step with the editor following, marks the path's lines, draws the
 graph, and writes the paths out. Edges are resolved by name only, and
-the rest of what it owes is under M9. Spike reports are in
-[spikes/](spikes/).
+the rest of what it owes is under M9. M10 is built to its exit: a
+running drift listens on a socket that is the user's alone, a program
+that connects can run any command drift has and add commands and
+panels of its own, `drift ctl` does the first from a terminal, and
+`make feature` starts a program that does the second
+([extending.md](extending.md)). A feature is a program outside drift,
+not the crate inside it that section 6 first drew; what it owes is
+under M10. Spike reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -265,6 +271,19 @@ Adding a feature is the main thing this layout is built for:
 - Commands and events are serializable from day one, so M10 can expose
   the same API over a Unix socket to external processes and agents
   without redesign.
+
+As built (M10), a feature is the last of these and not the first: a
+program outside the repository that connects to a running drift's
+socket, as [extending.md](extending.md) says. There is no `features/`
+folder of crates, no `feature.toml` that drift reads, no `Feature`
+trait, and no `drift-cli` or `xtask`: the built-ins are crates under
+`engine/crates` and modules of the kernel, and they register their
+commands in the kernel's own table. What held is the bullet above:
+every engine command is a name and JSON, so the socket carries all of
+them with no code for any one. `make feature NAME=todo` makes a
+Python program that adds a command and a panel, in `features/todo`
+where it is run or wherever `DIR` says. Of the contributions listed,
+a feature has commands and panels; of the panel kinds, list and text.
 
 ## 7. Feature designs
 
@@ -1645,6 +1664,103 @@ command and event bus is served on a Unix socket; `drift ctl <command>`
 drives a running IDE.
 Exit: a sample feature written outside the repo adds a command and a
 panel to a running drift without rebuilding it.
+
+Built to its exit ([extending.md](extending.md)). The exit is a test,
+`Tests/DriftCoreTests/SampleFeatureTests.swift`: `Scripts/feature.sh`
+makes a feature in a folder outside the repository, the feature is run
+as the program it is against drift's listening end with an engine
+behind it, and its command and its panel are there; its command is
+run and it is told, and shows an item in its panel; a row is chosen
+and it is told which; `drift ctl` lists and runs its command from
+outside; and when it stops, what it added goes. Nothing of drift is
+built between any of those.
+
+What there is:
+- **The socket** (`ControlSocket`): lines of JSON over a Unix socket
+  at `~/Library/Application Support/drift/ctl.sock`, or where
+  `DRIFT_SOCKET` says, or beside the session file when that is kept
+  elsewhere. Its file is the user's alone and a connection from
+  another user is closed unread. `control.socket = false` stops it.
+- **The commands** (`ControlServer`): every engine command, passed
+  through as it is; the shell's own (`app.windows`, `app.open`,
+  `app.say`, `app.commands`, `app.run`); and the ones that add to
+  drift (`feature.register`, `feature.unregister`, `panel.set`,
+  `panel.show`). What a program changes in the engine is shown in
+  the windows at once.
+- **Features** (`Features`): a feature's commands and panels belong
+  to the connection that added them and go when it closes. They are a
+  Features menu, which is there only while it has something in it,
+  and so are in the palette; a panel is a list or a text down the
+  side of a window, on a folder or not.
+- **`drift ctl`**: `Sources/drift-ctl`, in the app at
+  `Contents/Helpers`, run by the `drift` launcher. One command, its
+  answer as JSON, and a status that says which of four things
+  happened.
+- **`make feature`**: `Scripts/feature.sh` and the templates under
+  `Scripts/feature`: a Python 3 program with no dependencies, its own
+  tests against a stand-in for drift, and a README.
+
+Looked at in the running app, with a feature the scaffolder made in a
+folder outside the repository: Features > Add to Todo list put "Item
+1" in a panel down the side and said so in the status line; `drift
+ctl app.run` added two more from a terminal; clicking a row and
+pressing Return marked it done; stopping the program took the menu
+away and gave the side back to the folder's tree; `drift ctl
+app.open` put a scratch file in the window, `edit.insert` wrote in
+it, and the words were there without the window being touched; and
+`app.run app.quit` ended drift and took the socket's file with it.
+Looking changed two things: a panel that its program asks to be shown
+no longer takes the keyboard from whoever is typing, and an answer
+with nothing in it is printed as `{}` and not over three lines.
+
+Two faults were found by running the tests over and over, not by any
+one test failing when it was written. One was the tests' own: one
+that made no window could run first and find no application. The
+other was the socket's: a connection that had ended was closed, and
+then shut down by its descriptor's number by a socket that was
+stopping, after the number had become another connection's; one run
+in about fifteen, some unrelated program was told drift had gone.
+Nothing is now done to a descriptor by number unless it is in the
+list of what is open, with the lock held, and the listener is closed
+by the one thread that waits on it. A hundred and sixty runs since
+have had no failure. The test written to provoke it never failed
+itself, before or after: it made the others fail more often.
+
+A third was found by reading the socket's code again, with no test
+failing at all: drift writes answers and events from the thread its
+windows are on, and a program that had stopped reading would have
+stopped them for good. A program that takes nothing for two seconds
+is now let go, and a test holds that the sending comes back.
+
+Still owed:
+- **drift does not start a feature**, and looks in no folder for
+  them: a person runs the program, and what it added goes when it
+  stops. So nothing a feature adds is there when drift starts.
+- **Panels are lists and text.** Tree, table, diff, graph, and form
+  are not kinds. A feature cannot draw in the editor: no marks, no
+  highlights of its own, no text between lines, no status item.
+- **A feature's command has no key**, and `keys.toml` cannot give it
+  one; and a feature has no settings.
+- **A feature is told two things**: that its command was run and that
+  a row of its panel was chosen. Not that a file was opened or saved,
+  or that the caret moved; it can ask, and is not told.
+- **Whoever can open the socket can do anything drift can**: there is
+  no permission narrower than being the user. A command that would
+  lose work answers with its question first, and a program can
+  answer it itself.
+- **`app.run` is answered when the command is handed over**, so a
+  program cannot tell that a command that took time has finished.
+- **The engine's commands are described nowhere but in the engine**:
+  `commands.list` gives their names and titles, and what each takes
+  is read from `engine/crates/drift-kernel`. There is no schema.
+- **After every engine command from outside, every window takes in
+  every document again**: a program that asks a hundred things a
+  second makes drift do that a hundred times. It has not been timed.
+- **That a connection from another user is refused has no test**: a
+  test cannot be another user.
+- **In-repo features** (a `features/` folder of crates behind a
+  `Feature` trait, with generic panels the engine describes) were not
+  built. Section 6 says what is there instead.
 
 ## 10. Testing and CI
 

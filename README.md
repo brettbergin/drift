@@ -38,7 +38,13 @@ comes in to SQL, a shell, a file's path, or a template: it lists
 them, F9 walks one with the editor following, and they can be drawn
 as a graph and written out as a report or as SARIF (M9:
 [docs/flow.md](docs/flow.md); it follows calls, not values, and
-resolves them by name). The build plan is
+resolves them by name). A program outside drift can drive it and
+add to it over a socket: `drift ctl <command>` runs any command drift
+has from a terminal, and a feature, which `make feature NAME=todo`
+starts for you, adds commands and panels of its own to a drift that is
+running, without drift being rebuilt (M10:
+[docs/extending.md](docs/extending.md); a panel is a list or a text,
+and drift does not start features itself). The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 
@@ -53,6 +59,7 @@ make run     # debug build, assemble build/drift.app, open it
 make test    # engine tests (cargo) and shell tests (swift)
 make check   # lint + tests + release app + smoke check
 make logs    # what drift has reported to the system log lately
+make feature NAME=todo   # start a feature: a program that adds to a running drift
 ```
 
 Build through make, not bare `swift build`: make builds the Rust engine
@@ -145,11 +152,18 @@ theme, and `~/.config/drift/theme.toml` changes any of them
   grammar's source, and its queries.
 - `Sources/CDrift`: the C header for that ABI.
 - `Sources/DriftCore`: AppKit-free Swift with unit tests: the engine
-  session, the typed document wrapper, update logic.
+  session, the typed document wrapper, update logic, and the control
+  channel programs outside drift talk to it by.
 - `Sources/DriftUI`: the editor view and its window.
 - `Sources/Drift`: the app: menus, opening files, launch.
 - `Sources/drift-updater`: the helper that swaps the app bundle during an
   update.
+- `Sources/drift-wait`: what `drift --wait` runs: it opens files and
+  returns when their windows have closed.
+- `Sources/drift-ctl`: what `drift ctl` runs: one command to a running
+  drift, over its socket, and its answer.
+- `Scripts/feature.sh` and `Scripts/feature/`: `make feature`, which
+  starts a feature in a folder of its own from these templates.
 - `Sources/DriftQuickLook`: the Finder space-bar preview, which is
   `FilePreviewView` in `DriftUI` inside an extension. `make app`, `make
   debug`, and `make check` leave it out; the installed app and a release
