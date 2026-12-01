@@ -1,6 +1,6 @@
 # drift build plan
 
-Status (2026-11-30): M0 is done. M1 is most of the way: drift opens,
+Status (2026-12-01): M0 is done. M1 is most of the way: drift opens,
 edits, and saves real files, looks like your Ghostty, and passes its
 typing and scrolling limits. What M1 still owes is listed under M1 in
 section 9. M2 is built and updates itself against a local feed; it has
@@ -47,7 +47,9 @@ panels of its own, `drift ctl` does the first from a terminal, and
 `make feature` starts a program that does the second
 ([extending.md](extending.md)). A feature is a program outside drift,
 not the crate inside it that section 6 first drew; what it owes is
-under M10. Spike reports are in [spikes/](spikes/).
+under M10. Since 2026-12-01 the code is on GitHub: `main` of
+brettbergin/drift, which is private. Nothing has been released. Spike
+reports are in [spikes/](spikes/).
 
 ## 1. Summary
 
@@ -1140,8 +1142,10 @@ Still owed, and all of it is yours to do or to say:
   once, in a test build looking at a feed that is a file: it showed
   the notes, installed 0.0.2 over 0.0.1, and drift came back as 0.0.2
   with its window.
-- **The GitHub repository.** There is no remote. Whether it is public
-  or private (question 2 in section 12) changes nothing in the code.
+- **A token on each Mac that updates.** The repository is on GitHub
+  and private (2026-12-01, question 2 in section 12), so drift reads
+  its releases with a token you put in the keychain
+  ([releasing.md](releasing.md)). That has only met a scripted server.
 - **Not tried:** a download over https, GitHub's own answers, a token,
   Gatekeeper's quarantine on a downloaded build, another Mac.
 - **Not built:** a progress bar for the download (the button says
@@ -1534,7 +1538,7 @@ above and below it: a row is now one line. And Blame Line's message
 lost its start, the commit's name, to the status line's field, which
 cut a long line there: the line is now fitted, and what was said is
 cut at its end. Both were looked at again, mended. Fetch, Pull, and
-Push were not tried (this repository has no remote), nor anything
+Push were not tried (this repository had no remote then), nor anything
 that stashes, switches, deletes, or makes a worktree here; tests do
 all of those in repositories of their own.
 
@@ -1780,7 +1784,15 @@ Still owed:
 - **CI:** berg-runner, as ghostgrid does. The engine has no macOS-only
   code outside small adapters (file watching), so it builds and tests in
   a Linux container. The app is checked by `make check` on a Mac until
-  there is a Mac agent.
+  there is a Mac agent. berg-runner has not run the job yet: no runner
+  is connected to the repository, and `ci.yaml` has not been through
+  `berg-runner ci validate`. Its steps were run by hand on 2026-12-01,
+  in the image it pins (Docker on this Mac, linux/aarch64, as root), on
+  `main` at 148e6d0: format, clippy, the packs' grammars, and 1020
+  tests passed, with none failed or ignored. The Mac runs one test
+  more, which is the Mac's alone by `cfg` (writing to a server that has
+  gone, `drift-lsp/tests/broken_pipe.rs`). An x86-64 runner has not
+  been tried.
 
 ## 11. Risks
 
@@ -1799,8 +1811,8 @@ Still owed:
 
 1. Do you have, or want, an Apple Developer ID? It decides signing in M2
    and removes the main Quick Look risk.
-2. Should brettbergin/drift on GitHub be public or private? Private works
-   but the updater then needs a token.
+2. Answered 2026-12-01: brettbergin/drift on GitHub is private. The
+   updater then needs a token ([releasing.md](releasing.md)).
 3. Do you want vim keys? The command system allows it; it is not planned.
 4. Does work need Ruby or anything else not on this Mac? That sets pack
    and catalog priority after Python and TypeScript.
