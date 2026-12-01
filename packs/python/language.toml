@@ -12,6 +12,10 @@ line = "#"
 [indent]
 after = [":"]
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["public.python-script"]
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-python"
 # v0.25.0

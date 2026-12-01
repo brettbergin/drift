@@ -15,7 +15,7 @@ milestone you are in.
 | `make run`   | Debug build of `build/drift.app`, opened                         |
 | `make smoke` | Launch the built app, check its window, exit (needs a GUI login) |
 | `make fmt`   | Apply rustfmt                                                    |
-| `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped), then the file finder and the search of a folder against theirs (the first run writes a 1 GB folder under `build/bench`) |
+| `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped), the space-bar preview of a megabyte against its own, then the file finder and the search of a folder against theirs (the first run writes a 1 GB folder under `build/bench`) |
 | `make grammars` | Fetch and build each language pack's tree-sitter grammar into `build/grammars` (needs the network the first time; `make test` and the app builds run it) |
 | `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
 | `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
@@ -51,9 +51,13 @@ staged last and does not notice Rust changes. Rust comes from rustup
   place the version is written; `Scripts/bundle.sh` stamps it into the app.
 - **Docs are plain ASCII**, conclusion first.
 - **Running the app changes this Mac if it carries the Quick Look
-  extension.** macOS registers the extension as soon as the app runs.
-  Ordinary builds leave it out; only build with `DRIFT_QUICKLOOK=1` (or
-  `make register`) on purpose, and run `make unregister` afterwards.
+  extension.** macOS registers the extension as soon as the app runs,
+  and takes in which files the app opens. `make app`, `make debug`,
+  and `make check` leave both out; `make install` and `make release`
+  put them in, which is what installing drift means. Only build with
+  `DRIFT_QUICKLOOK=1` (or `make register`) on purpose, run `make
+  unregister` afterwards, and do not start the app in the same second
+  as a preview: macOS kills a plug-in it is still taking in.
 - **Report through `DriftLog`.** `DriftLog.problem` and `DriftLog.note`
   (`Sources/DriftCore/DriftLog.swift`) write to the system log and to
   standard error; `make logs` reads the log, and a test reads it back.
@@ -71,8 +75,11 @@ staged last and does not notice Rust changes. Rust comes from rustup
   release-key` makes the key releases are signed with. Do not run
   either; write the change, run `make check-update`, and say what is
   ready.
-- **Spike code is temporary.** Anything marked "M0 spike" is there to
-  reproduce a report in `docs/spikes/`; replace it, do not build on it.
+- **A language's files are previewed because its pack says so.** The
+  types the Quick Look extension is offered, the types the app
+  declares, and what it opens are built into the bundle from the
+  packs' `[types]` tables (`Scripts/bundle.sh`, `make pack-types`). Do
+  not write a type into a property list by hand.
 
 ## Workflow
 

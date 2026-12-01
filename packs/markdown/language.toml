@@ -8,6 +8,10 @@ modes = ["markdown", "md"]
 [comment]
 block = ["<!--", "-->"]
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["net.daringfireball.markdown"]
+
 [grammar]
 source = "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
 # v0.5.4

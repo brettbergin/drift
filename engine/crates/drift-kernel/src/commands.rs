@@ -209,15 +209,23 @@ fn with_document(
 struct NewArgs {
     /// Text for the document to start with.
     text: Option<String>,
+    /// The name of a file the text is to be taken as the text of, for
+    /// its language: a path or just a name. The document still has no
+    /// file.
+    like: Option<String>,
 }
 
 /// A new document with no file. Given `text`, it starts with that text,
 /// which counts as unsaved and is not a change that undo takes back:
 /// how a document that never had a file comes back from a session.
+/// Given `like`, it is in the language a file of that name would be:
+/// how a preview shows a file whose text it was handed, without the
+/// engine reading anything.
 fn doc_new(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let NewArgs { text } = parse(args)?;
+    let NewArgs { text, like } = parse(args)?;
     let (id, view) = (engine.next_id(), engine.next_id());
     let mut document = Document::untitled(id, view);
+    document.like = like.map(PathBuf::from);
     if let Some(text) = text.filter(|text| !text.is_empty()) {
         document.buffer = Buffer::from_text(&text);
         document.buffer.mark_unsaved();
@@ -248,6 +256,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             path,
             stamp: loaded.stamp,
         }),
+        like: None,
         format: loaded.format,
         is_binary: loaded.is_binary,
         language: None,

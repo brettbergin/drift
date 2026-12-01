@@ -90,9 +90,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     /// Whether this window was opened for something that is waiting for
-    /// it to close (`drift --wait`, as git runs its editor). Such a
-    /// window is not part of the saved session.
+    /// it to close (`drift --wait`, as git runs its editor), or is a
+    /// Quick Edit window. Such a window is not part of the saved
+    /// session.
     public var isTransient = false
+
+    /// Whether this is a Quick Edit window: small, on one file, closed
+    /// by Escape (see EditorWindowController+QuickEdit.swift).
+    public internal(set) var isQuickEdit = false
+    /// Called when a Quick Edit window has become a window of the IDE.
+    public var onPromote: ((EditorWindowController) -> Void)?
 
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
@@ -269,10 +276,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    /// Under the title: the folder, and what kind of project it is.
-    private func updateSubtitle() {
+    /// Under the title: the folder, and what kind of project it is; or
+    /// that this is a Quick Edit window.
+    func updateSubtitle() {
         guard let workspace else {
-            window?.subtitle = ""
+            window?.subtitle = isQuickEdit ? "Quick Edit" : ""
             return
         }
         let summary = profile?.summary ?? ""
@@ -536,12 +544,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func adopt(_ pane: EditorView) {
         pane.onChange = { [weak self] view in self?.paneChanged(view) }
         pane.onFocus = { [weak self] view in self?.paneTookFocus(view) }
-        pane.onEscape = { [weak self] _ in
-            // Escape in the text puts the find bar away.
-            guard let self, !findBar.isHidden else { return false }
-            hideFind(nil)
-            return true
-        }
+        // Escape in the text puts the find bar away, and closes a
+        // Quick Edit window.
+        pane.onEscape = { [weak self] _ in self?.escapePressed() ?? false }
     }
 
     /// Only one pane among several fades when it loses the keyboard.
@@ -878,6 +883,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return workspace != nil
         case #selector(clearPins(_:)):
             return !pinBar.pins.isEmpty
+        case #selector(openInFullWindow(_:)):
+            return isQuickEdit
         case #selector(toggleSoftWrap(_:)):
             // Checked while the window wraps.
             item.state = wrapsLines ? .on : .off

@@ -13,8 +13,10 @@ comments, indents, selects, matches brackets, folds, and lists symbols
 by what the language says. A window opens on a folder: its tree, a file
 finder, what kind of project it is, and its tasks. Find works in a
 document and across the folder, with replace in both and pins that
-keep a term picked out everywhere. There is no language server and no
-git yet; those are M7 and M8. The build plan is
+keep a term picked out everywhere. The installed app previews source
+files when you press Space in Finder and opens them in a small Quick
+Edit window (M6: built and measured, not yet looked at). There is no
+language server and no git yet; those are M7 and M8. The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 
@@ -52,6 +54,14 @@ replace field to see what every match would become; Replace All asks
 before it writes. Cmd+Shift+H pins what is selected, so that it stays
 picked out in every file in a color of its own: pin three names and
 follow them through the code.
+
+Press Space on a source file in Finder and the installed drift shows
+it in its language. With drift running, the preview has an Edit
+button, which opens the file in Quick Edit: a small window where
+Cmd+S saves, Escape closes, and Cmd+Return makes it a full window on
+the file's project. A file opened from Finder lands there too, unless
+a window is already on its folder. Which files get the preview is in
+each language's pack ([docs/packs.md](docs/packs.md)).
 
 Every menu command has a name and a key you can change in
 `~/.config/drift/keys.toml`; see [docs/keys.md](docs/keys.md).
@@ -112,14 +122,14 @@ theme, and `~/.config/drift/theme.toml` changes any of them
 - `Sources/Drift`: the app: menus, opening files, launch.
 - `Sources/drift-updater`: the helper that swaps the app bundle during an
   update.
-- `Sources/DriftQuickLook`: the Finder space-bar preview. Ordinary builds
-  leave it out; `make register` builds with it and makes drift this Mac's
-  previewer for source files, `make unregister` undoes that.
+- `Sources/DriftQuickLook`: the Finder space-bar preview, which is
+  `FilePreviewView` in `DriftUI` inside an extension. `make app`, `make
+  debug`, and `make check` leave it out; the installed app and a release
+  carry it; `make register` builds a debug app with it and makes that
+  this Mac's previewer for source files, and `make unregister` undoes
+  that.
 - `Scripts/bundle.sh`: assembles `build/drift.app` and stamps its version
   from the engine's.
-
-Code marked "M0 spike" (the Quick Look preview, the `Scripts/spike-*`
-helpers) exists to reproduce the spike reports and is replaced in M6.
 
 Releases and the Update button are in [docs/releasing.md](docs/releasing.md).
 

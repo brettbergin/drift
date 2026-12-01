@@ -31,6 +31,9 @@ pub struct Document {
     /// Never empty.
     pub views: Vec<u64>,
     pub file: Option<FileState>,
+    /// The name of a file a document with none is to be taken as the
+    /// text of, for its language (`doc.new` with `like`).
+    pub like: Option<PathBuf>,
     pub format: FileFormat,
     pub is_binary: bool,
     /// The language pack the document is in, and what a person calls it.
@@ -82,6 +85,7 @@ impl Document {
             buffer: Buffer::new(),
             views: vec![view],
             file: None,
+            like: None,
             format: FileFormat {
                 encoding: Encoding::Utf8,
                 line_ending: LineEnding::Lf,
@@ -170,9 +174,12 @@ impl Document {
         }
         let text = self.buffer.text();
         let start = text.slice_to_string(0..text.floor_char_boundary(text.len_bytes().min(1024)));
+        // Its own file's name, or with no file the name it was said to
+        // be like.
+        let named = self.path().or(self.like.as_deref());
         let found = languages
             .packs()
-            .detect(self.path(), &start)
+            .detect(named, &start)
             .map(|pack| pack.name.clone());
         let current = self.language.as_ref().map(|(name, _)| name.as_str());
         if found.as_deref() != current {

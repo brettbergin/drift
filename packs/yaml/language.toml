@@ -8,6 +8,10 @@ filenames = [".clang-format", ".clang-tidy"]
 [comment]
 line = "#"
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["public.yaml"]
+
 [grammar]
 source = "https://github.com/tree-sitter-grammars/tree-sitter-yaml"
 # v0.7.2

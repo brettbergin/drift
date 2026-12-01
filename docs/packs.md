@@ -39,6 +39,9 @@ block = ["/*", "*/"]
 [indent]
 after = [":"]            # a line ending in this indents the next
 
+[types]
+known = ["public.python-script"]      # what macOS calls these files
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-python"
 rev = "293fdc02038ee2bf0e2e206711b69c90ac0d413f"   # a whole commit id
@@ -55,6 +58,34 @@ another pack brings in.
 `make grammars` fetches exactly `rev`, checks that is what it got, and
 builds `src/parser.c` and `src/scanner.c`. The repository must carry
 the generated parser; a C++ scanner is not built.
+
+## What macOS calls its files
+
+`[types]` is why a language's files get drift's preview when you press
+Space in Finder, and are offered drift in Open With. macOS offers a
+file to a previewer only if the previewer names the file's type
+exactly, so each pack lists its own, and the app's bundle is built
+from the lists (`make pack-types KIND=quicklook` prints one).
+
+```toml
+[types]
+known = ["public.c-source", "public.c-header"]
+
+# A type macOS does not have, which drift declares.
+[[types.declare]]
+identifier = "com.brettbergin.drift.rust-source"
+extensions = ["rs"]                   # must be among the pack's own
+description = "Rust source"           # the default: the title and "source"
+conforms = ["public.source-code"]     # the default
+```
+
+`mdls -name kMDItemContentType file` says what macOS calls a file. If
+it says `dyn.` and a run of letters, macOS has no type for it and the
+pack must declare one, under `com.brettbergin.drift.`. Three things
+no pack claims, and why, are in a comment in the packs they would be
+in: plain text and HTML (macOS keeps them), files with no extension
+(only to be had by taking every such file), and `.ts` (macOS calls it
+video).
 
 ## Queries
 

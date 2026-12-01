@@ -6,9 +6,10 @@ mod grammar;
 mod pack;
 mod role;
 mod syntax;
+pub mod types;
 
 pub use generic::Fold;
-pub use pack::{Comment, Detect, Grammar, Indent, Pack, Packs, Queries};
+pub use pack::{Comment, Detect, Grammar, Indent, Pack, Packs, Queries, TypeDeclaration, Types};
 pub use role::Role;
 pub use syntax::{Language, Languages, Span, Symbol, Syntax, parse_apart};
 pub use tree_sitter::Tree;

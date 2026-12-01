@@ -37,7 +37,8 @@ fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-DRIFT_APP="$OUT/drift.app" Scripts/bundle.sh release
+# A release is part of Finder: it carries the Quick Look extension.
+DRIFT_QUICKLOOK=1 DRIFT_APP="$OUT/drift.app" Scripts/bundle.sh release
 ditto -c -k --keepParent "$OUT/drift.app" "$ZIP"
 SIGNATURE="$(swift Scripts/sign-update.swift keychain-sign "$ZIP")"
 ARCHIVE="https://github.com/$REPO/releases/download/v$VERSION/drift-$VERSION.zip"

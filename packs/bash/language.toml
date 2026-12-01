@@ -10,6 +10,10 @@ modes = ["sh", "bash", "shell", "zsh", "shell-script"]
 [comment]
 line = "#"
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["public.shell-script", "public.bash-script", "public.zsh-script"]
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-bash"
 # v0.25.1

@@ -55,6 +55,7 @@ terminal split an editor.
 | `file.new_tab` | New Tab: an empty document in a tab of the window in front | `cmd+t` |
 | `file.open` | Open...: files, each as a tab of the window in front, or a folder, as a window on it | `cmd+o` |
 | `file.open_recent` | Open Recent...: a list of the folders and files opened lately | `ctrl+r` |
+| `file.open_in_full_window` | Open in Full Window: make a Quick Edit window (the small one a file opened from Finder or from the space-bar preview gets) a window of the IDE, on the file's project. Escape closes a Quick Edit window | `cmd+return` |
 | `file.save` | Save | `cmd+s` |
 | `file.save_as` | Save As... | `cmd+shift+s` |
 | `file.revert` | Revert to Saved | |

@@ -3,6 +3,12 @@
 Run 2026-11-29 on macOS 27.2.1, Apple M5 Max, Xcode 27.2. Code:
 `Sources/DriftQuickLook`, `Resources/QuickLook`, `Scripts/spike-ql-*`.
 
+The spike's code is gone: M6 replaced the extension with the real
+preview and took out the probe (`SpikeProbe`) and the `Scripts/spike-*`
+helpers this report names. They are in the history before M6. What M6
+built on these findings, and what it found in its turn, is in
+[PLAN.md](../PLAN.md), sections 7.9 and 9.
+
 ## Answer
 
 The space-bar preview works, self-signed. The hand-off works, but not the

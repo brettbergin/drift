@@ -99,6 +99,7 @@ dependencies = [
  "drift-buffer",
  "drift-rope",
  "serde",
+ "serde_json",
  "toml",
  "tree-sitter",
  "tree-sitter-language",

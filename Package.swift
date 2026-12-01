@@ -53,7 +53,7 @@ let package = Package(
         // wraps the binary in an .appex, which SwiftPM cannot produce.
         .executableTarget(
             name: "DriftQuickLook",
-            dependencies: ["DriftCore"],
+            dependencies: ["DriftCore", "DriftUI"],
             path: "Sources/DriftQuickLook",
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]

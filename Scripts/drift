@@ -71,8 +71,39 @@ if ((wait)); then
   exec "$helper" "${files[@]}"
 fi
 
-if ((${#files[@]})); then
-  open -a "$APP" "${files[@]}"
-else
+if ((${#files[@]} == 0)); then
   open -a "$APP"
+  exit 0
 fi
+
+# A file handed to the app as a plain file is taken to have come from
+# Finder, and gets the small Quick Edit window. One asked for here is to
+# be a tab of the window in front, so it goes as a drift://open request,
+# which says so. A folder goes as it is: a window on it either way.
+#
+# The path in the request: letters, digits, and -._~/ as they are, and
+# every other byte as %XX (OpenRequest in DriftCore reads it back, and a
+# test holds the two to the same answer).
+encoded() {
+  # A byte at a time, through od: bash counts in characters, and gets
+  # the bytes past ASCII wrong when asked for their numbers.
+  local text="$1" out="" hex
+  for hex in $(printf '%s' "$text" | od -An -tx1 -v); do
+    case "$hex" in
+      2d | 2e | 2f | 5f | 7e | 3[0-9] | 4[1-9a-f] | 5[0-9a] | 6[1-9a-f] | 7[0-9a]) out+="$(printf '%b' "\\x$hex")" ;;
+      *) out+="%$(printf '%s' "$hex" | tr 'a-f' 'A-F')" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+requests=()
+for file in "${files[@]}"; do
+  if [[ -d $file ]]; then
+    requests+=("$file")
+    continue
+  fi
+  [[ $file == /* ]] || file="$PWD/$file"
+  requests+=("drift://open?path=$(encoded "$file")")
+done
+open -a "$APP" "${requests[@]}"

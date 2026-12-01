@@ -7,8 +7,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// The one engine every window's document lives in.
     private var session: EngineSession?
     private var editors: [EditorWindowController] = []
-    /// Files asked for before launch finished (Finder, `drift <file>`).
-    private var pendingFiles: [String] = []
+    /// Files asked for before launch finished (Finder, `drift <file>`),
+    /// each with who asked, which says where it opens.
+    private var pendingFiles: [(path: String, asked: OpenRoute.Asked)] = []
     /// `drift --wait` requests that arrived before launch finished.
     private var pendingWaits: [WaitRequest] = []
     /// The tokens to announce when a window closes: the `drift --wait`
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private var askedToOpen = false
     private var launched = false
     private var quickEditObserver: NSObjectProtocol?
+    private var quickEditPingObserver: NSObjectProtocol?
     /// Where the open files and their windows are remembered between
     /// runs. Nil when this run must not touch it (the smoke check).
     private var sessionStore: SessionStore?
@@ -88,12 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             exit(1)
         }
         findLanguagePacks()
-        SpikeProbe.enabled = ProcessInfo.processInfo.environment["DRIFT_SPIKE_PROBE"] == "1"
         // One line for each start, before anything else is reported, so
         // that what follows it in the log is known to be from this
         // build. A smoke check or a benchmark is not a start worth
         // finding later.
-        if !options.contains("--smoke"), !options.contains("--benchmark") {
+        if !options.contains("--smoke"), !options.contains("--benchmark"), !options.contains("--benchmark-preview") {
             let bundle = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unbundled"
             DriftLog.note("started: drift \(bundle) engine \(Engine.version) abi \(Engine.linkedABI)", category: "app")
         }
@@ -110,17 +111,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             runBenchmark(file: file, reportPath: report)
             return
         }
+        if let file = option("--benchmark-preview"), let report = option("--report") {
+            runPreviewBenchmark(file: file, reportPath: report)
+            return
+        }
         if !options.contains("--smoke") {
             sessionStore = .standard()
             recentStore = .standard()
             recentItems = recentStore?.load() ?? RecentItems()
             startUpdates(options)
         }
-        let files = pendingFiles + Self.filesNamed(in: options)
+        let files = pendingFiles + Self.filesNamed(in: options).map { (path: $0, asked: OpenRoute.Asked.here) }
         let waits = pendingWaits
         pendingFiles = []
         pendingWaits = []
-        for file in files { open(path: file) }
+        for file in files { open(path: file.path, asked: file.asked) }
         for request in waits { openAndWait(request) }
         if editors.isEmpty {
             if plainLaunch || sessionStore == nil {
@@ -139,7 +144,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         NSApp.activate()
         listenForQuickEditRequests()
-        SpikeProbe.emit("app", "launched")
 
         // After an update, tell the helper this version started: it is
         // waiting to decide between keeping it and rolling back.
@@ -411,7 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// argument that is an existing file and not a flag or a flag's value.
     static func filesNamed(in arguments: [String]) -> [String] {
         let flagsWithValues: Set<String> = [
-            "--update-result", "--confirm-update", "--benchmark", "--report", "--at",
+            "--update-result", "--confirm-update", "--benchmark", "--benchmark-preview", "--report", "--at",
         ]
         var files: [String] = []
         var skipNext = true // the program's own path
@@ -435,17 +439,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         return files
     }
 
-    /// Files from Finder or `drift <file>`, `drift://wait` from
-    /// `drift --wait`, and `drift://quick-edit` from Quick Look.
+    /// Files and folders from Finder, `drift://open` from `drift
+    /// <file>`, `drift://wait` from `drift --wait`, and
+    /// `drift://quick-edit` from Quick Look.
     func application(_: NSApplication, open urls: [URL]) {
         askedToOpen = true
         for url in urls {
             if url.isFileURL {
-                open(path: url.path)
+                // A plain file is one Finder opened: Quick Edit, unless
+                // a window is on its folder. The launcher says so when
+                // a file is its own.
+                open(path: url.path, asked: .fromFinder)
             } else if let request = WaitRequest(url: url) {
                 openAndWait(request)
+            } else if let request = OpenRequest(url: url) {
+                // Open to every local process, like the routes below: all
+                // it does is open a file that exists.
+                if FileManager.default.fileExists(atPath: request.path) { open(path: request.path) }
             } else {
-                openQuickEdit(url, route: "url")
+                openQuickEdit(url)
             }
         }
         // drift is not left without a window by a request it refused.
@@ -469,7 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             return
         }
         let before = editors.count
-        guard let controller = open(path: request.path, forWaiter: true) else {
+        guard let controller = open(path: request.path, asked: .forWaiter) else {
             announce(.refused, for: request.token)
             return
         }
@@ -521,41 +533,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         for url in panel.urls { open(path: url.path) }
     }
 
-    /// Opens the file at `path`: as a tab in the window in front, or,
-    /// if it is already open somewhere, by showing it there. With no
-    /// window to open it in, in a new one. `forWaiter` is for `drift
-    /// --wait`: its file gets a window of its own, so that closing the
-    /// window says the waiting is over, and such windows do not make
-    /// this run's windows the session to remember.
+    /// Opens the file at `path`, or opens a window on it if it is a
+    /// folder. A file that is already open somewhere is shown there.
+    /// One that something is waiting on (`drift --wait`) gets a window
+    /// of its own, so that closing the window says the waiting is over,
+    /// and such windows do not make this run's windows the session to
+    /// remember.
+    ///
+    /// Who asked says where a file opens (`OpenRoute`): one from
+    /// Finder or the space-bar preview gets a Quick Edit window, unless
+    /// a window is on its folder.
     @discardableResult
-    private func open(path: String, forWaiter: Bool = false) -> EditorWindowController? {
+    private func open(path: String, asked: OpenRoute.Asked = .here) -> EditorWindowController? {
         guard launched, let session else {
-            pendingFiles.append(path)
+            pendingFiles.append((path, asked))
             return nil
         }
+        let forWaiter = asked == .forWaiter
         var isDirectory: ObjCBool = false
         if !forWaiter, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
             return openFolder(path: path)
         }
-        if !forWaiter { keepsSession = true }
         do {
             let document = try EditorDocument.open(path: path, in: session)
-            if let existing = editors.first(where: { window in window.tabs.contains { $0.id == document.id } }) {
-                existing.open(document)
-                existing.window?.makeKeyAndOrderFront(nil)
-                return existing
-            }
-            // In the window whose folder the file is in, if there is
-            // one, and otherwise in the window in front.
+            let existing = editors.first { window in window.tabs.contains { $0.id == document.id } }
             let home = editors.first { !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
-            if !forWaiter, let real = try? document.info().path { noteRecent(real, folder: false) }
-            if !forWaiter, let window = home ?? frontEditor() {
+            let front = frontEditor()
+            let route = OpenRoute.route(
+                asked: asked, isOpen: existing != nil, hasFolderWindow: home != nil, hasFrontWindow: front != nil
+            )
+            // A Quick Edit window, like a waiter's, is not something
+            // for the next start to bring back.
+            if route != .quickEdit, route != .whereItIs, !forWaiter { keepsSession = true }
+            if route != .whereItIs, !forWaiter, let real = try? document.info().path {
+                noteRecent(real, folder: false)
+            }
+            switch route {
+            case .whereItIs:
+                existing?.open(document)
+                existing?.window?.makeKeyAndOrderFront(nil)
+                return existing
+            case .folderWindow, .frontWindow:
+                let window = (route == .folderWindow ? home : front) ?? show(document)
                 window.openInPlaceOfBlank(document)
                 window.window?.makeKeyAndOrderFront(nil)
                 scheduleSessionSave()
                 return window
+            case .quickEdit:
+                let window = show(document)
+                window.beQuickEdit()
+                return window
+            case .ownWindow:
+                return show(document)
             }
-            return show(document)
         } catch {
             report(error, doing: "open \((path as NSString).lastPathComponent)")
             return nil
@@ -656,6 +686,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // What is gone from the disk is not offered.
         controller.recents = { [weak self] in self?.recentItems.existing() ?? RecentItems() }
         controller.onOpenPath = { [weak self] path in self?.open(path: path) }
+        // A Quick Edit window that became a window of the IDE is part
+        // of what the next start brings back.
+        controller.onPromote = { [weak self] promoted in
+            guard let self else { return }
+            keepsSession = true
+            if let folder = promoted.workspace?.root { noteRecent(folder, folder: true) }
+            scheduleSessionSave()
+        }
         reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label
         controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }
@@ -690,33 +728,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             forName: QuickEditRequest.notificationName, object: nil, queue: .main
         ) { [weak self] note in
             guard let text = note.object as? String, let url = URL(string: text) else { return }
-            MainActor.assumeIsolated { self?.openQuickEdit(url, route: "notification") }
+            MainActor.assumeIsolated { self?.openQuickEdit(url) }
+        }
+        // A preview asks whether drift is here before it shows a button
+        // that only a running drift can answer. The answer carries the
+        // word the question came with, and nothing else.
+        quickEditPingObserver = DistributedNotificationCenter.default().addObserver(
+            forName: QuickEditRequest.pingName, object: nil, queue: .main
+        ) { note in
+            guard let word = note.object as? String, WaitRequest.isToken(word) else { return }
+            DistributedNotificationCenter.default().postNotificationName(
+                QuickEditRequest.pongName, object: word, userInfo: nil, deliverImmediately: true
+            )
         }
     }
 
     /// Both routes are open to every local process, so only the one shape
     /// QuickEditRequest accepts, naming a regular file that exists, does
-    /// anything, and all it does is open that file.
-    private func openQuickEdit(_ url: URL, route: String) {
-        guard let request = QuickEditRequest(url: url) else {
-            SpikeProbe.emit("app", "handoff rejected route=\(route): not a quick-edit request")
-            return
-        }
+    /// anything, and all it does is open that file: in Quick Edit, or
+    /// in the window that is on its folder.
+    private func openQuickEdit(_ url: URL) {
+        guard let request = QuickEditRequest(url: url) else { return }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: request.path, isDirectory: &isDirectory),
               !isDirectory.boolValue
-        else {
-            SpikeProbe.emit("app", "handoff rejected route=\(route): not an existing file")
-            return
-        }
-        SpikeProbe.emit("app", "handoff received route=\(route)")
-        if let controller = open(path: request.path) {
-            // Until M6 gives Quick Edit its own window: a small editor.
-            controller.window?.setContentSize(NSSize(width: 760, height: 460))
-            controller.window?.center()
-        }
+        else { return }
+        open(path: request.path, asked: .fromFinder)
         NSApp.activate()
-        SpikeProbe.emit("app", "handoff window shown")
     }
 
     // MARK: Benchmark
@@ -771,6 +809,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         self.benchmark = benchmark
         benchmark.start()
+    }
+
+    /// `Drift --benchmark-preview <file> --report <json>`: shows the
+    /// file as the space-bar preview does, once cold and then again
+    /// (see PreviewBenchmark), writes the report, exits. No window is
+    /// shown.
+    private func runPreviewBenchmark(file: String, reportPath: String) {
+        guard let session else { fail("benchmark: no engine") }
+        do {
+            let report = try PreviewBenchmark.measure(url: URL(fileURLWithPath: file), session: session)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: URL(fileURLWithPath: reportPath))
+        } catch {
+            fail("benchmark: cannot preview \(file): \(error)")
+        }
+        exit(0)
     }
 
     // MARK: Smoke check

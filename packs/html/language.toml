@@ -8,6 +8,9 @@ first_line = ["<!DOCTYPE html", "<!doctype html", "<html"]
 [comment]
 block = ["<!--", "-->"]
 
+# No [types]: macOS keeps HTML for its own previewer whatever is
+# claimed (docs/spikes/quick-look.md, finding 6).
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-html"
 # v0.23.2

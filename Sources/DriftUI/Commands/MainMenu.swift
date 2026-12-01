@@ -58,6 +58,7 @@ public enum MainMenu {
             ShellCommand("file.new_tab", "New Tab", #selector(EditorWindowController.newTab(_:)), "cmd+t"),
             ShellCommand("file.open", "Open...", #selector(NSDocumentController.openDocument(_:)), "cmd+o"),
             ShellCommand("file.open_recent", "Open Recent...", #selector(EditorWindowController.showOpenRecent(_:)), "ctrl+r"),
+            ShellCommand("file.open_in_full_window", "Open in Full Window", #selector(EditorWindowController.openInFullWindow(_:)), "cmd+return"),
             nil,
             ShellCommand("file.save", "Save", #selector(EditorWindowController.saveDocument(_:)), "cmd+s"),
             ShellCommand("file.save_as", "Save As...", #selector(EditorWindowController.saveDocumentAs(_:)), "cmd+shift+s"),

@@ -15,6 +15,13 @@ highlights = ["javascript/highlights.scm", "highlights.scm"]
 injections = ["javascript/injections.scm"]
 tags = ["javascript/tags.scm", "tags.scm"]
 
+# No [types]: macOS calls every .ts file an MPEG-2 video stream, and
+# a type drift declared for the extension would lose to that. Naming
+# the video type here (known = ["public.mpeg-2-transport-stream"])
+# gets .ts files previewed, and real .ts videos sent to drift too,
+# which cannot play them. That is the owner's call; see
+# docs/spikes/quick-look.md, finding 4.
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-typescript"
 # v0.23.2

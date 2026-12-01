@@ -10,6 +10,10 @@ publish.workspace = true
 drift-buffer = { path = "../drift-buffer" }
 drift-rope = { path = "../drift-rope" }
 serde = { version = "1", features = ["derive"] }
+# The lists of file types the app's bundle is built with, which plutil
+# takes as JSON (src/types.rs). Listed in docs/PLAN.md section 5 (serde:
+# JSON, TOML); the kernel has it already.
+serde_json = { version = "1", features = ["preserve_order"] }
 # A pack's language.toml. Listed in docs/PLAN.md section 5 (serde: JSON,
 # TOML).
 toml = "1"

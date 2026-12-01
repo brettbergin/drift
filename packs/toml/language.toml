@@ -8,6 +8,17 @@ filenames = ["Cargo.lock", "poetry.lock", "uv.lock", "Pipfile"]
 [comment]
 line = "#"
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["public.toml"]
+
+# For a macOS that has no type of its own for them.
+[[types.declare]]
+identifier = "com.brettbergin.drift.toml"
+description = "TOML document"
+extensions = ["toml"]
+conforms = ["public.plain-text"]
+
 [grammar]
 source = "https://github.com/tree-sitter-grammars/tree-sitter-toml"
 # v0.7.0

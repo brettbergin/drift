@@ -5,6 +5,10 @@ title = "JSON"
 extensions = ["json", "jsonc", "geojson", "webmanifest"]
 filenames = [".prettierrc", ".eslintrc", ".babelrc", "composer.lock", "Pipfile.lock", "flake.lock"]
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["public.json"]
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-json"
 # v0.24.8

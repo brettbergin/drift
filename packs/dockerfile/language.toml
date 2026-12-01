@@ -10,6 +10,10 @@ modes = ["dockerfile", "docker"]
 [comment]
 line = "#"
 
+# No [types]: a Dockerfile has no extension and so no type. It could
+# be had only by taking every file with no type, text or not
+# (docs/spikes/quick-look.md, finding 5).
+
 [grammar]
 source = "https://github.com/camdencheek/tree-sitter-dockerfile"
 # v0.2.0

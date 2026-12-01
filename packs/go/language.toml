@@ -8,6 +8,12 @@ extensions = ["go"]
 line = "//"
 block = ["/*", "*/"]
 
+# macOS has no type for these files, so drift declares one: without
+# it they could not be offered to Quick Look at all.
+[[types.declare]]
+identifier = "com.brettbergin.drift.go-source"
+extensions = ["go"]
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-go"
 # v0.25.0

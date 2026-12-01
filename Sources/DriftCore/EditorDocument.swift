@@ -56,8 +56,17 @@ public final class EditorDocument {
     /// Given `text`, the document starts with it. That text counts as
     /// unsaved and is not a change undo takes back: how a document that
     /// never had a file comes back from a saved session.
-    public static func untitled(in session: EngineSession, text: String = "") throws(EngineError) -> EditorDocument {
-        let info: DocumentInfo = text.isEmpty ? try session.run(.docNew) : try session.run(.docNew, ["text": text])
+    ///
+    /// Given `like`, the name of a file or a path to one, the document
+    /// is in the language such a file would be, and is still no file:
+    /// how a preview shows a file it has read the text of.
+    public static func untitled(
+        in session: EngineSession, text: String = "", like: String? = nil
+    ) throws(EngineError) -> EditorDocument {
+        var arguments: [String: String] = [:]
+        if !text.isEmpty { arguments["text"] = text }
+        if let like { arguments["like"] = like }
+        let info: DocumentInfo = try session.run(.docNew, arguments)
         return EditorDocument(session: session, id: info.id, view: info.view)
     }
 

@@ -339,6 +339,66 @@ fn saving_under_a_name_gives_a_document_that_name_s_language() {
 }
 
 #[test]
+fn a_new_document_can_be_told_what_file_its_text_is_like() {
+    // How a preview shows a file it was handed the text of: the
+    // language its name gives it, and no file.
+    let mut engine = engine();
+    let rust = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "fn main() {}\n", "like": "/somewhere/main.rs"}),
+    );
+    assert_eq!(rust["language"], json!("rust"));
+    assert_eq!(rust["path"], json!(null), "it is still no file");
+    assert_eq!(rust["name"], json!("untitled"));
+    let view = rust["view"].as_u64().unwrap();
+    run(&mut engine, "syntax.wait", json!({"view": view}));
+    assert_eq!(
+        named(&colors(&engine, view, 1)[0])[..2],
+        [("fn", "keyword"), ("main", "function")]
+    );
+    // By its whole name too, and by how it begins when its name says
+    // nothing.
+    let make = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "all:\n", "like": "Makefile"}),
+    );
+    assert_eq!(make["language"], json!("make"));
+    let script = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "#!/usr/bin/env python3\n", "like": "tool"}),
+    );
+    assert_eq!(script["language"], json!("python"));
+    let unknown = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "words\n", "like": "notes.unknown"}),
+    );
+    assert_eq!(unknown["language"], json!(null));
+}
+
+#[test]
+fn a_file_s_own_name_outranks_what_its_text_was_said_to_be_like() {
+    let mut engine = engine();
+    let view = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "import os\n", "like": "main.rs"}),
+    )["view"]
+        .as_u64()
+        .unwrap();
+    let place = Scratch::new("placeholder", "");
+    let path = place.0.with_file_name("saved.py");
+    run(&mut engine, "doc.save", json!({"view": view, "path": path}));
+    assert_eq!(
+        run(&mut engine, "doc.info", json!({"view": view}))["language"],
+        json!("python")
+    );
+}
+
+#[test]
 fn a_language_that_was_chosen_survives_saving_under_another_name() {
     let mut engine = engine();
     let view = run(&mut engine, "doc.new", json!({"text": "import os\n"}))["view"]

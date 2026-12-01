@@ -26,7 +26,7 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars
+	release release-key publish check-update grammars pack-types
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -48,6 +48,12 @@ build: engine
 # until a pack changes its pin.
 grammars:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars
+
+# One of the lists of file types the app's bundle is built with, as JSON,
+# from what the packs say macOS calls their files: KIND=quicklook,
+# declarations, or documents. Scripts/bundle.sh asks for each.
+pack-types:
+	@$(CARGO) run $(CARGO_FLAGS) --quiet -p drift-syntax --bin drift-types -- packs $(KIND)
 
 test: engine grammars
 	$(CARGO) test $(CARGO_FLAGS) --workspace
@@ -94,8 +100,12 @@ logs:
 PREFIX_APP ?= /Applications
 PREFIX_BIN ?= $(HOME)/.local/bin
 
-install: app
+# The installed app is part of Finder: it carries the Quick Look
+# extension and says which files it opens, which the app `make app`
+# builds does not (see Scripts/bundle.sh).
+install:
 	@if pgrep -xq Drift; then echo "drift is running: quit it (Cmd+Q) and run make install again" >&2; exit 1; fi
+	DRIFT_QUICKLOOK=1 Scripts/bundle.sh release
 	rm -rf "$(PREFIX_APP)/drift.app"
 	cp -R build/drift.app "$(PREFIX_APP)/drift.app"
 	mkdir -p "$(PREFIX_BIN)"
@@ -105,9 +115,10 @@ install: app
 uninstall:
 	rm -rf "$(PREFIX_APP)/drift.app" "$(PREFIX_BIN)/drift"
 
-# Make drift the space-bar preview in Finder for the types it claims (and
-# undo that). Affects this Mac, not just this checkout; see Scripts/register.sh.
-# Ordinary builds leave the Quick Look extension out, so they never do this.
+# Make a debug build the space-bar preview in Finder for the types the
+# packs name (and undo that). Affects this Mac, not just this checkout;
+# see Scripts/register.sh. `make app`, `make debug`, and `make check`
+# leave the Quick Look extension out, so they never do this.
 register:
 	DRIFT_QUICKLOOK=1 Scripts/bundle.sh debug
 	Scripts/register.sh

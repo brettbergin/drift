@@ -1,128 +1,127 @@
-// M0 spike (docs/spikes/quick-look.md): the smallest Quick Look preview
-// extension that answers three questions. Does macOS load it when it is
-// signed ad hoc? For which file types? Can it hand a file to the app?
+// The Quick Look preview extension: what the space bar shows in Finder
+// for the files drift's language packs name.
 //
-// It shows the text in a plain system text view. M6 replaces this with
-// drift's own highlighter and renderer, and removes the SpikeProbe calls.
+// It is `FilePreviewView` (DriftUI) and little else: the file's text in
+// a read-only editor view, drawn by the same engine, packs, and
+// renderer as the editor. What is here is only what an extension has
+// to do for itself: find its packs, read the one file its sandbox lets
+// it read, and talk to a running drift.
+//
+// The sandbox decides the rest (docs/spikes/quick-look.md):
+// - It cannot open the app or a URL, so the Edit button posts a
+//   notification that a running drift listens for.
+// - So the button is shown only once a running drift has answered.
+// - It does not get the keyboard: Finder keeps it.
 
 import Cocoa
 import DriftCore
+import DriftUI
 import QuickLookUI
-
-/// The view the preview lives in. It asks for keyboard focus so the spike
-/// can tell whether a preview ever receives key presses.
-final class PreviewRootView: NSView {
-    var onKey: ((NSEvent) -> Bool)?
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func keyDown(with event: NSEvent) {
-        if onKey?(event) != true { super.keyDown(with: event) }
-    }
-}
 
 @objc(DriftPreviewViewController)
 final class PreviewViewController: NSViewController, QLPreviewingController {
-    private let textView = NSTextView()
-    private let header = NSTextField(labelWithString: "")
-    private var fileURL: URL?
+    private var preview: FilePreviewView?
+    private var answer: NSObjectProtocol?
+
+    /// The engine could not be started, or its view could not be made:
+    /// Quick Look then shows what it would have shown without drift.
+    private struct Unavailable: Error {}
 
     override func loadView() {
-        let root = PreviewRootView(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
-        root.onKey = { [weak self] event in self?.handleKey(event) ?? false }
+        // Something to stand in until `preparePreviewOfFile` has made
+        // the real one, and if it cannot.
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
+    }
 
-        header.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-        header.textColor = .secondaryLabelColor
-
-        let edit = NSButton(title: "Edit in drift", target: self, action: #selector(editInDrift(_:)))
-        edit.bezelStyle = .rounded
-        edit.keyEquivalent = "\r"
-
-        let bar = NSStackView(views: [header, NSView(), edit])
-        bar.orientation = .horizontal
-        bar.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
-
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.font = NSFont(name: "JetBrainsMono NF", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
-        textView.textContainerInset = NSSize(width: 12, height: 10)
-        textView.autoresizingMask = [.width]
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.documentView = textView
-
-        let stack = NSStackView(views: [bar, scroll])
-        stack.orientation = .vertical
-        stack.spacing = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-        ])
-        view = root
-        SpikeProbe.emit("ql", "loadView")
+    /// The preview's view, made once: an engine that knows the packs
+    /// of the app this extension is inside.
+    private func makePreview() throws -> FilePreviewView {
+        if let preview { return preview }
+        let session: EngineSession
+        do {
+            session = try EngineSession()
+        } catch {
+            DriftLog.problem("the preview could not start the engine: \(error.code)", category: "quicklook")
+            throw Unavailable()
+        }
+        // The packs and their grammars are this extension's own copy,
+        // in its own bundle: its sandbox lets it read that, and not the
+        // app it is inside (tried: the app's Resources are there to be
+        // seen and may not be read). Scripts/bundle.sh puts them here.
+        let bundle = Bundle.main
+        do {
+            let setup = try session.configureSyntax(
+                packs: (bundle.resourceURL ?? bundle.bundleURL).appendingPathComponent("packs"),
+                grammars: (bundle.privateFrameworksURL ?? bundle.bundleURL).appendingPathComponent("grammars")
+            )
+            if setup.packs.isEmpty {
+                // Still a preview, in the colors any text has.
+                DriftLog.problem("the preview found no language packs in its bundle", category: "quicklook")
+            }
+        } catch {
+            DriftLog.problem("the preview could not read the language packs: \(error.code)", category: "quicklook")
+        }
+        let made = FilePreviewView(session: session)
+        made.onEdit = { [weak self] url in self?.handToDrift(url) }
+        made.frame = view.bounds
+        made.autoresizingMask = [.width, .height]
+        view.addSubview(made)
+        preview = made
+        return made
     }
 
     func preparePreviewOfFile(at url: URL, completionHandler handler: @escaping (Error?) -> Void) {
-        let start = DispatchTime.now().uptimeNanoseconds
-        fileURL = url
-        // Only files in a folder named ql-test (the spike's fixtures) have
-        // their names reported; anything else reports extension and type.
-        let isFixture = url.deletingLastPathComponent().lastPathComponent == "ql-test"
-        let name = isFixture ? url.lastPathComponent : "(redacted)"
-        SpikeProbe.enabled = isFixture
+        let started = DispatchTime.now().uptimeNanoseconds
         do {
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            // Enough to prove the point; M6 streams large files.
-            let text = String(decoding: data.prefix(1_000_000), as: UTF8.self)
-            let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.identifier ?? "unknown"
-            _ = view // The host may ask for the preview before the view.
-            textView.string = text
-            header.stringValue = "\(url.lastPathComponent)  -  \(type)  -  drift preview"
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-            SpikeProbe.emit("ql", "preview name=\(name) type=\(type) bytes=\(data.count) ms=\(String(format: "%.2f", ms))")
+            let shown = try FilePreview(contentsOf: url)
+            let preview = try makePreview()
+            try preview.show(shown, of: url)
             handler(nil)
-            // ql-handoff.* triggers the hand-off unattended, so the spike
-            // can time it without a click.
-            if isFixture, url.deletingPathExtension().lastPathComponent == "ql-handoff" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.editInDrift(nil) }
-            }
+            // What was shown and how long it took, for `make logs`:
+            // nothing of the file, and not its name.
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+            let language = (try? preview.editor?.document.info().language) ?? nil
+            let what = shown.isBinary ? "not text" : (language ?? "plain text")
+            DriftLog.note(
+                "preview shown: \(what), \(shown.text.utf8.count) bytes, \(String(format: "%.1f", ms)) ms",
+                category: "quicklook"
+            )
+            askWhetherDriftIsThere()
         } catch {
-            SpikeProbe.emit("ql", "preview-failed name=\(name) error=\(error.localizedDescription)")
+            DriftLog.problem("a preview could not be shown", detail: "\(error)", category: "quicklook")
             handler(error)
         }
     }
 
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        let became = view.window?.makeFirstResponder(view) ?? false
-        SpikeProbe.emit("ql", "appeared firstResponder=\(became)")
-    }
-
-    private func handleKey(_ event: NSEvent) -> Bool {
-        let chars = event.charactersIgnoringModifiers ?? ""
-        SpikeProbe.emit("ql", "key chars=\(chars) code=\(event.keyCode)")
-        if chars == "e" {
-            editInDrift(nil)
-            return true
+    /// Asks a running drift to say it is there, with a word made up for
+    /// the question; the Edit button shows when the word comes back.
+    private func askWhetherDriftIsThere() {
+        let center = DistributedNotificationCenter.default()
+        if let answer { center.removeObserver(answer) }
+        preview?.canEdit = false
+        let word = WaitRequest.makeToken()
+        answer = center.addObserver(forName: QuickEditRequest.pongName, object: word, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let preview = self?.preview, !preview.canEdit else { return }
+                preview.canEdit = true
+                DriftLog.note("preview: drift answered, so the Edit button is there", category: "quicklook")
+            }
         }
-        return false
+        center.postNotificationName(QuickEditRequest.pingName, object: word, userInfo: nil, deliverImmediately: true)
     }
 
-    /// Hands the file to the drift app. The sandbox refuses to open URLs
-    /// from a preview extension (measured in the spike), so the request goes
-    /// out as a distributed notification that the running app listens for.
-    @objc private func editInDrift(_: Any?) {
-        guard let fileURL, let url = QuickEditRequest.url(forPath: fileURL.path) else { return }
-        SpikeProbe.emit("ql", "handoff sending")
-        let opened = NSWorkspace.shared.open(url)
-        SpikeProbe.emit("ql", "handoff NSWorkspace.open returned \(opened)")
+    /// Hands the file to drift, which opens it in Quick Edit. The
+    /// request is the one `drift://quick-edit` carries, sent as a
+    /// notification because the sandbox will not open a URL.
+    private func handToDrift(_ file: URL) {
+        guard let request = QuickEditRequest.url(forPath: file.path) else { return }
         DistributedNotificationCenter.default().postNotificationName(
-            QuickEditRequest.notificationName, object: url.absoluteString, userInfo: nil, deliverImmediately: true
+            QuickEditRequest.notificationName, object: request.absoluteString, userInfo: nil, deliverImmediately: true
         )
-        SpikeProbe.emit("ql", "handoff notification posted")
+        DriftLog.note("preview: handed its file to drift", category: "quicklook")
+    }
+
+    deinit {
+        if let answer { DistributedNotificationCenter.default().removeObserver(answer) }
     }
 }

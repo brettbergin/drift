@@ -8,6 +8,10 @@ extensions = ["swift"]
 line = "//"
 block = ["/*", "*/"]
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["public.swift-source"]
+
 [grammar]
 source = "https://github.com/alex-pinkus/tree-sitter-swift"
 # 0.7.4-with-generated-files: the tag that carries the generated parser

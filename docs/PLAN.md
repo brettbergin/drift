@@ -13,7 +13,11 @@ tasks; what it owes is under M4 in section 9. M5 is built: find in a
 document, a search of the folder that lists as it finds, replace across
 files that shows what it would do and asks, and pins; what it owes is
 under M5. That is the daily-driver threshold, except for what M1 to M5
-still owe. Spike reports are in [spikes/](spikes/).
+still owe. M6 is built and measured, and has not been looked at: the
+space-bar preview shows a file in its language inside its budget and
+hands it to Quick Edit, by what its log says; nobody has yet seen it
+in the panel. What it owes is under M6. Spike reports are in
+[spikes/](spikes/).
 
 ## 1. Summary
 
@@ -468,6 +472,51 @@ Revised after spike 1 ([report](spikes/quick-look.md)).
   inside what macOS sanctions, the fallback is still an opt-in mode where
   drift takes Space in Finder directly (needs Accessibility permission).
 
+As built (M6), and what was decided on the way:
+
+- **The preview is the editor's view, read-only** (`FilePreviewView`
+  in DriftUI, inside the extension): the same engine, packs, and
+  renderer, so it scrolls, selects, copies, and folds. It reads the
+  first 4 MB of a file and says when there is more, and shows nothing
+  of a file that is not text.
+- **The extension carries its own packs and grammars.** Its sandbox
+  lets it read its own bundle and not the app it is inside: from in
+  there the app's Resources can be seen and not read (tried). So
+  `Scripts/bundle.sh` copies them into the extension, 13 MB of them.
+- **The engine is handed the text, not the file.** The extension
+  reads the one file its sandbox allows and tells the engine what
+  file the text is like, for its language (`doc.new` with `like`).
+- **Types come from the packs** (`[types]` in a `language.toml`): the
+  list Quick Look goes by, the types the app declares because macOS
+  lacks them, and what the app opens are all built into the bundle
+  from them. The two choices above are made the careful way and are
+  yours to change in a pack: `.ts` is not claimed, and files with no
+  type are not claimed.
+- **No agent.** The preview asks whether drift is running (a
+  notification, answered by one) and shows its Edit button only if
+  it is. When it is not, the way in is the panel's own Open With,
+  which starts drift: the installed app says which files it opens,
+  as an alternate, so it is offered there and is nobody's default
+  until they choose it.
+- **A file opened from Finder lands in Quick Edit**, unless a window
+  is on its folder, in which case it is a tab there. `drift file` is
+  still a tab of the window in front: the launcher sends
+  `drift://open`, which is how the app tells the two apart.
+- **Quick Edit is an editor window made small**, kept out of the
+  session. Escape closes it, asking first about changes; Open in Full
+  Window (Cmd+Return) makes it a window of the IDE on the file's
+  project, with what was typed still there.
+- **Which builds carry it.** `make app`, `make debug`, and `make
+  check` build without the extension and without the list of what
+  the app opens, so running them changes nothing on this Mac. `make
+  install` and `make release` build with both; `make register` does
+  for a debug build, and `make unregister` undoes it.
+- **The hand-off is still a notification**, which any local process
+  can send and hear: one can ask drift to open a file that exists,
+  and one can see the path of a file being handed over. A private
+  channel needs a service macOS knows by name, which is the agent
+  this milestone decided against. Not done.
+
 ### 7.10 Updates (M2)
 
 How to cut a release is in [releasing.md](releasing.md).
@@ -566,6 +615,16 @@ of 16,000 files and 1.05 GB that the first run writes under
 and all of it is searched in about 90 ms, against a second. That is
 with the files in the system's cache, which after the first search of
 a folder they are; a cold disk is not measured.
+
+And the space-bar preview to its limit, on the first megabyte of the
+same source file: read, its view made, and its first frame drawn. In
+the app, which is where `make bench` can run it, the first preview in
+a process takes 37 ms, with a grammar and its queries to load, and
+each one after about 10 ms, against 100. In the extension itself, in
+its sandbox, a debug build: 72 ms for the first file a fresh process
+was shown (Rust, 2.6 KB), 26 and 30 ms for the next two languages, and
+50 ms for the megabyte of Python in a fresh process. Those four are
+single runs, read from the extension's own lines in the system log.
 
 ## 9. Milestones
 
@@ -908,9 +967,58 @@ Still owed:
   of twenty thousand results, which is where a search stops.
 
 **M6 - Quick Look and Quick Edit.** Section 7.9, built on spike 1.
+Built. The exit is met as far as it could be checked without looking:
+see "Not seen" below.
 Exit: space bar on a supported file in Finder shows a highlighted
 preview within budget; Edit opens Quick Edit on that file; save writes
 the file.
+
+Done, each with tests written first unless its commit says otherwise;
+section 7.9 says how each is built:
+- What macOS calls each language's files, from the packs, built into
+  the bundle's three lists.
+- The preview: a file in its language, read-only, with a note when it
+  is only the start of the file or is not text.
+- Quick Edit: the small window, Escape, Save, Open in Full Window.
+- Where a file opens by who asked for it, and the launcher's own
+  request.
+- The preview's budget in `make bench`.
+- The spike's code is gone: its extension, its probe, its scripts.
+
+Checked with a debug build registered on this Mac and unregistered
+after (`qlmanage -p`, which is macOS's own Quick Look, with the app
+running): the extension loads signed ad hoc, shows a Rust, a Python,
+and a Markdown file each in its language and a megabyte inside the
+budget, and hears drift answer, all by its own lines in the system
+log; a quick-edit request sent as the Edit button sends it opened the
+file in a Quick Edit window, where typing and Save changed the file
+on disk and Open in Full Window made it a full window; a file opened
+as Finder opens one landed in Quick Edit, and one opened by the
+launcher became a tab.
+
+Still owed:
+- **Not seen.** Permission to look at the preview's panel was asked
+  for and not answered, so nobody has seen the preview: its colors,
+  its layout, whether the Edit button looks like one. Its log says it
+  drew a file in Rust; that it looks right is not known. For the same
+  reason the Edit button was never clicked: the request it sends was
+  sent by a script instead. And Finder's own space bar was not
+  pressed: `qlmanage` was.
+- **The preview has drift's standard look**, not your Ghostty theme:
+  the sandbox cannot read your config.
+- **drift has to be running for the Edit button.** Otherwise it is
+  Open With, which was not tried: drift was never made the default
+  app for a type on this Mac.
+- **A preview asked for in the same second its app starts failed
+  once**: macOS was still taking the app in and killed the plug-in.
+  The next preview was fine.
+- **Open in Full Window does not look for a window already on the
+  project**: there are then two.
+- **`.ts` files and files with no extension are not previewed**, by
+  the choices in section 7.9, which are yours to change.
+- **A second copy of the packs and grammars** rides in the
+  extension: 13 MB.
+- **The hand-off is open to every local process** (section 7.9).
 
 **M7 - Navigation.** Section 7.6.
 Exit: against a scripted fake server, every supported request round

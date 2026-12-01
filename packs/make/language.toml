@@ -10,6 +10,10 @@ modes = ["make", "makefile"]
 [comment]
 line = "#"
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["public.make-source"]
+
 [grammar]
 source = "https://github.com/tree-sitter-grammars/tree-sitter-make"
 # v1.1.1

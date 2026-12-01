@@ -5,7 +5,9 @@
 #   DRIFT_APP=path        assemble there instead of build/drift.app
 #   DRIFT_VERSION=x.y.z   stamp this version instead of the engine's
 #                         (release tooling and update tests)
-#   DRIFT_QUICKLOOK=1     include the Quick Look extension (see below)
+#   DRIFT_QUICKLOOK=1     make the app part of Finder: include the Quick
+#                         Look extension, and say which files it opens
+#                         (see below)
 #   DRIFT_SIGN_IDENTITY   codesign identity; ad hoc when unset
 #   DRIFT_UPDATE_FEED     where a release asks for updates
 #                         (default github:brettbergin/drift)
@@ -31,6 +33,15 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 stamp() { sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" "$1" >"$2"; }
 stamp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/Drift" "$APP/Contents/MacOS/Drift"
+
+# What macOS calls each language's files comes from the packs (a
+# [types] table in a language.toml): the types the app declares because
+# macOS lacks them and, with DRIFT_QUICKLOOK=1, what it can open and what
+# its Quick Look extension is offered. A language is previewed because
+# its pack names its files' type, and for no other reason.
+types() { make --no-print-directory -s pack-types KIND="$1"; }
+DECLARATIONS="$(types declarations)"
+plutil -replace UTImportedTypeDeclarations -json "$DECLARATIONS" "$APP/Contents/Info.plist"
 
 # What a release needs in order to update itself: where to ask, and the
 # public half of the key its updates are signed with. A debug build
@@ -80,14 +91,31 @@ IDENTITY="${DRIFT_SIGN_IDENTITY:--}"
 # its sandbox entitlements in its own signature, so the app is signed
 # without --deep, which would strip them.
 #
-# Left out unless DRIFT_QUICKLOOK=1. macOS registers an app's extension as
-# soon as the app runs, which would make every dev build this Mac's
-# space-bar preview for source files, and until M6 the preview is a spike.
+# Left out unless DRIFT_QUICKLOOK=1, and with it the list of what the
+# app opens. macOS takes both in as soon as the app runs: every build
+# that carried them would become this Mac's space-bar preview for source
+# files and turn up in Finder's Open With. So `make app`, `make debug`,
+# and `make check` build without, and `make install`, `make release`,
+# and `make register` build with.
 if [[ ${DRIFT_QUICKLOOK:-} == 1 ]]; then
+  DOCUMENTS="$(types documents)"
+  QUICKLOOK="$(types quicklook)"
+  plutil -replace CFBundleDocumentTypes -json "$DOCUMENTS" "$APP/Contents/Info.plist"
   QL="$APP/Contents/PlugIns/DriftQuickLook.appex"
   mkdir -p "$QL/Contents/MacOS"
   stamp Resources/QuickLook/Info.plist "$QL/Contents/Info.plist"
+  plutil -replace NSExtension.NSExtensionAttributes.QLSupportedContentTypes -json "$QUICKLOOK" "$QL/Contents/Info.plist"
   cp "$BIN/DriftQuickLook" "$QL/Contents/MacOS/DriftQuickLook"
+  # Its own copy of the packs and the grammars. The extension's sandbox
+  # lets it read its own bundle and not the app's (tried in M6: the
+  # app's Resources can be seen from in there and not read), so the
+  # ones the app has are no use to it.
+  mkdir -p "$QL/Contents/Resources" "$QL/Contents/Frameworks"
+  cp -R "$APP/Contents/Resources/packs" "$QL/Contents/Resources/packs"
+  cp -R "$APP/Contents/Frameworks/grammars" "$QL/Contents/Frameworks/grammars"
+  for grammar in "$QL"/Contents/Frameworks/grammars/*.dylib; do
+    codesign --force --sign "$IDENTITY" "$grammar" >/dev/null
+  done
   codesign --force --sign "$IDENTITY" --entitlements Resources/QuickLook/QuickLook.entitlements "$QL" >/dev/null
 fi
 

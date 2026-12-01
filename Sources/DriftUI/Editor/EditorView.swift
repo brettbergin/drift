@@ -20,7 +20,7 @@ import DriftCore
 /// rows. The engine knows nothing of rows: they are measured here, with
 /// the font, and the caret moves by them.
 @MainActor
-public final class EditorView: NSView, @preconcurrency NSTextInputClient {
+public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenuItemValidation {
     public let document: EditorDocument
     public let pasteboard: NSPasteboard
     public var theme: EditorTheme {
@@ -34,6 +34,12 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// Called when Escape is pressed with only one cursor. True if
     /// whoever listens used the key.
     public var onEscape: ((EditorView) -> Bool)?
+    /// Whether the view only shows its text: a preview. It moves,
+    /// selects, copies, folds, and scrolls as ever; it takes no typing,
+    /// deleting, pasting, or undoing, and draws no caret.
+    public var isReadOnly = false {
+        didSet { needsDisplay = true }
+    }
     /// Whether to fade this view while it does not have the keyboard, as
     /// Ghostty fades an unfocused split. For one pane among several.
     public var fadesWhenUnfocused = false {
@@ -1516,6 +1522,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         at column: UInt64, of line: DriftLine, shaped: CTLine, origin: CGPoint, baseline: CGFloat, focused: Bool,
         scale: CGFloat = 1, in context: CGContext
     ) {
+        // What only shows has nowhere to type.
+        guard !isReadOnly else { return }
         let faint = theme.caret.withAlphaComponent(focused ? 1 : 0.5).cgColor
         switch theme.cursorStyle {
         case .bar:
@@ -1697,6 +1705,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         "deleteToEndOfLine:": .toLineEnd, "deleteToEndOfParagraph:": .toLineEnd,
     ]
 
+    /// The key commands, other than the deletions, that change the
+    /// text: what a read-only view does not do.
+    private static let edits: Set<String> = [
+        "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:", "insertParagraphSeparator:",
+        "insertTab:", "insertTabIgnoringFieldEditor:", "insertBacktab:",
+    ]
+
     /// The deletions that go to the ends of a row when the text is
     /// wrapped, and whether they delete backward. The paragraph ones are
     /// not here: a paragraph is the whole line.
@@ -1709,6 +1724,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     /// that has no meaning here is ignored.
     override public func doCommand(by selector: Selector) {
         let name = NSStringFromSelector(selector)
+        if isReadOnly, Self.deletions[name] != nil || Self.edits.contains(name) {
+            return
+        }
         if wrapsLines, let backward = Self.rowDeletions[name] {
             deleteToRowEdge(backward: backward)
             return
@@ -1762,11 +1780,25 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
         perform { try document.selectAll() }
     }
 
+    /// Whether a menu's command applies: a read-only view has nothing
+    /// to undo, paste into, or comment out.
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)), #selector(redo(_:)), #selector(cut(_:)), #selector(paste(_:)),
+             #selector(toggleComment(_:)):
+            return !isReadOnly
+        default:
+            return true
+        }
+    }
+
     @objc public func undo(_: Any?) {
+        guard !isReadOnly else { return }
         perform { try document.undo() }
     }
 
     @objc public func redo(_: Any?) {
+        guard !isReadOnly else { return }
         perform { try document.redo() }
     }
 
@@ -1779,17 +1811,21 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     @objc public func cut(_: Any?) {
         guard let texts = try? document.selectedText(), texts.contains(where: { !$0.isEmpty }) else { return }
         copy(nil)
+        // From a view that only shows, cutting is copying.
+        guard !isReadOnly else { return }
         // Replacing every selection with nothing removes the selections
         // and leaves bare carets alone.
         perform { try document.insert("") }
     }
 
     @objc public func paste(_: Any?) {
+        guard !isReadOnly else { return }
         guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
         perform { try document.paste(text.replacingOccurrences(of: "\r\n", with: "\n")) }
     }
 
     @objc public func toggleComment(_: Any?) {
+        guard !isReadOnly else { return }
         perform { try document.toggleComment() }
     }
 
@@ -1836,6 +1872,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     public func insertText(_ string: Any, replacementRange: NSRange) {
+        guard !isReadOnly else { return }
         let text = Self.string(string)
         if let composing = marked {
             // The input method is done: what it composed becomes this.
@@ -1849,6 +1886,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient {
     }
 
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard !isReadOnly else { return }
         let text = Self.string(string)
         let target = marked ?? (replacementRange.location != NSNotFound ? replacementRange : self.selectedRange())
         if marked == nil {

@@ -169,7 +169,7 @@ fn the_lines_that_fold_can_be_asked_for_a_stretch_at_a_time() {
     let rope = Rope::from(PYTHON);
     assert_eq!(generic::fold_starts(&rope, 0..13, 4), vec![0, 1, 5, 8]);
     assert_eq!(generic::fold_starts(&rope, 1..6, 4), vec![1, 5]);
-    assert_eq!(generic::fold_starts(&rope, 9..99, 4), vec![]);
+    assert_eq!(generic::fold_starts(&rope, 9..99, 4), Vec::<usize>::new());
     // With a pack, what it names as well.
     let source = "# One\n\n- a\n  - b\n\n## Two\n\nmore\n";
     let (syntax, rope) = parsed("markdown", source);

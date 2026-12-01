@@ -6,6 +6,12 @@ starts and once a day, and offers it as an Update button in the status
 line of every window. Nothing is published until you run `make publish`
 and answer its question.
 
+A release carries the Quick Look extension and says which files drift
+opens, as the installed app does and the app `make check` builds does
+not. So a Mac that updates to it gets drift's preview when Space is
+pressed on a source file in Finder; System Settings turns an app's
+Quick Look extension off.
+
 ## Once: the release key
 
 ```bash

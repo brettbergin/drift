@@ -14,6 +14,10 @@ highlights = ["javascript/highlights.scm", "javascript/highlights-jsx.scm", "typ
 injections = ["javascript/injections.scm"]
 tags = ["javascript/tags.scm", "typescript/tags.scm"]
 
+# What macOS calls these files: the types Quick Look offers drift.
+[types]
+known = ["com.microsoft.typescript"]
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-typescript"
 # v0.23.2

@@ -64,6 +64,29 @@ pub struct Grammar {
     pub symbol: String,
 }
 
+/// A type macOS does not have, which drift declares so that files with
+/// these extensions have one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypeDeclaration {
+    /// The type's name: `com.brettbergin.drift.rust-source`.
+    pub identifier: String,
+    /// What a person reads: "Rust source".
+    pub description: String,
+    /// The file name extensions that are this type, without the dot.
+    pub extensions: Vec<String>,
+    /// The types this is a kind of.
+    pub conforms: Vec<String>,
+}
+
+/// What macOS calls a language's files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Types {
+    /// Types macOS already has, by identifier.
+    pub known: Vec<String>,
+    /// Types it lacks.
+    pub declare: Vec<TypeDeclaration>,
+}
+
 /// One language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pack {
@@ -84,6 +107,8 @@ pub struct Pack {
     pub comment: Comment,
     /// What it adds to indentation.
     pub indent: Indent,
+    /// What macOS calls its files.
+    pub types: Types,
     /// Its grammar. A pack without one still names its files and
     /// comments; its text gets the generic colors.
     pub grammar: Option<Grammar>,
@@ -152,7 +177,43 @@ struct PackFile {
     comment: CommentFile,
     #[serde(default)]
     indent: IndentFile,
+    #[serde(default)]
+    types: TypesFile,
     grammar: Option<GrammarFile>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypesFile {
+    #[serde(default)]
+    known: Vec<String>,
+    #[serde(default)]
+    declare: Vec<DeclareFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclareFile {
+    identifier: String,
+    description: Option<String>,
+    extensions: Vec<String>,
+    conforms: Option<Vec<String>>,
+}
+
+/// The beginning of every type drift declares: only names under its own
+/// are its to make up.
+pub const OWN_TYPES: &str = "com.brettbergin.drift.";
+
+/// Whether `identifier` is shaped as a type's name is: lower-case
+/// letters, digits, and hyphens, in parts with dots between them.
+fn is_type_identifier(identifier: &str) -> bool {
+    identifier.contains('.')
+        && identifier.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
 }
 
 #[derive(Default, Deserialize)]
@@ -202,9 +263,78 @@ impl Pack {
             // One line: where, and what.
             error.message().to_string()
         })?;
-        let lower = |list: Vec<String>| list.into_iter().map(|item| item.to_lowercase()).collect();
+        let lower = |list: Vec<String>| -> Vec<String> {
+            list.into_iter().map(|item| item.to_lowercase()).collect()
+        };
+        let title = file.title.unwrap_or_else(|| file.name.clone());
+        let extensions = lower(file.detect.extensions);
+        // What macOS calls the pack's files. A list the bundle is built
+        // from: a name that is not a type's would be refused by macOS
+        // with no word of why, so it is refused here.
+        let named = file
+            .types
+            .known
+            .iter()
+            .chain(
+                file.types
+                    .declare
+                    .iter()
+                    .map(|declared| &declared.identifier),
+            )
+            .chain(
+                file.types
+                    .declare
+                    .iter()
+                    .flat_map(|declared| declared.conforms.iter().flatten()),
+            );
+        for identifier in named {
+            if !is_type_identifier(identifier) {
+                return Err(format!(
+                    "types: {identifier:?} is not a type's name (lower case, in parts with dots between)"
+                ));
+            }
+        }
+        let mut declare = Vec::new();
+        for declared in file.types.declare {
+            if !declared.identifier.starts_with(OWN_TYPES) {
+                return Err(format!(
+                    "types: {} is not drift's to declare; a declared type starts with {OWN_TYPES}",
+                    declared.identifier
+                ));
+            }
+            let of_type = lower(declared.extensions);
+            if of_type.is_empty() {
+                return Err(format!(
+                    "types: {} is declared for no extension",
+                    declared.identifier
+                ));
+            }
+            if let Some(stray) = of_type
+                .iter()
+                .find(|extension| !extensions.contains(extension))
+            {
+                return Err(format!(
+                    "types: {} is declared for .{stray}, which is not one of the pack's extensions",
+                    declared.identifier
+                ));
+            }
+            declare.push(TypeDeclaration {
+                identifier: declared.identifier,
+                description: declared
+                    .description
+                    .unwrap_or_else(|| format!("{title} source")),
+                extensions: of_type,
+                conforms: declared
+                    .conforms
+                    .unwrap_or_else(|| vec!["public.source-code".to_string()]),
+            });
+        }
+        let types = Types {
+            known: file.types.known,
+            declare,
+        };
         Ok(Self {
-            title: file.title.unwrap_or_else(|| file.name.clone()),
+            title,
             hidden: file.hidden,
             queries: Queries {
                 highlights: file
@@ -225,7 +355,7 @@ impl Pack {
                     .unwrap_or_else(|| vec!["folds.scm".to_string()]),
             },
             detect: Detect {
-                extensions: lower(file.detect.extensions),
+                extensions,
                 filenames: file.detect.filenames,
                 prefixes: file.detect.prefixes,
                 interpreters: file.detect.interpreters,
@@ -239,6 +369,7 @@ impl Pack {
             indent: Indent {
                 after: file.indent.after,
             },
+            types,
             grammar: file.grammar.map(|grammar| Grammar {
                 symbol: grammar
                     .symbol
@@ -312,6 +443,43 @@ impl Packs {
     #[must_use]
     pub fn names(&self) -> Vec<&str> {
         self.packs.iter().map(|pack| pack.name.as_str()).collect()
+    }
+
+    /// Every type the packs name, the ones macOS has and the ones they
+    /// declare, in order and each once: what drift offers to preview.
+    /// macOS offers a file only to whoever names its type exactly, so
+    /// this is the whole of what drift is offered.
+    #[must_use]
+    pub fn type_identifiers(&self) -> Vec<String> {
+        let mut identifiers: Vec<String> = self
+            .packs
+            .iter()
+            .flat_map(|pack| {
+                pack.types.known.iter().cloned().chain(
+                    pack.types
+                        .declare
+                        .iter()
+                        .map(|declared| declared.identifier.clone()),
+                )
+            })
+            .collect();
+        identifiers.sort();
+        identifiers.dedup();
+        identifiers
+    }
+
+    /// Every type the packs declare, in order of identifier. Of two
+    /// packs that declare the same one, the first by name has it.
+    #[must_use]
+    pub fn type_declarations(&self) -> Vec<TypeDeclaration> {
+        let mut declared: Vec<TypeDeclaration> = self
+            .packs
+            .iter()
+            .flat_map(|pack| pack.types.declare.iter().cloned())
+            .collect();
+        declared.sort_by(|a, b| a.identifier.cmp(&b.identifier));
+        declared.dedup_by(|later, first| later.identifier == first.identifier);
+        declared
     }
 
     /// Every pack, by name.

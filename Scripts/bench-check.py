@@ -14,6 +14,14 @@ import json
 import sys
 
 # (label, how to read it from the report, limit in ms or count)
+# The space-bar preview: section 8's budget for a file of up to a megabyte,
+# the first time in a process and after.
+PREVIEW_LIMITS = [
+    ("preview: the first, all to load", lambda r: r["firstMs"], 100.0),
+    ("preview: again, p50", lambda r: r["again"]["p50"], 100.0),
+    ("preview: again, worst", lambda r: r["again"]["max"], 100.0),
+]
+
 LIMITS = [
     ("open the file", lambda r: r["openMs"], 150.0),
     ("first frame after opening", lambda r: r["firstDrawMs"], 400.0),
@@ -32,6 +40,19 @@ def main() -> int:
         return 64
     with open(arguments[0], encoding="utf-8") as handle:
         report = json.load(handle)
+
+    if report.get("kind") == "preview":
+        print(f"{report['file']}: {report['bytes']:,} bytes, previewed as {report.get('language') or 'plain text'}")
+        missed = 0
+        for label, read, limit in PREVIEW_LIMITS:
+            value = read(report)
+            over = value > limit
+            missed += over
+            print(f"  {label:32s} {value:8.2f} ms   limit {limit} ms{'   MISSED' if over else ''}")
+        if missed and enforce:
+            print(f"{missed} limit(s) missed", file=sys.stderr)
+            return 1
+        return 0
 
     print(
         f"{report['file']}: {report['bytes']:,} bytes, {report['lines']:,} lines, "
