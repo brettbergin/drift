@@ -13,5 +13,5 @@ pub use pack::{
     Comment, Detect, Grammar, Indent, Lsp, Pack, Packs, Queries, Server, TypeDeclaration, Types,
 };
 pub use role::Role;
-pub use syntax::{Language, Languages, Span, Symbol, Syntax, parse_apart};
+pub use syntax::{Found, Language, Languages, Pattern, Span, Symbol, Syntax, parse_apart};
 pub use tree_sitter::Tree;

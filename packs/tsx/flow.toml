@@ -1,0 +1,3 @@
+# TSX is TypeScript to flow, which is JavaScript. docs/flow.md says how
+# a catalog is read.
+inherits = "typescript"

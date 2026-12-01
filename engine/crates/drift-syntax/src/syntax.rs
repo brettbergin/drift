@@ -17,7 +17,7 @@ use drift_buffer::TextChange;
 use drift_rope::{Chunks, Rope};
 use tree_sitter::{
     CaptureQuantifier, InputEdit, Node, ParseOptions, Parser, Point, Query, QueryCursor,
-    StreamingIterator, TextProvider, Tree,
+    QueryErrorKind, StreamingIterator, TextProvider, Tree,
 };
 
 use crate::generic::Fold;
@@ -116,6 +116,53 @@ impl Tags {
     }
 }
 
+/// A query read for one language's trees ([`Language::pattern`]), to
+/// be run over a parsed file ([`Syntax::find`]).
+pub struct Pattern {
+    query: Query,
+}
+
+impl Pattern {
+    /// The number of the capture called `name` (without its `@`), by
+    /// which what it captured is asked for. None if the query has no
+    /// such capture.
+    #[must_use]
+    pub fn capture(&self, name: &str) -> Option<usize> {
+        self.query
+            .capture_index_for_name(name)
+            .map(|capture| capture as usize)
+    }
+}
+
+/// One thing a [`Pattern`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// Which of the query's patterns found it, counting from 0.
+    pub pattern: usize,
+    /// What each capture took, as bytes of the text: the capture's
+    /// number, and the first thing it captured.
+    captures: Vec<(usize, Range<usize>)>,
+}
+
+impl Found {
+    /// The bytes capture `capture` took. None if this match has
+    /// nothing for it.
+    #[must_use]
+    pub fn get(&self, capture: usize) -> Option<Range<usize>> {
+        self.captures
+            .iter()
+            .find(|(which, _)| *which == capture)
+            .map(|(_, range)| range.clone())
+    }
+
+    /// The bytes everything it captured lies in.
+    fn extent(&self) -> Range<usize> {
+        let start = self.captures.iter().map(|(_, range)| range.start).min();
+        let end = self.captures.iter().map(|(_, range)| range.end).max();
+        start.unwrap_or(0)..end.unwrap_or(0)
+    }
+}
+
 /// The longest name the outline gives a thing, in bytes. A heading can
 /// be a paragraph long.
 const MAX_NAME_BYTES: usize = 200;
@@ -147,6 +194,39 @@ impl Language {
     #[must_use]
     pub fn grammar(&self) -> &tree_sitter::Language {
         &self.grammar
+    }
+
+    /// Reads `source` as a query over this language's trees: one that
+    /// is not among the pack's usual four, such as those a flow catalog
+    /// names sources and sinks with.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with it and on which line, if it cannot be read.
+    pub fn pattern(&self, source: &str) -> Result<Pattern, String> {
+        Query::new(&self.grammar, source)
+            .map(|query| Pattern { query })
+            .map_err(|wrong| {
+                let what = match wrong.kind {
+                    QueryErrorKind::NodeType => format!(
+                        "the {} language has nothing called {}",
+                        self.name, wrong.message
+                    ),
+                    QueryErrorKind::Field => format!(
+                        "nothing in the {} language has a part called {}",
+                        self.name, wrong.message
+                    ),
+                    QueryErrorKind::Capture => format!("nothing is captured as @{}", wrong.message),
+                    QueryErrorKind::Structure => "what it asks for can never be found".to_string(),
+                    QueryErrorKind::Syntax => "it cannot be read from here on".to_string(),
+                    _ => wrong.message.clone(),
+                };
+                format!(
+                    "line {}, column {}: {what}",
+                    wrong.row + 1,
+                    wrong.column + 1
+                )
+            })
     }
 
     /// One of the pack's queries: the text of every file it lists for
@@ -440,6 +520,39 @@ impl Syntax {
     #[must_use]
     pub fn tree(&self) -> Option<&Tree> {
         self.tree.as_ref()
+    }
+
+    /// Everything `pattern` finds in the tree, in the order of the
+    /// text, a thing before what is inside it. Nothing before the
+    /// first parse.
+    #[must_use]
+    pub fn find(&self, pattern: &Pattern, text: &Rope) -> Vec<Found> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut cursor = QueryCursor::new();
+        let mut matches = cursor.matches(&pattern.query, tree.root_node(), RopeText(text));
+        while let Some(matched) = matches.next() {
+            let mut captures: Vec<(usize, Range<usize>)> = Vec::new();
+            for capture in matched.captures() {
+                let which = capture.index as usize;
+                // A capture that takes several things is known by the
+                // first of them.
+                if !captures.iter().any(|(had, _)| *had == which) {
+                    captures.push((which, capture.node.byte_range()));
+                }
+            }
+            found.push(Found {
+                pattern: matched.pattern_index,
+                captures,
+            });
+        }
+        found.sort_by_key(|found| {
+            let extent = found.extent();
+            (extent.start, std::cmp::Reverse(extent.end), found.pattern)
+        });
+        found
     }
 
     /// The bytes of the smallest thing in the tree that holds all of

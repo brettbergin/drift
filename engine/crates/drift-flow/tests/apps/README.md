@@ -1,0 +1,17 @@
+# Fixture apps for flow
+
+Small services written to be wrong, and the same services with the
+dangerous calls taken out. They are read by `tests/apps.rs` and never
+run: nothing here is installed, started, or imported.
+
+- `flask/vulnerable`, `express/vulnerable`: what a request brings
+  reaches SQL, a shell, a file's path, and a template. The test lists
+  every path drift has to find in each.
+- `flask/fixed`, `express/fixed`: the same routes, with the calls that
+  carried a request's data to those places removed. The test asks that
+  no path is found.
+
+Flow is reachability, not proof: it follows calls, not values. So a
+fix here takes the call away, or makes it before the request is read.
+A fix that checks the value and then makes the same call would still
+be reported.

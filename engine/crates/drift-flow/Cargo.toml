@@ -1,0 +1,21 @@
+[package]
+name = "drift-flow"
+description = "Flow: the ways by calls from where a stranger's data comes in to where it must not reach."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+drift-rope = { path = "../drift-rope" }
+# A catalog's queries are run over trees this parses.
+drift-syntax = { path = "../drift-syntax" }
+# A catalog is a pack's flow.toml, and paths are handed on and written
+# out (SARIF) as JSON. Listed in docs/PLAN.md section 5 (serde: JSON,
+# TOML); the kernel and drift-syntax have all three already.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "1"
+
+[lints]
+workspace = true

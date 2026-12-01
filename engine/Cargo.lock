@@ -74,6 +74,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "drift-flow"
+version = "0.0.1"
+dependencies = [
+ "drift-rope",
+ "drift-syntax",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "drift-git"
 version = "0.0.1"
 dependencies = [
@@ -85,6 +96,7 @@ name = "drift-kernel"
 version = "0.0.1"
 dependencies = [
  "drift-buffer",
+ "drift-flow",
  "drift-git",
  "drift-lsp",
  "drift-rope",

@@ -92,6 +92,8 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     // And what its files define: letting go of that calls off any pass
     // over them.
     engine.symbols.remove(&workspace);
+    // And any look through it for flows.
+    engine.flows.retain(|_, (of, _)| *of != workspace);
     Ok(Value::Null)
 }
 

@@ -20,6 +20,7 @@
 mod commands;
 mod document;
 mod estimate;
+mod flow;
 mod fold;
 mod git;
 mod lsp;
@@ -150,6 +151,9 @@ pub struct Engine {
     lsp: lsp::Lsp,
     /// What git has been asked to do, and what has come of it.
     git: git::GitWork,
+    /// The looks for flows that are under way or over and not let go
+    /// of, each with the folder it is a look through.
+    flows: BTreeMap<u64, (u64, flow::Look)>,
 }
 
 impl Default for Engine {
@@ -174,11 +178,13 @@ impl Engine {
             symbols: BTreeMap::new(),
             lsp: lsp::Lsp::default(),
             git: git::GitWork::default(),
+            flows: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()
             .chain(workspace::COMMANDS)
             .chain(search::COMMANDS)
+            .chain(flow::COMMANDS)
             .chain(fold::COMMANDS)
             .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)

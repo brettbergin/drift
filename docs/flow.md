@@ -1,0 +1,209 @@
+# Flow
+
+Flow finds the ways, by calls, from where a stranger's data comes into
+a program (a source) to where it must not reach unchecked (a sink). It
+is reachability, not proof: it follows calls, never values. A path
+says "this function reads a request, and by these calls what it has
+can be handed to that query". It does not say the data arrives, or
+arrives unchecked, and a check on the way does not remove the path.
+
+It is `engine/crates/drift-flow`, and the engine's `flow.*` commands.
+Python, JavaScript, TypeScript, and TSX have catalogs so far. No
+window shows a path yet (docs/PLAN.md, M9).
+
+## What a path is
+
+Every function is a place data can be, and so is the top of every
+file. Data moves from one place to another in three ways:
+
+- **Calls.** Down a call, to the function called.
+- **Hands back.** Back up a call, to the caller: what a function has,
+  it may return.
+- **Encloses.** From a function to one written inside it, which sees
+  what the outer one holds.
+
+A path is a source, some of those hops, and a sink in the place they
+end at. Each hop says how it was worked out and how far to trust it.
+
+- **A call is resolved by name.** `self.db.run(q)` is a call to `run`.
+  A function called `run` in the calling file is taken to be the one
+  meant. Failing that, every function of that name in a language of
+  the same family is a candidate, and the hop says "one of 3". More
+  than four, and the name says too little: the call is not followed.
+  No language server is asked yet.
+- **Order inside a function is kept to.** Nothing is followed inside a
+  function, but a sink or a call written wholly before the source is
+  not reached by it, nor is one written inside the source's own
+  expression.
+- **A path goes back up before it goes down, never after.** What a
+  function is handed, it is not taken to hand back to its other
+  callers. By default a path goes back up once.
+- **The top of a file is not a function.** What is read there is not,
+  for that, in reach of every function written under it.
+- **Languages of one family call each other.** JavaScript,
+  TypeScript, and TSX are one family; Python is another.
+
+Trust is a number from 0 to 1: 0.8 for a call to a function in the
+calling file, 0.6 for one elsewhere, divided by the number of
+candidates; 0.9 for a function written inside another; and a hop that
+hands back is trusted 0.7 as much as the call it goes back up. A
+path's trust is its hops' multiplied.
+
+## Bounds
+
+| Bound       | Usual | What it limits                                         |
+|-------------|-------|--------------------------------------------------------|
+| `depth`     | 8     | Hops in a path                                         |
+| `returns`   | 1     | Of those, hops that hand back                          |
+| `each`      | 3     | Paths kept from one source to one sink: the shortest   |
+| `limit`     | 500   | Paths kept in all                                      |
+
+A look that stops at a bound says so (`truncated`). A file over 2 MB
+is not read.
+
+## A pack's catalog: flow.toml
+
+A language is looked through if its pack has a `flow.toml`.
+
+```toml
+# What a function is: all of one as @function, its name as @name.
+functions = '''
+(function_definition name: (identifier) @name) @function
+(lambda) @function
+'''
+
+# What a call is: all of one as @call, what is called as @callee.
+calls = '''
+(call function: (_) @callee) @call
+'''
+
+[[source]]
+name = "Flask request data"   # what a report calls it
+kind = "request"              # the sort of thing, in a word
+framework = "flask"           # optional
+query = '''
+(attribute
+  object: (identifier) @object
+  attribute: (identifier) @part
+  (#eq? @object "request")
+  (#any-of? @part "args" "form")) @source
+'''
+
+[[sink]]
+name = "SQL execution"
+kind = "sql"
+symbols = ["*.execute", "sqlalchemy.text"]
+```
+
+- `functions` and `calls` are tree-sitter queries over the pack's
+  grammar. A function several patterns find is one function, with a
+  name if any of them gives it one.
+- A rule finds its places by a `query` (each place is what it captures
+  as `@source`, or `@sink`), by `symbols`, or by both.
+- `symbols` are names of things whose calls are the places. A name is
+  the callee as written: `os.system`. `*` is anything at all, and
+  something: `*.execute` is `execute` called on anything, and is not
+  a bare `execute`. Spacing does not matter, nor `?.` and `!.`.
+- `inherits = "javascript"` makes a catalog another pack's, with its
+  own rules added. A rule of the same name takes the other's place.
+  Packs that inherit are of one family.
+- A word the file does not know is refused, so a misspelling is said
+  and not passed over. A rule whose query is wrong is left out and
+  said (`problems`); the rest still find their places.
+
+The kinds the packs use: sources `request`, `environment`, `argv`,
+`input`, `file`, `browser`; sinks `sql`, `command`, `eval`,
+`deserialize`, `path`, `outbound`, `template`.
+
+## A folder's own rules: .drift/flow.toml
+
+Read over the packs' each time a look starts.
+
+```toml
+disable = ["Template rendering"]   # switch rules off, by name
+
+[[sink]]
+name = "Our own shell"
+kind = "command"
+symbols = ["run_shell", "*.run_shell"]   # no language: every language
+
+[[source]]
+name = "The queue"
+kind = "queue"
+language = "python"                # a query needs a language
+query = "(call function: (identifier) @f (#eq? @f \"take\")) @source"
+```
+
+A rule of the same name as a pack's takes its place. `flow.mark` adds
+a rule that makes calls of a name sources or sinks, and leaves the
+rest of the file as it is written.
+
+## Commands
+
+| Command        | Arguments                                         | Answer |
+|----------------|---------------------------------------------------|--------|
+| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, paths, truncated, problems}`: `paths` is empty until it is done |
+| `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
+| `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
+| `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`)    | `{path, changed}` |
+| `flow.catalog` | `workspace`                                       | `{languages, problems}`: for each language, its family and the rules in force |
+| `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
+
+Nothing waits on a look: it runs on a thread of its own. A folder has
+one at a time, and starting another calls off the one before. Text
+that is open and not saved is read as it is in the editor.
+
+A path, as `flow.poll` gives it:
+
+```json
+{
+  "source": {"rule": "Flask request data", "kind": "request",
+             "file": "app.py", "function": "search",
+             "function_at": {"line": 5, "column": 4, "end_line": 5, "end_column": 10},
+             "at": {"line": 6, "column": 8, "end_line": 6, "end_column": 20},
+             "text": "q = request.args.get('q')"},
+  "hops": [{"kind": "calls", "file": "app.py",
+            "at": {"line": 7, "column": 11, "end_line": 7, "end_column": 23},
+            "text": "return db.run_query(q)",
+            "from": "search", "to": "run_query", "to_file": "store/db.py",
+            "to_at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13},
+            "resolved": {"how": "name", "candidates": 1, "same_file": false},
+            "confidence": 0.6}],
+  "sink": {"rule": "SQL execution", "kind": "sql", "file": "store/db.py",
+           "function": "run_query",
+           "function_at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13},
+           "at": {"line": 1, "column": 4, "end_line": 1, "end_column": 18},
+           "text": "cursor.execute(q)"},
+  "confidence": 0.6
+}
+```
+
+Lines count from 0 and columns are UTF-16 units, as everywhere in the
+engine. `function` is the function's name, `""` for one with no name,
+and `null` for the top of a file; `function_at` is where its name is,
+or all of it if it has none, and `null` for the top of a file. That,
+not the name, is what tells one function from another. A hop's `kind` is `calls`,
+`returns`, or `encloses`; its `resolved.how` is `name` or `written`.
+
+## Written out
+
+- **Markdown**: a report, a path to a section, a step to a line with
+  its line of code.
+- **SARIF 2.1.0**: a result for each path, at its sink, with the path
+  as its code flow and a rule for each kind of sink (`flow/sql`).
+  Lines and columns count from 1 there, and columns are said to be
+  UTF-16 units. Paths are relative to the folder, which is given as
+  `SRCROOT`. It has not been checked against the SARIF schema by a
+  validator.
+
+## What it does not do
+
+- It does not follow values, so it cannot tell a checked value from
+  an unchecked one. There is no catalog of sanitizers.
+- It does not ask a language server who calls whom.
+- It does not read imports: a name is matched wherever it is defined.
+- It does not follow data through a variable at the top of a file, a
+  field of an object, or a callback handed to another function.
+- A script with no extension is not read, whatever its first line
+  says.

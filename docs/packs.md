@@ -12,6 +12,7 @@ packs/python/
     injections.scm     where another language starts (optional)
     tags.scm           what a file defines (optional)
     folds.scm          what folds where indentation does not say (optional)
+  flow.toml            its sources and sinks, for flow (optional; flow.md)
   tests/
     sample.py          a sample, named as such a file would be
     expect.txt         what a person would say its pieces are

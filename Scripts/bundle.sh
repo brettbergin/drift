@@ -67,9 +67,10 @@ mkdir -p "$APP/Contents/Helpers"
 cp "$BIN/drift-updater" "$APP/Contents/Helpers/drift-updater"
 cp "$BIN/drift-wait" "$APP/Contents/Helpers/drift-wait"
 
-# The language packs (data: a language.toml and queries each) and the
-# grammars `make grammars` built from them. A grammar is code, so it goes
-# where code goes and is signed like the rest.
+# The language packs (data: a language.toml and queries each, and a
+# flow.toml where a pack has one) and the grammars `make grammars`
+# built from them. A grammar is code, so it goes where code goes and is
+# signed like the rest.
 for pack in packs/*/; do
   name="$(basename "$pack")"
   [[ -f $pack/language.toml ]] || continue
@@ -77,6 +78,9 @@ for pack in packs/*/; do
   cp "$pack/language.toml" "$APP/Contents/Resources/packs/$name/"
   if [[ -d $pack/queries ]]; then
     cp -R "$pack/queries" "$APP/Contents/Resources/packs/$name/"
+  fi
+  if [[ -f $pack/flow.toml ]]; then
+    cp "$pack/flow.toml" "$APP/Contents/Resources/packs/$name/"
   fi
 done
 mkdir -p "$APP/Contents/Frameworks/grammars"

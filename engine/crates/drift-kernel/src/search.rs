@@ -105,7 +105,10 @@ struct SearchArgs {
 impl Engine {
     /// The documents open on files under the folder `workspace`, by
     /// each file's path from the folder's root.
-    fn open_under(&self, workspace: u64) -> Result<Vec<(String, &Document)>, CommandError> {
+    pub(crate) fn open_under(
+        &self,
+        workspace: u64,
+    ) -> Result<Vec<(String, &Document)>, CommandError> {
         let root = self.workspace(workspace)?.root().to_path_buf();
         Ok(self
             .documents

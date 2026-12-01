@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 drift-buffer = { path = "../drift-buffer" }
+drift-flow = { path = "../drift-flow" }
 drift-git = { path = "../drift-git" }
 drift-lsp = { path = "../drift-lsp" }
 drift-rope = { path = "../drift-rope" }

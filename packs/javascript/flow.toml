@@ -1,0 +1,162 @@
+# What flow needs to know of JavaScript: what a function and a call
+# are, where a stranger's data comes in, and where it must not reach
+# unchecked. docs/flow.md says how a catalog is read. TypeScript and
+# TSX inherit this.
+#
+# A rule finds its places by a query (each is what the query captures
+# as @source or @sink), by names of things whose calls are its places
+# (`*` is anything), or by both.
+
+# A function is found once however many of these find it, with a name
+# if any of them gives it one.
+functions = '''
+(function_declaration name: (identifier) @name) @function
+(generator_function_declaration name: (identifier) @name) @function
+(method_definition name: (property_identifier) @name) @function
+(variable_declarator
+  name: (identifier) @name
+  value: [(arrow_function) (function_expression)] @function)
+(assignment_expression
+  left: [(identifier) @name (member_expression property: (property_identifier) @name)]
+  right: [(arrow_function) (function_expression)] @function)
+(pair
+  key: (property_identifier) @name
+  value: [(arrow_function) (function_expression)] @function)
+(arrow_function) @function
+(function_expression) @function
+'''
+
+calls = '''
+(call_expression function: (_) @callee) @call
+(new_expression constructor: (_) @callee) @call
+'''
+
+# Where data comes in.
+
+[[source]]
+name = "Express request data"
+kind = "request"
+framework = "express"
+# By the name a handler by custom gives its request.
+query = '''
+(member_expression
+  object: (identifier) @object
+  property: (property_identifier) @part
+  (#any-of? @object "req" "request")
+  (#any-of? @part
+    "query" "body" "params" "cookies" "headers" "files" "file" "url"
+    "originalUrl" "hostname" "ip")) @source
+'''
+
+[[source]]
+name = "Koa request data"
+kind = "request"
+framework = "koa"
+query = '''
+(member_expression
+  object: (identifier) @object
+  property: (property_identifier) @part
+  (#eq? @object "ctx")
+  (#any-of? @part "query" "querystring" "params" "request" "cookies" "headers")) @source
+'''
+
+[[source]]
+name = "Environment"
+kind = "environment"
+query = '''
+(member_expression
+  object: (identifier) @object
+  property: (property_identifier) @part
+  (#eq? @object "process")
+  (#eq? @part "env")) @source
+'''
+
+[[source]]
+name = "Command line"
+kind = "argv"
+query = '''
+(member_expression
+  object: (identifier) @object
+  property: (property_identifier) @part
+  (#eq? @object "process")
+  (#eq? @part "argv")) @source
+'''
+
+[[source]]
+name = "File contents"
+kind = "file"
+symbols = ["fs.readFileSync", "fs.readFile", "fs.promises.readFile", "readFileSync"]
+
+[[source]]
+name = "Browser address and storage"
+kind = "browser"
+query = '''
+(member_expression
+  object: (identifier) @object
+  property: (property_identifier) @part
+  (#eq? @object "location")
+  (#any-of? @part "hash" "search" "href" "pathname")) @source
+(member_expression
+  object: (identifier) @object
+  property: (property_identifier) @part
+  (#eq? @object "document")
+  (#any-of? @part "cookie" "URL" "referrer" "documentURI")) @source
+'''
+symbols = ["localStorage.getItem", "sessionStorage.getItem"]
+
+# Where it must not reach unchecked.
+
+[[sink]]
+name = "SQL execution"
+kind = "sql"
+symbols = ["*.query", "*.execute", "*.raw", "*.prepare"]
+
+[[sink]]
+name = "Command execution"
+kind = "command"
+symbols = [
+  "exec", "execSync", "spawn", "spawnSync", "execFile", "execFileSync",
+  "child_process.*", "cp.exec", "cp.execSync", "cp.spawn", "cp.spawnSync",
+  "shell.exec",
+]
+
+[[sink]]
+name = "Code evaluation"
+kind = "eval"
+symbols = ["eval", "Function", "vm.runInNewContext", "vm.runInThisContext", "vm.runInContext"]
+
+[[sink]]
+name = "File path"
+kind = "path"
+symbols = [
+  "fs.readFile", "fs.readFileSync", "fs.writeFile", "fs.writeFileSync",
+  "fs.appendFile", "fs.appendFileSync", "fs.createReadStream",
+  "fs.createWriteStream", "fs.unlink", "fs.unlinkSync", "fs.rm", "fs.rmSync",
+  "fs.readdir", "fs.readdirSync", "fs.promises.*", "*.sendFile", "*.download",
+]
+
+[[sink]]
+name = "Outbound request"
+kind = "outbound"
+symbols = [
+  "fetch", "axios", "axios.get", "axios.post", "axios.put", "axios.patch",
+  "axios.delete", "axios.request", "http.get", "http.request", "https.get",
+  "https.request", "got", "got.get", "got.post",
+]
+
+[[sink]]
+name = "Template rendering"
+kind = "template"
+# A page written from a string. What a handler sends back (`res.send`)
+# is not here: nearly every handler sends something of its request.
+query = '''
+(assignment_expression
+  left: (member_expression
+    property: (property_identifier) @part
+    (#any-of? @part "innerHTML" "outerHTML"))) @sink
+'''
+symbols = [
+  "ejs.render", "pug.render", "pug.compile", "handlebars.compile",
+  "Handlebars.compile", "nunjucks.renderString", "*.renderString",
+  "document.write", "*.insertAdjacentHTML",
+]

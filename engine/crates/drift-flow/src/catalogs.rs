@@ -1,0 +1,149 @@
+//! Every pack's catalog together.
+
+use std::collections::BTreeMap;
+use std::fs;
+
+use drift_syntax::Packs;
+
+use crate::{Catalog, Project, Rule};
+
+/// Every pack's catalog, each made whole: what it inherits is in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Catalogs {
+    /// For each pack that has one, its catalog and its family.
+    whole: BTreeMap<String, (Catalog, String)>,
+}
+
+/// `base`, which is whole, with `own` over it: `own`'s word for what a
+/// function and a call are where it has one, and its rules after
+/// `base`'s, each taking the place of one of the same name.
+fn over(base: &Catalog, own: &Catalog) -> Catalog {
+    let rules = |base: &[Rule], own: &[Rule]| {
+        let mut rules = base.to_vec();
+        for rule in own {
+            rules.retain(|theirs| theirs.name != rule.name);
+            rules.push(rule.clone());
+        }
+        rules
+    };
+    Catalog {
+        inherits: None,
+        functions: own.functions.clone().or_else(|| base.functions.clone()),
+        calls: own.calls.clone().or_else(|| base.calls.clone()),
+        sources: rules(&base.sources, &own.sources),
+        sinks: rules(&base.sinks, &own.sinks),
+    }
+}
+
+impl Catalogs {
+    /// Reads the `flow.toml` of each of `packs` that has one, and says
+    /// what was wrong with any that could not be used.
+    #[must_use]
+    pub fn load(packs: &Packs) -> (Self, Vec<String>) {
+        let mut raw = BTreeMap::new();
+        let mut problems = Vec::new();
+        for name in packs.names() {
+            let Some(pack) = packs.pack(name) else {
+                continue;
+            };
+            let Ok(text) = fs::read_to_string(pack.root.join("flow.toml")) else {
+                continue;
+            };
+            match Catalog::parse(&text) {
+                Ok(catalog) => {
+                    raw.insert(name.to_string(), catalog);
+                }
+                Err(why) => problems.push(format!("{name}/flow.toml: {}", why.trim())),
+            }
+        }
+        let (catalogs, unresolved) = Self::resolve(raw);
+        problems.extend(unresolved);
+        problems.sort();
+        (catalogs, problems)
+    }
+
+    /// Makes each of `raw`, the catalogs as their files say them, by
+    /// pack, whole; and says which could not be.
+    #[must_use]
+    pub fn resolve(mut raw: BTreeMap<String, Catalog>) -> (Self, Vec<String>) {
+        let mut whole: BTreeMap<String, (Catalog, String)> = BTreeMap::new();
+        // Those that stand alone, then those that inherit from what is
+        // whole already, until a pass makes nothing whole.
+        loop {
+            let ready: Vec<String> = raw
+                .iter()
+                .filter(|(_, catalog)| {
+                    catalog
+                        .inherits
+                        .as_ref()
+                        .is_none_or(|base| whole.contains_key(base))
+                })
+                .map(|(pack, _)| pack.clone())
+                .collect();
+            if ready.is_empty() {
+                break;
+            }
+            for pack in ready {
+                let Some(own) = raw.remove(&pack) else {
+                    continue;
+                };
+                let made = match own.inherits.as_ref().and_then(|base| whole.get(base)) {
+                    Some((base, family)) => (over(base, &own), family.clone()),
+                    None => (own, pack.clone()),
+                };
+                whole.insert(pack, made);
+            }
+        }
+        let problems = raw
+            .iter()
+            .map(|(pack, catalog)| {
+                let base = catalog.inherits.as_deref().unwrap_or_default();
+                let why = if base == pack {
+                    "it inherits itself".to_string()
+                } else if raw.contains_key(base) {
+                    format!("it inherits {base}, whose catalog cannot be made whole")
+                } else {
+                    format!("it inherits {base}, which has no catalog")
+                };
+                format!("{pack}/flow.toml: {why}")
+            })
+            .collect();
+        (Self { whole }, problems)
+    }
+
+    /// The packs that have a catalog, in order.
+    #[must_use]
+    pub fn packs(&self) -> Vec<&str> {
+        self.whole.keys().map(String::as_str).collect()
+    }
+
+    /// The catalog of the pack `pack`.
+    #[must_use]
+    pub fn get(&self, pack: &str) -> Option<&Catalog> {
+        self.whole.get(pack).map(|(catalog, _)| catalog)
+    }
+
+    /// The family the pack `pack` is of: the pack whose catalog its
+    /// own goes back to. Languages of one family call each other's
+    /// functions.
+    #[must_use]
+    pub fn family(&self, pack: &str) -> Option<&str> {
+        self.whole.get(pack).map(|(_, family)| family.as_str())
+    }
+
+    /// These, with `project`'s rules over each.
+    #[must_use]
+    pub fn over(&self, project: &Project) -> Self {
+        let whole = self
+            .whole
+            .iter()
+            .map(|(pack, (catalog, family))| {
+                (
+                    pack.clone(),
+                    (project.over(catalog.clone(), pack), family.clone()),
+                )
+            })
+            .collect();
+        Self { whole }
+    }
+}

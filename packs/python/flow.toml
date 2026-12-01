@@ -1,0 +1,142 @@
+# What flow needs to know of Python: what a function and a call are,
+# where a stranger's data comes in, and where it must not reach
+# unchecked. docs/flow.md says how a catalog is read.
+#
+# A rule finds its places by a query (each is what the query captures
+# as @source or @sink), by names of things whose calls are its places
+# (`*` is anything), or by both.
+
+functions = '''
+(function_definition name: (identifier) @name) @function
+(lambda) @function
+'''
+
+calls = '''
+(call function: (_) @callee) @call
+'''
+
+# Where data comes in.
+
+[[source]]
+name = "Flask request data"
+kind = "request"
+framework = "flask"
+query = '''
+(attribute
+  object: (identifier) @object
+  attribute: (identifier) @part
+  (#eq? @object "request")
+  (#any-of? @part
+    "args" "form" "values" "json" "data" "files" "cookies" "headers"
+    "view_args" "get_json" "get_data" "stream" "url" "full_path"
+    "query_string" "referrer" "user_agent")) @source
+'''
+
+[[source]]
+name = "Django request data"
+kind = "request"
+framework = "django"
+query = '''
+(attribute
+  object: (identifier) @object
+  attribute: (identifier) @part
+  (#eq? @object "request")
+  (#any-of? @part "GET" "POST" "body" "COOKIES" "META" "FILES" "query_params")) @source
+'''
+
+[[source]]
+name = "Environment"
+kind = "environment"
+query = '''
+(attribute
+  object: (identifier) @object
+  attribute: (identifier) @part
+  (#eq? @object "os")
+  (#eq? @part "environ")) @source
+'''
+symbols = ["os.getenv", "getenv"]
+
+[[source]]
+name = "Command line"
+kind = "argv"
+query = '''
+(attribute
+  object: (identifier) @object
+  attribute: (identifier) @part
+  (#eq? @object "sys")
+  (#eq? @part "argv")) @source
+'''
+symbols = ["*.parse_args", "*.parse_known_args"]
+
+[[source]]
+name = "What is typed"
+kind = "input"
+symbols = ["input", "sys.stdin.read", "sys.stdin.readline", "sys.stdin.readlines"]
+
+[[source]]
+name = "File contents"
+kind = "file"
+# A file opened and read in one breath; reads of a file opened earlier
+# are not told from any other `read`.
+query = '''
+(call
+  function: (attribute
+    object: (call function: (identifier) @open (#eq? @open "open"))
+    attribute: (identifier) @read
+    (#any-of? @read "read" "readline" "readlines"))) @source
+'''
+symbols = ["json.load", "csv.reader", "csv.DictReader", "*.read_text", "*.read_bytes"]
+
+# Where it must not reach unchecked.
+
+[[sink]]
+name = "SQL execution"
+kind = "sql"
+symbols = ["*.execute", "*.executemany", "*.executescript", "*.objects.raw", "sqlalchemy.text"]
+
+[[sink]]
+name = "Command execution"
+kind = "command"
+symbols = [
+  "os.system", "os.popen", "os.exec*", "os.spawn*",
+  "subprocess.run", "subprocess.call", "subprocess.check_call",
+  "subprocess.check_output", "subprocess.Popen", "subprocess.getoutput",
+  "subprocess.getstatusoutput",
+]
+
+[[sink]]
+name = "Code evaluation"
+kind = "eval"
+symbols = ["eval", "exec", "compile", "__import__", "importlib.import_module"]
+
+[[sink]]
+name = "Unsafe loading"
+kind = "deserialize"
+symbols = ["pickle.load", "pickle.loads", "yaml.load", "yaml.unsafe_load", "marshal.loads"]
+
+[[sink]]
+name = "File path"
+kind = "path"
+symbols = [
+  "open", "os.remove", "os.unlink", "os.rmdir", "os.rename", "os.mkdir",
+  "os.makedirs", "shutil.rmtree", "shutil.copy", "shutil.copyfile",
+  "shutil.move", "send_file", "send_from_directory",
+]
+
+[[sink]]
+name = "Outbound request"
+kind = "outbound"
+symbols = [
+  "requests.get", "requests.post", "requests.put", "requests.patch",
+  "requests.delete", "requests.head", "requests.request",
+  "httpx.get", "httpx.post", "httpx.request",
+  "urlopen", "*.urlopen",
+]
+
+[[sink]]
+name = "Template rendering"
+kind = "template"
+symbols = [
+  "render_template_string", "flask.render_template_string",
+  "Template", "jinja2.Template", "*.from_string", "Markup", "markupsafe.Markup",
+]
