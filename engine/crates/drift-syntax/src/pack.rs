@@ -109,11 +109,38 @@ pub struct Pack {
     pub indent: Indent,
     /// What macOS calls its files.
     pub types: Types,
+    /// The language servers that can serve it.
+    pub lsp: Lsp,
     /// Its grammar. A pack without one still names its files and
     /// comments; its text gets the generic colors.
     pub grammar: Option<Grammar>,
     /// The pack's folder.
     pub root: PathBuf,
+}
+
+/// How a pack's language is served: by which programs, and under what
+/// name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lsp {
+    /// What language servers call the language: the pack's name unless
+    /// the pack says otherwise (`shellscript` for bash).
+    pub language_id: String,
+    /// The servers that can serve it, the one to try first first.
+    pub servers: Vec<Server>,
+}
+
+/// A language server a pack names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    /// What it is called.
+    pub name: String,
+    /// The program and what to start it with. The program is looked
+    /// for in the project and then on the search path, unless it is
+    /// given with a folder.
+    pub command: Vec<String>,
+    /// The command a person would run to get it. drift does not run
+    /// it; it shows it when the program is not found.
+    pub install: Option<String>,
 }
 
 /// The files a pack's queries are read from, each list in order. A name
@@ -179,7 +206,25 @@ struct PackFile {
     indent: IndentFile,
     #[serde(default)]
     types: TypesFile,
+    #[serde(default)]
+    lsp: LspFile,
     grammar: Option<GrammarFile>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LspFile {
+    language_id: Option<String>,
+    #[serde(default)]
+    servers: Vec<ServerFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServerFile {
+    name: String,
+    command: Vec<String>,
+    install: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -333,6 +378,48 @@ impl Pack {
             known: file.types.known,
             declare,
         };
+        // The servers it names. One that could not be started, or told
+        // from another, is a mistake to hear of now and not when a file
+        // is opened.
+        let language_id = file.lsp.language_id.unwrap_or_else(|| file.name.clone());
+        if language_id.trim().is_empty() {
+            return Err("lsp: language_id is empty".to_string());
+        }
+        let mut servers: Vec<Server> = Vec::new();
+        for server in file.lsp.servers {
+            if server.name.trim().is_empty() {
+                return Err("lsp: a server has no name".to_string());
+            }
+            if server
+                .command
+                .first()
+                .is_none_or(|program| program.trim().is_empty())
+            {
+                return Err(format!("lsp: {} has no program to run", server.name));
+            }
+            if server
+                .install
+                .as_ref()
+                .is_some_and(|install| install.trim().is_empty())
+            {
+                return Err(format!(
+                    "lsp: {} says how to get it and says nothing",
+                    server.name
+                ));
+            }
+            if servers.iter().any(|other| other.name == server.name) {
+                return Err(format!("lsp: {} is named twice", server.name));
+            }
+            servers.push(Server {
+                name: server.name,
+                command: server.command,
+                install: server.install,
+            });
+        }
+        let lsp = Lsp {
+            language_id,
+            servers,
+        };
         Ok(Self {
             title,
             hidden: file.hidden,
@@ -370,6 +457,7 @@ impl Pack {
                 after: file.indent.after,
             },
             types,
+            lsp,
             grammar: file.grammar.map(|grammar| Grammar {
                 symbol: grammar
                     .symbol

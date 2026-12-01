@@ -1,0 +1,1862 @@
+//! Language servers (`lsp.*`).
+//!
+//! A language's pack names the servers that can serve it. The first one
+//! whose program is found (in the project, then on the search path) is
+//! started for the folder a document is in, and every document of that
+//! folder it can serve is shown to it. drift does not fetch a server
+//! that is missing; it says which one, and how to get it.
+//!
+//! Nothing here waits on a server. A request answers at once with a
+//! number; the answer is an event, taken in when events are asked for
+//! (`lsp.poll`). What is typed reaches the server then too, and before
+//! anything is asked of it, as the whole text: a server is never asked
+//! about text it has not been shown. Only `lsp.wait` waits, and that is
+//! for tests.
+//!
+//! What a server finds wrong with an open document is kept on the text
+//! it was found in, so that it moves as the text does until the server
+//! says again.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use drift_buffer::{Buffer, IndentStyle, file};
+use drift_lsp::client::{Client, Event, RpcError, State, initialize_params};
+use drift_lsp::read::{self, Diagnostic, Severity, Span, TextEdit, WorkspaceEdit};
+use drift_lsp::uri::file_uri;
+use drift_rope::Rope;
+use drift_syntax::Role;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::commands::{Target, parse};
+use crate::document::Document;
+use crate::{CommandError, CommandSpec, Engine};
+
+/// The layer of a buffer's tracked ranges that holds what a server
+/// found wrong.
+pub(crate) const LAYER_PROBLEMS: u32 = 0;
+
+/// The layer of a buffer's tracked ranges that holds what a server
+/// said each name is.
+pub(crate) const LAYER_TOKENS: u32 = 1;
+
+/// A document with more tokens than this keeps the grammar's colors: a
+/// file that long is data, and its tokens would be carried through
+/// every key typed in it.
+const MOST_TOKENS: usize = 200_000;
+
+/// What a server's word for a token is, as a color. None for a word
+/// drift has no color for.
+fn token_role(kind: &str, modifiers: &[String]) -> Option<Role> {
+    Some(match kind {
+        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter" => {
+            Role::Type
+        }
+        // A name that is not to be changed is a constant, whatever
+        // else it is.
+        "variable" | "parameter" if modifiers.iter().any(|also| also == "readonly") => {
+            Role::Constant
+        }
+        "variable" | "parameter" => Role::Variable,
+        "property" | "event" => Role::Property,
+        "enumMember" => Role::Constant,
+        "function" | "method" | "macro" => Role::Function,
+        "keyword" | "modifier" => Role::Keyword,
+        "comment" => Role::Comment,
+        "string" | "regexp" => Role::String,
+        "number" => Role::Number,
+        "operator" => Role::Operator,
+        "decorator" => Role::Attribute,
+        _ => return None,
+    })
+}
+
+/// How long a server is given to answer, unless the shell says.
+const USUAL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long a server is given to go when it is told to.
+const GOODBYE: Duration = Duration::from_millis(300);
+
+/// Where in a project a server's program may be, before the search
+/// path: where npm puts programs, and a virtual environment.
+const PROJECT_BINS: &[&str] = &["node_modules/.bin", ".venv/bin", "venv/bin"];
+
+/// The protocol's number for "no such thing to ask".
+const METHOD_NOT_FOUND: i64 = -32601;
+
+/// One thing a server found wrong, and the server's own words for it:
+/// what it is handed back when it is asked what can be done about it.
+#[derive(Clone)]
+pub(crate) struct Found {
+    pub(crate) diagnostic: Diagnostic,
+    pub(crate) raw: Value,
+}
+
+/// A document as a server has been shown it.
+struct Shown {
+    uri: String,
+    /// The number of the last version it was told of.
+    version: i64,
+    /// The text that was: which reading of the file, and which revision.
+    synced: (u64, u64),
+    /// Whether what its names are is to be asked for: it has been
+    /// shown text since it was last asked.
+    wants_tokens: bool,
+}
+
+/// What can be asked of a server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum What {
+    Hover,
+    Definition,
+    TypeDefinition,
+    Implementation,
+    References,
+    Completion,
+    SignatureHelp,
+    Rename,
+    CodeActions,
+    Format,
+    CallHierarchy,
+    IncomingCalls,
+    OutgoingCalls,
+    Execute,
+    /// What each name in a document is. Asked by the engine for itself:
+    /// its answer is not an answer to anyone, but colors.
+    Tokens,
+}
+
+impl What {
+    /// What an answer says it is an answer to.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Hover => "hover",
+            Self::Definition => "definition",
+            Self::TypeDefinition => "type_definition",
+            Self::Implementation => "implementation",
+            Self::References => "references",
+            Self::Completion => "completion",
+            Self::SignatureHelp => "signature_help",
+            Self::Rename => "rename",
+            Self::CodeActions => "code_actions",
+            Self::Format => "format",
+            Self::CallHierarchy => "call_hierarchy",
+            Self::IncomingCalls => "incoming_calls",
+            Self::OutgoingCalls => "outgoing_calls",
+            Self::Execute => "execute",
+            Self::Tokens => "tokens",
+        }
+    }
+
+    /// What a server says it can do, if it can do this.
+    fn capability(self) -> &'static str {
+        match self {
+            Self::Hover => "hoverProvider",
+            Self::Definition => "definitionProvider",
+            Self::TypeDefinition => "typeDefinitionProvider",
+            Self::Implementation => "implementationProvider",
+            Self::References => "referencesProvider",
+            Self::Completion => "completionProvider",
+            Self::SignatureHelp => "signatureHelpProvider",
+            Self::Rename => "renameProvider",
+            Self::CodeActions => "codeActionProvider",
+            Self::Format => "documentFormattingProvider",
+            Self::CallHierarchy | Self::IncomingCalls | Self::OutgoingCalls => {
+                "callHierarchyProvider"
+            }
+            Self::Execute => "executeCommandProvider",
+            Self::Tokens => "semanticTokensProvider",
+        }
+    }
+
+    /// What the protocol calls asking for it.
+    fn method(self) -> &'static str {
+        match self {
+            Self::Hover => "textDocument/hover",
+            Self::Definition => "textDocument/definition",
+            Self::TypeDefinition => "textDocument/typeDefinition",
+            Self::Implementation => "textDocument/implementation",
+            Self::References => "textDocument/references",
+            Self::Completion => "textDocument/completion",
+            Self::SignatureHelp => "textDocument/signatureHelp",
+            Self::Rename => "textDocument/rename",
+            Self::CodeActions => "textDocument/codeAction",
+            Self::Format => "textDocument/formatting",
+            Self::CallHierarchy => "textDocument/prepareCallHierarchy",
+            Self::IncomingCalls => "callHierarchy/incomingCalls",
+            Self::OutgoingCalls => "callHierarchy/outgoingCalls",
+            Self::Execute => "workspace/executeCommand",
+            Self::Tokens => "textDocument/semanticTokens/full",
+        }
+    }
+}
+
+/// Something asked of a server and not yet answered.
+struct Asked {
+    server: u64,
+    /// The client's number for it.
+    client_id: u64,
+    what: What,
+    doc: Option<u64>,
+    since: Instant,
+    /// The text it was asked about, for an answer that is only good
+    /// for that text.
+    at: Option<(u64, u64)>,
+}
+
+/// A server a pack names whose program was looked for and not found.
+struct Missing {
+    name: String,
+    language: String,
+    program: String,
+    install: Option<String>,
+}
+
+impl Missing {
+    fn described(&self) -> Value {
+        json!({
+            "name": self.name,
+            "language": self.language,
+            "program": self.program,
+            "install": self.install,
+        })
+    }
+}
+
+/// A server that has been started.
+struct Server {
+    id: u64,
+    name: String,
+    /// How it was started.
+    program: PathBuf,
+    arguments: Vec<String>,
+    /// The folder it serves.
+    root: PathBuf,
+    client: Client,
+    /// The documents it has been shown.
+    open: BTreeMap<u64, Shown>,
+    /// What it last said is wrong, by file.
+    problems: BTreeMap<String, Vec<Found>>,
+    /// What it is in the middle of, by its own token for it.
+    progress: BTreeMap<String, String>,
+}
+
+impl Server {
+    fn is_there(&self) -> bool {
+        matches!(self.client.state(), State::Starting | State::Running)
+    }
+
+    fn described(&self) -> Value {
+        let (state, message) = match self.client.state() {
+            State::Starting => ("starting", None),
+            State::Running => ("running", None),
+            State::Stopped => ("stopped", None),
+            State::Failed(why) => ("failed", Some(why.clone())),
+        };
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "root": self.root,
+            "state": state,
+            "message": message,
+            "progress": self.progress.values().next(),
+        })
+    }
+
+    /// Whether it can do `what`. Until it has said what it can do, it
+    /// is taken to be able to: what is asked is held until then.
+    fn can(&self, what: What) -> bool {
+        if *self.client.state() != State::Running {
+            return true;
+        }
+        let said = &self.client.capabilities()[what.capability()];
+        !said.is_null() && *said != Value::Bool(false)
+    }
+
+    /// Shows it `document`, as the language servers call `language`.
+    fn show(&mut self, document: &Document, language: &str) {
+        let Some(path) = document.path() else {
+            return;
+        };
+        let uri = file_uri(path);
+        self.client.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {
+                "uri": uri,
+                "languageId": language,
+                "version": 1,
+                "text": document.buffer.text().to_string(),
+            }}),
+        );
+        self.open.insert(
+            document.id,
+            Shown {
+                uri,
+                version: 1,
+                synced: document.text_stamp(),
+                wants_tokens: true,
+            },
+        );
+    }
+
+    /// Whether it gives what every name in a document is, all at once.
+    fn gives_tokens(&self) -> bool {
+        let gives = &self.client.capabilities()["semanticTokensProvider"];
+        *self.client.state() == State::Running
+            && gives["legend"].is_object()
+            && !gives["full"].is_null()
+            && gives["full"] != Value::Bool(false)
+    }
+
+    /// Tells it what `document`'s text is now, if that is not what it
+    /// was last told.
+    fn tell(&mut self, document: &Document) {
+        let Some(shown) = self.open.get_mut(&document.id) else {
+            return;
+        };
+        let now = document.text_stamp();
+        if shown.synced == now {
+            return;
+        }
+        shown.synced = now;
+        shown.version += 1;
+        shown.wants_tokens = true;
+        self.client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": shown.uri, "version": shown.version},
+                "contentChanges": [{"text": document.buffer.text().to_string()}],
+            }),
+        );
+    }
+
+    /// Stops showing it document `id`.
+    fn close(&mut self, id: u64) {
+        if let Some(shown) = self.open.remove(&id) {
+            self.client.notify(
+                "textDocument/didClose",
+                json!({"textDocument": {"uri": shown.uri}}),
+            );
+        }
+    }
+}
+
+/// Every language server the engine has started, and what has been
+/// asked of them.
+pub(crate) struct Lsp {
+    /// Where to look for a server's program after the project's own
+    /// folders. Unless the shell says, wherever this process looks.
+    path: Option<Vec<PathBuf>>,
+    timeout: Duration,
+    servers: Vec<Server>,
+    last_server: u64,
+    missing: Vec<Missing>,
+    last_request: u64,
+    requests: BTreeMap<u64, Asked>,
+    /// What has happened and not yet been asked for.
+    events: VecDeque<Value>,
+}
+
+impl Default for Lsp {
+    fn default() -> Self {
+        Self {
+            path: None,
+            timeout: USUAL_TIMEOUT,
+            servers: Vec::new(),
+            last_server: 0,
+            missing: Vec::new(),
+            last_request: 0,
+            requests: BTreeMap::new(),
+            events: VecDeque::new(),
+        }
+    }
+}
+
+/// Whether `path` is a program.
+fn is_program(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+}
+
+/// The program a pack calls `named`, for a project in `root`: itself,
+/// if it is given with a folder, and otherwise the first of that name
+/// in `folders`.
+fn find_program(named: &str, root: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
+    if named.contains('/') {
+        let given = root.join(named);
+        return is_program(&given).then_some(given);
+    }
+    folders
+        .iter()
+        .map(|folder| folder.join(named))
+        .find(|candidate| is_program(candidate))
+}
+
+impl Lsp {
+    /// Where a server's program is looked for, for a project in `root`.
+    fn folders(&self, root: &Path) -> Vec<PathBuf> {
+        let mut folders: Vec<PathBuf> = PROJECT_BINS
+            .iter()
+            .map(|inside| root.join(inside))
+            .filter(|folder| folder.is_dir())
+            .collect();
+        match &self.path {
+            Some(path) => folders.extend(path.iter().cloned()),
+            None => folders.extend(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )),
+        }
+        folders
+    }
+
+    /// Starts a server, and says which of `servers` it is.
+    fn start(
+        &mut self,
+        name: &str,
+        program: PathBuf,
+        arguments: Vec<String>,
+        root: PathBuf,
+        folders: &[PathBuf],
+    ) -> std::io::Result<usize> {
+        // What it runs with: the folders its own program was looked
+        // for in, so that a script finds the interpreter beside it,
+        // and then whatever this process has.
+        let path = std::env::join_paths(folders.iter().cloned().chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .ok();
+        let client = Client::spawn(
+            &program,
+            &arguments,
+            &root,
+            path.as_deref(),
+            initialize_params(&root, "drift", env!("CARGO_PKG_VERSION")),
+        )?;
+        self.last_server += 1;
+        self.servers.push(Server {
+            id: self.last_server,
+            name: name.to_owned(),
+            program,
+            arguments,
+            root,
+            client,
+            open: BTreeMap::new(),
+            problems: BTreeMap::new(),
+            progress: BTreeMap::new(),
+        });
+        Ok(self.servers.len() - 1)
+    }
+
+    /// Records that something was asked, and answers with its number.
+    fn asked(
+        &mut self,
+        server: u64,
+        client_id: u64,
+        what: What,
+        doc: Option<u64>,
+        at: Option<(u64, u64)>,
+    ) -> Value {
+        self.last_request += 1;
+        self.requests.insert(
+            self.last_request,
+            Asked {
+                server,
+                client_id,
+                what,
+                doc,
+                since: Instant::now(),
+                at,
+            },
+        );
+        json!({"request": self.last_request})
+    }
+
+    /// Lets go of every server for which `which` holds. What they had
+    /// been asked is answered with that.
+    fn stop_where(&mut self, which: impl Fn(&Server) -> bool) {
+        let mut kept = Vec::new();
+        for mut server in std::mem::take(&mut self.servers) {
+            if !which(&server) {
+                kept.push(server);
+                continue;
+            }
+            server.client.shutdown(GOODBYE);
+            let asked: Vec<u64> = self
+                .requests
+                .iter()
+                .filter(|(_, asked)| asked.server == server.id)
+                .map(|(request, _)| *request)
+                .collect();
+            for request in asked {
+                if let Some(asked) = self.requests.remove(&request) {
+                    self.events.push_back(json!({
+                        "type": "answer",
+                        "request": request,
+                        "what": asked.what.name(),
+                        "doc": asked.doc,
+                        "error": "the server was stopped",
+                    }));
+                }
+            }
+        }
+        self.servers = kept;
+    }
+
+    fn server_by_id(&mut self, id: u64) -> Option<&mut Server> {
+        self.servers.iter_mut().find(|server| server.id == id)
+    }
+}
+
+/// Anything that can be written as JSON, written.
+fn to_json(value: &impl Serialize) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// The byte a line and a UTF-16 column name in `text`: no further than
+/// the end of the line, or of the text.
+fn offset_in(text: &Rope, line: u64, column: u64) -> usize {
+    let Ok(line) = usize::try_from(line) else {
+        return text.len_bytes();
+    };
+    if line >= text.len_lines() {
+        return text.len_bytes();
+    }
+    let range = text.line_range(line);
+    let units = text.byte_to_utf16(range.start);
+    let column = usize::try_from(column).unwrap_or(usize::MAX);
+    text.floor_char_boundary(
+        text.utf16_to_byte(units.saturating_add(column))
+            .min(range.end),
+    )
+}
+
+/// `edits` as ranges of `text`.
+fn in_bytes(text: &Rope, edits: &[TextEdit]) -> Vec<(std::ops::Range<usize>, String)> {
+    edits
+        .iter()
+        .map(|edit| {
+            let start = offset_in(text, edit.span.line, edit.span.column);
+            let end = offset_in(text, edit.span.end_line, edit.span.end_column);
+            (start..end.max(start), edit.text.clone())
+        })
+        .collect()
+}
+
+/// Why changes could not be made to a text.
+const NOT_MADE: &str = "its changes run into each other, or change nothing";
+
+/// Makes `edits` to the file at `path`, which is not open.
+fn rewrite(path: &Path, edits: &[TextEdit]) -> Result<(), String> {
+    let loaded = file::load(path).map_err(|error| error.to_string())?;
+    if loaded.is_binary {
+        return Err("it is not text".to_owned());
+    }
+    let mut buffer = Buffer::from_rope(loaded.text);
+    let ranges = in_bytes(buffer.text(), edits);
+    if !buffer.apply_edits(ranges) {
+        return Err(NOT_MADE.to_owned());
+    }
+    file::save(path, buffer.text(), loaded.format)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+impl Document {
+    /// Which text the document holds: which reading of its file, and
+    /// which revision of that.
+    pub(crate) fn text_stamp(&self) -> (u64, u64) {
+        (self.generation, self.buffer.revision())
+    }
+
+    /// A byte offset as a line and a UTF-16 column.
+    fn place(&self, offset: usize) -> (u64, u64) {
+        let text = self.buffer.text();
+        let line = text.byte_to_line(offset);
+        let column = text.byte_to_utf16(offset) - text.byte_to_utf16(text.line_to_byte(line));
+        (line as u64, column as u64)
+    }
+
+    /// Takes `found` as what is wrong with the text as it is now.
+    fn set_problems(&mut self, found: Vec<Found>) {
+        let text = self.buffer.text();
+        let ranges = found
+            .iter()
+            .map(|found| {
+                let span = &found.diagnostic.span;
+                let start = offset_in(text, span.line, span.column);
+                start..offset_in(text, span.end_line, span.end_column).max(start)
+            })
+            .collect();
+        self.buffer.set_tracked(LAYER_PROBLEMS, ranges);
+        self.problems = found;
+    }
+
+    /// What is wrong, each with where its text is now and the server's
+    /// own words for it, in the order they were given.
+    pub(crate) fn problems_here(&self) -> Vec<(std::ops::Range<usize>, &Found)> {
+        let tracked = self.buffer.tracked(LAYER_PROBLEMS);
+        if tracked.len() != self.problems.len() {
+            return Vec::new();
+        }
+        tracked.iter().cloned().zip(&self.problems).collect()
+    }
+
+    /// What is wrong, where its text is now, in the order of the text.
+    pub(crate) fn problems_now(&self) -> Vec<Diagnostic> {
+        let mut now: Vec<Diagnostic> = self
+            .problems_here()
+            .into_iter()
+            .map(|(range, found)| {
+                let (line, column) = self.place(range.start);
+                let (end_line, end_column) = self.place(range.end);
+                Diagnostic {
+                    span: Span {
+                        line,
+                        column,
+                        end_line,
+                        end_column,
+                    },
+                    ..found.diagnostic.clone()
+                }
+            })
+            .collect();
+        now.sort_by_key(|found| (found.span.line, found.span.column));
+        now
+    }
+
+    /// Takes `tokens` as what the names in the text as it is now are.
+    fn set_tokens(&mut self, tokens: &[read::Token]) {
+        let text = self.buffer.text();
+        let mut placed: Vec<(std::ops::Range<usize>, Role)> = tokens
+            .iter()
+            .filter_map(|token| {
+                let role = token_role(&token.kind, &token.modifiers)?;
+                let start = offset_in(text, token.line, token.column);
+                let end = offset_in(text, token.line, token.column.saturating_add(token.length));
+                (start < end).then_some((start..end, role))
+            })
+            .collect();
+        placed.sort_by_key(|(range, _)| range.start);
+        // One stretch has one color: of two that run into each other,
+        // the first.
+        let mut end = 0;
+        placed.retain(|(range, _)| {
+            let apart = range.start >= end;
+            if apart {
+                end = range.end;
+            }
+            apart
+        });
+        let (ranges, roles) = placed.into_iter().unzip();
+        self.buffer.set_tracked(LAYER_TOKENS, ranges);
+        self.token_roles = roles;
+    }
+
+    /// Makes `edits` to the text as one step. False if they could not
+    /// be made.
+    fn apply_text_edits(&mut self, edits: &[TextEdit]) -> bool {
+        let ranges = in_bytes(self.buffer.text(), edits);
+        self.buffer.apply_edits(ranges)
+    }
+}
+
+fn counts(found: &[Diagnostic]) -> (usize, usize) {
+    let of = |severity: Severity| {
+        found
+            .iter()
+            .filter(|found| found.severity == severity)
+            .count()
+    };
+    (of(Severity::Error), of(Severity::Warning))
+}
+
+/// What was done with an edit across files.
+#[derive(Default)]
+struct Applied {
+    /// The open documents that were changed.
+    changed: Vec<u64>,
+    /// The files that were written.
+    written: Vec<String>,
+    /// What could not be done, and why.
+    failed: Vec<(String, String)>,
+}
+
+impl Applied {
+    fn described(&self) -> Value {
+        let failed: Vec<Value> = self
+            .failed
+            .iter()
+            .map(|(path, why)| json!({"path": path, "why": why}))
+            .collect();
+        json!({"changed": self.changed, "written": self.written, "failed": failed})
+    }
+}
+
+impl Engine {
+    /// The folder a server for the file at `path` serves: the open
+    /// folder the file is in, the innermost if several, or else the
+    /// folder the file is in.
+    fn lsp_root(&self, path: &Path) -> PathBuf {
+        self.workspaces
+            .values()
+            .map(drift_workspace::Workspace::root)
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len())
+            .or_else(|| path.parent())
+            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+    }
+
+    /// Shows document `id` to the server for its language, starting
+    /// one if need be, and says which server that is, or which is
+    /// missing.
+    fn lsp_attach(&mut self, id: u64) -> Result<Value, CommandError> {
+        let document = self.documents.get(&id).ok_or_else(|| {
+            CommandError::new(
+                "no_such_document",
+                format!("there is no open document {id}"),
+            )
+        })?;
+        let (Some(path), Some((language, _))) = (
+            document.path().map(Path::to_path_buf),
+            document.language.clone(),
+        ) else {
+            return Ok(json!({"server": null}));
+        };
+        let named = self
+            .languages
+            .borrow()
+            .packs()
+            .pack(&language)
+            .map(|pack| pack.lsp.clone())
+            .filter(|lsp| !lsp.servers.is_empty());
+        let Some(named) = named else {
+            return Ok(json!({"server": null}));
+        };
+        if let Some(server) = self
+            .lsp
+            .servers
+            .iter()
+            .find(|server| server.open.contains_key(&id))
+        {
+            return Ok(json!({"server": server.described()}));
+        }
+        let root = self.lsp_root(&path);
+        let folders = self.lsp.folders(&root);
+        for spec in &named.servers {
+            let Some(program) = find_program(&spec.command[0], &root, &folders) else {
+                continue;
+            };
+            self.lsp
+                .missing
+                .retain(|missing| missing.language != language);
+            let arguments = spec.command[1..].to_vec();
+            let running = self.lsp.servers.iter().position(|server| {
+                server.program == program && server.arguments == arguments && server.root == root
+            });
+            let index = match running {
+                Some(index) => index,
+                None => match self
+                    .lsp
+                    .start(&spec.name, program, arguments, root.clone(), &folders)
+                {
+                    Ok(index) => index,
+                    Err(error) => {
+                        return Ok(json!({
+                            "server": null,
+                            "problem": format!("{} could not be started: {error}", spec.name),
+                        }));
+                    }
+                },
+            };
+            let server = &mut self.lsp.servers[index];
+            if server.is_there()
+                && let Some(document) = self.documents.get(&id)
+            {
+                server.show(document, &named.language_id);
+            }
+            let described = server.described();
+            // What it found wrong with the file before it was open.
+            let known = self.lsp.servers[index]
+                .problems
+                .get(path.to_string_lossy().as_ref())
+                .cloned();
+            if let (Some(known), Some(document)) = (known, self.documents.get_mut(&id)) {
+                document.set_problems(known);
+            }
+            return Ok(json!({"server": described}));
+        }
+        // None of them is here. The first is the one to get.
+        let first = &named.servers[0];
+        let missing = Missing {
+            name: first.name.clone(),
+            language: language.clone(),
+            program: first.command[0].clone(),
+            install: first.install.clone(),
+        };
+        let described = missing.described();
+        self.lsp
+            .missing
+            .retain(|missing| missing.language != language);
+        self.lsp.missing.push(missing);
+        Ok(json!({"server": null, "missing": described}))
+    }
+
+    /// Which server document `id` can be asked about, or why there is
+    /// none.
+    fn lsp_server_of(&self, id: u64) -> Result<usize, CommandError> {
+        let shown = |server: &&Server| server.open.contains_key(&id);
+        if let Some(index) = self
+            .lsp
+            .servers
+            .iter()
+            .position(|server| shown(&server) && server.is_there())
+        {
+            return Ok(index);
+        }
+        let why = if let Some(server) = self.lsp.servers.iter().find(shown) {
+            match server.client.state() {
+                State::Failed(why) => format!("{} is not running: {why}", server.name),
+                _ => format!("{} is not running", server.name),
+            }
+        } else if let Some(missing) = self
+            .documents
+            .get(&id)
+            .and_then(|document| document.language.as_ref())
+            .and_then(|(language, _)| {
+                self.lsp
+                    .missing
+                    .iter()
+                    .find(|missing| missing.language == *language)
+            })
+        {
+            match &missing.install {
+                Some(install) => format!(
+                    "{} is not installed ({} was not found). To get it: {install}",
+                    missing.name, missing.program
+                ),
+                None => format!(
+                    "{} is not installed ({} was not found)",
+                    missing.name, missing.program
+                ),
+            }
+        } else {
+            "no language server has been shown this document".to_owned()
+        };
+        Err(CommandError::new("no_server", why))
+    }
+
+    /// A document is about to close: its servers are told.
+    pub(crate) fn lsp_closing(&mut self, id: u64) {
+        for server in &mut self.lsp.servers {
+            server.close(id);
+        }
+    }
+
+    /// Document `id` has been saved; `before` is the path it had.
+    pub(crate) fn lsp_saved(&mut self, id: u64, before: Option<&Path>) {
+        let Some(document) = self.documents.get(&id) else {
+            return;
+        };
+        if !self
+            .lsp
+            .servers
+            .iter()
+            .any(|server| server.open.contains_key(&id))
+        {
+            return;
+        }
+        if document.path() == before {
+            for server in &mut self.lsp.servers {
+                let Some(uri) = server.open.get(&id).map(|shown| shown.uri.clone()) else {
+                    continue;
+                };
+                // What was typed is told before the save is.
+                server.tell(document);
+                server.client.notify(
+                    "textDocument/didSave",
+                    json!({"textDocument": {"uri": uri}}),
+                );
+            }
+        } else {
+            // Another name is another document, to a server.
+            self.lsp_closing(id);
+            let _ = self.lsp_attach(id);
+        }
+    }
+
+    /// A folder is closing: the servers started for it are let go.
+    pub(crate) fn lsp_folder_closing(&mut self, root: &Path) {
+        self.lsp.stop_where(|server| server.root == root);
+    }
+
+    /// Makes an edit across files: to what is open, in place and as one
+    /// step each; to what is not, on disk.
+    fn lsp_apply(&mut self, edit: &WorkspaceEdit) -> Applied {
+        let mut applied = Applied::default();
+        for file in &edit.files {
+            let path = Path::new(&file.path);
+            let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            if let Some(document) = self
+                .documents
+                .values_mut()
+                .find(|document| document.path() == Some(real.as_path()))
+            {
+                if document.apply_text_edits(&file.edits) {
+                    applied.changed.push(document.id);
+                } else {
+                    applied
+                        .failed
+                        .push((file.path.clone(), NOT_MADE.to_owned()));
+                }
+                continue;
+            }
+            match rewrite(&real, &file.edits) {
+                Ok(()) => applied.written.push(file.path.clone()),
+                Err(why) => applied.failed.push((file.path.clone(), why)),
+            }
+        }
+        for wanted in &edit.unsupported {
+            applied.failed.push((
+                wanted.clone(),
+                "drift does not make, rename, or delete files for a server".to_owned(),
+            ));
+        }
+        applied.changed.sort_unstable();
+        applied
+    }
+
+    /// Takes in what has happened: tells the servers what was typed,
+    /// hears what they have said, and gives up on what has taken too
+    /// long.
+    fn lsp_pump(&mut self) {
+        for server in &mut self.lsp.servers {
+            if !server.is_there() {
+                continue;
+            }
+            let shown: Vec<u64> = server.open.keys().copied().collect();
+            for id in shown {
+                if let Some(document) = self.documents.get(&id) {
+                    server.tell(document);
+                }
+            }
+        }
+        for index in 0..self.lsp.servers.len() {
+            for event in self.lsp.servers[index].client.poll() {
+                self.lsp_took(index, event);
+            }
+        }
+        // What the names are, asked of each server that says, for each
+        // document it has been shown text of since it was last asked:
+        // one asking at a time for each.
+        for index in 0..self.lsp.servers.len() {
+            let server = &mut self.lsp.servers[index];
+            if !server.gives_tokens() {
+                continue;
+            }
+            let server_id = server.id;
+            let wanting: Vec<u64> = server
+                .open
+                .iter()
+                .filter(|(_, shown)| shown.wants_tokens)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in wanting {
+                let asked_already = self.lsp.requests.values().any(|asked| {
+                    asked.server == server_id && asked.doc == Some(id) && asked.what == What::Tokens
+                });
+                let Some(document) = self.documents.get(&id) else {
+                    continue;
+                };
+                if asked_already {
+                    continue;
+                }
+                let server = &mut self.lsp.servers[index];
+                let Some(shown) = server.open.get_mut(&id) else {
+                    continue;
+                };
+                shown.wants_tokens = false;
+                let params = json!({"textDocument": {"uri": shown.uri}});
+                let client_id = server.client.request(What::Tokens.method(), params);
+                self.lsp.asked(
+                    server_id,
+                    client_id,
+                    What::Tokens,
+                    Some(id),
+                    Some(document.text_stamp()),
+                );
+            }
+        }
+        let timeout = self.lsp.timeout;
+        let late: Vec<u64> = self
+            .lsp
+            .requests
+            .iter()
+            .filter(|(_, asked)| asked.since.elapsed() > timeout)
+            .map(|(request, _)| *request)
+            .collect();
+        for request in late {
+            let Some(asked) = self.lsp.requests.remove(&request) else {
+                continue;
+            };
+            if let Some(server) = self.lsp.server_by_id(asked.server) {
+                server.client.cancel(asked.client_id);
+            }
+            if asked.what == What::Tokens {
+                // Nobody asked but the engine.
+                continue;
+            }
+            self.lsp.events.push_back(json!({
+                "type": "answer",
+                "request": request,
+                "what": asked.what.name(),
+                "doc": asked.doc,
+                "error": "the server took too long to answer",
+            }));
+        }
+    }
+
+    /// Takes in one thing from server number `index`.
+    fn lsp_took(&mut self, index: usize, event: Event) {
+        let (server_id, name) = {
+            let server = &self.lsp.servers[index];
+            (server.id, server.name.clone())
+        };
+        match event {
+            Event::Ready => self.lsp.events.push_back(json!({
+                "type": "server", "id": server_id, "name": name, "state": "running",
+            })),
+            Event::Exited { message } => {
+                self.lsp.servers[index].progress.clear();
+                self.lsp.events.push_back(json!({
+                    "type": "server", "id": server_id, "name": name, "state": "failed",
+                    "message": message,
+                }));
+            }
+            Event::Response { id, result } => {
+                let Some(request) = self
+                    .lsp
+                    .requests
+                    .iter()
+                    .find(|(_, asked)| asked.server == server_id && asked.client_id == id)
+                    .map(|(request, _)| *request)
+                else {
+                    return;
+                };
+                let Some(asked) = self.lsp.requests.remove(&request) else {
+                    return;
+                };
+                if asked.what == What::Tokens {
+                    self.lsp_colored(index, &asked, result.ok().as_ref());
+                    return;
+                }
+                let mut answer = json!({
+                    "type": "answer",
+                    "request": request,
+                    "what": asked.what.name(),
+                    "doc": asked.doc,
+                });
+                match result {
+                    Ok(value) => answer["result"] = self.lsp_result(&asked, &value),
+                    Err(error) => answer["error"] = json!(error.message),
+                }
+                self.lsp.events.push_back(answer);
+            }
+            Event::Notification { method, params } => self.lsp_told(index, &method, &params),
+            Event::Request { id, method, params } => {
+                let answer = self.lsp_asked(index, &method, &params);
+                self.lsp.servers[index].client.respond(&id, answer);
+            }
+        }
+    }
+
+    /// Server number `index` has said what the names in a document
+    /// are, or that it cannot.
+    fn lsp_colored(&mut self, index: usize, asked: &Asked, answer: Option<&Value>) {
+        let (Some(id), Some(answer)) = (asked.doc, answer) else {
+            return;
+        };
+        let Some(document) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let server = &mut self.lsp.servers[index];
+        if asked.at != Some(document.text_stamp()) {
+            // About text that has since changed: asked again, of the
+            // text as it is.
+            if let Some(shown) = server.open.get_mut(&id) {
+                shown.wants_tokens = true;
+            }
+            return;
+        }
+        let legend = &server.client.capabilities()["semanticTokensProvider"]["legend"];
+        let tokens = read::semantic_tokens(answer, legend);
+        if tokens.len() > MOST_TOKENS {
+            return;
+        }
+        document.set_tokens(&tokens);
+        self.lsp
+            .events
+            .push_back(json!({"type": "tokens", "doc": id}));
+    }
+
+    /// What a server answered, in drift's shape for what was asked.
+    fn lsp_result(&mut self, asked: &Asked, value: &Value) -> Value {
+        let server = asked.server;
+        let whose = |described: Value| {
+            let mut described = described;
+            described["server"] = json!(server);
+            described
+        };
+        let calls = |calls: Vec<read::Call>| {
+            let calls: Vec<Value> = calls
+                .iter()
+                .map(|call| {
+                    let mut call = to_json(call);
+                    call["item"]["server"] = json!(server);
+                    call
+                })
+                .collect();
+            json!({"calls": calls})
+        };
+        match asked.what {
+            What::Hover => to_json(&read::hover(value)),
+            What::Definition | What::TypeDefinition | What::Implementation | What::References => {
+                json!({"locations": read::locations(value)})
+            }
+            What::Completion => to_json(&read::completions(value)),
+            What::SignatureHelp => to_json(&read::signature_help(value)),
+            What::Rename => json!({"edit": read::workspace_edit(value)}),
+            What::CodeActions => {
+                let actions: Vec<Value> = read::code_actions(value)
+                    .iter()
+                    .map(|action| whose(to_json(action)))
+                    .collect();
+                json!({"actions": actions})
+            }
+            What::Format => {
+                // Good only for the text it was asked about.
+                let edits = read::text_edits(value);
+                let applied = asked
+                    .doc
+                    .and_then(|id| self.documents.get_mut(&id))
+                    .is_some_and(|document| {
+                        asked.at == Some(document.text_stamp()) && document.apply_text_edits(&edits)
+                    });
+                json!({"applied": applied, "edits": edits.len()})
+            }
+            What::CallHierarchy => {
+                let items: Vec<Value> = read::call_items(value)
+                    .iter()
+                    .map(|item| whose(to_json(item)))
+                    .collect();
+                json!({"items": items})
+            }
+            What::IncomingCalls => calls(read::incoming_calls(value)),
+            What::OutgoingCalls => calls(read::outgoing_calls(value)),
+            // The engine's own asking is answered elsewhere.
+            What::Execute | What::Tokens => value.clone(),
+        }
+    }
+
+    /// Something server number `index` said without being asked.
+    fn lsp_told(&mut self, index: usize, method: &str, params: &Value) {
+        let server_id = self.lsp.servers[index].id;
+        match method {
+            "textDocument/publishDiagnostics" => self.lsp_published(index, params),
+            "window/showMessage" => self.lsp.events.push_back(json!({
+                "type": "message",
+                "server": server_id,
+                "level": match params["type"].as_u64() {
+                    Some(1) => "error",
+                    Some(2) => "warning",
+                    Some(4) => "log",
+                    _ => "info",
+                },
+                "text": params["message"],
+            })),
+            "$/progress" => {
+                let token = match &params["token"] {
+                    Value::String(token) => token.clone(),
+                    other => other.to_string(),
+                };
+                let value = &params["value"];
+                let server = &mut self.lsp.servers[index];
+                let said = match value["kind"].as_str() {
+                    Some("begin") => {
+                        let title = value["title"].as_str().unwrap_or("").to_owned();
+                        server.progress.insert(token, title.clone());
+                        Some((json!(title), &value["message"], &value["percentage"]))
+                    }
+                    Some("report") => server
+                        .progress
+                        .get(&token)
+                        .map(|title| (json!(title), &value["message"], &value["percentage"])),
+                    Some("end") => {
+                        server.progress.remove(&token);
+                        Some((Value::Null, &Value::Null, &Value::Null))
+                    }
+                    _ => None,
+                };
+                if let Some((title, message, percent)) = said {
+                    self.lsp.events.push_back(json!({
+                        "type": "progress",
+                        "server": server_id,
+                        "title": title,
+                        "message": message,
+                        "percent": percent,
+                    }));
+                }
+            }
+            // What a server says to its own log, and anything else, is
+            // not for anyone here.
+            _ => {}
+        }
+    }
+
+    /// Server number `index` has said what is wrong with a file.
+    fn lsp_published(&mut self, index: usize, params: &Value) {
+        let Some(published) = read::published(params) else {
+            return;
+        };
+        let found: Vec<Found> = params["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|raw| {
+                Some(Found {
+                    diagnostic: read::diagnostic(raw)?,
+                    raw: raw.clone(),
+                })
+            })
+            .collect();
+        let path = Path::new(&published.path);
+        let doc = self
+            .documents
+            .values()
+            .find(|document| document.path() == Some(path))
+            .map(|document| document.id);
+        // What was found in text that has since changed is about text
+        // that is no longer there; the server will say again.
+        if let (Some(version), Some(id)) = (published.version, doc)
+            && let Some(shown) = self.lsp.servers[index].open.get(&id)
+            && version < shown.version
+        {
+            return;
+        }
+        let (errors, warnings) = counts(&published.diagnostics);
+        if let Some(document) = doc.and_then(|id| self.documents.get_mut(&id)) {
+            document.set_problems(found.clone());
+        }
+        let server = &mut self.lsp.servers[index];
+        if found.is_empty() {
+            server.problems.remove(&published.path);
+        } else {
+            server.problems.insert(published.path.clone(), found);
+        }
+        self.lsp.events.push_back(json!({
+            "type": "diagnostics",
+            "path": published.path,
+            "doc": doc,
+            "errors": errors,
+            "warnings": warnings,
+        }));
+    }
+
+    /// Something server number `index` asks, answered: a server must
+    /// not be left waiting.
+    fn lsp_asked(&mut self, index: usize, method: &str, params: &Value) -> Result<Value, RpcError> {
+        match method {
+            // drift keeps no settings for servers: none, for each one
+            // asked for.
+            "workspace/configuration" => Ok(Value::Array(vec![
+                Value::Null;
+                params["items"]
+                    .as_array()
+                    .map_or(0, Vec::len)
+            ])),
+            "client/registerCapability"
+            | "client/unregisterCapability"
+            | "window/workDoneProgress/create" => Ok(Value::Null),
+            "window/showMessageRequest" => {
+                self.lsp_told(index, "window/showMessage", params);
+                Ok(Value::Null)
+            }
+            "workspace/workspaceFolders" => {
+                let root = &self.lsp.servers[index].root;
+                let name = root
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                Ok(json!([{"uri": file_uri(root), "name": name}]))
+            }
+            "workspace/applyEdit" => {
+                let applied = self.lsp_apply(&read::workspace_edit(&params["edit"]));
+                self.lsp.events.push_back(json!({
+                    "type": "edited",
+                    "changed": applied.changed,
+                    "written": applied.written,
+                }));
+                Ok(json!({"applied": applied.failed.is_empty()}))
+            }
+            _ => Err(RpcError {
+                code: METHOD_NOT_FOUND,
+                message: format!("drift does not answer {method}"),
+            }),
+        }
+    }
+
+    fn lsp_events(&mut self) -> Value {
+        let events: Vec<Value> = self.lsp.events.drain(..).collect();
+        json!({"events": events})
+    }
+}
+
+// MARK: Commands
+
+#[derive(Deserialize)]
+struct DocArgs {
+    #[serde(flatten)]
+    target: Target,
+}
+
+/// Shows a document to the server for its language, starting one if
+/// need be. Answers with the server, or with the one that is missing
+/// and how to get it, or with neither for a document no server serves.
+fn lsp_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let id = engine.target(&target)?.0.id;
+    engine.lsp_attach(id)
+}
+
+#[derive(Deserialize)]
+struct AskArgs {
+    #[serde(flatten)]
+    target: Target,
+    /// Where to ask about: the view's caret, unless both are given.
+    line: Option<u64>,
+    column: Option<u64>,
+    /// For a rename: what to call it.
+    name: Option<String>,
+    /// For a completion: the key that asked for it, if a key did.
+    trigger: Option<String>,
+    /// For references: whether the definition is one of them.
+    include_declaration: Option<bool>,
+}
+
+/// Asks the server of a document `what` about a place in it.
+fn ask(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandError> {
+    let asked: AskArgs = parse(args)?;
+    let (document, view) = engine.target(&asked.target)?;
+    let id = document.id;
+    let primary = document.selections(view).primary();
+    let (line, column) = match (asked.line, asked.column) {
+        (Some(line), Some(column)) => (line, column),
+        _ => document.place(primary.head),
+    };
+    let selected = primary.start()..primary.end();
+    let (from, to) = (document.place(selected.start), document.place(selected.end));
+    let options = match document.buffer.indent_style() {
+        IndentStyle::Tabs => json!({"tabSize": 4, "insertSpaces": false}),
+        IndentStyle::Spaces(width) => json!({"tabSize": width, "insertSpaces": true}),
+    };
+    // What is wrong where the selection is, in the server's own words.
+    let wrong_there: Vec<Value> = document
+        .problems_here()
+        .into_iter()
+        .filter(|(range, _)| range.start <= selected.end && selected.start <= range.end)
+        .map(|(_, found)| found.raw.clone())
+        .collect();
+    let stamp = document.text_stamp();
+
+    let index = engine.lsp_server_of(id)?;
+    let server = &mut engine.lsp.servers[index];
+    if !server.can(what) {
+        return Err(CommandError::new(
+            "unsupported",
+            format!("{} cannot do that", server.name),
+        ));
+    }
+    if what == What::Rename && asked.name.is_none() {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "name: a rename needs one",
+        ));
+    }
+    // It is asked about the text as it is.
+    if let Some(document) = engine.documents.get(&id) {
+        server.tell(document);
+    }
+    let uri = server
+        .open
+        .get(&id)
+        .map(|shown| shown.uri.clone())
+        .unwrap_or_default();
+    let mut params = json!({
+        "textDocument": {"uri": uri},
+        "position": {"line": line, "character": column},
+    });
+    match what {
+        What::References => {
+            params["context"] =
+                json!({"includeDeclaration": asked.include_declaration.unwrap_or(true)});
+        }
+        What::Completion => {
+            params["context"] = match &asked.trigger {
+                Some(key) => json!({"triggerKind": 2, "triggerCharacter": key}),
+                None => json!({"triggerKind": 1}),
+            };
+        }
+        What::Rename => params["newName"] = json!(asked.name),
+        What::CodeActions => {
+            params = json!({
+                "textDocument": {"uri": uri},
+                "range": {
+                    "start": {"line": from.0, "character": from.1},
+                    "end": {"line": to.0, "character": to.1},
+                },
+                "context": {"diagnostics": wrong_there},
+            });
+        }
+        What::Format => {
+            params = json!({"textDocument": {"uri": uri}, "options": options});
+        }
+        _ => {}
+    }
+    let client_id = server.client.request(what.method(), params);
+    let server_id = server.id;
+    let at = (what == What::Format).then_some(stamp);
+    Ok(engine.lsp.asked(server_id, client_id, what, Some(id), at))
+}
+
+fn lsp_hover(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::Hover)
+}
+
+fn lsp_definition(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::Definition)
+}
+
+fn lsp_type_definition(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::TypeDefinition)
+}
+
+fn lsp_implementation(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::Implementation)
+}
+
+fn lsp_references(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::References)
+}
+
+fn lsp_completion(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::Completion)
+}
+
+fn lsp_signature_help(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::SignatureHelp)
+}
+
+/// Asks what a rename would change. It changes nothing: the answer is
+/// the edit, for `lsp.apply`.
+fn lsp_rename(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::Rename)
+}
+
+fn lsp_code_actions(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::CodeActions)
+}
+
+/// Asks for the document to be laid out as its language's formatter
+/// would. The answer is made to the text when it comes, as one step,
+/// unless more has been typed by then.
+fn lsp_format(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::Format)
+}
+
+fn lsp_call_hierarchy(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    ask(engine, args, What::CallHierarchy)
+}
+
+/// A server that is there, by its number.
+fn server_named(engine: &mut Engine, id: u64) -> Result<&mut Server, CommandError> {
+    engine
+        .lsp
+        .servers
+        .iter_mut()
+        .find(|server| server.id == id && server.is_there())
+        .ok_or_else(|| CommandError::new("no_server", format!("there is no running server {id}")))
+}
+
+#[derive(Deserialize)]
+struct CallsArgs {
+    server: u64,
+    /// The function, as the server gave it (`raw`).
+    item: Value,
+}
+
+fn calls(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandError> {
+    let CallsArgs { server, item } = parse(args)?;
+    let asked = server_named(engine, server)?;
+    if !asked.can(what) {
+        return Err(CommandError::new(
+            "unsupported",
+            format!("{} cannot do that", asked.name),
+        ));
+    }
+    let client_id = asked.client.request(what.method(), json!({"item": item}));
+    Ok(engine.lsp.asked(server, client_id, what, None, None))
+}
+
+fn lsp_incoming_calls(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    calls(engine, args, What::IncomingCalls)
+}
+
+fn lsp_outgoing_calls(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    calls(engine, args, What::OutgoingCalls)
+}
+
+#[derive(Deserialize)]
+struct ExecuteArgs {
+    server: u64,
+    command: String,
+    arguments: Option<Value>,
+}
+
+/// Has a server run one of its own commands: what a code action that
+/// is a command asks for.
+fn lsp_execute(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ExecuteArgs {
+        server,
+        command,
+        arguments,
+    } = parse(args)?;
+    let asked = server_named(engine, server)?;
+    let mut params = json!({"command": command});
+    if let Some(arguments) = arguments {
+        params["arguments"] = arguments;
+    }
+    let client_id = asked.client.request(What::Execute.method(), params);
+    Ok(engine
+        .lsp
+        .asked(server, client_id, What::Execute, None, None))
+}
+
+/// What has happened since the last time: answers, what is wrong,
+/// servers starting and failing, what they say.
+fn lsp_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let _: Value = parse(args)?;
+    engine.lsp_pump();
+    Ok(engine.lsp_events())
+}
+
+#[derive(Deserialize)]
+struct WaitArgs {
+    /// Wait for the answer to this; without it, for anything at all.
+    request: Option<u64>,
+    #[serde(default = "usual_wait")]
+    timeout_ms: u64,
+}
+
+fn usual_wait() -> u64 {
+    5000
+}
+
+/// Does not answer until something has happened, or the answer to one
+/// request has come, or the time is up. For tests; a window asks with
+/// `lsp.poll` and is never kept waiting.
+fn lsp_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WaitArgs {
+        request,
+        timeout_ms,
+    } = parse(args)?;
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        engine.lsp_pump();
+        let done = match request {
+            Some(request) => engine
+                .lsp
+                .events
+                .iter()
+                .any(|event| event["type"] == "answer" && event["request"] == request),
+            None => !engine.lsp.events.is_empty(),
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        if done || left.is_zero() {
+            break;
+        }
+        // Not long: what has taken too long is looked for each time.
+        let nap = left.min(Duration::from_millis(5));
+        match engine.lsp.servers.iter().find(|server| server.is_there()) {
+            Some(server) if engine.lsp.servers.len() == 1 => {
+                server.client.wait(nap);
+            }
+            _ => thread::sleep(nap.min(Duration::from_millis(2))),
+        }
+    }
+    Ok(engine.lsp_events())
+}
+
+#[derive(Deserialize)]
+struct RequestArgs {
+    request: u64,
+}
+
+/// Calls a request off. There will be no answer.
+fn lsp_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let RequestArgs { request } = parse(args)?;
+    if let Some(asked) = engine.lsp.requests.remove(&request)
+        && let Some(server) = engine.lsp.server_by_id(asked.server)
+    {
+        server.client.cancel(asked.client_id);
+    }
+    Ok(Value::Null)
+}
+
+#[derive(Deserialize)]
+struct ConfigureArgs {
+    /// The folders to look for servers' programs in, after a project's
+    /// own.
+    path: Option<Vec<PathBuf>>,
+    /// How long a server is given to answer.
+    timeout_ms: Option<u64>,
+}
+
+fn lsp_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ConfigureArgs { path, timeout_ms } = parse(args)?;
+    if let Some(path) = path {
+        engine.lsp.path = Some(path);
+    }
+    if let Some(timeout) = timeout_ms {
+        engine.lsp.timeout = Duration::from_millis(timeout);
+    }
+    Ok(Value::Null)
+}
+
+/// The servers that have been started, and the ones that are missing.
+fn lsp_status(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let _: Value = parse(args)?;
+    engine.lsp_pump();
+    let servers: Vec<Value> = engine.lsp.servers.iter().map(Server::described).collect();
+    let missing: Vec<Value> = engine.lsp.missing.iter().map(Missing::described).collect();
+    Ok(json!({"servers": servers, "missing": missing}))
+}
+
+/// What is wrong with a document, where its text is now.
+fn lsp_diagnostics(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, _) = engine.target(&target)?;
+    Ok(json!({"diagnostics": document.problems_now()}))
+}
+
+/// What is wrong, in every file a server has said anything about.
+fn lsp_problems(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let _: Value = parse(args)?;
+    let mut by_file: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
+    for server in &engine.lsp.servers {
+        for (path, found) in &server.problems {
+            by_file
+                .entry(path.clone())
+                .or_default()
+                .extend(found.iter().map(|found| found.diagnostic.clone()));
+        }
+    }
+    let files: Vec<Value> = by_file
+        .into_iter()
+        .filter_map(|(path, found)| {
+            // What is open says where its own text is now.
+            let open = engine
+                .documents
+                .values()
+                .find(|document| document.path() == Some(Path::new(&path)));
+            let found = open.map_or(found, Document::problems_now);
+            if found.is_empty() {
+                return None;
+            }
+            let (errors, warnings) = counts(&found);
+            Some(json!({
+                "path": path,
+                "doc": open.map(|document| document.id),
+                "errors": errors,
+                "warnings": warnings,
+                "diagnostics": found,
+            }))
+        })
+        .collect();
+    Ok(json!({"files": files}))
+}
+
+#[derive(Deserialize)]
+struct ApplyArgs {
+    edit: WorkspaceEdit,
+}
+
+/// Makes an edit across files: what a rename answered with, or a code
+/// action holds.
+fn lsp_apply(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ApplyArgs { edit } = parse(args)?;
+    Ok(engine.lsp_apply(&edit).described())
+}
+
+#[derive(Deserialize)]
+struct ServerArgs {
+    server: Option<u64>,
+}
+
+/// Lets a server go, or all of them.
+fn lsp_stop(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ServerArgs { server } = parse(args)?;
+    engine
+        .lsp
+        .stop_where(|running| server.is_none_or(|id| running.id == id));
+    Ok(Value::Null)
+}
+
+/// Lets a server go and starts it again, with what it had been shown.
+fn lsp_restart(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ServerArgs { server } = parse(args)?;
+    let shown: Vec<u64> = engine
+        .lsp
+        .servers
+        .iter()
+        .filter(|running| server.is_none_or(|id| running.id == id))
+        .flat_map(|running| running.open.keys().copied())
+        .collect();
+    engine
+        .lsp
+        .stop_where(|running| server.is_none_or(|id| running.id == id));
+    for id in shown {
+        let _ = engine.lsp_attach(id);
+    }
+    Ok(Value::Null)
+}
+
+/// The commands for language servers.
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "lsp.apply",
+        title: "Make an Edit Across Files",
+        run: lsp_apply,
+    },
+    CommandSpec {
+        name: "lsp.call_hierarchy",
+        title: "Start a Call Hierarchy",
+        run: lsp_call_hierarchy,
+    },
+    CommandSpec {
+        name: "lsp.cancel",
+        title: "Call a Request Off",
+        run: lsp_cancel,
+    },
+    CommandSpec {
+        name: "lsp.code_actions",
+        title: "What Can Be Done Here",
+        run: lsp_code_actions,
+    },
+    CommandSpec {
+        name: "lsp.completion",
+        title: "What Could Be Typed Here",
+        run: lsp_completion,
+    },
+    CommandSpec {
+        name: "lsp.configure",
+        title: "Configure Language Servers",
+        run: lsp_configure,
+    },
+    CommandSpec {
+        name: "lsp.definition",
+        title: "Where a Name Is Defined, by Its Server",
+        run: lsp_definition,
+    },
+    CommandSpec {
+        name: "lsp.diagnostics",
+        title: "What Is Wrong With a Document",
+        run: lsp_diagnostics,
+    },
+    CommandSpec {
+        name: "lsp.execute",
+        title: "Run a Server's Command",
+        run: lsp_execute,
+    },
+    CommandSpec {
+        name: "lsp.format",
+        title: "Format a Document",
+        run: lsp_format,
+    },
+    CommandSpec {
+        name: "lsp.hover",
+        title: "What a Server Says of a Name",
+        run: lsp_hover,
+    },
+    CommandSpec {
+        name: "lsp.implementation",
+        title: "Where a Name Is Implemented",
+        run: lsp_implementation,
+    },
+    CommandSpec {
+        name: "lsp.incoming_calls",
+        title: "Who Calls a Function",
+        run: lsp_incoming_calls,
+    },
+    CommandSpec {
+        name: "lsp.open",
+        title: "Show a Document to Its Server",
+        run: lsp_open,
+    },
+    CommandSpec {
+        name: "lsp.outgoing_calls",
+        title: "Whom a Function Calls",
+        run: lsp_outgoing_calls,
+    },
+    CommandSpec {
+        name: "lsp.poll",
+        title: "What Language Servers Have Said",
+        run: lsp_poll,
+    },
+    CommandSpec {
+        name: "lsp.problems",
+        title: "What Is Wrong, in Every File",
+        run: lsp_problems,
+    },
+    CommandSpec {
+        name: "lsp.references",
+        title: "Where a Name Is Used, by Its Server",
+        run: lsp_references,
+    },
+    CommandSpec {
+        name: "lsp.rename",
+        title: "What a Rename Would Change",
+        run: lsp_rename,
+    },
+    CommandSpec {
+        name: "lsp.restart",
+        title: "Restart a Language Server",
+        run: lsp_restart,
+    },
+    CommandSpec {
+        name: "lsp.signature_help",
+        title: "How a Function Is Called",
+        run: lsp_signature_help,
+    },
+    CommandSpec {
+        name: "lsp.status",
+        title: "Language Server Status",
+        run: lsp_status,
+    },
+    CommandSpec {
+        name: "lsp.stop",
+        title: "Stop a Language Server",
+        run: lsp_stop,
+    },
+    CommandSpec {
+        name: "lsp.type_definition",
+        title: "Where a Name's Type Is Defined",
+        run: lsp_type_definition,
+    },
+    CommandSpec {
+        name: "lsp.wait",
+        title: "Wait for a Language Server",
+        run: lsp_wait,
+    },
+];

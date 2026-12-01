@@ -1486,6 +1486,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             drawBracketMark(cells, in: context)
             return
         }
+        if kind >= DRIFT_MARK_ERROR {
+            // What a language server found wrong is drawn under the
+            // text, not behind it.
+            return
+        }
         let color: NSColor
         if kind == DRIFT_MARK_FOUND {
             color = theme.foundMark

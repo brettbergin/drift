@@ -21,6 +21,7 @@ mod commands;
 mod document;
 mod estimate;
 mod fold;
+mod lsp;
 mod search;
 mod symbols;
 mod syntax;
@@ -41,7 +42,7 @@ use search::Highlight;
 pub use syntax::PARSE_NOW_BYTES;
 pub use viewport::{
     FOLD_CAN, FOLD_FOLDED, FOLD_NONE, LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET,
-    MARK_FOUND, MAX_LINE_BYTES, ViewLine, Viewport,
+    MARK_ERROR, MARK_FOUND, MARK_HINT, MARK_INFO, MARK_WARNING, MAX_LINE_BYTES, ViewLine, Viewport,
 };
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.
@@ -70,7 +71,11 @@ pub fn version() -> &'static str {
 /// 6: a line says which line of the document it is and whether a fold
 /// starts on it; a viewport leaves out the lines its view has folded,
 /// so its lines are no longer always one after another.
-pub const ABI_VERSION: u32 = 6;
+/// 7: a line's marks can be what a language server found wrong, in
+/// four kinds of their own; and marks can now lie over one another. A
+/// shell that took every kind past the first two for a pin would draw
+/// them as pins.
+pub const ABI_VERSION: u32 = 7;
 
 /// The name of each role a stretch of text can have, by number: what
 /// [`LineStyle::role`] counts in. The shell holds the same list.
@@ -135,6 +140,9 @@ pub struct Engine {
     /// What each open folder's files define, by the folder's id. Made
     /// the first time it is asked for.
     symbols: BTreeMap<u64, symbols::SymbolIndex>,
+    /// The language servers that have been started, and what has been
+    /// asked of them.
+    lsp: lsp::Lsp,
 }
 
 impl Default for Engine {
@@ -157,6 +165,7 @@ impl Engine {
             searches: BTreeMap::new(),
             highlights: BTreeMap::new(),
             symbols: BTreeMap::new(),
+            lsp: lsp::Lsp::default(),
         };
         for command in commands::BUILT_IN
             .iter()
@@ -164,6 +173,7 @@ impl Engine {
             .chain(search::COMMANDS)
             .chain(fold::COMMANDS)
             .chain(symbols::COMMANDS)
+            .chain(lsp::COMMANDS)
         {
             engine.register(*command);
         }
@@ -400,6 +410,8 @@ impl Engine {
 
     /// Forgets a document and its views.
     fn remove(&mut self, id: u64) {
+        // Whoever was shown it is told it is gone.
+        self.lsp_closing(id);
         if let Some(document) = self.documents.remove(&id) {
             for view in document.views {
                 self.views.remove(&view);

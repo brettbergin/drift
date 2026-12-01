@@ -75,6 +75,16 @@ staged last and does not notice Rust changes. Rust comes from rustup
   release-key` makes the key releases are signed with. Do not run
   either; write the change, run `make check-update`, and say what is
   ready.
+- **A language's server is the one its pack names.** `[lsp]` in a
+  pack's `language.toml` says which programs serve the language and
+  how a person gets each (`docs/packs.md`). drift starts one it finds
+  and never fetches one; do not install a server from code or from a
+  test. Tests run against the scripted server (`drift_lsp::fake`), and
+  against a real one only if it is already there
+  (`engine/crates/drift-kernel/tests/lsp_real.rs`).
+- **Nothing waits on a language server.** An `lsp.*` request answers
+  with a number and its answer is an event (`lsp.poll`). `lsp.wait` is
+  for tests.
 - **A language's files are previewed because its pack says so.** The
   types the Quick Look extension is offered, the types the app
   declares, and what it opens are built into the bundle from the

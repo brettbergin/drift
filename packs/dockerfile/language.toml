@@ -14,6 +14,14 @@ line = "#"
 # be had only by taking every file with no type, text or not
 # (docs/spikes/quick-look.md, finding 5).
 
+# The language servers that can serve it, the one to try first first.
+# drift starts one it finds, in the project or on the search path; it
+# does not fetch one, and shows `install` when none is found.
+[[lsp.servers]]
+name = "docker-langserver"
+command = ["docker-langserver", "--stdio"]
+install = "npm install -g dockerfile-language-server-nodejs"
+
 [grammar]
 source = "https://github.com/camdencheek/tree-sitter-dockerfile"
 # v0.2.0

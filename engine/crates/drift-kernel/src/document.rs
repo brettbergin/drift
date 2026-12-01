@@ -8,13 +8,20 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
-use drift_buffer::{Buffer, IndentStyle, Selection, Selections, floor_grapheme};
-use drift_syntax::{Fold, Languages, generic};
+use drift_buffer::{
+    Buffer, IndentStyle, Selection, Selections, floor_grapheme, next_grapheme, prev_grapheme,
+};
+use drift_lsp::read::Severity;
+use drift_syntax::{Fold, Languages, Role, Span, generic};
 use serde_json::{Value, json};
 
+use crate::lsp::LAYER_TOKENS;
 use crate::search::Highlight;
 use crate::syntax::DocSyntax;
-use crate::viewport::{FOLD_CAN, FOLD_FOLDED, FOLD_NONE, MARK_BRACKET, MARK_FOUND, Viewport};
+use crate::viewport::{
+    FOLD_CAN, FOLD_FOLDED, FOLD_NONE, MARK_BRACKET, MARK_ERROR, MARK_FOUND, MARK_HINT, MARK_INFO,
+    MARK_WARNING, Viewport,
+};
 
 /// The file a document is saved to.
 pub struct FileState {
@@ -55,6 +62,58 @@ pub struct Document {
     /// partner as last worked out, and the revision and caret that was
     /// for.
     pub brackets: RefCell<HashMap<usize, BracketsBy>>,
+    /// How many times the text has been read again from its file. With
+    /// the buffer's revision, which starts again each time, it says
+    /// which text this is.
+    pub generation: u64,
+    /// What a language server last found wrong, one for each of the
+    /// buffer's tracked ranges of that layer, which say where each is
+    /// now.
+    pub problems: Vec<crate::lsp::Found>,
+    /// What a language server last said each name is, one for each of
+    /// the buffer's tracked ranges of that layer, in the order of the
+    /// text.
+    pub token_roles: Vec<Role>,
+}
+
+/// `base` with `over` laid on top: where the two disagree about a
+/// stretch of text, it is what `over` says. Both in the order of the
+/// text, and neither with one stretch over another.
+fn overlaid(base: Vec<Span>, over: Vec<Span>) -> Vec<Span> {
+    if over.is_empty() {
+        return base;
+    }
+    let mut spans = Vec::with_capacity(base.len() + over.len());
+    // The first of `over` that could touch the span being looked at.
+    let mut first = 0;
+    for span in base {
+        while first < over.len() && over[first].end <= span.start {
+            first += 1;
+        }
+        let mut start = span.start;
+        let mut at = first;
+        while at < over.len() && over[at].start < span.end {
+            if over[at].start > start {
+                spans.push(Span {
+                    start,
+                    end: over[at].start,
+                    role: span.role,
+                });
+            }
+            start = start.max(over[at].end);
+            at += 1;
+        }
+        if start < span.end {
+            spans.push(Span {
+                start,
+                end: span.end,
+                role: span.role,
+            });
+        }
+    }
+    spans.extend(over);
+    spans.sort_by_key(|span| span.start);
+    spans
 }
 
 /// A revision and a caret, and the bracket by that caret with its
@@ -96,6 +155,44 @@ impl Document {
             grown: None,
             syntax: RefCell::new(None),
             brackets: RefCell::new(HashMap::new()),
+            generation: 0,
+            problems: Vec::new(),
+            token_roles: Vec::new(),
+        }
+    }
+
+    /// What a language server said the names in `range` are, as colors.
+    fn token_spans(&self, range: &Range<usize>) -> Vec<Span> {
+        let tracked = self.buffer.tracked(LAYER_TOKENS);
+        if tracked.len() != self.token_roles.len() {
+            return Vec::new();
+        }
+        let first = tracked.partition_point(|token| token.end <= range.start);
+        tracked[first..]
+            .iter()
+            .zip(&self.token_roles[first..])
+            .take_while(|(token, _)| token.start < range.end)
+            .filter(|(token, _)| !token.is_empty())
+            .map(|(token, role)| Span {
+                start: token.start,
+                end: token.end,
+                role: *role,
+            })
+            .collect()
+    }
+
+    /// The one character at `at`, for something that is at a place and
+    /// has no width: the character there, or at the end of a line the
+    /// one before. Nothing on an empty line.
+    fn character_at(&self, at: usize) -> Range<usize> {
+        let text = self.buffer.text();
+        let line = text.line_range(text.byte_to_line(at));
+        if at < line.end {
+            at..next_grapheme(text, at).min(line.end)
+        } else if at > line.start {
+            prev_grapheme(text, at).max(line.start)..at
+        } else {
+            at..at
         }
     }
 
@@ -201,6 +298,10 @@ impl Document {
                 for run in viewport.byte_runs() {
                     spans.extend(syntax.highlight(text, run, languages));
                 }
+                // And over what the grammar says, what a language
+                // server says: it knows what a name is, where the
+                // grammar knows only where it stands.
+                let spans = overlaid(spans, self.token_spans(&viewport.byte_range()));
                 viewport.paint(&spans);
                 viewport.pending = syntax.pending();
             }
@@ -300,8 +401,9 @@ impl Document {
     }
 
     /// Marks `viewport`'s lines: the bracket by the caret of view
-    /// number `view` and its partner, and whatever `highlights` picks
-    /// out, each slot in a kind of its own.
+    /// number `view` and its partner, whatever `highlights` picks out,
+    /// each slot in a kind of its own, and what a language server found
+    /// wrong, by how bad it is.
     pub fn mark(&self, viewport: &mut Viewport, view: usize, highlights: &BTreeMap<u8, Highlight>) {
         let mut marked: Vec<(Range<usize>, u8)> = Vec::new();
         if let Some((near, partner)) = self.caret_brackets(view) {
@@ -316,6 +418,23 @@ impl Document {
                         marked.push((bytes.start + start..bytes.start + end, MARK_FOUND + slot));
                     }
                 }
+            }
+        }
+        let shown = viewport.byte_range();
+        for (range, found) in self.problems_here() {
+            let kind = match found.diagnostic.severity {
+                Severity::Error => MARK_ERROR,
+                Severity::Warning => MARK_WARNING,
+                Severity::Info => MARK_INFO,
+                Severity::Hint => MARK_HINT,
+            };
+            let range = if range.is_empty() {
+                self.character_at(range.start)
+            } else {
+                range
+            };
+            if range.start < shown.end && shown.start < range.end {
+                marked.push((range, kind));
             }
         }
         marked.sort_by_key(|(range, kind)| (range.start, *kind));

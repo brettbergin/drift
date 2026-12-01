@@ -5,6 +5,7 @@
 //! the command, applies it, and derives the new selections by mapping the
 //! old ones through it. That is all multi-cursor editing is.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use drift_rope::Rope;
@@ -166,6 +167,10 @@ pub struct Buffer {
     changes: Vec<TextChange>,
     /// More edits happened than `changes` keeps, and it was emptied.
     changes_lost: bool,
+    /// Stretches of the text that something outside is keeping track
+    /// of, by layer: what a language server complained of, the meanings
+    /// it gave to names. Each stays on its text through every edit.
+    tracked: BTreeMap<u32, Vec<Range<usize>>>,
 }
 
 impl Default for Buffer {
@@ -201,6 +206,7 @@ impl Buffer {
             indent,
             changes: Vec::new(),
             changes_lost: false,
+            tracked: BTreeMap::new(),
         }
     }
 
@@ -393,6 +399,16 @@ impl Buffer {
             carried.retain(|fold| self.fold_lines(fold).is_some());
             self.sort_folds(&mut carried);
             self.folds[view] = carried;
+        }
+        // What is tracked stays on its text. What is typed against
+        // either end of a stretch is not part of it, so its start goes
+        // after what is put there and its end stays before.
+        for ranges in self.tracked.values_mut() {
+            for range in ranges {
+                let end = transaction.map(range.end, Bias::Before);
+                let start = transaction.map(range.start, Bias::After).min(end);
+                *range = start..end;
+            }
         }
     }
 
@@ -803,6 +819,74 @@ impl Buffer {
             end = at + ch.len_utf8();
         }
         Some(start..end)
+    }
+
+    // MARK: What is tracked from outside
+
+    /// Keeps track of `ranges` as layer `layer`, in place of whatever
+    /// that layer held: each stays on its text through every edit. A
+    /// range past the end of the text, or backwards, is made to fit.
+    pub fn set_tracked(&mut self, layer: u32, ranges: Vec<Range<usize>>) {
+        if ranges.is_empty() {
+            self.tracked.remove(&layer);
+            return;
+        }
+        let length = self.text.len_bytes();
+        let fitted = ranges
+            .into_iter()
+            .map(|range| {
+                let start = self.text.floor_char_boundary(range.start.min(length));
+                let end = self.text.floor_char_boundary(range.end.min(length));
+                start..end.max(start)
+            })
+            .collect();
+        self.tracked.insert(layer, fitted);
+    }
+
+    /// Where the ranges of layer `layer` are now: one for each that was
+    /// given, in the order they were given. One whose text is all gone
+    /// is empty.
+    #[must_use]
+    pub fn tracked(&self, layer: u32) -> &[Range<usize>] {
+        self.tracked.get(&layer).map_or(&[], Vec::as_slice)
+    }
+
+    /// Makes several changes at once, as one step to undo: each a range
+    /// of the text as it is now, and what goes there. For changes that
+    /// come from outside the keyboard: a rename, a reformat. Cursors
+    /// stay on their text. False, with nothing changed, if two of the
+    /// changes run into each other or none of them changes anything.
+    pub fn apply_edits(&mut self, edits: Vec<(Range<usize>, String)>) -> bool {
+        let length = self.text.len_bytes();
+        let edits: Vec<Edit> = edits
+            .into_iter()
+            .map(|(range, text)| {
+                let start = self.text.floor_char_boundary(range.start.min(length));
+                let end = self.text.floor_char_boundary(range.end.min(length));
+                Edit {
+                    range: start..end.max(start),
+                    text,
+                }
+            })
+            .collect();
+        let Some(transaction) = Transaction::new(edits).filter(|found| !found.is_noop()) else {
+            return false;
+        };
+        // A caret stays on its text, and a selection keeps what it had.
+        let after = self.views[self.current].map(|item| {
+            if item.is_empty() {
+                return Selection::caret(transaction.map(item.head, Bias::After));
+            }
+            let start = transaction.map(item.start(), Bias::After);
+            let end = transaction.map(item.end(), Bias::Before).max(start);
+            if item.head >= item.anchor {
+                Selection::new(start, end)
+            } else {
+                Selection::new(end, start)
+            }
+        });
+        self.commit(transaction, EditKind::Other, Follow::Exactly(after));
+        true
     }
 
     /// Selects the word at `offset`, as a double click does.

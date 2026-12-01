@@ -4,7 +4,7 @@ import CDrift
 public enum Engine {
     /// The C ABI version this Swift code was written against. Keep in step
     /// with `ABI_VERSION` in engine/crates/drift-kernel.
-    public static let expectedABI: UInt32 = 6
+    public static let expectedABI: UInt32 = 7
 
     /// The engine's version, for example "0.0.1".
     public static var version: String {

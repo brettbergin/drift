@@ -83,8 +83,10 @@ fn workspace_open(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
 
 fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let WorkspaceArgs { workspace } = parse(args)?;
-    engine.workspace(workspace)?;
+    let root = engine.workspace(workspace)?.root().to_path_buf();
     engine.workspaces.remove(&workspace);
+    // The servers started for it have nothing left to serve.
+    engine.lsp_folder_closing(&root);
     // And what its files define: letting go of that calls off any pass
     // over them.
     engine.symbols.remove(&workspace);

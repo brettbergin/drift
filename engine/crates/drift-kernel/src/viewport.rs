@@ -76,6 +76,21 @@ pub const MARK_FOUND: u8 = 1;
 /// How many pins there can be: the slots after slot 0.
 pub const MOST_PINS: u8 = 8;
 
+/// The kind of mark on text a language server says is an error. The
+/// three kinds after it are what it says is less than that, in order:
+/// a warning, something to know, a hint.
+pub const MARK_ERROR: u8 = 10;
+
+/// The kind of mark on text a language server warns of.
+pub const MARK_WARNING: u8 = 11;
+
+/// The kind of mark on text a language server has something to say
+/// about.
+pub const MARK_INFO: u8 = 12;
+
+/// The kind of mark on text a language server has a suggestion for.
+pub const MARK_HINT: u8 = 13;
+
 /// A line no fold starts on ([`ViewLine::fold`]).
 pub const FOLD_NONE: u8 = 0;
 /// A line something could be folded under.
@@ -167,8 +182,10 @@ fn units(text: &str) -> usize {
         .sum()
 }
 
-/// The UTF-16 column of byte offsets into a line, asked for in rising
-/// order, so that the line is walked once however many are asked.
+/// The UTF-16 column of byte offsets into a line. Asked for in rising
+/// order, as they nearly always are, the line is walked once however
+/// many are asked; one asked for out of order (marks can lie over one
+/// another) starts the walk again.
 struct Columns<'a> {
     text: &'a str,
     byte: usize,
@@ -184,13 +201,16 @@ impl<'a> Columns<'a> {
         }
     }
 
-    /// The column of byte `offset`, which is at or after the last one
-    /// asked about. An offset inside a character is that character's
-    /// start.
+    /// The column of byte `offset`. An offset inside a character is
+    /// that character's start.
     fn at(&mut self, offset: usize) -> u32 {
         let mut offset = offset.min(self.text.len());
         while !self.text.is_char_boundary(offset) {
             offset -= 1;
+        }
+        if offset < self.byte {
+            self.byte = 0;
+            self.units = 0;
         }
         if offset > self.byte {
             self.units += units(&self.text[self.byte..offset]) as u32;
@@ -250,9 +270,17 @@ impl Viewport {
                     next += 1;
                 }
                 let mut columns = Columns::new(self.text.get(text).unwrap_or(""));
+                // Marks may lie over one another, so one that began on
+                // an earlier line and goes on past this one does not
+                // end the looking: there may be others after it that
+                // are on this line, or that ended before it.
                 let mut at = next;
                 while at < marked.len() && marked[at].0.start < bytes.end {
                     let (range, kind) = &marked[at];
+                    at += 1;
+                    if range.end <= bytes.start {
+                        continue;
+                    }
                     let from = range.start.max(bytes.start) - bytes.start;
                     let to = range.end.min(bytes.end) - bytes.start;
                     let (start, end) = (columns.at(from), columns.at(to));
@@ -263,11 +291,6 @@ impl Viewport {
                             kind: *kind,
                         });
                     }
-                    if range.end > bytes.end {
-                        // It goes on, onto the next line.
-                        break;
-                    }
-                    at += 1;
                 }
             }
             self.lines[index].marks = first..self.marks.len();

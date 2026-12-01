@@ -173,7 +173,7 @@ Rules that hold the design together:
 | UI shell and every view                          | tree-sitter runtime and grammars       | Electron, Tauri, any webview  |
 | Text storage (rope), undo, selections            | regex + memchr                         | GPUI, egui, Qt                |
 | Text layout, rendering, input                    | gitignore matching (`ignore` crate)    | Monaco, CodeMirror, Scintilla |
-| LSP client (transport, lifecycle, sync)          | LSP type definitions (`lsp-types`)     | NSTextView as the editor      |
+| LSP client (transport, lifecycle, sync)          | LSP type definitions (`lsp-types`): allowed, not taken; see 7.6 | NSTextView as the editor      |
 | Git layer (drives the git CLI)                   | serde (JSON, TOML)                     | Sparkle                       |
 | Search, fuzzy match, indexes                     | Apple CryptoKit (signature checks)     | libgit2 as the git engine     |
 | Cursor movement, word and line rules             | Unicode grapheme tables (`unicode-segmentation`): the rules that keep a cursor out of the middle of an emoji are data, not design |  |
@@ -423,6 +423,45 @@ As built so far, the half that needs no server:
   less than the search finds and no more exact.
 - Back and Forward (`JumpList`) work as a browser's do. A place is a
   line of a file; it does not follow edits made above it.
+
+As built, the engine's half of the client:
+
+- It is `engine/crates/drift-lsp` (how messages travel, one server's
+  life, and reading answers) and the kernel's `lsp.*` commands (which
+  server serves which document, and what the editor is told). No
+  `lsp-types`: section 5 allows it, and the shapes drift reads are few
+  enough to write down (`read.rs`) without taking on a crate that
+  describes the whole protocol.
+- **Nothing waits on a server.** A request answers at once with a
+  number, and its answer is an event, taken in when events are asked
+  for (`lsp.poll`). Three threads to a server, beside the one that
+  types: one reads, one writes, one keeps the last of what it
+  complains of. Only `lsp.wait` waits, and it is for tests.
+- **A server is shown the whole text**, each time events are asked for
+  and before anything is asked of it. Sending only what changed is not
+  built. What is said before a server has answered its introduction is
+  held, and sent in order once it has.
+- **A server is named by its pack** (`[lsp]`, `docs/packs.md`), looked
+  for in the project and then on the search path the shell gives, and
+  started once for a folder however many documents it serves. One that
+  is missing is named with its install command and never fetched.
+- **What a server finds wrong stays on its text.** It is kept as
+  ranges the buffer carries through every edit, as folds are, so a
+  mark does not sit on the wrong word while the server thinks. What a
+  server says of text that has since changed is not believed.
+- **What a server says each name is** (semantic tokens) is kept the
+  same way and painted over the grammar's colors. It is asked for
+  again after each change, one asking at a time.
+- **A dead server's pipe cannot kill drift.** Writing to a pipe with no
+  reader raises SIGPIPE, which ends a program that has not said
+  otherwise; the app is Swift and had not. It is said of each server's
+  pipe (`F_SETNOSIGPIPE`), and a test that puts the signal back to its
+  default dies without it.
+- The scripted server (`drift_lsp::fake`, run as `drift-fake-lsp`)
+  answers what its script says, says what its script says to say, and
+  writes down everything it is sent. The exit's "every supported
+  request round trips" is `engine/crates/drift-kernel/tests/lsp.rs`
+  against it.
 ### 7.7 Flow: source to sink (M9)
 
 - **Graph:** functions and call sites as nodes and edges. An edge is
@@ -1059,7 +1098,39 @@ the list of the folder's symbols narrowed as typed, Go to Definition
 opened the one file that defines a name with the caret on it, Back
 returned, and Find References listed five places in four files.
 
-Still owed by this half:
+Built, in the engine: the language server client (section 7.6). Every
+request the plan lists round trips against the scripted server:
+diagnostics, hover, definition, type definition, implementations,
+references, call hierarchy both ways, rename, completion, signature
+help, code actions and their commands, formatting, and semantic
+tokens; and so do the things a server asks of its client. Against the
+real servers this Mac has: clangd went to a definition, listed four
+uses, named both callers of a function, said what a name is, renamed a
+function in four places, and reported an undeclared name at its line
+and column; sourcekit-lsp went to a definition. **The editor does not
+use any of it yet**: no window starts a server.
+
+Still owed by the client:
+- **Python and TypeScript, which the exit names, have never run.**
+  Neither server is on this Mac, and drift does not fetch servers. The
+  tests are written (`tests/lsp_real.rs`) and say they were skipped,
+  with the command to install each: `npm install -g pyright` and
+  `npm install -g typescript-language-server typescript`. Until they
+  run, that clause of the exit is not met.
+- **sourcekit-lsp was asked only for a definition.** Its uses and
+  callers come from an index a build writes, which no test waits for.
+- **The whole text is sent on every change.** For a megabyte that is a
+  megabyte each time; only what changed should be.
+- **A server that dies stays dead** until it is restarted by hand
+  (`lsp.restart`).
+- **An edit that makes, renames, or deletes a file is refused**, and
+  says so.
+- **Text with no grammar gets no semantic colors**, only text a pack's
+  grammar already colors.
+- **drift keeps no settings for servers.** One that asks for its
+  configuration is told there is none.
+
+Still owed by the half that needs no server:
 - **Peek and breadcrumbs.** Neither is built. The outline knows where
   a thing's name is and not where the thing ends, which breadcrumbs
   need.

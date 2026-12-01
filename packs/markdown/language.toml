@@ -12,6 +12,14 @@ block = ["<!--", "-->"]
 [types]
 known = ["net.daringfireball.markdown"]
 
+# The language servers that can serve it, the one to try first first.
+# drift starts one it finds, in the project or on the search path; it
+# does not fetch one, and shows `install` when none is found.
+[[lsp.servers]]
+name = "marksman"
+command = ["marksman", "server"]
+install = "brew install marksman"
+
 [grammar]
 source = "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
 # v0.5.4

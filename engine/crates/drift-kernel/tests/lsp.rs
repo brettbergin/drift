@@ -1,0 +1,1633 @@
+//! Language servers, as the engine's commands see them (`lsp.*`).
+//!
+//! The server here is the scripted one (`drift_lsp::fake`), run as a
+//! real program at the end of real pipes, and named by a language pack
+//! made for the test. Nothing waits on a server but `lsp.wait`, which
+//! is for tests: every request answers at once with a number, and the
+//! answer is an event, later.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use drift_kernel::Engine;
+use serde_json::{Value, json};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_drift-fake-lsp");
+
+fn run(engine: &mut Engine, name: &str, args: Value) -> Value {
+    engine
+        .run(name, args)
+        .unwrap_or_else(|error| panic!("{name} failed: {error:?}"))
+}
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// A folder holding a project, a language pack that names the scripted
+/// server for `.demo` files, and the server's script and log. Gone
+/// when this is dropped.
+struct Project {
+    top: PathBuf,
+}
+
+impl Project {
+    /// A project of `files`, served as `script` says.
+    fn new(script: Value, files: &[(&str, &str)]) -> Self {
+        let project = Self::bare(files);
+        project.write_script(&script);
+        let command = format!(
+            "[{:?}, {:?}]",
+            FAKE,
+            project.top.join("script.json").to_string_lossy()
+        );
+        project.write_pack(&command);
+        project
+    }
+
+    /// A project of `files` with no pack yet.
+    fn bare(files: &[(&str, &str)]) -> Self {
+        let made = std::env::temp_dir().join(format!(
+            "drift-kernel-lsp-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&made);
+        fs::create_dir_all(made.join("proj")).unwrap();
+        let top = fs::canonicalize(&made).unwrap();
+        for (path, text) in files {
+            let whole = top.join("proj").join(path);
+            fs::create_dir_all(whole.parent().unwrap()).unwrap();
+            fs::write(whole, text).unwrap();
+        }
+        Self { top }
+    }
+
+    fn write_script(&self, script: &Value) {
+        let mut script = script.clone();
+        script["log"] = json!(self.top.join("log.jsonl"));
+        fs::write(self.top.join("script.json"), script.to_string()).unwrap();
+    }
+
+    /// The pack for `.demo` files, with its server started by `command`
+    /// (a TOML list).
+    fn write_pack(&self, command: &str) {
+        let folder = self.top.join("packs/demo");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("language.toml"),
+            format!(
+                "name = \"demo\"\ntitle = \"Demo\"\n\n[detect]\nextensions = [\"demo\"]\n\n[lsp]\nlanguage_id = \"demolang\"\n\n[[lsp.servers]]\nname = \"fake\"\ncommand = {command}\ninstall = \"brew install fake-server\"\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn root(&self) -> PathBuf {
+        self.top.join("proj")
+    }
+
+    fn path(&self, file: &str) -> String {
+        self.root().join(file).to_string_lossy().into_owned()
+    }
+
+    fn uri(&self, file: &str) -> String {
+        format!("file://{}", self.path(file))
+    }
+
+    /// An engine that knows the pack, with the project's folder open.
+    fn engine(&self) -> (Engine, u64) {
+        let mut engine = Engine::new();
+        run(
+            &mut engine,
+            "syntax.configure",
+            json!({"packs": self.top.join("packs"), "grammars": self.top.join("grammars")}),
+        );
+        let opened = run(&mut engine, "workspace.open", json!({"path": self.root()}));
+        let id = opened["id"].as_u64().expect("an id");
+        run(&mut engine, "workspace.wait", json!({"workspace": id}));
+        (engine, id)
+    }
+
+    /// Opens `file` and shows it to its server. The document and its
+    /// view.
+    fn open(&self, engine: &mut Engine, file: &str) -> (u64, u64) {
+        let info = run(engine, "doc.open", json!({"path": self.path(file)}));
+        let (doc, view) = (info["id"].as_u64().unwrap(), info["view"].as_u64().unwrap());
+        run(engine, "lsp.open", json!({"doc": doc}));
+        (doc, view)
+    }
+
+    /// What the server has been sent so far.
+    fn log(&self) -> Vec<Value> {
+        fs::read_to_string(self.top.join("log.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    /// What the server has been sent, once that includes a message for
+    /// which `found` holds (or two seconds have gone).
+    fn sent(&self, found: impl Fn(&Value) -> bool) -> Vec<Value> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let log = self.log();
+            if log.iter().any(&found) || Instant::now() >= deadline {
+                return log;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The messages of one kind the server has been sent, once there
+    /// are `count` of them.
+    fn sent_of(&self, method: &str, count: usize) -> Vec<Value> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let found: Vec<Value> = self
+                .log()
+                .into_iter()
+                .filter(|message| message["method"] == method)
+                .collect();
+            if found.len() >= count || Instant::now() >= deadline {
+                return found;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.top);
+    }
+}
+
+fn methods(messages: &[Value]) -> Vec<&str> {
+    messages
+        .iter()
+        .filter_map(|message| message["method"].as_str())
+        .collect()
+}
+
+/// Waits, up to two seconds, for an event for which `found` holds, and
+/// gives back every event that arrived on the way, that one last.
+fn events_until(engine: &mut Engine, found: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let waited = run(
+            engine,
+            "lsp.wait",
+            json!({"timeout_ms": left.as_millis() as u64}),
+        );
+        for event in waited["events"].as_array().cloned().unwrap_or_default() {
+            let done = found(&event);
+            seen.push(event);
+            if done {
+                return seen;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "what was waited for never came; what did: {seen:?}"
+        );
+    }
+}
+
+fn is_running(event: &Value) -> bool {
+    event["type"] == "server" && event["state"] == "running"
+}
+
+/// The answer to request `asked` (what an `lsp.*` request answered
+/// with), waited for.
+fn answer(engine: &mut Engine, asked: &Value) -> Value {
+    let request = asked["request"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("not a request: {asked}"));
+    let waited = run(
+        engine,
+        "lsp.wait",
+        json!({"request": request, "timeout_ms": 2000}),
+    );
+    waited["events"]
+        .as_array()
+        .and_then(|events| {
+            events
+                .iter()
+                .find(|event| event["type"] == "answer" && event["request"] == request)
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("request {request} was never answered: {waited}"))
+}
+
+fn range(line: u64, column: u64, end_line: u64, end_column: u64) -> Value {
+    json!({
+        "start": {"line": line, "character": column},
+        "end": {"line": end_line, "character": end_column},
+    })
+}
+
+fn text_of(engine: &mut Engine, doc: u64) -> String {
+    run(
+        engine,
+        "doc.text",
+        json!({"doc": doc, "start": 0, "end": 1_000_000}),
+    )
+    .as_str()
+    .unwrap()
+    .to_owned()
+}
+
+const A: &str = "let total = 1\nprint(total)\n";
+
+// MARK: Starting a server
+
+#[test]
+fn opening_a_document_starts_its_languages_server_and_shows_it_the_text() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(opened["server"]["name"], "fake");
+    assert_eq!(opened["server"]["state"], "starting");
+    assert_eq!(opened["server"]["root"], json!(project.root()));
+    let events = events_until(&mut engine, is_running);
+    assert_eq!(events.last().unwrap()["name"], "fake");
+    assert_eq!(events.last().unwrap()["id"], opened["server"]["id"]);
+
+    let sent = project.sent(|message| message["method"] == "textDocument/didOpen");
+    assert_eq!(
+        methods(&sent),
+        vec!["initialize", "initialized", "textDocument/didOpen"]
+    );
+    assert_eq!(
+        sent[0]["params"]["rootUri"],
+        project.uri("").trim_end_matches('/')
+    );
+    assert_eq!(sent[0]["params"]["clientInfo"]["name"], "drift");
+    assert_eq!(
+        sent[2]["params"]["textDocument"],
+        json!({
+            "uri": project.uri("a.demo"),
+            // What servers call the language, which the pack says.
+            "languageId": "demolang",
+            "version": 1,
+            "text": A,
+        })
+    );
+    // And the engine says the same of it when asked.
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(status["servers"].as_array().unwrap().len(), 1);
+    assert_eq!(status["servers"][0]["state"], "running");
+    assert_eq!(status["missing"], json!([]));
+}
+
+#[test]
+fn a_second_document_shares_the_server_and_opening_one_twice_is_once() {
+    let project = Project::new(
+        json!({"capabilities": {"hoverProvider": true}, "replies": {"textDocument/hover": {"result": null}}}),
+        &[("a.demo", A), ("src/b.demo", "b\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (a, _) = project.open(&mut engine, "a.demo");
+    let (_, _) = project.open(&mut engine, "src/b.demo");
+    let again = run(&mut engine, "lsp.open", json!({"doc": a}));
+    assert_eq!(again["server"]["name"], "fake");
+    events_until(&mut engine, is_running);
+    let opened = project.sent_of("textDocument/didOpen", 2);
+    assert_eq!(opened.len(), 2);
+    // Let anything more that was going to be sent be sent.
+    let asked = run(&mut engine, "lsp.hover", json!({"doc": a}));
+    answer(&mut engine, &asked);
+    let log = project.log();
+    assert_eq!(
+        methods(&log)
+            .iter()
+            .filter(|method| **method == "initialize")
+            .count(),
+        1
+    );
+    assert_eq!(project.sent_of("textDocument/didOpen", 2).len(), 2);
+    assert_eq!(
+        run(&mut engine, "lsp.status", json!({}))["servers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_document_in_no_language_or_with_no_file_is_not_served() {
+    let project = Project::new(json!({}), &[("notes.txt", "plain\n")]);
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("notes.txt")}),
+    );
+    assert_eq!(
+        run(&mut engine, "lsp.open", json!({"doc": info["id"]})),
+        json!({"server": null})
+    );
+    let untitled = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "x", "like": "x.demo"}),
+    );
+    assert_eq!(
+        run(&mut engine, "lsp.open", json!({"doc": untitled["id"]})),
+        json!({"server": null})
+    );
+    let refused = engine
+        .run("lsp.hover", json!({"doc": info["id"]}))
+        .expect_err("nobody to ask");
+    assert_eq!(refused.code, "no_server");
+    assert!(project.log().is_empty(), "nothing was started");
+}
+
+#[test]
+fn a_server_that_is_not_installed_is_named_with_how_to_get_it() {
+    let project = Project::bare(&[("a.demo", A)]);
+    project.write_pack("[\"drift-no-such-server\", \"--stdio\"]");
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    let missing = json!({
+        "name": "fake",
+        "language": "demo",
+        "program": "drift-no-such-server",
+        "install": "brew install fake-server",
+    });
+    assert_eq!(opened, json!({"server": null, "missing": missing}));
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(status["servers"], json!([]));
+    assert_eq!(status["missing"], json!([missing]));
+    let refused = engine
+        .run("lsp.hover", json!({"doc": info["id"]}))
+        .expect_err("nobody to ask");
+    assert_eq!(refused.code, "no_server");
+    assert!(
+        refused.message.contains("brew install fake-server"),
+        "{}",
+        refused.message
+    );
+}
+
+/// A program called `name` in `folder` that is the scripted server
+/// following `project`'s script.
+fn install(project: &Project, folder: &Path, name: &str) {
+    fs::create_dir_all(folder).unwrap();
+    let program = folder.join(name);
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nexec {:?} {:?}\n",
+            FAKE,
+            project.top.join("script.json").to_string_lossy()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_server_is_looked_for_in_the_project_and_then_where_the_shell_says() {
+    // In the project: where npm and a virtual environment put programs.
+    for inside in ["node_modules/.bin", ".venv/bin"] {
+        let project = Project::bare(&[("a.demo", A)]);
+        project.write_script(&json!({}));
+        project.write_pack("[\"demo-server\"]");
+        install(&project, &project.root().join(inside), "demo-server");
+        let (mut engine, _) = project.engine();
+        let info = run(
+            &mut engine,
+            "doc.open",
+            json!({"path": project.path("a.demo")}),
+        );
+        let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+        assert_eq!(opened["server"]["name"], "fake", "{inside}: {opened}");
+        events_until(&mut engine, is_running);
+    }
+    // And on the search path the shell gives.
+    let project = Project::bare(&[("a.demo", A)]);
+    project.write_script(&json!({}));
+    project.write_pack("[\"demo-server\"]");
+    install(&project, &project.top.join("tools/bin"), "demo-server");
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let before = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(before["server"], Value::Null, "not found yet: {before}");
+    run(
+        &mut engine,
+        "lsp.configure",
+        json!({"path": [project.top.join("tools/bin")]}),
+    );
+    let after = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(after["server"]["name"], "fake", "{after}");
+    events_until(&mut engine, is_running);
+    assert_eq!(
+        run(&mut engine, "lsp.status", json!({}))["missing"],
+        json!([]),
+        "found now, so no longer missing"
+    );
+}
+
+// MARK: Keeping the server's copy of the text
+
+#[test]
+fn what_is_typed_reaches_the_server_before_it_is_asked_anything() {
+    let project = Project::new(
+        json!({"capabilities": {"hoverProvider": true}, "replies": {"textDocument/hover": {"result": null}}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "// new\n"}),
+    );
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    answer(&mut engine, &asked);
+    let sent = project.log();
+    assert_eq!(
+        methods(&sent),
+        vec![
+            "initialize",
+            "initialized",
+            "textDocument/didOpen",
+            "textDocument/didChange",
+            "textDocument/hover"
+        ]
+    );
+    assert_eq!(
+        sent[3]["params"],
+        json!({
+            "textDocument": {"uri": project.uri("a.demo"), "version": 2},
+            "contentChanges": [{"text": format!("// new\n{A}")}],
+        })
+    );
+    let _ = doc;
+}
+
+#[test]
+fn what_is_typed_reaches_the_server_when_events_are_asked_for_and_once() {
+    let project = Project::new(
+        json!({"capabilities": {"hoverProvider": true}, "replies": {"textDocument/hover": {"result": null}}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "y"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    let changes = project.sent_of("textDocument/didChange", 1);
+    assert_eq!(changes.len(), 1, "two keys, one telling");
+    assert_eq!(
+        changes[0]["params"]["contentChanges"][0]["text"],
+        format!("xy{A}")
+    );
+    // Nothing typed since: nothing more to tell.
+    run(&mut engine, "lsp.poll", json!({}));
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    answer(&mut engine, &asked);
+    assert_eq!(project.sent_of("textDocument/didChange", 1).len(), 1);
+    // An undo is a change like any other.
+    run(&mut engine, "edit.undo", json!({"view": view}));
+    run(&mut engine, "lsp.poll", json!({}));
+    let changes = project.sent_of("textDocument/didChange", 2);
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[1]["params"]["textDocument"]["version"], 3);
+}
+
+#[test]
+fn saving_and_closing_are_told_to_the_server() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+    run(&mut engine, "doc.save", json!({"doc": doc}));
+    let saved = project.sent(|message| message["method"] == "textDocument/didSave");
+    assert_eq!(
+        methods(&saved)[2..],
+        [
+            "textDocument/didOpen",
+            // What was typed is told before the save is.
+            "textDocument/didChange",
+            "textDocument/didSave"
+        ]
+    );
+    assert_eq!(
+        saved.last().unwrap()["params"]["textDocument"]["uri"],
+        project.uri("a.demo")
+    );
+    run(&mut engine, "doc.close", json!({"doc": doc}));
+    let closed = project.sent(|message| message["method"] == "textDocument/didClose");
+    assert_eq!(
+        closed.last().unwrap()["params"],
+        json!({"textDocument": {"uri": project.uri("a.demo")}})
+    );
+}
+
+#[test]
+fn a_document_saved_under_another_name_is_closed_as_one_and_opened_as_the_other() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(
+        &mut engine,
+        "doc.save",
+        json!({"doc": doc, "path": project.path("renamed.demo")}),
+    );
+    let sent = project.sent(|message| {
+        message["method"] == "textDocument/didOpen"
+            && message["params"]["textDocument"]["uri"] == project.uri("renamed.demo")
+    });
+    let tail: Vec<(&str, &str)> = sent[2..]
+        .iter()
+        .map(|message| {
+            (
+                message["method"].as_str().unwrap(),
+                message["params"]["textDocument"]["uri"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let (old, new) = (project.uri("a.demo"), project.uri("renamed.demo"));
+    assert_eq!(
+        tail,
+        vec![
+            ("textDocument/didOpen", old.as_str()),
+            ("textDocument/didClose", old.as_str()),
+            ("textDocument/didOpen", new.as_str()),
+        ]
+    );
+    assert_eq!(sent.last().unwrap()["params"]["textDocument"]["version"], 1);
+}
+
+#[test]
+fn a_file_read_again_from_disk_is_told_to_the_server_whole() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    fs::write(project.path("a.demo"), "changed on disk\n").unwrap();
+    run(&mut engine, "doc.reload", json!({"doc": doc}));
+    run(&mut engine, "lsp.poll", json!({}));
+    let changes = project.sent_of("textDocument/didChange", 1);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0]["params"]["contentChanges"][0]["text"],
+        "changed on disk\n"
+    );
+}
+
+// MARK: Asking
+
+/// A project whose server can do `capabilities` and answers
+/// `method` with `result`.
+fn answering(capabilities: Value, method: &str, result: Value) -> Project {
+    Project::new(
+        json!({"capabilities": capabilities, "replies": {method: {"result": result}}}),
+        &[("a.demo", A), ("b.demo", "other\n")],
+    )
+}
+
+#[test]
+fn hover_asks_about_the_caret_and_answers_with_text() {
+    let project = answering(
+        json!({"hoverProvider": true}),
+        "textDocument/hover",
+        json!({"contents": {"kind": "markdown", "value": "`total`: int"}, "range": range(1, 6, 1, 11)}),
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 8}),
+    );
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["what"], "hover");
+    assert_eq!(got["doc"], doc);
+    assert_eq!(
+        got["result"],
+        json!({
+            "text": "`total`: int",
+            "markdown": true,
+            "span": {"line": 1, "column": 6, "end_line": 1, "end_column": 11},
+        })
+    );
+    let sent = project.sent_of("textDocument/hover", 1);
+    assert_eq!(
+        sent[0]["params"],
+        json!({
+            "textDocument": {"uri": project.uri("a.demo")},
+            "position": {"line": 1, "character": 8},
+        })
+    );
+    // Or about a place that is said.
+    let asked = run(
+        &mut engine,
+        "lsp.hover",
+        json!({"view": view, "line": 0, "column": 4}),
+    );
+    answer(&mut engine, &asked);
+    let sent = project.sent_of("textDocument/hover", 2);
+    assert_eq!(
+        sent[1]["params"]["position"],
+        json!({"line": 0, "character": 4})
+    );
+}
+
+#[test]
+fn a_hover_with_nothing_to_say_answers_with_nothing() {
+    let project = answering(
+        json!({"hoverProvider": true}),
+        "textDocument/hover",
+        Value::Null,
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["result"], Value::Null);
+    assert!(got.get("error").is_none());
+}
+
+#[test]
+fn where_a_name_is_defined_declared_and_implemented_are_places() {
+    for (command, method, capability) in [
+        (
+            "lsp.definition",
+            "textDocument/definition",
+            "definitionProvider",
+        ),
+        (
+            "lsp.type_definition",
+            "textDocument/typeDefinition",
+            "typeDefinitionProvider",
+        ),
+        (
+            "lsp.implementation",
+            "textDocument/implementation",
+            "implementationProvider",
+        ),
+    ] {
+        let project = answering(
+            json!({capability: true}),
+            method,
+            json!([{"targetUri": "$root/b.demo", "targetRange": range(0, 0, 0, 5), "targetSelectionRange": range(0, 0, 0, 5)}]),
+        );
+        let (mut engine, _) = project.engine();
+        let (_, view) = project.open(&mut engine, "a.demo");
+        let asked = run(
+            &mut engine,
+            command,
+            json!({"view": view, "line": 1, "column": 7}),
+        );
+        let got = answer(&mut engine, &asked);
+        assert_eq!(
+            got["result"],
+            json!({"locations": [{
+                "path": project.path("b.demo"),
+                "line": 0, "column": 0, "end_line": 0, "end_column": 5,
+            }]}),
+            "{command}"
+        );
+        let sent = project.sent_of(method, 1);
+        assert_eq!(
+            sent[0]["params"]["position"],
+            json!({"line": 1, "character": 7}),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn references_are_places_with_or_without_the_definition_itself() {
+    let project = answering(
+        json!({"referencesProvider": true}),
+        "textDocument/references",
+        json!([
+            {"uri": "$uri", "range": range(0, 4, 0, 9)},
+            {"uri": "$uri", "range": range(1, 6, 1, 11)},
+        ]),
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.references", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    let found = got["result"]["locations"].as_array().unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1]["path"], project.path("a.demo"));
+    assert_eq!(found[1]["line"], 1);
+    let asked = run(
+        &mut engine,
+        "lsp.references",
+        json!({"view": view, "include_declaration": false}),
+    );
+    answer(&mut engine, &asked);
+    let sent = project.sent_of("textDocument/references", 2);
+    assert_eq!(
+        sent[0]["params"]["context"],
+        json!({"includeDeclaration": true})
+    );
+    assert_eq!(
+        sent[1]["params"]["context"],
+        json!({"includeDeclaration": false})
+    );
+}
+
+#[test]
+fn completion_answers_with_what_could_be_typed() {
+    let project = answering(
+        json!({"completionProvider": {"triggerCharacters": ["."]}}),
+        "textDocument/completion",
+        json!({"isIncomplete": true, "items": [
+            {"label": "total", "kind": 6, "detail": "int"},
+            {"label": "to_string()", "kind": 2, "insertText": "to_string"},
+        ]}),
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.completion", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["result"]["incomplete"], true);
+    let items = got["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["label"], "total");
+    assert_eq!(items[0]["kind"], "variable");
+    assert_eq!(items[1]["insert"], "to_string");
+    // Asked for by a key the server said it wants to hear of.
+    let asked = run(
+        &mut engine,
+        "lsp.completion",
+        json!({"view": view, "trigger": "."}),
+    );
+    answer(&mut engine, &asked);
+    let sent = project.sent_of("textDocument/completion", 2);
+    assert_eq!(sent[0]["params"]["context"], json!({"triggerKind": 1}));
+    assert_eq!(
+        sent[1]["params"]["context"],
+        json!({"triggerKind": 2, "triggerCharacter": "."})
+    );
+}
+
+#[test]
+fn signature_help_answers_with_how_a_function_is_called() {
+    let project = answering(
+        json!({"signatureHelpProvider": {"triggerCharacters": ["("]}}),
+        "textDocument/signatureHelp",
+        json!({"signatures": [{"label": "print(value, sep)", "parameters": [{"label": "value"}, {"label": "sep"}]}],
+               "activeSignature": 0, "activeParameter": 1}),
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.signature_help", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert_eq!(
+        got["result"],
+        json!({
+            "signatures": [{"label": "print(value, sep)", "documentation": null, "parameters": [[6, 11], [13, 16]]}],
+            "active": 0,
+            "active_parameter": 1,
+        })
+    );
+}
+
+#[test]
+fn rename_answers_with_the_changes_it_would_make_and_makes_none() {
+    let project = answering(
+        json!({"renameProvider": true}),
+        "textDocument/rename",
+        json!({"changes": {"$uri": [
+            {"range": range(0, 4, 0, 9), "newText": "sum"},
+            {"range": range(1, 6, 1, 11), "newText": "sum"},
+        ]}}),
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    let asked = run(
+        &mut engine,
+        "lsp.rename",
+        json!({"view": view, "line": 0, "column": 5, "name": "sum"}),
+    );
+    let got = answer(&mut engine, &asked);
+    let files = got["result"]["edit"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], project.path("a.demo"));
+    assert_eq!(files[0]["edits"].as_array().unwrap().len(), 2);
+    assert_eq!(text_of(&mut engine, doc), A, "nothing is changed by asking");
+    let sent = project.sent_of("textDocument/rename", 1);
+    assert_eq!(sent[0]["params"]["newName"], "sum");
+    assert_eq!(
+        sent[0]["params"]["position"],
+        json!({"line": 0, "character": 5})
+    );
+}
+
+#[test]
+fn code_actions_are_asked_for_what_is_selected_with_what_is_wrong_there() {
+    let wrong =
+        json!({"range": range(1, 6, 1, 11), "severity": 1, "message": "undefined", "code": "E1"});
+    let project = Project::new(
+        json!({
+            "capabilities": {"codeActionProvider": true},
+            "replies": {"textDocument/codeAction": {"result": [
+                {"title": "Define it", "kind": "quickfix", "isPreferred": true,
+                 "edit": {"changes": {"$uri": [{"range": range(0, 0, 0, 0), "newText": "x\n"}]}}},
+                {"title": "Run a thing", "command": "demo.run", "arguments": [1]},
+            ]}},
+            "after": {"textDocument/didOpen": [{"notify": "textDocument/publishDiagnostics", "params": {
+                "uri": "$uri",
+                "diagnostics": [wrong, {"range": range(0, 0, 0, 3), "severity": 2, "message": "elsewhere"}],
+            }}]},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, |event| event["type"] == "diagnostics");
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 8}),
+    );
+    let asked = run(&mut engine, "lsp.code_actions", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    let actions = got["result"]["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0]["title"], "Define it");
+    assert_eq!(actions[0]["preferred"], true);
+    assert_eq!(
+        actions[0]["edit"]["files"][0]["path"],
+        project.path("a.demo")
+    );
+    assert_eq!(
+        actions[1]["command"],
+        json!({"command": "demo.run", "arguments": [1]})
+    );
+    // Each says whose it is, so that it can be run.
+    assert!(actions[1]["server"].is_u64(), "{}", actions[1]);
+    let sent = project.sent_of("textDocument/codeAction", 1);
+    assert_eq!(sent[0]["params"]["range"], range(1, 8, 1, 8));
+    assert_eq!(
+        sent[0]["params"]["context"]["diagnostics"],
+        json!([wrong]),
+        "what is wrong at the caret, as the server said it, and not what is wrong elsewhere"
+    );
+}
+
+#[test]
+fn a_command_is_run_by_the_server_it_came_from() {
+    let project = answering(
+        json!({"executeCommandProvider": {"commands": ["demo.run"]}}),
+        "workspace/executeCommand",
+        Value::Null,
+    );
+    let (mut engine, _) = project.engine();
+    let (_, _) = project.open(&mut engine, "a.demo");
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+    let asked = run(
+        &mut engine,
+        "lsp.execute",
+        json!({"server": server, "command": "demo.run", "arguments": [1, "two"]}),
+    );
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["what"], "execute");
+    assert!(got.get("error").is_none(), "{got}");
+    let sent = project.sent_of("workspace/executeCommand", 1);
+    assert_eq!(
+        sent[0]["params"],
+        json!({"command": "demo.run", "arguments": [1, "two"]})
+    );
+}
+
+#[test]
+fn formatting_changes_the_document_as_one_step() {
+    let project = answering(
+        json!({"documentFormattingProvider": true}),
+        "textDocument/formatting",
+        json!([
+            {"range": range(0, 3, 0, 4), "newText": "  "},
+            {"range": range(1, 0, 1, 0), "newText": "    "},
+        ]),
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.format", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["result"], json!({"applied": true, "edits": 2}));
+    assert_eq!(
+        text_of(&mut engine, doc),
+        "let  total = 1\n    print(total)\n"
+    );
+    run(&mut engine, "edit.undo", json!({"view": view}));
+    assert_eq!(text_of(&mut engine, doc), A);
+    let sent = project.sent_of("textDocument/formatting", 1);
+    assert_eq!(
+        sent[0]["params"]["options"],
+        json!({"tabSize": 4, "insertSpaces": true})
+    );
+}
+
+#[test]
+fn formatting_that_answers_after_more_typing_is_not_applied() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"documentFormattingProvider": true},
+            "replies": {"textDocument/formatting": {"delay_ms": 150, "result": [
+                {"range": range(0, 0, 0, 3), "newText": "LET"},
+            ]}},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.format", json!({"view": view}));
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["result"]["applied"], false);
+    assert_eq!(text_of(&mut engine, doc), format!("x{A}"));
+}
+
+#[test]
+fn a_call_hierarchy_starts_from_a_function_and_is_followed_both_ways() {
+    let item = json!({
+        "name": "total", "kind": 12, "uri": "$uri",
+        "range": range(0, 0, 0, 13), "selectionRange": range(0, 4, 0, 9), "data": 7,
+    });
+    let caller = json!({
+        "name": "main", "kind": 12, "uri": "$root/b.demo",
+        "range": range(0, 0, 0, 5), "selectionRange": range(0, 0, 0, 5),
+    });
+    let project = Project::new(
+        json!({
+            "capabilities": {"callHierarchyProvider": true},
+            "replies": {
+                "textDocument/prepareCallHierarchy": {"result": [item]},
+                "callHierarchy/incomingCalls": {"result": [{"from": caller, "fromRanges": [range(0, 2, 0, 4)]}]},
+                "callHierarchy/outgoingCalls": {"result": [{"to": caller, "fromRanges": []}]},
+            },
+        }),
+        &[("a.demo", A), ("b.demo", "other\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.call_hierarchy", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    let items = got["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["name"], "total");
+    assert_eq!(items[0]["kind"], "function");
+    assert_eq!(items[0]["path"], project.path("a.demo"));
+    assert_eq!(
+        (&items[0]["line"], &items[0]["column"]),
+        (&json!(0), &json!(4))
+    );
+    let server = items[0]["server"].clone();
+    assert!(server.is_u64(), "{}", items[0]);
+
+    let asked = run(
+        &mut engine,
+        "lsp.incoming_calls",
+        json!({"server": server, "item": items[0]["raw"]}),
+    );
+    let got = answer(&mut engine, &asked);
+    let calls = got["result"]["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["item"]["name"], "main");
+    assert_eq!(calls[0]["item"]["path"], project.path("b.demo"));
+    assert_eq!(calls[0]["item"]["server"], server);
+    assert_eq!(
+        calls[0]["sites"],
+        json!([{"line": 0, "column": 2, "end_line": 0, "end_column": 4}])
+    );
+    // The server is handed back the item whole, with what it kept in it.
+    let sent = project.sent_of("callHierarchy/incomingCalls", 1);
+    assert_eq!(sent[0]["params"]["item"]["data"], 7);
+    assert_eq!(sent[0]["params"]["item"]["uri"], project.uri("a.demo"));
+
+    let asked = run(
+        &mut engine,
+        "lsp.outgoing_calls",
+        json!({"server": server, "item": items[0]["raw"]}),
+    );
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["result"]["calls"][0]["item"]["name"], "main");
+}
+
+#[test]
+fn what_a_server_said_it_cannot_do_is_not_asked_of_it() {
+    let project = Project::new(json!({"capabilities": {}}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    for command in [
+        "lsp.hover",
+        "lsp.definition",
+        "lsp.references",
+        "lsp.completion",
+        "lsp.signature_help",
+        "lsp.code_actions",
+        "lsp.format",
+        "lsp.call_hierarchy",
+    ] {
+        let refused = engine
+            .run(command, json!({"view": view}))
+            .expect_err("it cannot");
+        assert_eq!(refused.code, "unsupported", "{command}");
+    }
+    let refused = engine
+        .run("lsp.rename", json!({"view": view, "name": "x"}))
+        .expect_err("it cannot");
+    assert_eq!(refused.code, "unsupported");
+    let sent = project.sent(|message| message["method"] == "textDocument/didOpen");
+    assert_eq!(
+        methods(&sent),
+        vec!["initialize", "initialized", "textDocument/didOpen"]
+    );
+}
+
+#[test]
+fn a_refusal_from_the_server_is_an_answer_that_says_why() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"hoverProvider": true},
+            "replies": {"textDocument/hover": {"error": {"code": -32603, "message": "it broke"}}},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert_eq!(got["error"], "it broke");
+    assert!(got.get("result").is_none());
+}
+
+#[test]
+fn a_request_can_be_called_off_and_one_that_takes_too_long_is() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"hoverProvider": true, "definitionProvider": true},
+            "replies": {
+                "textDocument/hover": {"silent": true},
+                "textDocument/definition": {"result": null},
+            },
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    // Called off: the server is told, and there is never an answer.
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    run(
+        &mut engine,
+        "lsp.cancel",
+        json!({"request": asked["request"]}),
+    );
+    let after = run(&mut engine, "lsp.definition", json!({"view": view}));
+    answer(&mut engine, &after);
+    let sent = project.sent_of("$/cancelRequest", 1);
+    assert_eq!(sent.len(), 1);
+    // Too long: answered with that, and the server is told to stop.
+    run(&mut engine, "lsp.configure", json!({"timeout_ms": 60}));
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert!(
+        got["error"].as_str().unwrap_or("").contains("too long"),
+        "{got}"
+    );
+    assert_eq!(project.sent_of("$/cancelRequest", 2).len(), 2);
+}
+
+// MARK: What is wrong
+
+fn publishing(diagnostics: Value) -> Value {
+    json!({"notify": "textDocument/publishDiagnostics", "params": {
+        "uri": "$uri", "version": "$version", "diagnostics": diagnostics,
+    }})
+}
+
+#[test]
+fn what_a_server_finds_wrong_is_an_event_and_can_be_asked_for() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [publishing(json!([
+            {"range": range(1, 6, 1, 11), "severity": 1, "message": "undefined name", "source": "demo", "code": "E1"},
+            {"range": range(0, 0, 0, 3), "severity": 2, "message": "prefer const"},
+        ]))]}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    let events = events_until(&mut engine, |event| event["type"] == "diagnostics");
+    assert_eq!(
+        *events.last().unwrap(),
+        json!({
+            "type": "diagnostics",
+            "path": project.path("a.demo"),
+            "doc": doc,
+            "errors": 1,
+            "warnings": 1,
+        })
+    );
+    let found = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
+    assert_eq!(
+        found["diagnostics"],
+        json!([
+            // In the order of the text.
+            {"line": 0, "column": 0, "end_line": 0, "end_column": 3,
+             "severity": "warning", "message": "prefer const", "source": null, "code": null},
+            {"line": 1, "column": 6, "end_line": 1, "end_column": 11,
+             "severity": "error", "message": "undefined name", "source": "demo", "code": "E1"},
+        ])
+    );
+}
+
+#[test]
+fn what_is_wrong_stays_on_its_text_as_more_is_typed() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [publishing(json!([
+            {"range": range(1, 6, 1, 11), "severity": 1, "message": "undefined name"},
+        ]))]}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, |event| event["type"] == "diagnostics");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "// one\n// two\n"}),
+    );
+    let found = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
+    assert_eq!(found["diagnostics"][0]["line"], 3);
+    assert_eq!(found["diagnostics"][0]["column"], 6);
+    assert_eq!(found["diagnostics"][0]["end_column"], 11);
+}
+
+#[test]
+fn what_is_wrong_is_replaced_when_the_server_says_again_and_gone_when_it_says_nothing() {
+    let project = Project::new(
+        json!({"after": {
+            "textDocument/didOpen": [publishing(json!([
+                {"range": range(0, 0, 0, 3), "severity": 1, "message": "first"},
+            ]))],
+            "textDocument/didChange": [publishing(json!([]))],
+        }}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, |event| event["type"] == "diagnostics");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    let events = events_until(&mut engine, |event| event["type"] == "diagnostics");
+    assert_eq!(events.last().unwrap()["errors"], 0);
+    assert_eq!(
+        run(&mut engine, "lsp.diagnostics", json!({"doc": doc}))["diagnostics"],
+        json!([])
+    );
+}
+
+#[test]
+fn what_was_found_wrong_in_text_since_changed_is_not_believed() {
+    // The server answers the change with what it found in the first
+    // version, as a slow one does.
+    let project = Project::new(
+        json!({"after": {
+            "textDocument/didOpen": [publishing(json!([
+                {"range": range(1, 6, 1, 11), "severity": 1, "message": "current"},
+            ]))],
+            "textDocument/didChange": [{"notify": "textDocument/publishDiagnostics", "params": {
+                "uri": "$uri", "version": 1,
+                "diagnostics": [{"range": range(0, 0, 0, 1), "severity": 1, "message": "stale"}],
+            }}, {"notify": "demo/done", "params": null}],
+        }}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, |event| event["type"] == "diagnostics");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "\n"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    // Something the server sends after it, so that it is known to have
+    // been taken in.
+    let asked = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
+    let _ = asked;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while project.sent_of("textDocument/didChange", 1).is_empty() && Instant::now() < deadline {}
+    thread::sleep(Duration::from_millis(100));
+    run(&mut engine, "lsp.poll", json!({}));
+    let found = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
+    assert_eq!(
+        found["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| found["message"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["current"]
+    );
+    assert_eq!(found["diagnostics"][0]["line"], 2, "carried down a line");
+}
+
+#[test]
+fn what_is_wrong_in_files_that_are_not_open_is_listed_with_the_rest() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [
+            publishing(json!([{"range": range(0, 0, 0, 3), "severity": 2, "message": "here"}])),
+            {"notify": "textDocument/publishDiagnostics", "params": {
+                "uri": "$root/b.demo",
+                "diagnostics": [{"range": range(0, 0, 0, 5), "severity": 1, "message": "there"}],
+            }},
+        ]}}),
+        &[("a.demo", A), ("b.demo", "other\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    let events = events_until(&mut engine, |event| {
+        event["type"] == "diagnostics" && event["path"] == project.path("b.demo")
+    });
+    assert_eq!(events.last().unwrap()["doc"], Value::Null);
+    let problems = run(&mut engine, "lsp.problems", json!({}));
+    assert_eq!(
+        problems["files"],
+        json!([
+            {"path": project.path("a.demo"), "doc": doc, "errors": 0, "warnings": 1, "diagnostics": [
+                {"line": 0, "column": 0, "end_line": 0, "end_column": 3,
+                 "severity": "warning", "message": "here", "source": null, "code": null},
+            ]},
+            {"path": project.path("b.demo"), "doc": null, "errors": 1, "warnings": 0, "diagnostics": [
+                {"line": 0, "column": 0, "end_line": 0, "end_column": 5,
+                 "severity": "error", "message": "there", "source": null, "code": null},
+            ]},
+        ])
+    );
+}
+
+// MARK: Changes from outside
+
+#[test]
+fn an_edit_across_files_changes_what_is_open_in_place_and_what_is_not_on_disk() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "total here\n")]);
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        json!({"edit": {"files": [
+            {"path": project.path("a.demo"), "edits": [
+                {"line": 0, "column": 4, "end_line": 0, "end_column": 9, "text": "sum"},
+                {"line": 1, "column": 6, "end_line": 1, "end_column": 11, "text": "sum"},
+            ]},
+            {"path": project.path("b.demo"), "edits": [
+                {"line": 0, "column": 0, "end_line": 0, "end_column": 5, "text": "sum"},
+            ]},
+        ]}}),
+    );
+    assert_eq!(
+        applied,
+        json!({"changed": [doc], "written": [project.path("b.demo")], "failed": []})
+    );
+    assert_eq!(text_of(&mut engine, doc), "let sum = 1\nprint(sum)\n");
+    // Open, so not saved for you; and one step to take back.
+    assert_eq!(fs::read_to_string(project.path("a.demo")).unwrap(), A);
+    assert_eq!(
+        fs::read_to_string(project.path("b.demo")).unwrap(),
+        "sum here\n"
+    );
+    run(&mut engine, "edit.undo", json!({"view": view}));
+    assert_eq!(text_of(&mut engine, doc), A);
+}
+
+#[test]
+fn an_edit_is_placed_as_the_editor_counts_columns() {
+    // Before the name: two letters outside the basic plane, four units.
+    let project = Project::new(json!({}), &[("a.demo", "\u{1d4d0}\u{1d4d1} name\n")]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    run(
+        &mut engine,
+        "lsp.apply",
+        json!({"edit": {"files": [{"path": project.path("a.demo"), "edits": [
+            {"line": 0, "column": 5, "end_line": 0, "end_column": 9, "text": "other"},
+        ]}]}}),
+    );
+    assert_eq!(text_of(&mut engine, doc), "\u{1d4d0}\u{1d4d1} other\n");
+}
+
+#[test]
+fn an_edit_that_cannot_be_made_says_so_and_the_rest_is_made() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "total here\n")]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        json!({"edit": {"files": [
+            // Two changes that run into each other.
+            {"path": project.path("a.demo"), "edits": [
+                {"line": 0, "column": 0, "end_line": 0, "end_column": 6, "text": "x"},
+                {"line": 0, "column": 4, "end_line": 0, "end_column": 9, "text": "y"},
+            ]},
+            {"path": project.path("gone.demo"), "edits": [
+                {"line": 0, "column": 0, "end_line": 0, "end_column": 1, "text": "z"},
+            ]},
+            {"path": project.path("b.demo"), "edits": [
+                {"line": 0, "column": 0, "end_line": 0, "end_column": 5, "text": "sum"},
+            ]},
+        ]}}),
+    );
+    assert_eq!(applied["changed"], json!([]));
+    assert_eq!(applied["written"], json!([project.path("b.demo")]));
+    let failed = applied["failed"].as_array().unwrap();
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0]["path"], project.path("a.demo"));
+    assert_eq!(failed[1]["path"], project.path("gone.demo"));
+    assert_eq!(text_of(&mut engine, doc), A);
+}
+
+#[test]
+fn a_server_may_ask_for_an_edit_and_is_told_whether_it_was_made() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"executeCommandProvider": {"commands": ["demo.fix"]}},
+            "replies": {"workspace/executeCommand": {"result": null}},
+            "after": {"workspace/executeCommand": [{"request": "workspace/applyEdit", "params": {
+                "label": "fix",
+                "edit": {"changes": {"$root/a.demo": [{"range": range(0, 0, 0, 3), "newText": "const"}]}},
+            }}]},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+    run(
+        &mut engine,
+        "lsp.execute",
+        json!({"server": server, "command": "demo.fix"}),
+    );
+    let events = events_until(&mut engine, |event| event["type"] == "edited");
+    assert_eq!(
+        *events.last().unwrap(),
+        json!({"type": "edited", "changed": [doc], "written": []})
+    );
+    assert_eq!(text_of(&mut engine, doc), "const total = 1\nprint(total)\n");
+    let sent = project.sent(|message| message["result"].get("applied").is_some());
+    let told = sent
+        .iter()
+        .find(|message| message["result"].get("applied").is_some())
+        .expect("the server was answered");
+    assert_eq!(told["result"], json!({"applied": true}));
+}
+
+#[test]
+fn what_else_a_server_asks_is_answered_so_that_it_is_not_left_waiting() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [
+            {"request": "workspace/configuration", "params": {"items": [{"section": "a"}, {"section": "b"}]}},
+            {"request": "client/registerCapability", "params": {"registrations": []}},
+            {"request": "window/workDoneProgress/create", "params": {"token": "t"}},
+            {"request": "demo/unheardOf", "params": null},
+        ]}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    // Anything that takes in what the server has sent.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let answers = loop {
+        run(&mut engine, "lsp.poll", json!({}));
+        let answers: Vec<Value> = project
+            .log()
+            .into_iter()
+            .filter(|message| message.get("method").is_none())
+            .collect();
+        if answers.len() >= 4 || Instant::now() >= deadline {
+            break answers;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(answers.len(), 4, "{answers:?}");
+    // In the order they were asked: no settings for either section;
+    // yes; yes; and no such thing.
+    assert_eq!(answers[0]["result"], json!([null, null]));
+    assert_eq!(answers[1]["result"], Value::Null);
+    assert!(answers[1].get("error").is_none());
+    assert!(answers[2].get("error").is_none());
+    assert_eq!(answers[3]["error"]["code"], -32601);
+    let _ = doc;
+}
+
+#[test]
+fn what_a_server_says_to_the_person_and_how_far_it_has_got_are_events() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [
+            {"notify": "window/showMessage", "params": {"type": 2, "message": "no config found"}},
+            {"notify": "window/logMessage", "params": {"type": 4, "message": "chatter"}},
+            {"notify": "$/progress", "params": {"token": "t", "value": {"kind": "begin", "title": "Indexing", "percentage": 0}}},
+            {"notify": "$/progress", "params": {"token": "t", "value": {"kind": "report", "message": "3/10", "percentage": 30}}},
+            {"notify": "$/progress", "params": {"token": "t", "value": {"kind": "end"}}},
+        ]}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    project.open(&mut engine, "a.demo");
+    let events = events_until(&mut engine, |event| {
+        event["type"] == "progress" && event["title"].is_null()
+    });
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+    let of_kind = |kind: &str| -> Vec<&Value> {
+        events
+            .iter()
+            .filter(|event| event["type"] == kind)
+            .collect()
+    };
+    assert_eq!(
+        of_kind("message"),
+        vec![
+            &json!({"type": "message", "server": server, "level": "warning", "text": "no config found"})
+        ],
+        "what it says to the person, and not what it says to its log"
+    );
+    assert_eq!(
+        of_kind("progress"),
+        vec![
+            &json!({"type": "progress", "server": server, "title": "Indexing", "message": null, "percent": 0}),
+            &json!({"type": "progress", "server": server, "title": "Indexing", "message": "3/10", "percent": 30}),
+            &json!({"type": "progress", "server": server, "title": null, "message": null, "percent": null}),
+        ]
+    );
+}
+
+// MARK: Ending
+
+#[test]
+fn a_server_that_dies_is_an_event_and_can_be_started_again() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"hoverProvider": true},
+            "stderr": "demo: cannot go on",
+            "replies": {"textDocument/hover": [{"exit": 7}, {"result": {"contents": "back"}}]},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    let events = events_until(&mut engine, |event| {
+        event["type"] == "server" && event["state"] == "failed"
+    });
+    let failed = events.last().unwrap();
+    assert!(
+        failed["message"].as_str().unwrap().contains("status 7"),
+        "{failed}"
+    );
+    assert!(
+        failed["message"]
+            .as_str()
+            .unwrap()
+            .contains("demo: cannot go on"),
+        "{failed}"
+    );
+    // What it had been asked is answered, with that.
+    assert!(
+        events.iter().any(|event| event["type"] == "answer"
+            && event["request"] == asked["request"]
+            && event["error"].is_string()),
+        "{events:?}"
+    );
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(status["servers"][0]["state"], "failed");
+    let refused = engine
+        .run("lsp.hover", json!({"view": view}))
+        .expect_err("it is gone");
+    assert_eq!(refused.code, "no_server");
+
+    // Started again, it is shown what is open, and answers. (The
+    // script is one that does not die this time: a list of answers
+    // starts again with each start of the program.)
+    project.write_script(&json!({
+        "capabilities": {"hoverProvider": true},
+        "replies": {"textDocument/hover": {"result": {"contents": "back"}}},
+    }));
+    let server = status["servers"][0]["id"].clone();
+    run(&mut engine, "lsp.restart", json!({"server": server}));
+    events_until(&mut engine, is_running);
+    assert_eq!(project.sent_of("textDocument/didOpen", 2).len(), 2);
+    let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
+    let got = answer(&mut engine, &asked);
+    assert!(got.get("error").is_none(), "{got}");
+}
+
+#[test]
+fn stopping_a_server_says_goodbye_and_closing_its_folder_stops_it() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, workspace) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(&mut engine, "lsp.stop", json!({}));
+    let sent = project.sent(|message| message["method"] == "exit");
+    assert_eq!(methods(&sent)[3..], ["shutdown", "exit"]);
+    assert_eq!(
+        run(&mut engine, "lsp.status", json!({}))["servers"],
+        json!([])
+    );
+
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, workspace_two) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(
+        &mut engine,
+        "workspace.close",
+        json!({"workspace": workspace_two}),
+    );
+    let sent = project.sent(|message| message["method"] == "exit");
+    assert!(methods(&sent).contains(&"exit"), "{sent:?}");
+    let _ = workspace;
+}
+
+#[test]
+fn an_engine_that_goes_takes_its_servers_with_it() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    {
+        let (mut engine, _) = project.engine();
+        project.open(&mut engine, "a.demo");
+        events_until(&mut engine, is_running);
+    }
+    let sent = project.sent(|message| message["method"] == "exit");
+    assert!(methods(&sent).contains(&"exit"), "{sent:?}");
+}
+
+// MARK: Refusals
+
+#[test]
+fn a_request_about_nothing_is_refused() {
+    let mut engine = Engine::new();
+    for command in ["lsp.open", "lsp.hover", "lsp.diagnostics"] {
+        let refused = engine
+            .run(command, json!({"doc": 99}))
+            .expect_err("no such document");
+        assert_eq!(refused.code, "no_such_document", "{command}");
+    }
+    let refused = engine
+        .run("lsp.execute", json!({"server": 99, "command": "x"}))
+        .expect_err("no such server");
+    assert_eq!(refused.code, "no_server");
+    assert_eq!(
+        run(&mut engine, "lsp.poll", json!({})),
+        json!({"events": []})
+    );
+}

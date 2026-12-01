@@ -264,6 +264,9 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         grown: None,
         syntax: RefCell::new(None),
         brackets: RefCell::new(HashMap::new()),
+        generation: 0,
+        problems: Vec::new(),
+        token_roles: Vec::new(),
     };
     document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
@@ -287,6 +290,7 @@ fn doc_info(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SaveArgs { target, path } = parse(args)?;
     let (document, view) = engine.target(&target)?;
+    let before = document.path().map(Path::to_path_buf);
     let file = match (path, document.path()) {
         (Some(path), _) => PathBuf::from(path),
         (None, Some(path)) => path.to_path_buf(),
@@ -310,10 +314,14 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     document.buffer.mark_saved();
     // Its name may have changed, and with it what it is.
     let id = document.id;
-    engine.with_languages(id, |document, languages| {
+    let info = engine.with_languages(id, |document, languages| {
         document.detect_language(languages);
         document.info(view)
-    })
+    })?;
+    // Whoever was shown it is told it was saved, or that it is now
+    // another file.
+    engine.lsp_saved(id, before.as_deref());
+    Ok(info)
 }
 
 fn doc_reload(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -342,7 +350,12 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
         buffer.set_selections(Selections::caret(caret));
     }
     document.buffer = buffer;
-    // This is other text, not the old text edited.
+    // This is other text, not the old text edited: a language server
+    // is shown it whole, and what one found wrong with the old text
+    // says nothing of this.
+    document.generation += 1;
+    document.problems.clear();
+    document.token_roles.clear();
     if let Some(syntax) = document.syntax.get_mut() {
         syntax.restart(&mut document.buffer);
     }

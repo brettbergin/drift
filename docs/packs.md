@@ -87,6 +87,37 @@ in: plain text and HTML (macOS keeps them), files with no extension
 (only to be had by taking every such file), and `.ts` (macOS calls it
 video).
 
+## Its language server
+
+`[lsp]` names the programs that can serve the language. drift starts
+the first one it finds when a file of the language is opened in a
+window, one server for each folder; it never fetches one. When none is
+found it says which is missing and shows `install`, the command a
+person would run to get it.
+
+```toml
+[lsp]
+language_id = "shellscript"   # what servers call the language, when
+                              # that is not the pack's name
+
+[[lsp.servers]]               # the one to try first, first
+name = "pyright"
+command = ["pyright-langserver", "--stdio"]
+install = "npm install -g pyright"
+
+[[lsp.servers]]
+name = "pylsp"
+command = ["pylsp"]
+install = "pip install python-lsp-server"
+```
+
+The program is looked for in the project (`node_modules/.bin`,
+`.venv/bin`, `venv/bin`) and then on your shell's search path. Given
+with a folder (`"tools/bin/server"`), it is that file, from the
+project's root. Two packs that name the same command share one running
+server, which is how TypeScript, TSX, and JavaScript are one. A pack
+no file is in by itself names none.
+
 ## Queries
 
 A pack's queries are its own files of the usual names. To use others,

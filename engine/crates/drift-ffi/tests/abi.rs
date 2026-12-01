@@ -29,9 +29,8 @@ fn engine_version_pointer_is_stable_across_calls() {
 #[test]
 fn abi_version_matches_the_kernel() {
     assert_eq!(drift_abi_version(), drift_kernel::ABI_VERSION);
-    // 6: a line says which line of the document it is and whether a
-    // fold starts on it, and a viewport leaves out what is folded.
-    assert_eq!(drift_abi_version(), 6);
+    // 7: a line's marks can be what a language server found wrong.
+    assert_eq!(drift_abi_version(), 7);
 }
 
 /// A viewport as read back through its pointers: the header, the text of

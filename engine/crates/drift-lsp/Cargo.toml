@@ -1,0 +1,15 @@
+[package]
+name = "drift-lsp"
+description = "drift's language server client: how messages travel, a server's life, and reading what servers answer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Messages are JSON. Listed in docs/PLAN.md section 5 (serde).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

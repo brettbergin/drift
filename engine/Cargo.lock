@@ -78,9 +78,18 @@ name = "drift-kernel"
 version = "0.0.1"
 dependencies = [
  "drift-buffer",
+ "drift-lsp",
  "drift-rope",
  "drift-syntax",
  "drift-workspace",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "drift-lsp"
+version = "0.0.1"
+dependencies = [
  "serde",
  "serde_json",
 ]

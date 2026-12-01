@@ -12,6 +12,14 @@ block = ["/*", "*/"]
 [types]
 known = ["public.swift-source"]
 
+# The language servers that can serve it, the one to try first first.
+# drift starts one it finds, in the project or on the search path; it
+# does not fetch one, and shows `install` when none is found.
+[[lsp.servers]]
+name = "sourcekit-lsp"
+command = ["sourcekit-lsp"]
+install = "xcode-select --install"
+
 [grammar]
 source = "https://github.com/alex-pinkus/tree-sitter-swift"
 # 0.7.4-with-generated-files: the tag that carries the generated parser

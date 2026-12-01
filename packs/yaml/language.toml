@@ -12,6 +12,14 @@ line = "#"
 [types]
 known = ["public.yaml"]
 
+# The language servers that can serve it, the one to try first first.
+# drift starts one it finds, in the project or on the search path; it
+# does not fetch one, and shows `install` when none is found.
+[[lsp.servers]]
+name = "yaml-language-server"
+command = ["yaml-language-server", "--stdio"]
+install = "npm install -g yaml-language-server"
+
 [grammar]
 source = "https://github.com/tree-sitter-grammars/tree-sitter-yaml"
 # v0.7.2

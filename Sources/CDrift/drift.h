@@ -69,7 +69,8 @@ typedef struct {
 typedef struct {
     uint32_t start; // UTF-16 units from the start of the line
     uint32_t end;   // UTF-16 units from the start of the line
-    uint8_t kind;   // why: DRIFT_MARK_BRACKET, DRIFT_MARK_FOUND, or a pin
+    uint8_t kind;   // why: DRIFT_MARK_BRACKET, DRIFT_MARK_FOUND, a pin, or
+                    // one of the kinds from DRIFT_MARK_ERROR
 } DriftMark;
 
 // The bracket by the caret, or its partner.
@@ -78,6 +79,13 @@ typedef struct {
 // it, up to DRIFT_MARK_FOUND + 8, are the pins: slot n is kind
 // DRIFT_MARK_FOUND + n.
 #define DRIFT_MARK_FOUND 1
+// What a language server found wrong, by how bad it is: an error, a
+// warning, something to know, a hint. These can lie over one another
+// and over the other kinds, and one can run over several lines.
+#define DRIFT_MARK_ERROR 10
+#define DRIFT_MARK_WARNING 11
+#define DRIFT_MARK_INFO 12
+#define DRIFT_MARK_HINT 13
 
 // One line to draw, or one slice of a line.
 typedef struct {

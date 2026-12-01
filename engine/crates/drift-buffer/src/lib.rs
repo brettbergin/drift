@@ -17,7 +17,7 @@ pub mod file;
 mod history;
 mod selection;
 
-pub use boundary::floor_grapheme;
+pub use boundary::{floor_grapheme, next_grapheme, prev_grapheme};
 pub use buffer::{Buffer, Deletion, IndentStyle, Motion};
 pub use edit::{Bias, Changes, Edit, Point, TextChange, Transaction};
 pub use selection::{Selection, Selections};
