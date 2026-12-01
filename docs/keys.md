@@ -139,6 +139,30 @@ terminal split an editor.
 | `git.discard_change` | Discard Change...: throw away the change the caret is in, putting its lines back as the index has them. Asks first: it cannot be undone | |
 | `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
+| `git.switch_branch` | Switch Branch...: list the other branches, here and on remotes; choosing one checks it out. A remote's branch is checked out as a branch here that follows it. git refuses if changes would be lost, and its reason is said | |
+| `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out | |
+| `git.delete_branch` | Delete Branch...: list the branches here that are not checked out; choosing one deletes it. Asks first if it has commits that are on no other branch | |
+| `git.stash` | Stash Changes: put away what has changed in the files git knows, leaving them as the last commit has them | |
+| `git.stash_all` | Stash Changes and New Files: the same, and the files git does not know | |
+| `git.stash_pop` | Pop Stash...: list what is put away; choosing one brings it back and lets it go | |
+| `git.stash_apply` | Apply Stash...: the same, and it stays put away too | |
+| `git.stash_drop` | Drop Stash...: list what is put away; choosing one lets it go without bringing it back. Asks first: it cannot be undone | |
+| `git.fetch` | Fetch: hear what the remote has, changing nothing here | |
+| `git.pull` | Pull: bring in what the branch that is followed has | |
+| `git.push` | Push: send the branch that is checked out to the one it follows, or if it follows none, to one of its name on the remote (`origin`, if there is one of that name), which it then follows. Refused, with git's reason, if the remote has what is not here | |
+| `git.push_force` | Push, Overwriting...: push over what the remote has, if that is still what was last fetched from it (`--force-with-lease`, never a plain force). Asks first | |
+| `git.log` | Show Log: list the commits of the branch that is checked out, newest first, each with its short name, its author, its day, and the branches at it | |
+| `git.file_history` | Show File History: list the commits that changed the file in front | |
+| `git.blame_line` | Blame Line: say in the status line which commit last changed the line the caret is on, whose it was, and when; of the text as it is in the window, saved or not | |
+| `git.reflog` | Show Reflog: list where the checkout has been, newest first | |
+| `git.take_ours` | Take Our Side...: settle the conflict in the file selected in the list of changes, or the one in front, by taking the whole of what was here. Asks first: the other side's changes to the file are dropped | |
+| `git.take_theirs` | Take Their Side...: the same, taking the whole of what was being brought in | |
+| `git.worktrees` | Show Worktrees: list every worktree of the repository, its own folder first: what is checked out in each, how much has changed there, how far it is ahead and behind, whether it is locked, and its last commit. Choosing one opens its folder, in the window that is on it already if there is one | |
+| `git.worktree_new` | New Worktree...: ask for a branch and make a worktree for it in a folder beside the repository's, named for both (`drift-fix-it` beside `drift`), then open it. A branch there is not yet is made where this window's checkout is; one there is, is checked out | |
+| `git.worktree_remove` | Remove Worktree...: list the worktrees other than this window's and the repository's own; choosing one removes its folder and keeps its branch. Asks first if files in it have changes that are in no commit | |
+| `git.worktree_lock` | Lock Worktree...: list the worktrees that are not locked; choosing one locks it, so that it is neither removed nor forgotten | |
+| `git.worktree_unlock` | Unlock Worktree...: list the worktrees that are locked; choosing one unlocks it | |
+| `git.worktree_prune` | Prune Worktrees: forget the worktrees whose folders are gone | |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |

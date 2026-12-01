@@ -247,11 +247,39 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
 }
 
 /// One line of the palette: the command, with the matched letters picked
-/// out, and its menu and keys on the right.
-private final class PaletteRow: NSView {
+/// out, and its menu and keys on the right. Both are on the one line,
+/// however long either is: what does not fit is cut short at its end.
+final class PaletteRow: NSView {
     var onClick: (() -> Void)?
+    let titleLabel: NSTextField
+    let detailLabel: NSTextField
+
+    /// The room left clear at each end of a row, and between the title
+    /// and the detail.
+    private static let inset: CGFloat = 10
+    private static let between: CGFloat = 12
+    /// How much of a row its title may have when the detail wants the
+    /// room too.
+    private static let titleShare: CGFloat = 0.6
+
+    /// How the room on a row is shared between what a thing is and
+    /// what is said of it, given how wide each would be written out.
+    /// With room for both, each has what it needs. Without, the title
+    /// has what it needs up to six tenths of the row, or more if the
+    /// detail leaves it; and the detail has what is left.
+    static func share(title: CGFloat, detail: CGFloat, of room: CGFloat) -> (title: CGFloat, detail: CGFloat) {
+        let room = max(0, room)
+        guard detail > 0 else { return (min(title, room), 0) }
+        let beside = max(0, room - between)
+        if title + detail <= beside { return (title, detail) }
+        let titled = max(beside - detail, min(title, (room * titleShare).rounded(.down)))
+        let fits = min(titled, beside)
+        return (fits, min(detail, beside - fits))
+    }
 
     init(result: PaletteModel.Result, selected: Bool, theme: EditorTheme) {
+        titleLabel = NSTextField(labelWithString: "")
+        detailLabel = NSTextField(labelWithString: result.item.detail)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 6
@@ -260,9 +288,13 @@ private final class PaletteRow: NSView {
         }
         // The selected row is a selection, and takes its text color too.
         let textColor = selected ? (theme.selectionText ?? theme.text) : theme.text.withAlphaComponent(0.82)
+        // Styled text is cut as its own style says, whatever its field
+        // says, so the style has to say it.
+        let cutAtItsEnd = NSMutableParagraphStyle()
+        cutAtItsEnd.lineBreakMode = .byTruncatingTail
         let title = NSMutableAttributedString(
             string: result.item.title,
-            attributes: [.font: Rice.mono(13), .foregroundColor: textColor]
+            attributes: [.font: Rice.mono(13), .foregroundColor: textColor, .paragraphStyle: cutAtItsEnd]
         )
         let characters = Array(result.item.title)
         for position in result.positions where position < characters.count {
@@ -274,24 +306,35 @@ private final class PaletteRow: NSView {
             if !selected { matched[.foregroundColor] = theme.caret }
             title.addAttributes(matched, range: NSRange(location: start, length: length))
         }
-        let titleLabel = NSTextField(labelWithAttributedString: title)
-        let detailLabel = NSTextField(labelWithString: result.item.detail)
+        titleLabel.attributedStringValue = title
         detailLabel.font = Rice.mono(11)
         detailLabel.textColor = selected ? (theme.selectionText ?? theme.statusText).withAlphaComponent(0.7) : theme.statusText
         detailLabel.alignment = .right
-        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for label in [titleLabel, detailLabel] {
-            label.translatesAutoresizingMaskIntoConstraints = false
+            // One line each. A label made of styled text wraps unless
+            // told not to, and a wrapped title ran over the rows above
+            // and below it.
+            label.maximumNumberOfLines = 1
+            label.cell?.usesSingleLineMode = true
+            label.cell?.wraps = false
             label.lineBreakMode = .byTruncatingTail
             addSubview(label)
         }
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            detailLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            detailLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 12),
-        ])
+    }
+
+    override func layout() {
+        super.layout()
+        let titled = titleLabel.cell?.cellSize ?? .zero
+        let detailed = detailLabel.stringValue.isEmpty ? .zero : (detailLabel.cell?.cellSize ?? .zero)
+        let shared = Self.share(
+            title: titled.width.rounded(.up), detail: detailed.width.rounded(.up), of: bounds.width - 2 * Self.inset
+        )
+        func middle(_ height: CGFloat) -> CGFloat { ((bounds.height - height) / 2).rounded() }
+        titleLabel.frame = NSRect(x: Self.inset, y: middle(titled.height), width: shared.title, height: titled.height)
+        detailLabel.frame = NSRect(
+            x: bounds.width - Self.inset - shared.detail, y: middle(detailed.height), width: shared.detail,
+            height: detailed.height
+        )
     }
 
     @available(*, unavailable)

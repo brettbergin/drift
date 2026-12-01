@@ -24,14 +24,20 @@ it, what it is, and what could be typed, and makes their renames,
 fixes, and formatting. It has run against clangd and sourcekit-lsp,
 which this Mac has. The Python and TypeScript servers the exit names
 are not installed, and drift does not fetch servers, so that clause
-has not run. What it owes is under M7. M8 is under way: the engine
-can do what section 7.8 lists by running git (`git.*`), each thing
-checked against git itself doing the same in a twin repository. Of
-that, a window shows where the checkout is and what has changed, marks
-the lines of a file that are not as the index has them, and stages,
-discards, and commits: by file, or the one change the caret is in. A
-view of a file's changes, branches, stashes, history, and worktrees
-are in the engine and not yet in a window. Spike reports are in
+has not run. What it owes is under M7. M8 is built to its exit: the
+engine does what section 7.8 lists by running git (`git.*`), each
+thing checked against git itself doing the same in a twin repository.
+A window shows where the checkout is and what has changed, marks the
+lines of a file that are not as the index has them, and stages,
+discards, and commits: by file, or the one change the caret is in. Its
+Git menu switches, makes, and deletes branches, stashes and brings
+back, fetches, pulls, and pushes, lists the log, a file's history, and
+the reflog, says who last changed a line, settles a conflict by taking
+a side, and lists, makes, removes, locks, and forgets worktrees. A
+view of a file's changes and a drawn graph are owed, with the rest
+under M8. M9 is under way: the engine finds the ways by calls from
+sources to sinks (`flow.*`, section 7.7), and the test its exit names
+passes on it; no window shows a path yet. Spike reports are in
 [spikes/](spikes/).
 
 ## 1. Summary
@@ -533,6 +539,43 @@ As built, the editor's half:
   actually take, with a sanitizer catalog.
 - This is reachability, not proof. The UI says how each hop was resolved.
 
+As built so far, the engine's half ([flow.md](flow.md) is how to use
+it):
+
+- It is `engine/crates/drift-flow` and the kernel's `flow.*` commands.
+  A look through a folder runs on a thread of its own and is asked how
+  it is getting on (`flow.poll`), as a search is.
+- **A catalog is a pack's `flow.toml`**: what a function and a call
+  are in the language, as tree-sitter queries, and its sources and
+  sinks, each found by a query, by names of things whose calls are its
+  places (`*.execute`), or both. Python and JavaScript have one;
+  TypeScript and TSX inherit JavaScript's, and languages that share a
+  catalog are a family, whose functions call each other.
+- **A folder's own rules are `.drift/flow.toml`**, read over the
+  packs' each time: rules added, rules switched off by name, and names
+  marked as sources or sinks (`flow.mark`).
+- **Data moves three ways**: down a call to the function called, back
+  up a call to the caller, and from a function to one written inside
+  it. Nothing is followed inside a function, but order is kept to:
+  what is written wholly before the data is there is not reached. A
+  path goes back up before it goes down, never after, and by default
+  once.
+- **Every edge is resolved by name**, from the functions the catalogs'
+  own queries find, not from the symbol index: a function of the name
+  in the calling file is the one meant, and failing that each one
+  there is, the hop saying "one of 3". More than four of a name and
+  the call is not followed. Each hop carries how it was resolved and a
+  trust from 0 to 1; a path's is its hops' multiplied.
+- **The search is bounded**: eight hops, the three shortest paths from
+  one source to one sink, five hundred paths, two hundred thousand
+  steps. A look that stops at a bound says so.
+- **Paths are written out** as a report in Markdown, and as SARIF
+  2.1.0: a result for each path at its sink, the path as its code
+  flow, a rule for each kind of sink.
+- **`drift-syntax` runs a query that is not one of a pack's four**
+  (`Language::pattern`, `Syntax::find`): what a catalog's queries are
+  run by.
+
 ### 7.8 Git and worktrees (M8)
 
 - **Engine:** the git CLI, driven by our own layer (`status
@@ -640,6 +683,47 @@ As built so far, in the editor:
   a file with unsaved text has to be saved first.
 - **Files git writes are read again** if they are open and have
   nothing unsaved in them; one with unsaved text is left as it is.
+- **A command that has choices lists them.** Switch Branch, Delete
+  Branch, the three that bring back or drop a stash, Show Log, Show
+  File History, and Show Reflog ask git and put what it answers up as
+  a list in the palette; choosing a row does it. With nothing to
+  choose from, a line says so and no list is put up. New Branch asks
+  for a name the way Rename Symbol does.
+- **What was done is said in the status line** ("Switched to topic"),
+  and what git refused in git's words. Whatever asks first in the
+  engine is put to the person in the alert that discarding uses.
+- **Push sends a branch to the one it follows.** A branch that follows
+  none is pushed to one of its name on the remote and follows that. A
+  branch that follows one of another name is git's to refuse, and it
+  does. Push, Overwriting is a command of its own, and asks first.
+- **Blame is of the text in the window**, saved or not, and of one
+  line: the line the caret is on, said in the status line.
+- **When a commit was made is said as a day**, `2026-01-02`, where the
+  person is (`Git.day`).
+- **A side of a conflict can be taken only while a file is in
+  conflict**: the two commands are off otherwise.
+- **Worktrees are lists too.** Show Worktrees lists every worktree,
+  the repository's own folder first and the rest by name: what is
+  checked out in each, how much has changed there, how far it is ahead
+  and behind, whether it is locked or its folder is gone, and its last
+  commit. Choosing one asks the app to open its folder, and the app
+  has one window to a folder, so there is one window to a worktree.
+- **A new worktree goes beside the repository's own folder**, in a
+  folder named for both (`drift-fix-it` beside `drift`): New Worktree
+  asks for a branch, makes it where the window's checkout is, or
+  checks it out if there is one already, and opens it. Whatever the
+  branch is called, the folder is one folder and beside the
+  repository (`Git.worktreePlace`).
+- **Remove, Lock, and Unlock Worktree list what they can act on**: not
+  the repository's own folder, and not, for removing, the window's
+  own. Prune Worktrees forgets those whose folders are gone.
+- **A row of a list is one line** (`PaletteRow`). A title too long for
+  its row is cut at its end with a mark; with something said beside
+  it, the title has what it needs up to six tenths of the row.
+- **The status line is fitted to its room** (`StatusLine`). When it is
+  too long, what was just said is cut at its end, and where the caret
+  and the checkout are stay. Before this the field cut the line's
+  start, which is where a message says what it is about.
 
 ### 7.9 Quick Look and Quick Edit (M6)
 
@@ -1329,8 +1413,9 @@ Exit: in scripted fixture repos, status, staging by hunk, commit, branch,
 stash, and every worktree operation produce the same repository state as
 the equivalent git commands; destructive actions always confirm.
 
-Under way. Built, in the engine: the git layer (section 7.8). The exit
-is its tests: each of staging and unstaging (a file, a hunk, some
+Built to its exit, with what section 7.8 lists and is not built under
+"Still owed". Built, in the engine: the git layer (section 7.8). The
+exit is its tests: each of staging and unstaging (a file, a hunk, some
 lines), discarding, commits and amending, branches, stashes, every
 worktree operation, fetch, pull, and push is done by drift in one
 fixture repository and by git itself in its twin, and the two must end
@@ -1370,14 +1455,57 @@ letter typed into another line put a blue bar beside it within a
 moment, with nothing saved, and Undo took the bar away again. Staging
 and discarding a change were not done there; tests do both.
 
+Built since: the rest of the Git menu. Switch Branch, New Branch,
+Delete Branch; Stash Changes, Stash Changes and New Files, Pop Stash,
+Apply Stash, Drop Stash; Fetch, Pull, Push, and Push, Overwriting;
+Show Log, Show File History, Blame Line, Show Reflog; Take Our Side
+and Take Their Side. None has a key of its own.
+
+And worktrees: Show Worktrees, New Worktree, Remove Worktree, Lock
+Worktree, Unlock Worktree, Prune Worktrees.
+
+Looked at in the running app, on the repository drift is written in,
+and only looked: nothing was chosen from a list that changes
+anything. The Git menu has every command. Show Worktrees listed this
+repository's three, each with its branch, its changes, and its last
+commit, this one marked "here". Switch Branch listed the branches
+with the last commit of each, Show Reflog where the checkout has
+been, and Blame Line said in the status line who last changed line 1
+of the Makefile. Looking found two faults, both older than these
+commands and both in how a long thing is shown. In Show Log a
+commit's first line, longer than its row, was wrapped over the rows
+above and below it: a row is now one line. And Blame Line's message
+lost its start, the commit's name, to the status line's field, which
+cut a long line there: the line is now fitted, and what was said is
+cut at its end. Both were looked at again, mended. Fetch, Pull, and
+Push were not tried (this repository has no remote), nor anything
+that stashes, switches, deletes, or makes a worktree here; tests do
+all of those in repositories of their own.
+
 Still owed by the editor's use of git:
 - **There is no view of a file's changes**, and what is staged cannot
   be unstaged a change at a time: both are in the engine.
 - **A file with unsaved text cannot have a change staged or discarded
   from it** until it is saved: git works on the file on disk.
-- **Branches, stashes, fetch, pull, push, the log and its graph,
-  blame, the reflog, worktrees, and conflicts** are in the engine and
-  in no window.
+- **A new worktree's branch starts where the window's checkout is**,
+  and its folder is beside the repository: neither can be chosen from
+  a window, though the engine takes both.
+- **A worktree is locked with no reason given**, and a window on a
+  worktree that is removed is left on a folder that is gone.
+- **The log is a list.** Its graph is worked out by the engine and
+  drawn by nothing, and choosing a commit says its line again and
+  shows nothing of what it changed.
+- **Blame is one line at a time**: nothing shows a file's lines with
+  who changed each.
+- **A branch is made where the checkout is**, and cannot be renamed
+  from a window, though the engine can do both.
+- **A stash is made with git's own words for it**, and a list of
+  stashes does not say what each holds.
+- **Nothing is said while a fetch, a pull, or a push runs**: the
+  status line says when it is done.
+- **A remote's branch is told from its name**: what follows the first
+  `/` is taken as the branch, which is wrong for a remote whose own
+  name has a `/` in it.
 - **A commit's message is one line.**
 - **The tree does not show which files have changed.**
 - **Nothing turns git off**: there is no setting for it.
@@ -1396,8 +1524,13 @@ Still owed by the engine's half:
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
-- **What reads git's output has not been fuzzed**, which section 10
-  asks for.
+- **What reads git's output is tried with random bytes, not fuzzed.**
+  `engine/crates/drift-git/src/random_tests.rs` hands each reader
+  bytes made at random, and what git prints with some of it damaged,
+  and asks that nothing panics; and it makes diffs at random and asks
+  that each reads back as made, with the patches written from it. The
+  randomness is seeded and learns nothing from what it covers, which
+  is less than the fuzzing section 10 asks for.
 - **A conflict can only be settled whole**, one side or the other.
 - **Some lines of a hunk at a file's last line**, where that line has
   no line ending, may make a patch git refuses.
@@ -1410,6 +1543,38 @@ Still owed by the engine's half:
 Exit: for small deliberately vulnerable fixture apps (Flask and Express
 to start), drift finds the known source-to-sink paths and no path in the
 fixed variants where the call is removed; paths export to SARIF.
+
+Under way. Built: the engine's half (section 7.7, [flow.md](flow.md)).
+The exit is `engine/crates/drift-flow/tests/apps.rs`: a small Flask
+app and a small Express app written to be wrong, read by the catalogs
+the packs really have, in which every way from a request to SQL, a
+shell, a file's path, and a template is listed and has to be found,
+no more and no fewer; the same apps with those calls taken out, in
+which none may be; and each written out as SARIF with a result to a
+path. The apps are in `tests/apps` and are read, never run.
+
+Not built: anything in a window. The stepper, the graph canvas, the
+marks in the gutter, and marking a symbol from the editor are all
+owed, so M9 is not done.
+
+Still owed by the engine's half:
+- **No language server is asked who calls whom.** Every edge is by
+  name. The plan has call hierarchy first and names second.
+- **Names are matched without reading imports**, so a call is to
+  every function of its name in the family, up to four.
+- **Calls are found by the catalog's own queries, not from the symbol
+  index**, which keeps what files define and not what they call. So
+  a folder is parsed once for the index and again for a look.
+- **Files are read one at a time**, and all again for every look:
+  nothing is kept from the look before. It has not been timed on a
+  large folder.
+- **Only Python, JavaScript, TypeScript, and TSX have catalogs.**
+- **A fix that checks a value is not seen**: there is no value
+  tracking and no catalog of sanitizers, which the plan has as
+  "later". The fixed fixture apps take the call away.
+- **The SARIF has not been through a validator.** Its shape is tested
+  field by field against the standard as I read it.
+- **A script with no extension is not read.**
 
 **M10 - Open the extension API.**
 `make feature` scaffolder and `docs/extending.md` are finished; the

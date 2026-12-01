@@ -165,6 +165,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// what tells a window that asked when it had no reason to from
     /// one that did not.
     var gitStatusAskings = 0
+    /// What the last git command that offers choices offered: the
+    /// branches to switch to, say. Kept for a test to choose from.
+    var gitChoices: [PaletteItem] = []
+    /// What the last git command that asks for a name is showing: what
+    /// would be made of what is typed. Kept for a test to type into.
+    var gitNaming: PaletteModel?
     /// Whether it has been said that there is no git.
     var toldNoGit = false
     /// Whether this window asks git anything.
@@ -400,7 +406,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var statusFrame: NSRect { status.frame }
 
     /// What the status line says.
-    var statusText: String { status.stringValue }
+    var statusText: String { StatusLine.fitted(said: statusSaid, rest: statusRest, columns: 0) }
+    /// The status line as it is shown: fitted to its room.
+    var statusShown: String { status.stringValue }
+    /// What the status line has to say: something just said, and what
+    /// is always there.
+    private var statusSaid: String?
+    private var statusRest: [String] = []
+    /// Tells this window when the status line's room changes.
+    private var statusRoomObserver: NSObjectProtocol?
+
+    /// Shows the status line in the room it has, cutting what was said
+    /// at its end if there is not room for all of it.
+    private func fitStatus() {
+        let advance = ("0" as NSString).size(withAttributes: [.font: status.font ?? Rice.mono(11)]).width
+        // A field keeps two points clear at each end of its text.
+        let columns = advance > 0 ? Int(((status.bounds.width - 4) / advance).rounded(.down)) : 0
+        let fitted = StatusLine.fitted(said: statusSaid, rest: statusRest, columns: columns)
+        if status.stringValue != fitted { status.stringValue = fitted }
+    }
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
         editor = EditorView(document: document, theme: theme)
@@ -520,6 +544,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         paneViews[0] = [document.id: editor]
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
         status.textColor = theme.statusText
+        // Its room changes with the window and with the pins beside it.
+        status.postsFrameChangedNotifications = true
+        statusRoomObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: status, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fitStatus() }
+        }
         updateButton.target = self
         updateButton.action = #selector(updatePressed(_:))
         tabBar.onSelect = { [weak self] index in
@@ -972,6 +1003,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(amendCommit(_:)), #selector(stageChange(_:)), #selector(discardChange(_:)):
             // Only a repository has anything to stage or commit.
             return gitStatus != nil
+        case #selector(switchBranch(_:)), #selector(newBranch(_:)), #selector(deleteBranch(_:)),
+             #selector(stashChanges(_:)), #selector(stashEverything(_:)), #selector(popStash(_:)),
+             #selector(applyStash(_:)), #selector(dropStash(_:)), #selector(fetch(_:)), #selector(pull(_:)),
+             #selector(push(_:)), #selector(pushOverwriting(_:)), #selector(showLog(_:)),
+             #selector(showFileHistory(_:)), #selector(blameLine(_:)), #selector(showReflog(_:)),
+             #selector(showWorktrees(_:)), #selector(newWorktree(_:)), #selector(removeWorktree(_:)),
+             #selector(lockWorktree(_:)), #selector(unlockWorktree(_:)), #selector(pruneWorktrees(_:)):
+            // Or branches, or anything put away, or a past, or
+            // worktrees.
+            return gitStatus != nil
+        case #selector(takeOurSide(_:)), #selector(takeTheirSide(_:)):
+            // There are sides to take only while files are in conflict.
+            return gitStatus?.entries.contains(where: \.conflicted) == true
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
         case #selector(goToNextProblem(_:)), #selector(goToPreviousProblem(_:)):
@@ -1021,8 +1065,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
-        status.stringValue = [notice, wrong, Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
-            .joined(separator: "   ")
+        let said = [notice, wrong].compactMap(\.self).joined(separator: StatusLine.between)
+        statusSaid = said.isEmpty ? nil : said
+        statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
+        fitStatus()
         reloadTabBar()
         revealCurrent()
         updateFindLabel()
@@ -1690,6 +1736,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         running = [:]
         stopHearingServers()
         stopHearingGit()
+        if let statusRoomObserver { NotificationCenter.default.removeObserver(statusRoomObserver) }
+        statusRoomObserver = nil
         navigationTimer?.invalidate()
         closeAssist()
         // What this window was picking out is no longer wanted.

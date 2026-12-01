@@ -642,6 +642,66 @@ struct ChangesTests {
         )
     }
 
+    private func worktree(
+        _ path: String = "/code/drift", branch: String? = "main", head: String? = "0123456789abcdef", bare: Bool = false,
+        locked: String? = nil, prunable: String? = nil, changes: UInt32 = 0, ahead: UInt32 = 0, behind: UInt32 = 0
+    ) -> Git.Worktree {
+        Git.Worktree(
+            path: path, head: head, branch: branch, detached: branch == nil && !bare, bare: bare, locked: locked,
+            prunable: prunable, current: false, changes: changes, upstream: nil, ahead: ahead, behind: behind,
+            subject: "first", time: 0
+        )
+    }
+
+    @Test("How a worktree stands reads as a person would say it")
+    func worktreeSummary() {
+        #expect(worktree().summary == "main")
+        #expect(worktree(changes: 1).summary == "main, 1 changed")
+        #expect(worktree(changes: 4, ahead: 2, behind: 3).summary == "main, 4 changed, 2 ahead, 3 behind")
+        #expect(worktree(ahead: 1).summary == "main, 1 ahead")
+        #expect(worktree(behind: 1).summary == "main, 1 behind")
+        #expect(worktree(branch: nil).summary == "at 0123456", "no branch is checked out in it")
+        #expect(worktree(branch: nil, head: nil, bare: true).summary == "bare")
+        #expect(worktree(locked: "").summary == "main, locked")
+        #expect(worktree(locked: "on a stick").summary == "main, locked: on a stick")
+        #expect(worktree(prunable: "gitdir file points to non-existent location").summary == "main, its folder is gone")
+        #expect(worktree(locked: "", changes: 2).summary == "main, 2 changed, locked")
+        #expect(worktree("/code/drift-side").name == "drift-side", "a worktree is called what its folder is")
+    }
+
+    @Test("A new worktree goes beside the repository's own folder, in a folder named for both")
+    func worktreePlace() {
+        #expect(Git.worktreePlace(for: "side", beside: "/code/drift") == "/code/drift-side")
+        #expect(Git.worktreePlace(for: "fix/the-thing", beside: "/code/drift") == "/code/drift-fix-the-thing")
+        #expect(Git.worktreePlace(for: "v1.2_x", beside: "/code/drift/") == "/code/drift-v1.2_x")
+        #expect(Git.worktreePlace(for: "a b:c", beside: "/code/my repo") == "/code/my repo-a-b-c")
+        // Whatever the branch is called, the folder is beside the
+        // repository and nowhere else.
+        #expect(Git.worktreePlace(for: "../../etc", beside: "/code/drift") == "/code/drift-..-..-etc")
+        #expect(Git.worktreePlace(for: "/tmp/x", beside: "/code/drift") == "/code/drift--tmp-x")
+    }
+
+    @Test("Worktrees are listed with the repository's own folder first, and the rest by name")
+    func worktreesInOrder() {
+        // git names the repository's own first, whatever it is called.
+        let listed = Git.inOrder([worktree("/code/zebra"), worktree("/code/zebra-b"), worktree("/elsewhere/zebra-a"), worktree("/code/apple")])
+        #expect(listed.map(\.path) == ["/code/zebra", "/code/apple", "/elsewhere/zebra-a", "/code/zebra-b"])
+        #expect(Git.inOrder([]).isEmpty)
+        // Two of one name, in different places, are in order of place.
+        #expect(Git.inOrder([worktree("/m"), worktree("/b/x"), worktree("/a/x")]).map(\.path) == ["/m", "/a/x", "/b/x"])
+    }
+
+    @Test("When a commit was made is said as a day, where the person is")
+    func day() throws {
+        // 2026-01-02 03:04:05 at Greenwich.
+        let when: Int64 = 1_767_323_045
+        #expect(Git.day(when, in: try #require(TimeZone(identifier: "UTC"))) == "2026-01-02")
+        #expect(Git.day(when, in: try #require(TimeZone(identifier: "Pacific/Honolulu"))) == "2026-01-01", "still the day before there")
+        #expect(Git.day(when, in: try #require(TimeZone(identifier: "Pacific/Kiritimati"))) == "2026-01-02")
+        #expect(Git.day(0, in: try #require(TimeZone(identifier: "UTC"))) == "1970-01-01")
+        #expect(Git.day(951_782_400, in: try #require(TimeZone(identifier: "UTC"))) == "2000-02-29", "a day only some years have")
+    }
+
     @Test("Where a checkout is reads as a person would say it")
     func summary() {
         #expect(status().summary == "main")

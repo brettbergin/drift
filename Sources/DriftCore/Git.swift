@@ -1151,6 +1151,64 @@ public final class Git {
     }
 }
 
+extension Git {
+    /// The day `time` (seconds since 1970) fell on in `zone`, as
+    /// `2026-01-02`: how a list says when a commit was made.
+    public static func day(_ time: Int64, in zone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let day = calendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(time)))
+        func digits(_ number: Int?, _ width: Int) -> String {
+            let text = String(number ?? 0)
+            return String(repeating: "0", count: max(0, width - text.count)) + text
+        }
+        return "\(digits(day.year, 4))-\(digits(day.month, 2))-\(digits(day.day, 2))"
+    }
+}
+
+extension Git.Worktree {
+    /// What a person calls the worktree: its folder's name.
+    public var name: String {
+        (path as NSString).lastPathComponent
+    }
+
+    /// How it stands, in a few words for a list: what is checked out
+    /// in it, how much has changed there, how far it is from what it
+    /// follows, and whether it is locked or its folder is gone.
+    public var summary: String {
+        var parts = [bare ? "bare" : branch ?? "at \(String((head ?? "").prefix(7)))"]
+        if changes > 0 { parts.append("\(changes) changed") }
+        if ahead > 0 { parts.append("\(ahead) ahead") }
+        if behind > 0 { parts.append("\(behind) behind") }
+        if let locked { parts.append(locked.isEmpty ? "locked" : "locked: \(locked)") }
+        if prunable != nil { parts.append("its folder is gone") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+extension Git {
+    /// Where a new worktree on `branch` goes: beside `main`, the
+    /// repository's own folder, in a folder named for both
+    /// (`drift-fix-it` beside `drift`). Whatever the branch is called,
+    /// that is one folder, beside the repository's.
+    public static func worktreePlace(for branch: String, beside main: String) -> String {
+        let folder = main as NSString
+        // Letters, digits, and the three marks a folder's name is
+        // none the worse for. Anything else, a slash above all, is a
+        // dash: the name is one folder's and leads nowhere.
+        let safe = String(branch.map { $0.isLetter || $0.isNumber || "._-".contains($0) ? $0 : "-" })
+        return (folder.deletingLastPathComponent as NSString)
+            .appendingPathComponent("\(folder.lastPathComponent)-\(safe)")
+    }
+
+    /// Worktrees as a list shows them: the repository's own folder,
+    /// which git names first, then the rest by name.
+    public static func inOrder(_ worktrees: [Worktree]) -> [Worktree] {
+        guard let main = worktrees.first else { return [] }
+        return [main] + worktrees.dropFirst().sorted { ($0.name, $0.path) < ($1.name, $1.path) }
+    }
+}
+
 extension Git.Failure {
     /// What was said, in one line: the line of git's that says why
     /// (the first it marks `fatal:` or `error:`), or failing that the

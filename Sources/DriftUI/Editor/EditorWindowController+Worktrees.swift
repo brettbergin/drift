@@ -1,0 +1,147 @@
+import AppKit
+import DriftCore
+
+// Every worktree of the repository, from a window: how each stands,
+// and opening, making, removing, locking, and forgetting them.
+//
+// A window is on one folder, so a worktree is not shown inside this
+// window: it is opened by asking the app for a window on its folder,
+// and the app has at most one window on a folder. So there is one
+// window to a worktree.
+
+extension EditorWindowController {
+    /// Asks git for the repository's worktrees, in the order a list
+    /// shows them, and has `then` called with them.
+    private func withWorktrees(_ then: @escaping (EditorWindowController, [Git.Worktree], Workspace) -> Void) {
+        guard let workspace else { return }
+        askGit({ git, done in try git.worktrees(in: workspace, then: done) }) { [weak self] answer in
+            guard let self else { return }
+            switch answer {
+            case let .failure(why): say(why.said)
+            case let .success(worktrees): then(self, Git.inOrder(worktrees), workspace)
+            }
+        }
+    }
+
+    /// A worktree as a row: its folder's name, then whether it is this
+    /// window's, how it stands, and its last commit.
+    private static func row(_ worktree: Git.Worktree, _ act: @escaping () -> Void) -> PaletteItem {
+        let detail = [worktree.current ? "here" : nil, worktree.summary, worktree.subject.isEmpty ? nil : worktree.subject]
+            .compactMap(\.self).joined(separator: "   ")
+        return PaletteItem(title: worktree.name, detail: detail, run: act)
+    }
+
+    /// Lists every worktree of the repository; choosing one asks the
+    /// app to open its folder.
+    @objc public func showWorktrees(_: Any?) {
+        withWorktrees { window, worktrees, _ in
+            let rows = worktrees.map { worktree in
+                Self.row(worktree) { [weak window] in
+                    if worktree.prunable != nil {
+                        window?.say("Its folder is gone: Prune Worktrees forgets it")
+                    } else {
+                        window?.onOpenPath?(worktree.path)
+                    }
+                }
+            }
+            window.choose(rows, placeholder: "Open a worktree", none: "There are no worktrees")
+        }
+    }
+
+    /// Asks for a branch and makes a worktree for it beside the
+    /// repository's own folder, then asks the app to open it. A branch
+    /// there is not yet is made where this window's checkout is.
+    @objc public func newWorktree(_: Any?) {
+        guard gitStatus != nil else { return }
+        withWorktrees { window, worktrees, workspace in
+            guard let main = worktrees.first?.path else { return }
+            window.askGit({ git, done in try git.branches(in: workspace, then: done) }) { [weak window] answer in
+                switch answer {
+                case let .failure(why): window?.say(why.said)
+                case let .success(branches): window?.nameWorktree(beside: main, branches: branches, in: workspace)
+                }
+            }
+        }
+    }
+
+    /// Puts up the question New Worktree asks: one row, saying what
+    /// would be made of what is typed, and where.
+    private func nameWorktree(beside main: String, branches: [Git.Branch], in workspace: Workspace) {
+        guard let window, palette == nil, let status = gitStatus else { return }
+        let here = status.head.branch ?? String((status.head.commit ?? "").prefix(7))
+        let existing = Set(branches.filter { !$0.remote }.map(\.name))
+        let model = PaletteModel { [weak self] typed in
+            let name = typed.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return [] }
+            let place = Git.worktreePlace(for: name, beside: main)
+            let isThere = existing.contains(name)
+            let item = PaletteItem(
+                title: isThere ? "Check out \(name) in a new worktree" : "Create the branch \(name) in a new worktree",
+                detail: isThere ? place : "from \(here)   \(place)"
+            ) {
+                self?.doGit("Made a worktree for \(name)", then: { self?.onOpenPath?(place) }) { git, done in
+                    try git.addWorktree(at: place, isThere ? .existing(name) : .branch(name, from: nil), in: workspace, then: done)
+                }
+            }
+            return [PaletteModel.Result(item: item, positions: [])]
+        }
+        gitNaming = model
+        let controller = PaletteController(model: model, theme: theme, placeholder: "Name a branch for the new worktree")
+        controller.onClose = { [weak self] in self?.palette = nil }
+        palette = controller
+        controller.show(over: window)
+    }
+
+    /// Lists the worktrees other than this window's and the
+    /// repository's own; choosing one removes its folder, asking first
+    /// if work in it would be lost. Its branch is kept.
+    @objc public func removeWorktree(_: Any?) {
+        withWorktrees { window, worktrees, workspace in
+            let rows = worktrees.dropFirst().filter { !$0.current }.map { worktree in
+                Self.row(worktree) { [weak window] in
+                    window?.doGitAsking("Removed the worktree \(worktree.name)") { git, agreed, done in
+                        try git.removeWorktree(at: worktree.path, in: workspace, confirmed: agreed, then: done)
+                    }
+                }
+            }
+            window.choose(rows, placeholder: "Remove a worktree", none: "There is no other worktree to remove")
+        }
+    }
+
+    /// Lists the worktrees that are not locked, but for the
+    /// repository's own, which cannot be; choosing one locks it.
+    @objc public func lockWorktree(_: Any?) {
+        withWorktrees { window, worktrees, workspace in
+            let rows = worktrees.dropFirst().filter { $0.locked == nil }.map { worktree in
+                Self.row(worktree) { [weak window] in
+                    window?.doGit("Locked \(worktree.name)") { git, done in
+                        try git.lockWorktree(at: worktree.path, reason: nil, in: workspace, then: done)
+                    }
+                }
+            }
+            window.choose(rows, placeholder: "Lock a worktree", none: "There is no worktree to lock")
+        }
+    }
+
+    /// Lists the worktrees that are locked; choosing one unlocks it.
+    @objc public func unlockWorktree(_: Any?) {
+        withWorktrees { window, worktrees, workspace in
+            let rows = worktrees.filter { $0.locked != nil }.map { worktree in
+                Self.row(worktree) { [weak window] in
+                    window?.doGit("Unlocked \(worktree.name)") { git, done in
+                        try git.unlockWorktree(at: worktree.path, in: workspace, then: done)
+                    }
+                }
+            }
+            window.choose(rows, placeholder: "Unlock a worktree", none: "No worktree is locked")
+        }
+    }
+
+    /// Forgets the worktrees whose folders are gone.
+    @objc public func pruneWorktrees(_: Any?) {
+        guard let workspace else { return }
+        doGit("Forgot the worktrees whose folders are gone") { git, done in
+            try git.pruneWorktrees(in: workspace, then: done)
+        }
+    }
+}

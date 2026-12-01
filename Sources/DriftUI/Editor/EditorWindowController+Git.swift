@@ -24,7 +24,7 @@ extension EditorWindowController {
     /// Asks git something for this window, and has `then` called with
     /// the answer when it comes. Whether it could be asked.
     @discardableResult
-    private func askGit<T>(
+    func askGit<T>(
         _ ask: (Git, @escaping (Result<T, Git.Failure>) -> Void) throws -> Git.RequestID,
         then: @escaping (Result<T, Git.Failure>) -> Void
     ) -> Bool {
@@ -305,14 +305,20 @@ extension EditorWindowController {
     /// of changes while the keyboard is there, else the one in front.
     /// Its path from the repository's top, and whether it is the staged
     /// row of the list that is selected.
-    private func gitTarget() -> (path: String, staged: Bool)? {
+    func gitTarget() -> (path: String, staged: Bool)? {
         if keyboardIsInChanges, let row = changesPanel.list.changes.selected {
             return (row.path, row.section == .staged)
         }
+        return pathInRepository().map { ($0, false) }
+    }
+
+    /// The path of the file in front, from the repository's top. Nil
+    /// if it is in no file, or in one outside the repository.
+    func pathInRepository() -> String? {
         guard let status = gitStatus, let path = (try? editorDocument.info())?.path,
               path.hasPrefix(status.root + "/")
         else { return nil }
-        return (String(path.dropFirst(status.root.count + 1)), false)
+        return String(path.dropFirst(status.root.count + 1))
     }
 
     // MARK: Staging

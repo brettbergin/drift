@@ -28,9 +28,15 @@ servers). A window on a folder in a git repository says which branch
 is checked out, marks in the margin the lines that are not as git's
 index has them (F7 goes to the next), and with Ctrl+Shift+G lists what
 has changed, to stage, unstage, discard, and commit by file or by the
-change the caret is in (M8, under way: a view of a file's changes,
-branches, history, and worktrees are in the engine and not yet in a
-window). The build plan is
+change the caret is in. The Git menu switches, makes, and deletes
+branches, stashes, fetches, pulls, pushes, lists the log and the
+reflog, says who last changed a line, and lists, makes, and removes
+worktrees, each of which opens in a window of its own (M8; a view of
+a file's changes and a drawn graph are owed). The engine can look
+through a folder for the ways by calls from where a request's data
+comes in to SQL, a shell, a file's path, or a template, and write
+them out as SARIF (M9, under way: [docs/flow.md](docs/flow.md); no
+window shows them yet). The build plan is
 [docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
 still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
 
@@ -128,6 +134,8 @@ theme, and `~/.config/drift/theme.toml` changes any of them
     server's life, and reading what servers answer.
   - `drift-git`: the git layer: it runs the git you already have and
     reads what git prints for programs.
+  - `drift-flow`: flow: the ways by calls from sources to sinks, the
+    catalogs that say what those are, and writing paths out.
   - `drift-kernel`: the engine: open documents, named commands, and the
     viewport the shell draws.
   - `drift-ffi`: the C ABI; builds `libdrift.a`.
