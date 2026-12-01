@@ -1,0 +1,1260 @@
+//! The engine's git commands (`git.*`): what `drift-git` can do, asked
+//! for by name.
+//!
+//! **Nothing waits on git.** A command answers at once with the number
+//! of its request. git is run on a thread of its own, and what it said
+//! is an event, taken in when events are asked for (`git.poll`). Only
+//! `git.wait` waits, and it is for tests. What is asked of one
+//! repository is done in the order it was asked, one thing at a time,
+//! so that a commit asked for after a staging finds it staged; what
+//! goes to a remote has a line of its own, so that a slow fetch does
+//! not hold up looking at what has changed.
+//!
+//! **What cannot be undone is asked about first.** A command that
+//! would lose work that is in no commit (discarding changes, dropping a
+//! stash, deleting a branch whose commits are nowhere else, removing a
+//! worktree with changes in it, overwriting a remote's branch, taking
+//! one side of a conflict whole) does nothing unless it is told
+//! `"confirmed": true`. Without that its answer is a question,
+//! `{"confirm": {"message", "detail"}}`, that says what would be lost,
+//! for the shell to put to the person.
+//!
+//! After a command that may have changed a repository, whoever listens
+//! is told so (`{"type": "changed", "workspace"}`), and asks again for
+//! what it shows.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use drift_git::{Change, Error, Git, NewWorktree, Push, Repo, Resolve, Side, graph};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::commands::parse;
+use crate::{CommandError, CommandSpec, Engine};
+
+/// What a piece of work came to.
+enum Answer {
+    /// It was done, or looked up: this is what there is to say.
+    Said(Value),
+    /// It was not done: this is what to ask first.
+    Ask {
+        /// The question.
+        message: String,
+        /// What would be lost.
+        detail: String,
+    },
+}
+
+type Outcome = Result<Answer, Error>;
+
+/// Work to do in a repository.
+type Work = Box<dyn FnOnce(&Repo) -> Outcome + Send>;
+
+/// A piece of work with everything it needs, ready for a thread.
+type Task = Box<dyn FnOnce() -> Done + Send>;
+
+/// A piece of work, finished.
+struct Done {
+    request: u64,
+    workspace: u64,
+    /// Whether it may have changed the repository.
+    changed: bool,
+    outcome: Outcome,
+}
+
+/// Which line of work something joins.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Lane {
+    /// What is done in the repository itself.
+    Here,
+    /// What goes to a remote and may take as long as a network does.
+    Remote,
+}
+
+/// The work git is doing for the engine, and what has come of it.
+pub(crate) struct GitWork {
+    /// Where git is looked for before the search path.
+    folders: Vec<PathBuf>,
+    /// The program to run, if one was named outright.
+    program: Option<PathBuf>,
+    /// What every run is also told. For tests.
+    env: Vec<(String, String)>,
+    /// The git that was found, once it has been looked for.
+    found: Option<Option<Git>>,
+    last_request: u64,
+    /// A thread for each line of work of each repository, by the
+    /// folder it was asked about.
+    lines: HashMap<(PathBuf, Lane), Sender<Task>>,
+    finished: Receiver<Done>,
+    finish: Sender<Done>,
+    /// What has happened and has not yet been handed over.
+    events: VecDeque<Value>,
+}
+
+impl Default for GitWork {
+    fn default() -> Self {
+        let (finish, finished) = mpsc::channel();
+        Self {
+            folders: Vec::new(),
+            program: None,
+            env: Vec::new(),
+            found: None,
+            last_request: 0,
+            lines: HashMap::new(),
+            finished,
+            finish,
+            events: VecDeque::new(),
+        }
+    }
+}
+
+/// How a refusal is told: a word to switch on, and git's or drift's own
+/// words for a person.
+fn refusal(error: &Error) -> Value {
+    let code = match error {
+        Error::NoGit => "no_git",
+        Error::NotARepository(_) => "not_a_repository",
+        Error::Failed(_) => "git_failed",
+        Error::Io(_) => "io",
+        Error::Unreadable(_) => "git_unreadable",
+        Error::Refused(_) => "refused",
+    };
+    json!({"code": code, "message": error.to_string()})
+}
+
+impl GitWork {
+    /// The git to run, looked for the first time it is wanted.
+    fn git(&mut self) -> Option<Git> {
+        if self.found.is_none() {
+            let found = match &self.program {
+                Some(program) => Some(Git::at(program)),
+                None => Git::find(&self.folders),
+            };
+            self.found = Some(found.map(|git| {
+                self.env
+                    .iter()
+                    .fold(git, |git, (key, value)| git.with_env(key, value))
+            }));
+        }
+        self.found.clone().flatten()
+    }
+
+    /// Starts `work` in the repository `folder` is in, on behalf of
+    /// the open folder `workspace`, and gives back the answer to give
+    /// at once: the request's number. `absent` is what to say if the
+    /// folder is in no repository, where that is not a refusal.
+    fn start(
+        &mut self,
+        (workspace, folder): (u64, PathBuf),
+        lane: Lane,
+        changes: bool,
+        absent: Option<Value>,
+        work: Work,
+    ) -> Value {
+        self.last_request += 1;
+        let request = self.last_request;
+        let git = self.git();
+        let root = folder.clone();
+        let task: Task = Box::new(move || {
+            let outcome = match git {
+                None => Err(Error::NoGit),
+                Some(git) => match (Repo::discover(&git, &root), absent) {
+                    (Err(Error::NotARepository(_)), Some(absent)) => Ok(Answer::Said(absent)),
+                    (found, _) => found.and_then(|repo| work(&repo)),
+                },
+            };
+            Done {
+                request,
+                workspace,
+                // Asked about and not done, nothing has changed. Done
+                // or refused part way, something may have.
+                changed: changes && !matches!(outcome, Ok(Answer::Ask { .. })),
+                outcome,
+            }
+        });
+        let finish = self.finish.clone();
+        let line = self.lines.entry((folder, lane)).or_insert_with(|| {
+            let (send, tasks) = mpsc::channel::<Task>();
+            thread::spawn(move || {
+                for task in tasks {
+                    if finish.send(task()).is_err() {
+                        break;
+                    }
+                }
+            });
+            send
+        });
+        // A line whose thread has gone cannot be: it ends only when
+        // this end of it is let go.
+        let _ = line.send(task);
+        json!({"request": request})
+    }
+
+    /// Takes in one finished piece of work as the events it is.
+    fn took(&mut self, done: Done) {
+        self.events.push_back(match &done.outcome {
+            Ok(Answer::Said(result)) => {
+                json!({"type": "answer", "request": done.request, "result": result})
+            }
+            Ok(Answer::Ask { message, detail }) => json!({
+                "type": "answer",
+                "request": done.request,
+                "result": {"confirm": {"message": message, "detail": detail}},
+            }),
+            Err(error) => {
+                json!({"type": "answer", "request": done.request, "error": refusal(error)})
+            }
+        });
+        if done.changed {
+            self.events
+                .push_back(json!({"type": "changed", "workspace": done.workspace}));
+        }
+    }
+
+    /// Takes in everything that has finished.
+    fn take_in(&mut self) {
+        while let Ok(done) = self.finished.try_recv() {
+            self.took(done);
+        }
+    }
+
+    /// Whether `request` has been answered and not yet handed over.
+    fn answered(&self, request: u64) -> bool {
+        self.events
+            .iter()
+            .any(|event| event["type"] == "answer" && event["request"] == request)
+    }
+
+    /// Hands over what has happened.
+    fn hand_over(&mut self) -> Value {
+        json!({"events": self.events.drain(..).collect::<Vec<Value>>()})
+    }
+
+    /// Lets go of the lines of work for `folder`: it is no longer open.
+    pub(crate) fn forget(&mut self, folder: &Path) {
+        self.lines.retain(|(root, _), _| root != folder);
+    }
+}
+
+fn said(value: &impl Serialize) -> Outcome {
+    serde_json::to_value(value)
+        .map(Answer::Said)
+        .map_err(|error| Error::Unreadable(error.to_string()))
+}
+
+/// Done, with nothing to say.
+fn done(_: ()) -> Outcome {
+    Ok(Answer::Said(json!({})))
+}
+
+fn ask(message: String, detail: String) -> Outcome {
+    Ok(Answer::Ask { message, detail })
+}
+
+/// "1 commit", "3 commits".
+fn counted(count: u32, one: &str, many: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {many}")
+    }
+}
+
+const FOR_GOOD: &str = "This cannot be undone.";
+
+impl Engine {
+    /// Starts `work` in the repository the open folder `workspace` is
+    /// in.
+    fn git_start(
+        &mut self,
+        workspace: u64,
+        lane: Lane,
+        changes: bool,
+        work: impl FnOnce(&Repo) -> Outcome + Send + 'static,
+    ) -> Result<Value, CommandError> {
+        let folder = self.workspace(workspace)?.root().to_path_buf();
+        Ok(self
+            .git
+            .start((workspace, folder), lane, changes, None, Box::new(work)))
+    }
+
+    /// Looks something up in the repository.
+    fn git_read(
+        &mut self,
+        workspace: u64,
+        work: impl FnOnce(&Repo) -> Outcome + Send + 'static,
+    ) -> Result<Value, CommandError> {
+        self.git_start(workspace, Lane::Here, false, work)
+    }
+
+    /// Does something to the repository.
+    fn git_do(
+        &mut self,
+        workspace: u64,
+        work: impl FnOnce(&Repo) -> Outcome + Send + 'static,
+    ) -> Result<Value, CommandError> {
+        self.git_start(workspace, Lane::Here, true, work)
+    }
+}
+
+#[derive(Deserialize)]
+struct In {
+    workspace: u64,
+}
+
+#[derive(Deserialize)]
+struct ConfigureArgs {
+    /// The folders to look for git in, before the search path.
+    path: Option<Vec<String>>,
+    /// The program to run, wherever it is.
+    program: Option<String>,
+    /// What every run of git is also told. For tests, which keep a
+    /// person's own settings out of what they make.
+    env: Option<HashMap<String, String>>,
+}
+
+/// Says where git is, or is to be looked for.
+fn git_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ConfigureArgs { path, program, env } = parse(args)?;
+    let git = &mut engine.git;
+    if let Some(path) = path {
+        git.folders = path.into_iter().map(PathBuf::from).collect();
+    }
+    if let Some(program) = program {
+        git.program = Some(PathBuf::from(program));
+    }
+    if let Some(env) = env {
+        git.env = env.into_iter().collect();
+        git.env.sort();
+    }
+    git.found = None;
+    Ok(Value::Null)
+}
+
+/// Where the checkout is and what has changed in it. A folder that is
+/// in no repository answers `{"repository": false}`.
+fn git_status(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    let folder = engine.workspace(workspace)?.root().to_path_buf();
+    let work: Work = Box::new(|repo| {
+        let status = repo.status()?;
+        Ok(Answer::Said(json!({
+            "repository": true,
+            "root": repo.root(),
+            "head": status.head,
+            "entries": status.entries,
+        })))
+    });
+    Ok(engine.git.start(
+        (workspace, folder),
+        Lane::Here,
+        false,
+        Some(json!({"repository": false})),
+        work,
+    ))
+}
+
+#[derive(Deserialize)]
+struct DiffArgs {
+    workspace: u64,
+    path: String,
+    /// What is staged, rather than what is not.
+    #[serde(default)]
+    staged: bool,
+}
+
+fn git_diff(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DiffArgs {
+        workspace,
+        path,
+        staged,
+    } = parse(args)?;
+    let side = if staged { Side::Index } else { Side::Worktree };
+    engine.git_read(workspace, move |repo| said(&repo.diff(&path, side)?))
+}
+
+#[derive(Deserialize)]
+struct PathsArgs {
+    workspace: u64,
+    paths: Vec<String>,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+fn borrowed(paths: &[String]) -> Vec<&str> {
+    paths.iter().map(String::as_str).collect()
+}
+
+fn git_stage(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let PathsArgs {
+        workspace, paths, ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.stage(&borrowed(&paths)).and_then(done)
+    })
+}
+
+fn git_unstage(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let PathsArgs {
+        workspace, paths, ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.unstage(&borrowed(&paths)).and_then(done)
+    })
+}
+
+fn git_stage_all(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_do(workspace, |repo| repo.stage_all().and_then(done))
+}
+
+fn git_unstage_all(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_do(workspace, |repo| repo.unstage_all().and_then(done))
+}
+
+#[derive(Deserialize)]
+struct HunkArgs {
+    workspace: u64,
+    path: String,
+    /// Which hunk of the file's changes, from 0.
+    hunk: usize,
+    /// Which lines of the hunk, counting every one of its lines from 0.
+    #[serde(default)]
+    lines: Vec<usize>,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+fn git_stage_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HunkArgs {
+        workspace,
+        path,
+        hunk,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.stage_hunk(&path, hunk).and_then(done)
+    })
+}
+
+fn git_unstage_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HunkArgs {
+        workspace,
+        path,
+        hunk,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.unstage_hunk(&path, hunk).and_then(done)
+    })
+}
+
+fn git_stage_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HunkArgs {
+        workspace,
+        path,
+        hunk,
+        lines,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.stage_lines(&path, hunk, &lines).and_then(done)
+    })
+}
+
+fn git_unstage_lines(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HunkArgs {
+        workspace,
+        path,
+        hunk,
+        lines,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.unstage_lines(&path, hunk, &lines).and_then(done)
+    })
+}
+
+/// Throws away what is not staged of some files. Asks first.
+fn git_discard(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let PathsArgs {
+        workspace,
+        paths,
+        confirmed,
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        if confirmed {
+            return repo.discard(&borrowed(&paths)).and_then(done);
+        }
+        let status = repo.status()?;
+        let unknown: Vec<&str> = paths
+            .iter()
+            .map(String::as_str)
+            .filter(|path| {
+                status
+                    .entries
+                    .iter()
+                    .any(|entry| entry.path == *path && entry.worktree == Change::Untracked)
+            })
+            .collect();
+        let message = match paths.as_slice() {
+            [one] => format!("Discard the changes to {one}?"),
+            many => format!("Discard the changes to {} files?", many.len()),
+        };
+        let mut detail = String::new();
+        if unknown.len() < paths.len() {
+            detail.push_str("What git knows goes back to what is staged. ");
+        }
+        match unknown.as_slice() {
+            [] => {}
+            [one] => detail.push_str(&format!("{one} is not known to git and will be deleted. ")),
+            many => detail.push_str(&format!(
+                "{} are not known to git and will be deleted. ",
+                many.join(", ")
+            )),
+        }
+        ask(message, detail + FOR_GOOD)
+    })
+}
+
+/// Throws away one hunk of what is not staged of a file. Asks first.
+fn git_discard_hunk(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HunkArgs {
+        workspace,
+        path,
+        hunk,
+        confirmed,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        if confirmed {
+            return repo.discard_hunk(&path, hunk).and_then(done);
+        }
+        ask(
+            format!("Discard this change to {path}?"),
+            format!("Its lines go back to what is staged. {FOR_GOOD}"),
+        )
+    })
+}
+
+#[derive(Deserialize)]
+struct CommitArgs {
+    workspace: u64,
+    message: String,
+    /// Put it in place of the last commit.
+    #[serde(default)]
+    amend: bool,
+}
+
+/// Commits what is staged. Its answer is the commit.
+fn git_commit(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CommitArgs {
+        workspace,
+        message,
+        amend,
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| said(&repo.commit(&message, amend)?))
+}
+
+fn usual_count() -> usize {
+    200
+}
+
+#[derive(Deserialize)]
+struct LogArgs {
+    workspace: u64,
+    #[serde(default = "usual_count")]
+    count: usize,
+    #[serde(default)]
+    skip: usize,
+    /// Of every branch, not only the one checked out.
+    #[serde(default)]
+    all: bool,
+    /// Only the commits that changed this file.
+    path: Option<String>,
+}
+
+/// The log, and where each of its commits goes in a drawing of it.
+fn git_log(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let LogArgs {
+        workspace,
+        count,
+        skip,
+        all,
+        path,
+    } = parse(args)?;
+    engine.git_read(workspace, move |repo| {
+        let commits = repo.log(count, skip, all, path.as_deref())?;
+        said(&json!({"graph": graph(&commits), "commits": commits}))
+    })
+}
+
+#[derive(Deserialize)]
+struct BlameArgs {
+    workspace: u64,
+    path: String,
+    /// The open document to lay to commits as it is now, saved or not,
+    /// in place of the file as it is on disk.
+    doc: Option<u64>,
+}
+
+fn git_blame(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let BlameArgs {
+        workspace,
+        path,
+        doc,
+    } = parse(args)?;
+    // A copy of the text as it is now: a pointer, not the text.
+    let text = match doc {
+        Some(doc) => Some(engine.document_mut(doc)?.buffer.text().clone()),
+        None => None,
+    };
+    engine.git_read(workspace, move |repo| {
+        let text = text.map(|text| text.to_string());
+        let lines = repo.blame(&path, text.as_ref().map(String::as_bytes))?;
+        said(&json!({"lines": lines}))
+    })
+}
+
+#[derive(Deserialize)]
+struct CountArgs {
+    workspace: u64,
+    #[serde(default = "usual_count")]
+    count: usize,
+}
+
+fn git_reflog(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CountArgs { workspace, count } = parse(args)?;
+    engine.git_read(workspace, move |repo| {
+        said(&json!({"entries": repo.reflog(count)?}))
+    })
+}
+
+fn git_branches(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_read(workspace, |repo| {
+        said(&json!({"branches": repo.branches()?}))
+    })
+}
+
+#[derive(Deserialize)]
+struct BranchArgs {
+    workspace: u64,
+    name: String,
+    /// The commit or branch to start a new branch from.
+    base: Option<String>,
+    /// Check a new branch out once it is made.
+    #[serde(default)]
+    switch: bool,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+fn git_branch_create(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let BranchArgs {
+        workspace,
+        name,
+        base,
+        switch,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.create_branch(&name, base.as_deref(), switch)
+            .and_then(done)
+    })
+}
+
+fn git_switch(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let BranchArgs {
+        workspace, name, ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| repo.switch(&name).and_then(done))
+}
+
+/// Deletes a branch. Asks first if it has commits that are nowhere
+/// else.
+fn git_branch_delete(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let BranchArgs {
+        workspace,
+        name,
+        confirmed,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        let lost = repo.unmerged_commits(&name)?;
+        if lost > 0 && !confirmed {
+            let commits = counted(lost, "commit is", "commits are");
+            return ask(
+                format!("Delete the branch {name}?"),
+                format!("{commits} on no other branch and would be lost. {FOR_GOOD}"),
+            );
+        }
+        // Nothing is lost, or it has been asked about: either way it
+        // is not git's to refuse on that account.
+        repo.delete_branch(&name, true).and_then(done)
+    })
+}
+
+#[derive(Deserialize)]
+struct RenameArgs {
+    workspace: u64,
+    from: String,
+    to: String,
+}
+
+fn git_branch_rename(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let RenameArgs {
+        workspace,
+        from,
+        to,
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.rename_branch(&from, &to).and_then(done)
+    })
+}
+
+fn git_stashes(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_read(workspace, |repo| said(&json!({"stashes": repo.stashes()?})))
+}
+
+#[derive(Deserialize)]
+struct StashArgs {
+    workspace: u64,
+    /// What to say of it.
+    message: Option<String>,
+    /// Put away the files git does not know too.
+    #[serde(default)]
+    untracked: bool,
+}
+
+/// Puts away what has changed. Says whether there was anything.
+fn git_stash(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let StashArgs {
+        workspace,
+        message,
+        untracked,
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        said(&json!({"stashed": repo.stash(message.as_deref(), untracked)?}))
+    })
+}
+
+#[derive(Deserialize)]
+struct StashedArgs {
+    workspace: u64,
+    /// Which stash, the newest 0.
+    index: usize,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+fn git_stash_apply(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let StashedArgs {
+        workspace, index, ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.stash_apply(index).and_then(done)
+    })
+}
+
+fn git_stash_pop(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let StashedArgs {
+        workspace, index, ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| repo.stash_pop(index).and_then(done))
+}
+
+/// Lets a stash go. Asks first.
+fn git_stash_drop(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let StashedArgs {
+        workspace,
+        index,
+        confirmed,
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        if confirmed {
+            return repo.stash_drop(index).and_then(done);
+        }
+        let Some(stash) = repo.stashes()?.into_iter().nth(index) else {
+            return Err(Error::Refused("there is no such stash".to_string()));
+        };
+        ask(
+            format!("Drop {}: {}?", stash.name, stash.message),
+            format!("What it holds is in no branch. {FOR_GOOD}"),
+        )
+    })
+}
+
+fn git_fetch(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_start(workspace, Lane::Remote, true, |repo| {
+        repo.fetch().and_then(done)
+    })
+}
+
+fn git_pull(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_start(workspace, Lane::Remote, true, |repo| {
+        repo.pull().and_then(done)
+    })
+}
+
+#[derive(Deserialize)]
+struct PushArgs {
+    workspace: u64,
+    /// Overwrite what the remote has, if it is still what was last
+    /// seen there. There is no overwriting without that check.
+    #[serde(default)]
+    force: bool,
+    /// Push to a branch of the same name, and follow it.
+    #[serde(default)]
+    set_upstream: bool,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// Pushes the branch that is checked out. Asks first if told to
+/// overwrite.
+fn git_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let PushArgs {
+        workspace,
+        force,
+        set_upstream,
+        confirmed,
+    } = parse(args)?;
+    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+        if force && !confirmed {
+            let head = repo.status()?.head;
+            let Some(upstream) = head.upstream else {
+                return Err(Error::Refused(
+                    "this branch follows no branch on a remote, so there is nothing to overwrite"
+                        .to_string(),
+                ));
+            };
+            let detail = if head.behind == 0 {
+                "Nothing that has been fetched from it would be lost. If it has changed since \
+                 it was last fetched, git refuses."
+                    .to_string()
+            } else {
+                let commits = counted(head.behind, "commit there is", "commits there are");
+                format!(
+                    "{commits} not here and would be removed from it. If it has changed since \
+                     it was last fetched, git refuses."
+                )
+            };
+            return ask(format!("Overwrite {upstream} with what is here?"), detail);
+        }
+        let how = match (force, set_upstream) {
+            (true, _) => Push::ForceWithLease,
+            (false, true) => Push::SetUpstream,
+            (false, false) => Push::Plain,
+        };
+        repo.push(how).and_then(done)
+    })
+}
+
+fn git_worktrees(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_read(workspace, |repo| {
+        said(&json!({"worktrees": repo.worktrees()?}))
+    })
+}
+
+#[derive(Deserialize)]
+struct WorktreeAddArgs {
+    workspace: u64,
+    /// The folder to make it in.
+    path: String,
+    /// A new branch to make for it.
+    branch: Option<String>,
+    /// Where to start that branch from.
+    base: Option<String>,
+    /// A branch there already is, to check out in it.
+    existing: Option<String>,
+    /// A commit to check out in it by itself.
+    detached: Option<String>,
+}
+
+/// Makes a worktree: on a new `branch` (from `base`), of an `existing`
+/// branch, or of a commit `detached`. One of the three.
+fn git_worktree_add(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WorktreeAddArgs {
+        workspace,
+        path,
+        branch,
+        base,
+        existing,
+        detached,
+    } = parse(args)?;
+    let new = match (branch, existing, detached) {
+        (Some(name), None, None) => NewWorktree::Branch { name, base },
+        (None, Some(branch), None) => NewWorktree::Existing(branch),
+        (None, None, Some(commit)) => NewWorktree::Detached(commit),
+        _ => {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "a new worktree is on a new \"branch\", an \"existing\" one, or a commit \
+                 \"detached\": one of the three",
+            ));
+        }
+    };
+    engine.git_do(workspace, move |repo| {
+        repo.add_worktree(Path::new(&path), &new).and_then(done)
+    })
+}
+
+#[derive(Deserialize)]
+struct WorktreeArgs {
+    workspace: u64,
+    path: String,
+    /// Why it is being locked.
+    reason: Option<String>,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// Removes a worktree's folder. Asks first if work in it would be
+/// lost.
+fn git_worktree_remove(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WorktreeArgs {
+        workspace,
+        path,
+        confirmed,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        let changes = repo
+            .worktrees()?
+            .iter()
+            .find(|worktree| worktree.path == path)
+            .map_or(0, |worktree| worktree.changes);
+        if changes > 0 && !confirmed {
+            let files = counted(changes, "file in it has", "files in it have");
+            return ask(
+                format!("Remove the worktree at {path}?"),
+                format!("{files} changes that are in no commit, and would be lost. {FOR_GOOD}"),
+            );
+        }
+        repo.remove_worktree(Path::new(&path), changes > 0)
+            .and_then(done)
+    })
+}
+
+fn git_worktree_prune(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_do(workspace, |repo| repo.prune_worktrees().and_then(done))
+}
+
+fn git_worktree_lock(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WorktreeArgs {
+        workspace,
+        path,
+        reason,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.lock_worktree(Path::new(&path), reason.as_deref())
+            .and_then(done)
+    })
+}
+
+fn git_worktree_unlock(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WorktreeArgs {
+        workspace, path, ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.unlock_worktree(Path::new(&path)).and_then(done)
+    })
+}
+
+#[derive(Deserialize)]
+struct ResolveArgs {
+    workspace: u64,
+    path: String,
+    /// `ours` or `theirs`.
+    side: String,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// Settles a conflict by taking one side of it whole. Asks first.
+fn git_resolve(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ResolveArgs {
+        workspace,
+        path,
+        side,
+        confirmed,
+    } = parse(args)?;
+    let (with, whose) = match side.as_str() {
+        "ours" => (Resolve::Ours, "our"),
+        "theirs" => (Resolve::Theirs, "their"),
+        _ => {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "a side is \"ours\" or \"theirs\"",
+            ));
+        }
+    };
+    engine.git_do(workspace, move |repo| {
+        if confirmed {
+            return repo.resolve(&path, with).and_then(done);
+        }
+        ask(
+            format!("Take {whose} side of {path} whole?"),
+            format!(
+                "What the other side changed in it, and anything typed in it since the merge \
+                 stopped, is replaced. {FOR_GOOD}"
+            ),
+        )
+    })
+}
+
+/// What has happened since events were last asked for: answers, and
+/// repositories that may have changed.
+fn git_poll(engine: &mut Engine, _: Value) -> Result<Value, CommandError> {
+    engine.git.take_in();
+    Ok(engine.git.hand_over())
+}
+
+fn usual_wait() -> u64 {
+    20_000
+}
+
+#[derive(Deserialize)]
+struct WaitArgs {
+    /// The request to wait for. Without one, anything.
+    request: Option<u64>,
+    #[serde(default = "usual_wait")]
+    timeout_ms: u64,
+}
+
+/// Does not answer until a request has been answered (or, with none
+/// named, until something has happened), or the time is up. For tests;
+/// a window asks `git.poll` on a timer.
+fn git_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WaitArgs {
+        request,
+        timeout_ms,
+    } = parse(args)?;
+    let until = Instant::now() + Duration::from_millis(timeout_ms);
+    let git = &mut engine.git;
+    loop {
+        git.take_in();
+        let ready = match request {
+            Some(request) => git.answered(request),
+            None => !git.events.is_empty(),
+        };
+        let left = until.saturating_duration_since(Instant::now());
+        if ready || left.is_zero() {
+            return Ok(git.hand_over());
+        }
+        if let Ok(done) = git.finished.recv_timeout(left) {
+            git.took(done);
+        }
+    }
+}
+
+/// The git commands.
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "git.blame",
+        title: "Blame",
+        run: git_blame,
+    },
+    CommandSpec {
+        name: "git.branch_create",
+        title: "New Branch",
+        run: git_branch_create,
+    },
+    CommandSpec {
+        name: "git.branch_delete",
+        title: "Delete Branch",
+        run: git_branch_delete,
+    },
+    CommandSpec {
+        name: "git.branch_rename",
+        title: "Rename Branch",
+        run: git_branch_rename,
+    },
+    CommandSpec {
+        name: "git.branches",
+        title: "List Branches",
+        run: git_branches,
+    },
+    CommandSpec {
+        name: "git.commit",
+        title: "Commit",
+        run: git_commit,
+    },
+    CommandSpec {
+        name: "git.configure",
+        title: "Say Where git Is",
+        run: git_configure,
+    },
+    CommandSpec {
+        name: "git.diff",
+        title: "Changes to a File",
+        run: git_diff,
+    },
+    CommandSpec {
+        name: "git.discard",
+        title: "Discard Changes",
+        run: git_discard,
+    },
+    CommandSpec {
+        name: "git.discard_hunk",
+        title: "Discard a Change",
+        run: git_discard_hunk,
+    },
+    CommandSpec {
+        name: "git.fetch",
+        title: "Fetch",
+        run: git_fetch,
+    },
+    CommandSpec {
+        name: "git.log",
+        title: "Log",
+        run: git_log,
+    },
+    CommandSpec {
+        name: "git.poll",
+        title: "What git Has Said",
+        run: git_poll,
+    },
+    CommandSpec {
+        name: "git.pull",
+        title: "Pull",
+        run: git_pull,
+    },
+    CommandSpec {
+        name: "git.push",
+        title: "Push",
+        run: git_push,
+    },
+    CommandSpec {
+        name: "git.reflog",
+        title: "Where the Checkout Has Been",
+        run: git_reflog,
+    },
+    CommandSpec {
+        name: "git.resolve",
+        title: "Take One Side of a Conflict",
+        run: git_resolve,
+    },
+    CommandSpec {
+        name: "git.stage",
+        title: "Stage",
+        run: git_stage,
+    },
+    CommandSpec {
+        name: "git.stage_all",
+        title: "Stage Everything",
+        run: git_stage_all,
+    },
+    CommandSpec {
+        name: "git.stage_hunk",
+        title: "Stage a Change",
+        run: git_stage_hunk,
+    },
+    CommandSpec {
+        name: "git.stage_lines",
+        title: "Stage Lines",
+        run: git_stage_lines,
+    },
+    CommandSpec {
+        name: "git.stash",
+        title: "Stash",
+        run: git_stash,
+    },
+    CommandSpec {
+        name: "git.stash_apply",
+        title: "Apply a Stash",
+        run: git_stash_apply,
+    },
+    CommandSpec {
+        name: "git.stash_drop",
+        title: "Drop a Stash",
+        run: git_stash_drop,
+    },
+    CommandSpec {
+        name: "git.stash_pop",
+        title: "Pop a Stash",
+        run: git_stash_pop,
+    },
+    CommandSpec {
+        name: "git.stashes",
+        title: "List Stashes",
+        run: git_stashes,
+    },
+    CommandSpec {
+        name: "git.status",
+        title: "What Has Changed",
+        run: git_status,
+    },
+    CommandSpec {
+        name: "git.switch",
+        title: "Switch Branch",
+        run: git_switch,
+    },
+    CommandSpec {
+        name: "git.unstage",
+        title: "Unstage",
+        run: git_unstage,
+    },
+    CommandSpec {
+        name: "git.unstage_all",
+        title: "Unstage Everything",
+        run: git_unstage_all,
+    },
+    CommandSpec {
+        name: "git.unstage_hunk",
+        title: "Unstage a Change",
+        run: git_unstage_hunk,
+    },
+    CommandSpec {
+        name: "git.unstage_lines",
+        title: "Unstage Lines",
+        run: git_unstage_lines,
+    },
+    CommandSpec {
+        name: "git.wait",
+        title: "Wait for git",
+        run: git_wait,
+    },
+    CommandSpec {
+        name: "git.worktree_add",
+        title: "New Worktree",
+        run: git_worktree_add,
+    },
+    CommandSpec {
+        name: "git.worktree_lock",
+        title: "Lock a Worktree",
+        run: git_worktree_lock,
+    },
+    CommandSpec {
+        name: "git.worktree_prune",
+        title: "Prune Worktrees",
+        run: git_worktree_prune,
+    },
+    CommandSpec {
+        name: "git.worktree_remove",
+        title: "Remove a Worktree",
+        run: git_worktree_remove,
+    },
+    CommandSpec {
+        name: "git.worktree_unlock",
+        title: "Unlock a Worktree",
+        run: git_worktree_unlock,
+    },
+    CommandSpec {
+        name: "git.worktrees",
+        title: "List Worktrees",
+        run: git_worktrees,
+    },
+];

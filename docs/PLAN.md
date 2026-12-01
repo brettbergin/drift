@@ -24,7 +24,10 @@ it, what it is, and what could be typed, and makes their renames,
 fixes, and formatting. It has run against clangd and sourcekit-lsp,
 which this Mac has. The Python and TypeScript servers the exit names
 are not installed, and drift does not fetch servers, so that clause
-has not run. What it owes is under M7. Spike reports are in
+has not run. What it owes is under M7. M8 is under way: the engine
+can do what section 7.8 lists by running git (`git.*`), and each thing
+it does is checked against git itself doing the same in a twin
+repository; nothing in the editor uses it yet. Spike reports are in
 [spikes/](spikes/).
 
 ## 1. Summary
@@ -543,6 +546,50 @@ As built, the editor's half:
   lock. One window per worktree.
 - **Guard rails:** destructive actions confirm first and say what is
   lost; push never uses raw `--force`, only `--force-with-lease`.
+
+As built so far, the engine's half:
+
+- It is `engine/crates/drift-git` (running git, and reading what it
+  prints) and the kernel's `git.*` commands. git is found on the search
+  path, or where `git.configure` says, and is never bundled.
+- **Only what git prints for programs is read**: `status
+  --porcelain=v2 -z`, `worktree list --porcelain -z`, `blame
+  --porcelain`, `for-each-ref` and `log` told what to print, and
+  `diff` as a patch. What git says to people is passed on as it is and
+  never parsed. Every run is told there is no terminal to ask at and
+  no editor to wait for.
+- **Nothing waits on git.** A `git.*` command answers at once with a
+  number; git runs on a thread of its own and what it said is an event
+  (`git.poll`). What is asked of one repository is done in the order
+  asked, one thing at a time; what goes to a remote has a line of its
+  own. After anything that may have changed a repository, whoever
+  listens is told so.
+- **What cannot be undone is asked about first, by the engine.** A
+  command that would lose work that is in no commit does nothing
+  without `"confirmed": true`: it answers with a question that says
+  what would be lost. Discarding changes, dropping a stash, taking one
+  side of a conflict whole, and overwriting a remote's branch always
+  ask. Deleting a branch asks if it has commits nothing else points
+  at, and says how many. Removing a worktree asks if files in it have
+  changes, and says how many. So a shell cannot forget to ask.
+- **A push that overwrites is `--force-with-lease`**, and there is no
+  way to ask for a bare force: a test runs a git that writes down what
+  it is told and looks. The lease is as fresh as the last fetch. drift
+  never fetches by itself; if it ever does, `--force-if-includes` has
+  to come with that.
+- **A hunk is staged with git's own patch for it** (`diff`, then
+  `apply --cached`), and some lines of a hunk with that patch rewritten
+  so that the lines not chosen are left as they are. Not `cat-file
+  --batch`, which the plan named: a file's text is asked for with one
+  `cat-file` at a time.
+- **drift has a comparison of its own** (`changed`, `within`) for text
+  that is in an editor and in no file: the fewest lines that differ
+  (Myers' method), until there are more than a thousand, when
+  everything from the first difference to the last is one change.
+- **The graph** gives each commit a column. A line goes straight down
+  to a commit's first parent, another parent takes the line already
+  waiting for it or a free column, and lines waiting for the same
+  commit meet at it.
 
 ### 7.9 Quick Look and Quick Edit (M6)
 
@@ -1231,6 +1278,39 @@ Still owed by the half that needs no server:
 Exit: in scripted fixture repos, status, staging by hunk, commit, branch,
 stash, and every worktree operation produce the same repository state as
 the equivalent git commands; destructive actions always confirm.
+
+Under way. Built, in the engine: the git layer (section 7.8). The exit
+is its tests: each of staging and unstaging (a file, a hunk, some
+lines), discarding, commits and amending, branches, stashes, every
+worktree operation, fetch, pull, and push is done by drift in one
+fixture repository and by git itself in its twin, and the two must end
+up with the same refs, index, status, stashes, worktrees, and files
+(`engine/crates/drift-git/tests`). Status is read from git's second
+format and checked against its first. Each destructive command is
+tested to change nothing until it is told it was asked about
+(`engine/crates/drift-kernel/tests/git.rs`). **The editor does not use
+any of it yet**: no window shows a branch or a change.
+
+Still owed by the engine's half:
+- **Nothing marks the lines of an open file that have changed.** The
+  comparison is built and nothing calls it; a line carries no such
+  mark across the seam.
+- **The changes inside a line are not given with a diff.** `within` is
+  built; `git.diff` does not use it.
+- **A fetch, a pull, or a push cannot be called off**, and says
+  nothing of how far it has got.
+- **The log has never been timed.** It asks git for commits before
+  their parents (`--topo-order`), which on a very large history with
+  no commit graph file is slow for the first page.
+- **What reads git's output has not been fuzzed**, which section 10
+  asks for.
+- **A conflict can only be settled whole**, one side or the other.
+- **Some lines of a hunk at a file's last line**, where that line has
+  no line ending, may make a patch git refuses.
+- **A name that is not UTF-8 is shown as best it can be** and cannot
+  be staged by that name.
+- **Submodules, tags, and a stash of some files only** are not there.
+- **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.
 Exit: for small deliberately vulnerable fixture apps (Flask and Express

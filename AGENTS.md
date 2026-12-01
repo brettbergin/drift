@@ -85,6 +85,19 @@ staged last and does not notice Rust changes. Rust comes from rustup
 - **Nothing waits on a language server.** An `lsp.*` request answers
   with a number and its answer is an event (`lsp.poll`). `lsp.wait` is
   for tests.
+- **Nothing waits on git either, and git is the one already here.** A
+  `git.*` command answers with a number and its answer is an event
+  (`git.poll`); `git.wait` is for tests. `drift-git` runs the installed
+  git and reads only what git prints for programs. Its tests make
+  their own repositories in temporary folders and run git with an
+  environment of their own (`tests/common`): a test never touches this
+  repository and never reads this Mac's git settings.
+- **What cannot be undone is asked about first, in the engine.** A
+  `git.*` command that would lose work that is in no commit does
+  nothing without `"confirmed": true` and answers with the question to
+  ask, saying what would be lost. Write a new one the same way, with a
+  test that asking changes nothing. Nothing may tell git to force a
+  push except with `--force-with-lease`.
 - **A language's files are previewed because its pack says so.** The
   types the Quick Look extension is offered, the types the app
   declares, and what it opens are built into the bundle from the

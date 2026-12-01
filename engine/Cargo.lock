@@ -74,10 +74,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "drift-git"
+version = "0.0.1"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "drift-kernel"
 version = "0.0.1"
 dependencies = [
  "drift-buffer",
+ "drift-git",
  "drift-lsp",
  "drift-rope",
  "drift-syntax",

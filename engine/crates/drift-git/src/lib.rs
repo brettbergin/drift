@@ -1,0 +1,37 @@
+//! drift's git layer.
+//!
+//! It runs the git a person already has and reads what git says: the
+//! formats git makes for programs (`status --porcelain=v2`, `worktree
+//! list --porcelain`, `blame --porcelain`, a log told what to print),
+//! never the words it writes for people. So hooks, signing,
+//! credentials, and settings do here exactly what they do in a
+//! terminal, and nothing here has to agree with git about what a
+//! repository is.
+//!
+//! - [`Git`] is the program. [`Repo`] is one repository as seen from
+//!   one of its worktrees: what has changed, staging by file, hunk, or
+//!   line, commits, branches, stashes, remotes, worktrees.
+//! - [`FileDiff`] is a file's changes as git shows them, and writes the
+//!   patch for one hunk or for some of its lines.
+//! - [`changed`] and [`within`] are drift's own comparison of two
+//!   texts, for what is in an editor and in no file yet.
+//! - [`graph`] lays a log out as columns.
+//!
+//! Nothing here asks before it destroys. What cannot be undone says so
+//! in its documentation, and whoever calls it asks first.
+
+mod diff;
+mod lines;
+mod log;
+mod repo;
+mod run;
+mod status;
+
+pub use diff::{Direction, FileDiff, Hunk, Line, LineKind};
+pub use lines::{Changed, ChangedKind, changed, within};
+pub use log::{Commit, GraphRow, graph};
+pub use repo::{
+    BlameLine, Branch, NewWorktree, Push, ReflogEntry, Repo, Resolve, Side, Stash, Worktree,
+};
+pub use run::{Error, Failure, Git};
+pub use status::{Change, Entry, Head, Status};

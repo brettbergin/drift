@@ -65,6 +65,16 @@ struct ServerAssistTests {
         try controller.servers.wait(for: request, timeout: 10)
     }
 
+    /// Takes in what the server says until it has said what is wrong
+    /// with the file in front. A server says that when it likes: once
+    /// it is running is not yet once it has said.
+    private func heardWhatIsWrong(_ controller: EditorWindowController) throws {
+        let deadline = Date().addingTimeInterval(10)
+        while try controller.servers.diagnostics(of: controller.editorDocument).isEmpty, Date() < deadline {
+            try controller.servers.waitForEvents(timeout: 0.2) { _ in true }
+        }
+    }
+
     /// The requests of one kind the server has been sent.
     private func asked(_ method: String, of folder: ServedFolder) -> [[String: Any]] {
         folder.sent(until: method).filter { $0["method"] as? String == method }
@@ -135,7 +145,7 @@ struct ServerAssistTests {
         let (controller, _) = try window(
             capabilities: "{\"hoverProvider\": true}", replies: hovering("{\"contents\": \"a thing\"}"), after: wrong
         )
-        _ = try controller.servers.pump()
+        try heardWhatIsWrong(controller)
         controller.goTo(TextPosition(line: 1, column: 8))
         controller.showHover(nil)
         #expect(controller.isShowingTip, "what is wrong is known already")
@@ -145,7 +155,7 @@ struct ServerAssistTests {
 
         // And where the server has nothing to say of the name.
         let (quiet, _) = try window(capabilities: "{\"hoverProvider\": true}", replies: hovering("null"), after: wrong)
-        _ = try quiet.servers.pump()
+        try heardWhatIsWrong(quiet)
         quiet.goTo(TextPosition(line: 1, column: 8))
         quiet.showHover(nil)
         try answered(quiet)

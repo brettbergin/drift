@@ -87,6 +87,8 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     engine.workspaces.remove(&workspace);
     // The servers started for it have nothing left to serve.
     engine.lsp_folder_closing(&root);
+    // Nor is there anything more to ask git about it.
+    engine.git.forget(&root);
     // And what its files define: letting go of that calls off any pass
     // over them.
     engine.symbols.remove(&workspace);

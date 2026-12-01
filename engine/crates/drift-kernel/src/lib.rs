@@ -21,6 +21,7 @@ mod commands;
 mod document;
 mod estimate;
 mod fold;
+mod git;
 mod lsp;
 mod search;
 mod symbols;
@@ -143,6 +144,8 @@ pub struct Engine {
     /// The language servers that have been started, and what has been
     /// asked of them.
     lsp: lsp::Lsp,
+    /// What git has been asked to do, and what has come of it.
+    git: git::GitWork,
 }
 
 impl Default for Engine {
@@ -166,12 +169,14 @@ impl Engine {
             highlights: BTreeMap::new(),
             symbols: BTreeMap::new(),
             lsp: lsp::Lsp::default(),
+            git: git::GitWork::default(),
         };
         for command in commands::BUILT_IN
             .iter()
             .chain(workspace::COMMANDS)
             .chain(search::COMMANDS)
             .chain(fold::COMMANDS)
+            .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)
             .chain(lsp::COMMANDS)
         {

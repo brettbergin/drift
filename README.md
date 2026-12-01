@@ -118,6 +118,10 @@ theme, and `~/.config/drift/theme.toml` changes any of them
   - `drift-workspace`: an open folder: its tree, its list of files,
     the matcher that finds one by typing, and what kind of project it
     is.
+  - `drift-lsp`: the language server client: how messages travel, one
+    server's life, and reading what servers answer.
+  - `drift-git`: the git layer: it runs the git you already have and
+    reads what git prints for programs.
   - `drift-kernel`: the engine: open documents, named commands, and the
     viewport the shell draws.
   - `drift-ffi`: the C ABI; builds `libdrift.a`.

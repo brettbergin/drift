@@ -1,0 +1,350 @@
+//! A file's changes as git shows them (`git diff`): read into hunks and
+//! lines, and written back as a patch of one hunk or of some of its
+//! lines, which is what staging less than a whole file is made of.
+
+use serde::Serialize;
+
+/// What a line of a hunk is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineKind {
+    /// The same on both sides.
+    Context,
+    /// Only on the new side.
+    Added,
+    /// Only on the old side.
+    Removed,
+}
+
+/// One line of a hunk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Line {
+    /// Which side it is on.
+    pub kind: LineKind,
+    /// Its text, to show: without its line ending.
+    pub text: String,
+    /// Whether it is the last line of its file and has no line ending.
+    pub no_newline: bool,
+    /// Its text as git gave it, byte for byte, without the final line
+    /// feed: what a patch is written from.
+    #[serde(skip)]
+    pub raw: Vec<u8>,
+}
+
+/// A stretch of a file that changed, with the lines around it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Hunk {
+    /// The first line of the old side it covers, from 1.
+    pub old_start: u32,
+    /// How many lines of the old side it covers.
+    pub old_count: u32,
+    /// The first line of the new side it covers, from 1.
+    pub new_start: u32,
+    /// How many lines of the new side it covers.
+    pub new_count: u32,
+    /// What git says it is inside of: a function's first line.
+    pub section: String,
+    /// Its lines, in order.
+    pub lines: Vec<Line>,
+}
+
+/// Which way a patch of some lines is meant to be put on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// Onto what has none of the hunk's changes yet, to give it those
+    /// lines' changes: staging.
+    Forward,
+    /// Backwards, off what has all of the hunk's changes, to take
+    /// those lines' changes back: unstaging.
+    Reverse,
+}
+
+/// The changes to one file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct FileDiff {
+    /// The file, from the repository's top folder.
+    pub path: String,
+    /// What it was called, if it was renamed.
+    pub from: Option<String>,
+    /// Everything git says of the file before its first hunk, as it
+    /// said it: what a patch of the file starts with.
+    pub header: String,
+    /// Its hunks, in order.
+    pub hunks: Vec<Hunk>,
+    /// Whether it is not text, and so has no hunks to show.
+    pub binary: bool,
+    /// Whether git does not know the file yet. Its one hunk is then all
+    /// of it, and it can only be staged whole.
+    pub untracked: bool,
+}
+
+/// `patch` a line at a time, each with its line feed if it has one.
+fn lines_of(patch: &[u8]) -> impl Iterator<Item = &[u8]> {
+    patch.split_inclusive(|byte| *byte == b'\n')
+}
+
+fn text_of(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// `line` without its line feed.
+fn chomp(line: &[u8]) -> &[u8] {
+    line.strip_suffix(b"\n").unwrap_or(line)
+}
+
+/// A count, or a start and a count, as a hunk's first line writes them:
+/// `3` is line 3 and one line, `3,0` is none.
+fn range(written: &str) -> Option<(u32, u32)> {
+    match written.split_once(',') {
+        Some((start, count)) => Some((start.parse().ok()?, count.parse().ok()?)),
+        None => Some((written.parse().ok()?, 1)),
+    }
+}
+
+/// Reads a hunk's first line: `@@ -1,4 +1,5 @@ what it is in`.
+fn hunk_start(line: &str) -> Option<Hunk> {
+    let rest = line.strip_prefix("@@ -")?;
+    let (old, rest) = rest.split_once(" +")?;
+    let (new, section) = rest.split_once(" @@")?;
+    let (old_start, old_count) = range(old)?;
+    let (new_start, new_count) = range(new)?;
+    Some(Hunk {
+        old_start,
+        old_count,
+        new_start,
+        new_count,
+        section: section.trim().to_string(),
+        lines: Vec::new(),
+    })
+}
+
+/// The file a `diff --git a/x b/x` line names, where both sides have
+/// the same name: the line says it twice.
+fn named_twice(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("diff --git a/")?;
+    // "x b/x": twice the name, and " b/" between.
+    let length = rest.len().checked_sub(3)? / 2;
+    let (first, second) = (rest.get(..length)?, rest.get(length + 3..)?);
+    (first == second && rest.get(length..length + 3)? == " b/").then(|| first.to_string())
+}
+
+impl Hunk {
+    /// Its first line, for a patch.
+    fn start(&self, old_count: u32, new_count: u32) -> String {
+        let section = if self.section.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", self.section)
+        };
+        format!(
+            "@@ -{},{old_count} +{},{new_count} @@{section}\n",
+            self.old_start, self.new_start
+        )
+    }
+}
+
+/// Writes `line` to `patch` as a line of `kind`.
+fn write_line(patch: &mut Vec<u8>, kind: LineKind, line: &Line) {
+    patch.push(match kind {
+        LineKind::Context => b' ',
+        LineKind::Added => b'+',
+        LineKind::Removed => b'-',
+    });
+    patch.extend_from_slice(&line.raw);
+    patch.push(b'\n');
+    if line.no_newline {
+        patch.extend_from_slice(b"\\ No newline at end of file\n");
+    }
+}
+
+impl FileDiff {
+    /// Reads what `git diff` printed: the files it covers, in order.
+    #[must_use]
+    pub fn parse(patch: &[u8]) -> Vec<Self> {
+        let mut files: Vec<Self> = Vec::new();
+        // How many lines of each side the hunk being read still has to
+        // come.
+        let mut left = (0_u32, 0_u32);
+        for line in lines_of(patch) {
+            if line.starts_with(b"diff --git ") {
+                let said = text_of(chomp(line));
+                files.push(Self {
+                    path: named_twice(&said).unwrap_or_default(),
+                    header: text_of(line),
+                    ..Self::default()
+                });
+                left = (0, 0);
+                continue;
+            }
+            let Some(file) = files.last_mut() else {
+                continue;
+            };
+            if left != (0, 0)
+                && let Some(hunk) = file.hunks.last_mut()
+            {
+                let (kind, text) = match line.first() {
+                    Some(b'+') => (LineKind::Added, &line[1..]),
+                    Some(b'-') => (LineKind::Removed, &line[1..]),
+                    Some(b' ') => (LineKind::Context, &line[1..]),
+                    // A line with nothing on it, where something has
+                    // taken the space off an empty line's front.
+                    Some(b'\n') | None => (LineKind::Context, line),
+                    Some(b'\\') => {
+                        if let Some(last) = hunk.lines.last_mut() {
+                            last.no_newline = true;
+                        }
+                        continue;
+                    }
+                    Some(_) => continue,
+                };
+                if kind != LineKind::Added {
+                    left.0 = left.0.saturating_sub(1);
+                }
+                if kind != LineKind::Removed {
+                    left.1 = left.1.saturating_sub(1);
+                }
+                let raw = chomp(text);
+                hunk.lines.push(Line {
+                    kind,
+                    text: text_of(raw.strip_suffix(b"\r").unwrap_or(raw)),
+                    no_newline: false,
+                    raw: raw.to_vec(),
+                });
+                continue;
+            }
+            let said = text_of(chomp(line));
+            if let Some(hunk) = hunk_start(&said) {
+                left = (hunk.old_count, hunk.new_count);
+                file.hunks.push(hunk);
+            } else if line.starts_with(b"\\") {
+                // The last line of the hunk before had no line ending.
+                if let Some(last) = file.hunks.last_mut().and_then(|hunk| hunk.lines.last_mut()) {
+                    last.no_newline = true;
+                }
+            } else if file.hunks.is_empty() {
+                file.header.push_str(&text_of(line));
+                if let Some(from) = said.strip_prefix("rename from ") {
+                    file.from = Some(from.to_string());
+                } else if let Some(to) = said.strip_prefix("rename to ") {
+                    file.path = to.to_string();
+                } else if said.starts_with("Binary files ") || said == "GIT binary patch" {
+                    file.binary = true;
+                } else if let Some(new) = said.strip_prefix("+++ b/")
+                    && file.path.is_empty()
+                {
+                    file.path = new.to_string();
+                }
+            }
+        }
+        files
+    }
+
+    /// A patch that makes hunk `hunk`'s changes and no others. None if
+    /// there is no such hunk.
+    #[must_use]
+    pub fn patch(&self, hunk: usize) -> Option<Vec<u8>> {
+        let hunk = self.hunks.get(hunk)?;
+        let mut patch = self.header.clone().into_bytes();
+        patch.extend_from_slice(hunk.start(hunk.old_count, hunk.new_count).as_bytes());
+        for line in &hunk.lines {
+            write_line(&mut patch, line.kind, line);
+        }
+        Some(patch)
+    }
+
+    /// A patch that makes the changes that are lines `lines` of hunk
+    /// `hunk` (counting every line of the hunk, from 0) and leaves its
+    /// other changes as they are, whichever way `direction` says that
+    /// is. None if there is no such hunk, no lines are named, or one
+    /// named is not there or is not a change.
+    #[must_use]
+    pub fn patch_of_lines(
+        &self,
+        hunk: usize,
+        lines: &[usize],
+        direction: Direction,
+    ) -> Option<Vec<u8>> {
+        let hunk = self.hunks.get(hunk)?;
+        let chosen = |index: usize| lines.contains(&index);
+        let all_changes = lines.iter().all(|index| {
+            hunk.lines
+                .get(*index)
+                .is_some_and(|line| line.kind != LineKind::Context)
+        });
+        if lines.is_empty() || !all_changes {
+            return None;
+        }
+        // A change that is not wanted is, to what the patch is put on,
+        // either a line that is there (and so one that stays as it is)
+        // or a line that is not (and so no line at all). Going
+        // forward, what is there is the old side; going back, the new.
+        let (stays, absent) = match direction {
+            Direction::Forward => (LineKind::Removed, LineKind::Added),
+            Direction::Reverse => (LineKind::Added, LineKind::Removed),
+        };
+        let mut body = Vec::new();
+        let (mut old_count, mut new_count) = (0, 0);
+        for (index, line) in hunk.lines.iter().enumerate() {
+            let kind = if line.kind == LineKind::Context || chosen(index) {
+                line.kind
+            } else if line.kind == stays {
+                LineKind::Context
+            } else {
+                debug_assert_eq!(line.kind, absent);
+                continue;
+            };
+            if kind != LineKind::Added {
+                old_count += 1;
+            }
+            if kind != LineKind::Removed {
+                new_count += 1;
+            }
+            write_line(&mut body, kind, line);
+        }
+        let mut patch = self.header.clone().into_bytes();
+        patch.extend_from_slice(hunk.start(old_count, new_count).as_bytes());
+        patch.extend_from_slice(&body);
+        Some(patch)
+    }
+
+    /// A file git does not know yet, as changes: every line of `text`
+    /// is new.
+    #[must_use]
+    pub fn of_new_file(path: &str, text: &[u8]) -> Self {
+        let mut diff = Self {
+            path: path.to_string(),
+            header: format!(
+                "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+            ),
+            untracked: true,
+            ..Self::default()
+        };
+        // Not text: nothing to show a line at a time.
+        if text.iter().take(8000).any(|byte| *byte == 0) {
+            diff.binary = true;
+            return diff;
+        }
+        let lines: Vec<Line> = lines_of(text)
+            .map(|line| {
+                let raw = chomp(line);
+                Line {
+                    kind: LineKind::Added,
+                    text: text_of(raw.strip_suffix(b"\r").unwrap_or(raw)),
+                    no_newline: !line.ends_with(b"\n"),
+                    raw: raw.to_vec(),
+                }
+            })
+            .collect();
+        if !lines.is_empty() {
+            diff.hunks.push(Hunk {
+                old_start: 0,
+                old_count: 0,
+                new_start: 1,
+                new_count: u32::try_from(lines.len()).unwrap_or(u32::MAX),
+                section: String::new(),
+                lines,
+            });
+        }
+        diff
+    }
+}

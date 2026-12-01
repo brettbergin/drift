@@ -1,0 +1,268 @@
+//! Staging, unstaging, and discarding: a file, a hunk, some lines.
+//!
+//! Each is done by drift in one repository and by git itself in its
+//! twin, and the two must end up the same: the same index, the same
+//! files, the same everything `Fixture::state` writes down. Where git
+//! has no one command for it (a hunk, some lines), the twin is put in
+//! the state by hand: the index is given the text it should hold.
+
+mod common;
+
+use common::{Fixture, twenty, twins, with_line};
+use drift_git::{Error, Side};
+
+/// A committed file of twenty lines, since changed on lines 2 and 18.
+fn changed_in_two_places(fixture: &Fixture) {
+    fixture.write("f.txt", &twenty());
+    fixture.write("other.txt", "other\n");
+    fixture.commit("first");
+    fixture.write("f.txt", &both_changes());
+}
+
+fn first_change() -> String {
+    with_line(&twenty(), 2, "line two")
+}
+
+fn second_change() -> String {
+    with_line(&twenty(), 18, "line eighteen")
+}
+
+fn both_changes() -> String {
+    with_line(&first_change(), 18, "line eighteen")
+}
+
+/// Gives the twin's index `text` for `path`, and leaves the file in the
+/// folder as it was.
+fn index_holds(fixture: &Fixture, path: &str, text: &str) {
+    let now = fixture.read(path);
+    fixture.write(path, text);
+    fixture.git(&["add", path]);
+    fixture.write(path, &now);
+}
+
+// Whole files.
+
+#[test]
+fn staging_a_file_is_git_add() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        fixture.write("other.txt", "other, changed\n");
+        fixture.write("new.txt", "new\n");
+    });
+    ours.repo().stage(&["f.txt", "new.txt"]).unwrap();
+    gits.git(&["add", "f.txt", "new.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(
+        ours.state().contains("M  f.txt") && ours.state().contains("A  new.txt"),
+        "{}",
+        ours.state()
+    );
+}
+
+#[test]
+fn staging_a_file_that_was_removed_stages_its_removal() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        fixture.remove("other.txt");
+    });
+    ours.repo().stage(&["other.txt"]).unwrap();
+    gits.git(&["rm", "-q", "--cached", "other.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("D  other.txt"), "{}", ours.state());
+}
+
+#[test]
+fn unstaging_a_file_is_git_restore_staged() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        fixture.write("new.txt", "new\n");
+        fixture.git(&["add", "-A"]);
+    });
+    ours.repo().unstage(&["f.txt", "new.txt"]).unwrap();
+    gits.git(&["restore", "--staged", "f.txt", "new.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(
+        ours.state().contains(" M f.txt") && ours.state().contains("?? new.txt"),
+        "{}",
+        ours.state()
+    );
+}
+
+#[test]
+fn before_the_first_commit_a_file_can_be_unstaged_all_the_same() {
+    let (ours, gits) = twins(|fixture| {
+        fixture.write("a.txt", "a\n");
+        fixture.write("b.txt", "b\n");
+        fixture.git(&["add", "-A"]);
+    });
+    ours.repo().unstage(&["a.txt"]).unwrap();
+    gits.git(&["rm", "-q", "--cached", "a.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(
+        ours.state().contains("?? a.txt") && ours.state().contains("A  b.txt"),
+        "{}",
+        ours.state()
+    );
+}
+
+#[test]
+fn everything_can_be_staged_and_unstaged_at_once() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        fixture.remove("other.txt");
+        fixture.write("new/file.txt", "new\n");
+    });
+    ours.repo().stage_all().unwrap();
+    gits.git(&["add", "-A"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("A  new/file.txt"), "{}", ours.state());
+    ours.repo().unstage_all().unwrap();
+    gits.git(&["reset", "-q"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("?? new/file.txt"), "{}", ours.state());
+}
+
+// A hunk.
+
+#[test]
+fn staging_one_hunk_leaves_the_other_where_it_was() {
+    let (ours, gits) = twins(changed_in_two_places);
+    ours.repo().stage_hunk("f.txt", 1).unwrap();
+    index_holds(&gits, "f.txt", &second_change());
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("MM f.txt"), "{}", ours.state());
+    // And the first, after it: now all of it is staged.
+    ours.repo().stage_hunk("f.txt", 0).unwrap();
+    gits.git(&["add", "f.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("M  f.txt"), "{}", ours.state());
+}
+
+#[test]
+fn unstaging_one_hunk_leaves_the_other_staged() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        fixture.git(&["add", "f.txt"]);
+    });
+    ours.repo().unstage_hunk("f.txt", 0).unwrap();
+    index_holds(&gits, "f.txt", &second_change());
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("MM f.txt"), "{}", ours.state());
+}
+
+#[test]
+fn a_file_git_does_not_know_yet_is_staged_whole_by_its_one_hunk() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        fixture.write("new.txt", "first\nsecond\n");
+    });
+    ours.repo().stage_hunk("new.txt", 0).unwrap();
+    gits.git(&["add", "new.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("A  new.txt"), "{}", ours.state());
+}
+
+#[test]
+fn a_hunk_that_is_not_there_is_refused_and_nothing_changes() {
+    let (ours, gits) = twins(changed_in_two_places);
+    let refused = ours.repo().stage_hunk("f.txt", 2);
+    assert!(matches!(refused, Err(Error::Refused(_))), "{refused:?}");
+    let refused = ours.repo().unstage_hunk("f.txt", 0);
+    assert!(
+        matches!(refused, Err(Error::Refused(_))),
+        "nothing is staged: {refused:?}"
+    );
+    assert_eq!(ours.state(), gits.state());
+}
+
+// Some lines of a hunk.
+
+/// A committed file of five lines, of which the second has since been
+/// replaced by two and the fourth removed, all near enough to be one
+/// hunk: ` a`, `-b`, `+B1`, `+B2`, ` c`, `-d`, ` e`.
+fn one_hunk_of_several_changes(fixture: &Fixture) {
+    fixture.write("f.txt", "a\nb\nc\nd\ne\n");
+    fixture.commit("first");
+    fixture.write("f.txt", "a\nB1\nB2\nc\ne\n");
+}
+
+#[test]
+fn staging_some_lines_of_a_hunk_stages_those_and_no_others() {
+    let (ours, gits) = twins(one_hunk_of_several_changes);
+    let hunk = &ours.repo().diff("f.txt", Side::Worktree).unwrap().hunks[0];
+    let lines: Vec<String> = hunk.lines.iter().map(|line| line.text.clone()).collect();
+    assert_eq!(
+        lines,
+        vec!["a", "b", "B1", "B2", "c", "d", "e"],
+        "the hunk these numbers count in"
+    );
+    // `+B2` and `-d`: the index gains B2 after b, and loses d.
+    ours.repo().stage_lines("f.txt", 0, &[3, 5]).unwrap();
+    index_holds(&gits, "f.txt", "a\nb\nB2\nc\ne\n");
+    assert_eq!(ours.state(), gits.state());
+    assert!(ours.state().contains("MM f.txt"), "{}", ours.state());
+}
+
+#[test]
+fn unstaging_some_lines_of_a_hunk_takes_those_back_and_no_others() {
+    let (ours, gits) = twins(|fixture| {
+        one_hunk_of_several_changes(fixture);
+        fixture.git(&["add", "f.txt"]);
+    });
+    // Of what is staged, take back `-b` and `+B1`: the index has b
+    // again and no B1, and still has B2 and no d.
+    ours.repo().unstage_lines("f.txt", 0, &[1, 2]).unwrap();
+    index_holds(&gits, "f.txt", "a\nb\nB2\nc\ne\n");
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
+fn lines_that_are_not_changes_are_refused() {
+    let (ours, gits) = twins(one_hunk_of_several_changes);
+    let refused = ours.repo().stage_lines("f.txt", 0, &[0, 4]);
+    assert!(matches!(refused, Err(Error::Refused(_))), "{refused:?}");
+    assert_eq!(ours.state(), gits.state());
+}
+
+// Discarding.
+
+#[test]
+fn discarding_a_files_changes_puts_back_what_the_index_holds() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        // The first change is staged; the second is not.
+        index_holds(fixture, "f.txt", &first_change());
+    });
+    ours.repo().discard(&["f.txt"]).unwrap();
+    gits.git(&["restore", "--worktree", "f.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert_eq!(
+        ours.read("f.txt"),
+        first_change(),
+        "what was staged is kept"
+    );
+}
+
+#[test]
+fn discarding_a_file_git_does_not_know_removes_it() {
+    let (ours, gits) = twins(|fixture| {
+        changed_in_two_places(fixture);
+        fixture.write("new/file.txt", "new\n");
+    });
+    ours.repo().discard(&["new/file.txt", "f.txt"]).unwrap();
+    gits.remove("new/file.txt");
+    std::fs::remove_dir(gits.root().join("new")).unwrap();
+    gits.git(&["restore", "--worktree", "f.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(!ours.root().join("new/file.txt").exists());
+    assert_eq!(ours.read("f.txt"), twenty());
+}
+
+#[test]
+fn discarding_one_hunk_leaves_the_other_change_in_the_file() {
+    let (ours, gits) = twins(changed_in_two_places);
+    ours.repo().discard_hunk("f.txt", 0).unwrap();
+    gits.write("f.txt", &second_change());
+    assert_eq!(ours.state(), gits.state());
+    assert_eq!(ours.read("f.txt"), second_change());
+}

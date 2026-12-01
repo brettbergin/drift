@@ -1,0 +1,15 @@
+[package]
+name = "drift-git"
+description = "drift's git layer: it runs the git a person already has, and reads what git says."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# What is read from git is handed on as JSON. Listed in docs/PLAN.md
+# section 5 (serde).
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true
