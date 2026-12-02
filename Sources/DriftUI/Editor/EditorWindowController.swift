@@ -486,6 +486,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Where the status text is, in the window's content.
     var statusFrame: NSRect { status.frame }
+    /// What the status text is written in.
+    var statusFont: NSFont? { status.font }
 
     /// What the status line says.
     var statusText: String { StatusLine.fitted(said: statusSaid, rest: statusRest, columns: 0) }
@@ -497,13 +499,37 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private var statusRest: [String] = []
     /// Tells this window when the status line's room changes.
     private var statusRoomObserver: NSObjectProtocol?
+    /// The status line's room, with the length each is at the config's
+    /// font size: what is around it and between what is in it, and how
+    /// tall the pins are. The look makes each as much bigger as it
+    /// makes the words.
+    private var statusRoom: [(constraint: NSLayoutConstraint, length: CGFloat)] = []
+
+    /// Gives the status line its words, button, pins, and room at the
+    /// size the look draws them.
+    private func layOutStatus() {
+        status.font = theme.mono(11)
+        for (constraint, length) in statusRoom {
+            constraint.constant = theme.scaled(length)
+        }
+        styleUpdateButton()
+        fitStatus()
+    }
 
     /// Shows the status line in the room it has, cutting what was said
     /// at its end if there is not room for all of it.
     private func fitStatus() {
-        let advance = ("0" as NSString).size(withAttributes: [.font: status.font ?? Rice.mono(11)]).width
+        let advance = ("0" as NSString).size(withAttributes: [.font: status.font ?? theme.mono(11)]).width
+        // The pins give way to the text when both cannot fit, which is
+        // also what happens for a moment when the text was fitted to
+        // more room than it has now (its words grew, or the window
+        // narrowed). What was said can be cut, so it gives that room
+        // back: fitted to what is left with the pins whole, the text
+        // leaves the pins their room.
+        let pinsShort = max(0, pinBar.intrinsicContentSize.width - pinBar.frame.width)
         // A field keeps two points clear at each end of its text.
-        let columns = advance > 0 ? Int(((status.bounds.width - 4) / advance).rounded(.down)) : 0
+        let room = status.bounds.width - pinsShort - 4
+        let columns = advance > 0 ? max(1, Int((room / advance).rounded(.down))) : 0
         let fitted = StatusLine.fitted(said: statusSaid, rest: statusRest, columns: columns)
         if status.stringValue != fitted { status.stringValue = fitted }
     }
@@ -531,14 +557,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         glass.state = .active
         window.contentView = glass
 
-        status.font = Rice.mono(11)
+        status.font = theme.mono(11)
         status.textColor = Rice.subtext
         status.alignment = .right
         status.lineBreakMode = .byTruncatingHead
 
         updateButton.isBordered = false
         updateButton.isHidden = true
-        updateButton.font = Rice.mono(11, weight: .medium)
+        updateButton.font = theme.mono(11, weight: .medium)
         updateButton.setContentHuggingPriority(.required, for: .horizontal)
         updateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -576,6 +602,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         self.tabBarHeight = tabBarHeight
         let findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
         self.findBarHeight = findBarHeight
+        // The status line's room, at the config's font size.
+        let statusRoom: [(constraint: NSLayoutConstraint, length: CGFloat)] = [
+            // What is above it ends a little above it.
+            (sidebar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4), -4),
+            (findBar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4), -4),
+            (status.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -6), -6),
+            // The update button, then the pins, then the status text;
+            // the button takes no room while it is hidden, nor do the
+            // pins while there are none.
+            (updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12), 12),
+            (pinBar.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12), 12),
+            (pinBar.heightAnchor.constraint(equalToConstant: 16), 16),
+            (status.leadingAnchor.constraint(equalTo: pinBar.trailingAnchor, constant: 12), 12),
+            (status.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12), -12),
+        ]
+        self.statusRoom = statusRoom
+        NSLayoutConstraint.activate(statusRoom.map(\.constraint))
         NSLayoutConstraint.activate([
             // Below the transparent title bar: the tabs, when there are
             // any to show, and then the panes.
@@ -584,7 +627,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // the tabs and the panes beside it.
             sidebar.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
             sidebar.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             sidebarWidthNow,
             // The search panel, when it is wanted, exactly where the
             // tree is.
@@ -615,19 +657,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             grid.bottomAnchor.constraint(equalTo: findBar.topAnchor),
             findBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             findBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-            findBar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             findBarHeight,
-            updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
             updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            // The pins come after the button, and the status text after
-            // the pins; the button takes no room while it is hidden, nor
-            // do the pins while there are none.
-            pinBar.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12),
             pinBar.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            pinBar.heightAnchor.constraint(equalToConstant: 16),
-            status.leadingAnchor.constraint(equalTo: pinBar.trailingAnchor, constant: 12),
-            status.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12),
-            status.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -6),
         ])
 
         super.init(window: window)
@@ -639,6 +671,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         paneViews[0] = [document.id: editor]
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
         status.textColor = theme.statusText
+        // A window opened while the text is bigger starts that big.
+        layOutStatus()
         // Its room changes with the window and with the pins beside it.
         status.postsFrameChangedNotifications = true
         statusRoomObserver = NotificationCenter.default.addObserver(
@@ -690,7 +724,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func styleUpdateButton() {
         updateButton.attributedTitle = NSAttributedString(
             string: updateButton.title,
-            attributes: [.foregroundColor: Rice.focus, .font: Rice.mono(11, weight: .medium)]
+            attributes: [.foregroundColor: Rice.focus, .font: theme.mono(11, weight: .medium)]
         )
     }
 
@@ -716,9 +750,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             pinBar.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
-            // The side and the tab bar are as big as the look makes them.
+            // The side, the tab bar, and the status line are as big as
+            // the look makes them.
             layOutSidebar()
             if !tabBar.isHidden { tabBarHeight?.constant = tabBar.barHeight }
+            layOutStatus()
         }
     }
 

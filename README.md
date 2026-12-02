@@ -100,9 +100,9 @@ kept, and it is there, still unsaved, the next time drift starts.
 Closing its window does ask.
 
 Cmd+= and Cmd+- make the editor's text bigger and smaller, with the
-side and the tabs, in every window, until drift quits; Cmd+0 puts it
-back to `font-size` in your Ghostty config, which is the size that
-lasts.
+side, the tabs, and the status line, in every window, until drift
+quits; Cmd+0 puts it back to `font-size` in your Ghostty config, which
+is the size that lasts.
 
 View > Soft Wrap (Control+Shift+Cmd+L) wraps a window's long lines to
 the width of each pane. To have every window you open start that way,

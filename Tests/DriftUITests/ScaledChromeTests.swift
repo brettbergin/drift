@@ -3,12 +3,13 @@ import AppKit
 import Testing
 @testable import DriftUI
 
-/// View > Increase and Decrease Font Size make the side of a window and
-/// its tabs bigger and smaller with the editor's text, by as much: the
-/// tree and every panel that takes its place, and the tab bar. The find
-/// bar and the status line keep their sizes.
+/// View > Increase and Decrease Font Size make the side of a window, its
+/// tabs, and its status line bigger and smaller with the editor's text,
+/// by as much: the tree and every panel that takes its place, the tab
+/// bar, and the status line's words, update button, and pins. The find
+/// bar keeps its size.
 @MainActor
-@Suite("The side and the tabs grow with the text")
+@Suite("The side, the tabs, and the status line grow with the text")
 struct ScaledChromeTests {
     /// A look at 14 points, and the same look at 21: half again as big.
     private let plain = EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true)
@@ -104,14 +105,15 @@ struct ScaledChromeTests {
         controller.open(try EditorDocument.untitled(in: session))
         let window = try #require(controller.window)
         window.layoutIfNeeded()
-        let before = controller.grid.frame.height + controller.tabBar.frame.height
+        // Where the tab bar starts, at the top: the panes start under it.
+        let top = controller.grid.frame.maxY + controller.tabBar.frame.height
 
         controller.theme = big
         window.layoutIfNeeded()
         let bar = controller.tabBar
         #expect(bar.barHeight == 42)
         #expect(bar.frame.height == 42)
-        #expect(controller.grid.frame.height == before - 42)
+        #expect(controller.grid.frame.maxY == top - 42)
         let frames = bar.tabFrames()
         try #require(frames.count == 2)
         #expect(frames.allSatisfy { $0.width == 270 }, "\(frames)")
@@ -125,7 +127,7 @@ struct ScaledChromeTests {
         controller.theme = plain
         window.layoutIfNeeded()
         #expect(bar.frame.height == 28)
-        #expect(controller.grid.frame.height == before - 28)
+        #expect(controller.grid.frame.maxY == top - 28)
         #expect(bar.tabFrames().allSatisfy { $0.width == 180 })
         #expect(bar.titleFont(for: bar.items[0]).pointSize == 11.5)
     }
@@ -178,18 +180,148 @@ struct ScaledChromeTests {
         #expect(panel.list.lineFrame(1) == CGRect(x: 0, y: 6 + 36, width: panel.list.bounds.width, height: 36))
     }
 
-    @Test("The find bar keeps its size, and so does the status line")
+    @Test("The status line grows: its words, the update button, the pins, and the room around them")
+    func statusLine() throws {
+        let folder = try TestFolder(["a.txt": "one\n"])
+        let controller = try window(on: folder)
+        let window = try #require(controller.window)
+        let glass = try #require(window.contentView)
+        controller.updateLabel = "Update to 1.2"
+        controller.pinBar.pins = [Pin(slot: 1, query: SearchQuery(pattern: "alpha"))]
+        window.layoutIfNeeded()
+
+        func font(_ title: NSAttributedString) -> NSFont? {
+            title.length > 0 ? title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
+        }
+        // A text field is laid out by its text, and keeps two points
+        // clear at each end of it, outside where it is laid out.
+        let clear: CGFloat = 2
+
+        // At the config's size, as it has always been.
+        let before = controller.statusFrame
+        #expect(controller.statusFont?.pointSize == 11)
+        #expect(before.minY == 6)
+        #expect(glass.bounds.maxX - before.maxX == 12 - clear)
+        #expect(controller.sidebar.frame.minY - before.maxY == 4)
+        #expect(controller.grid.frame.minY - before.maxY == 4)
+        #expect(font(controller.updateButton.attributedTitle)?.pointSize == 11)
+        #expect(controller.updateButton.frame.minX == 12)
+        let chip = try #require(controller.pinBar.chips.first)
+        #expect(chip.intrinsicContentSize.height == 16)
+        #expect(font(chip.attributedTitle)?.pointSize == 10.5)
+        #expect(controller.pinBar.frame.height == 16)
+        #expect(controller.pinBar.frame.width == chip.intrinsicContentSize.width)
+        #expect(controller.pinBar.frame.minX - controller.updateButton.frame.maxX == 12)
+        #expect(before.minX - controller.pinBar.frame.maxX == 12 - clear)
+
+        controller.theme = big
+        window.layoutIfNeeded()
+        let status = controller.statusFrame
+        #expect(controller.statusFont?.pointSize == 16.5)
+        #expect(status.height > before.height, "taller with its words: \(status.height)")
+        #expect(status.minY == 9)
+        #expect(glass.bounds.maxX - status.maxX == 18 - clear)
+        #expect(controller.sidebar.frame.minY - status.maxY == 6, "the side ends as much further above it")
+        #expect(controller.grid.frame.minY - status.maxY == 6, "and so do the panes")
+        #expect(font(controller.updateButton.attributedTitle)?.pointSize == 16.5)
+        #expect(controller.updateButton.frame.minX == 18)
+        let bigChip = try #require(controller.pinBar.chips.first)
+        #expect(bigChip.intrinsicContentSize.height == 24)
+        #expect(font(bigChip.attributedTitle)?.pointSize == 15.75)
+        #expect(bigChip.layer?.cornerRadius == 6)
+        #expect(controller.pinBar.frame.height == 24)
+        #expect(controller.pinBar.frame.width == bigChip.intrinsicContentSize.width)
+        #expect(controller.pinBar.frame.minX - controller.updateButton.frame.maxX == 18)
+        #expect(status.minX - controller.pinBar.frame.maxX == 18 - clear)
+
+        controller.theme = plain
+        window.layoutIfNeeded()
+        #expect(controller.statusFrame == before)
+        #expect(controller.statusFont?.pointSize == 11)
+        #expect(controller.pinBar.frame.height == 16)
+        #expect(font(controller.updateButton.attributedTitle)?.pointSize == 11)
+    }
+
+    @Test("A window opened while the text is bigger has its status line that big from the start")
+    func statusLineFromTheStart() throws {
+        _ = NSApplication.shared
+        let session = try EngineSession()
+        let controller = EditorWindowController(
+            document: try EditorDocument.untitled(in: session), theme: big, contentSize: NSSize(width: 900, height: 500)
+        )
+        controller.pinBar.pins = [Pin(slot: 1, query: SearchQuery(pattern: "alpha"))]
+        let window = try #require(controller.window)
+        window.layoutIfNeeded()
+        #expect(controller.statusFont?.pointSize == 16.5)
+        #expect(controller.statusFrame.minY == 9)
+        #expect(controller.grid.frame.minY - controller.statusFrame.maxY == 6)
+        #expect(controller.pinBar.frame.height == 24)
+        #expect(controller.updateButton.frame.minX == 18)
+        #expect(controller.pinBar.frame.minX - controller.updateButton.frame.maxX == 18)
+    }
+
+    @Test("Beside something long said, the pins stay whole as the words grow and the window narrows: what was said is cut")
+    func pinsStayWhole() throws {
+        let (controller, _) = try controller(width: 900)
+        let window = try #require(controller.window)
+        controller.pinBar.pins = [Pin(slot: 1, query: SearchQuery(pattern: "Notes"))]
+        window.layoutIfNeeded()
+        controller.say(String(repeating: "something long that was said ", count: 8))
+        window.layoutIfNeeded()
+        let bar = controller.pinBar
+        #expect(bar.frame.width == bar.intrinsicContentSize.width, "at the config's size: \(bar.frame)")
+
+        controller.theme = big
+        window.layoutIfNeeded()
+        #expect(bar.frame.width == bar.intrinsicContentSize.width, "bigger: \(bar.frame) \(bar.intrinsicContentSize)")
+        #expect(controller.statusShown.count < controller.statusText.count, "what was said is cut")
+
+        controller.theme = plain
+        window.layoutIfNeeded()
+        #expect(bar.frame.width == bar.intrinsicContentSize.width, "back: \(bar.frame)")
+
+        window.setContentSize(NSSize(width: 600, height: 500))
+        window.layoutIfNeeded()
+        #expect(bar.frame.width == bar.intrinsicContentSize.width, "narrower: \(bar.frame)")
+        #expect(controller.statusShown.hasPrefix("something long"), "\(controller.statusShown)")
+    }
+
+    @Test("Something long said is fitted again to the status line when its words grow and shrink")
+    func statusFits() throws {
+        let (controller, _) = try controller(width: 900)
+        let window = try #require(controller.window)
+        controller.say(String(repeating: "something long that was said ", count: 8))
+        window.layoutIfNeeded()
+        /// How many characters fit in the status text's room, in `font`.
+        func columns(_ font: NSFont) -> Int {
+            let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
+            return Int(((controller.statusFrame.width - 4) / advance).rounded(.down))
+        }
+        let shown = controller.statusShown
+        #expect(shown.count < controller.statusText.count, "what was said is cut to fit")
+        #expect(shown.count <= columns(plain.mono(11)))
+
+        controller.theme = big
+        window.layoutIfNeeded()
+        // Bigger letters in about the same room: fewer of them.
+        #expect(controller.statusShown.count < shown.count, "\(controller.statusShown)")
+        #expect(controller.statusShown.count <= columns(big.mono(11)), "\(controller.statusShown)")
+
+        controller.theme = plain
+        window.layoutIfNeeded()
+        #expect(controller.statusShown == shown)
+    }
+
+    @Test("The find bar keeps its size")
     func findBarStays() throws {
         let (controller, _) = try controller()
         controller.showFind(nil)
         controller.window?.layoutIfNeeded()
         let height = controller.findBar.frame.height
-        let status = controller.statusFrame.height
         controller.theme = big
         controller.window?.layoutIfNeeded()
         #expect(controller.findBar.theme.scale == 1)
         #expect(controller.findBar.frame.height == height)
-        #expect(controller.statusFrame.height == status)
         #expect(controller.editor.theme.font.pointSize == 21, "the text itself is bigger")
     }
 }

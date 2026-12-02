@@ -11,21 +11,27 @@ public final class PinChip: NSButton {
 
     /// The most of a pin a chip shows.
     static let longest = 20
+    /// How tall a chip is at the config's font size.
+    static let height: CGFloat = 16
 
-    init(pin: Pin, color: NSColor, textColor: NSColor) {
+    /// The look it is drawn in, which says how big.
+    private let theme: EditorTheme
+
+    init(pin: Pin, color: NSColor, theme: EditorTheme) {
         self.pin = pin
         self.color = color
+        self.theme = theme
         super.init(frame: .zero)
         isBordered = false
         focusRingType = .none
         wantsLayer = true
-        layer?.cornerRadius = 4
+        layer?.cornerRadius = 4 * theme.scale
         layer?.backgroundColor = color.cgColor
         setButtonType(.momentaryChange)
         let pattern = pin.query.pattern
         let shown = pattern.count > Self.longest ? String(pattern.prefix(Self.longest)) + "..." : pattern
         attributedTitle = NSAttributedString(
-            string: shown, attributes: [.font: Rice.mono(10.5, weight: .medium), .foregroundColor: textColor]
+            string: shown, attributes: [.font: theme.mono(10.5, weight: .medium), .foregroundColor: theme.text]
         )
         toolTip = "Pinned: \(pattern)\nClick to let go of it."
         setAccessibilityLabel("Pin: \(pattern)")
@@ -37,7 +43,7 @@ public final class PinChip: NSButton {
     }
 
     override public var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(attributedTitle.size().width) + 12, height: 16)
+        NSSize(width: ceil(attributedTitle.size().width) + theme.scaled(12), height: theme.scaled(Self.height))
     }
 }
 
@@ -86,7 +92,7 @@ public final class PinBarView: NSView {
             // A pin's color goes by its slot, so it keeps it when
             // another pin is let go of.
             let colors = theme.pinMarks.isEmpty ? [theme.foundMark] : theme.pinMarks
-            let chip = PinChip(pin: pin, color: colors[(pin.slot - 1) % colors.count], textColor: theme.text)
+            let chip = PinChip(pin: pin, color: colors[(pin.slot - 1) % colors.count], theme: theme)
             chip.target = self
             chip.action = #selector(chipPressed(_:))
             addSubview(chip)
@@ -100,9 +106,12 @@ public final class PinBarView: NSView {
         onUnpin?(sender.pin.slot)
     }
 
+    /// The room between two chips, at the size the look draws them.
+    private var gap: CGFloat { theme.scaled(Self.gap) }
+
     override public var intrinsicContentSize: NSSize {
         let widths = chips.map(\.intrinsicContentSize.width).reduce(0, +)
-        return NSSize(width: widths + Self.gap * CGFloat(max(0, chips.count - 1)), height: 16)
+        return NSSize(width: widths + gap * CGFloat(max(0, chips.count - 1)), height: theme.scaled(PinChip.height))
     }
 
     override public func layout() {
@@ -111,7 +120,7 @@ public final class PinBarView: NSView {
         for chip in chips {
             let size = chip.intrinsicContentSize
             chip.frame = NSRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-            x += size.width + Self.gap
+            x += size.width + gap
         }
     }
 }
