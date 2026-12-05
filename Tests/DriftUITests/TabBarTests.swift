@@ -3,8 +3,8 @@ import DriftCore
 import Testing
 @testable import DriftUI
 
-/// The row of tabs across the top of a window with more than one
-/// document: what it says, and what clicking in it does.
+/// The row of tabs across the top of a window with a document to
+/// close: what it says, and what clicking in it does.
 @MainActor
 @Suite("Tab bar")
 struct TabBarTests {
@@ -31,7 +31,7 @@ struct TabBarTests {
         CGPoint(x: rect.midX, y: rect.midY)
     }
 
-    @Test("A window with one document has no tab bar")
+    @Test("A window with one untitled document has no tab bar")
     func oneDocument() throws {
         let (controller, _) = try window()
         #expect(controller.tabBar.isHidden)

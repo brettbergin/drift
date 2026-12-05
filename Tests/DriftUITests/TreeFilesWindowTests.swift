@@ -392,6 +392,50 @@ struct TreeFilesWindowTests {
         #expect(fixture.told.isEmpty)
     }
 
+    @Test("The only file open has a tab with a close mark, and closing it leaves the window on the folder")
+    func closeTheOnlyFile() throws {
+        let fixture = try sample()
+        let bar = fixture.controller.tabBar
+        #expect(bar.isHidden, "an empty window has nothing to close")
+        fixture.controller.openFile("notes.txt")
+        fixture.controller.window?.layoutIfNeeded()
+        #expect(fixture.controller.tabs.count == 1)
+        #expect(!bar.isHidden)
+        #expect(bar.items.map(\.title) == ["notes.txt"])
+        let mark = bar.closeFrame(0)
+        #expect(mark != .zero)
+        var closed = false
+        fixture.controller.onClose = { _ in closed = true }
+        bar.click(at: CGPoint(x: mark.midX, y: mark.midY))
+        #expect(!closed, "the window is on the folder, not on the file")
+        #expect(fixture.controller.tabs.count == 1)
+        #expect(fixture.controller.currentTab.path == nil)
+        #expect(bar.isHidden)
+    }
+
+    @Test("Closing the only file open with changes not saved asks once, and a cancel keeps it")
+    func closeTheOnlyFileUnsaved() throws {
+        let fixture = try sample()
+        fixture.controller.openFile("notes.txt")
+        fixture.type("more ")
+        var asked = 0
+        fixture.controller.askToSave = { _ in
+            asked += 1
+            return .cancel
+        }
+        #expect(!fixture.controller.close(fixture.controller.currentTab))
+        #expect(asked == 1)
+        #expect(fixture.controller.tabs.map(\.title) == ["notes.txt"])
+        fixture.controller.askToSave = { _ in
+            asked += 1
+            return .discard
+        }
+        #expect(fixture.controller.close(fixture.controller.currentTab))
+        #expect(asked == 2, "asked once more, not twice")
+        #expect(fixture.controller.tabs.count == 1)
+        #expect(fixture.controller.currentTab.path == nil)
+    }
+
     @Test("Trashing the only file open leaves the window, on an empty document")
     func trashTheOnlyTab() throws {
         let fixture = try sample()
