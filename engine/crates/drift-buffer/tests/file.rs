@@ -422,6 +422,7 @@ fn load_reads_every_kind_of_file_as_decode_does() {
     }
 }
 
+<<<<<<< HEAD
 #[test]
 fn a_load_in_the_background_ends_as_load_does_and_counts_its_way_there() {
     let scratch = Scratch::new();
@@ -494,6 +495,8 @@ fn the_start_of_a_file_can_be_shown_before_it_has_loaded() {
     );
 }
 
+=======
+>>>>>>> origin/main
 // MARK: Changes on disk
 
 #[test]

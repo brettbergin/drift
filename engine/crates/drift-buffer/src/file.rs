@@ -266,6 +266,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
 fn load_counted(path: &Path, read: &AtomicU64, cancelled: &AtomicBool) -> io::Result<Loaded> {
     // Stamp first: if the file changes while it is being read, the stamp
     // is the older one and the change is still noticed.
+<<<<<<< HEAD
     let metadata = fs::metadata(path)?;
     if metadata.is_dir() {
         return Err(io::Error::new(
@@ -283,6 +284,13 @@ fn load_counted(path: &Path, read: &AtomicU64, cancelled: &AtomicBool) -> io::Re
     }
     let bytes = fs::read(path)?;
     read.store(bytes.len() as u64, Ordering::Relaxed);
+=======
+    let stamp = FileStamp::of(&fs::metadata(path)?);
+    let bytes = fs::read(path)?;
+    if let Some(loaded) = load_plain_utf8(&bytes, stamp) {
+        return Ok(loaded);
+    }
+>>>>>>> origin/main
     let decoded = decode_owned(bytes);
     Ok(Loaded {
         text: Rope::from(decoded.text.as_str()),
@@ -294,6 +302,7 @@ fn load_counted(path: &Path, read: &AtomicU64, cancelled: &AtomicBool) -> io::Re
 
 /// The quick way through [`load`] for what most files are: UTF-8 with no
 /// byte order mark and no carriage returns, which [`decode_owned`] would
+<<<<<<< HEAD
 /// leave as it is. The file is read straight into the rope, on several
 /// threads, each reading its own part a chunk at a time and checking it as
 /// it goes: it is never held whole in one piece, nor checked as a whole
@@ -333,11 +342,27 @@ fn load_plain_utf8(
         |text| memchr::memchr(b'\r', text.as_bytes()).is_none(),
     )?;
     Ok(text.map(|text| Loaded {
+=======
+/// leave as it is. The bytes are checked as they are built into the rope,
+/// on several threads, instead of checked into a `String` first and then
+/// built; for a large file that is most of the time it takes to open.
+/// None for anything else, which takes the usual way.
+fn load_plain_utf8(bytes: &[u8], stamp: FileStamp) -> Option<Loaded> {
+    let marked = [UTF8_BOM, UTF16_LE_BOM, UTF16_BE_BOM]
+        .iter()
+        .any(|mark| bytes.starts_with(mark));
+    if marked || memchr::memchr(b'\r', bytes).is_some() {
+        return None;
+    }
+    let text = Rope::from_utf8(bytes)?;
+    Some(Loaded {
+>>>>>>> origin/main
         text,
         format: FileFormat {
             encoding: Encoding::Utf8,
             line_ending: LineEnding::Lf,
         },
+<<<<<<< HEAD
         is_binary: head.contains(&0),
         stamp,
     }))
@@ -492,6 +517,11 @@ pub fn peek(path: &Path, max_bytes: usize) -> io::Result<String> {
     }
     let text = decode_owned(bytes).text;
     Ok(text)
+=======
+        is_binary: bytes.iter().take(8192).any(|&byte| byte == 0),
+        stamp,
+    })
+>>>>>>> origin/main
 }
 
 /// Writes `text` to `path` in `format`, replacing the file in one step.

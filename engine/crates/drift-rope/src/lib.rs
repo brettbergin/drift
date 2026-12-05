@@ -27,7 +27,11 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
+<<<<<<< HEAD
 use node::{Info, Kind, Node, build, build_utf8, concat, floor_char_boundary, read_utf8, split};
+=======
+use node::{Info, Kind, Node, build, build_utf8, concat, floor_char_boundary, split};
+>>>>>>> origin/main
 
 /// Text, addressable by byte, UTF-16 unit, and line.
 #[derive(Clone)]
@@ -416,6 +420,7 @@ impl Rope {
     pub fn from_utf8(bytes: &[u8]) -> Option<Rope> {
         build_utf8(bytes).map(|root| Rope { root })
     }
+<<<<<<< HEAD
 
     /// A rope holding the `len` bytes `read_at` reads, built as they are
     /// read: the way to open a large file without first holding all of it
@@ -433,6 +438,8 @@ impl Rope {
         let len = usize::try_from(len).map_err(std::io::Error::other)?;
         Ok(read_utf8(len, &read_at, &accept)?.map(|root| Rope { root }))
     }
+=======
+>>>>>>> origin/main
 }
 
 impl From<&str> for Rope {
