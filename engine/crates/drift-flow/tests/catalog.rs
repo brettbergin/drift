@@ -308,3 +308,26 @@ fn marking_a_name_writes_a_rule_a_project_reads_back() {
     let sinks: Vec<&str> = python.sinks.iter().map(|rule| rule.name.as_str()).collect();
     assert_eq!(sinks, ["render (marked)"]);
 }
+
+#[test]
+fn a_project_can_have_its_tests_looked_through() {
+    // Left out unless the folder says otherwise.
+    assert!(!Project::parse("").expect("it reads").tests());
+    assert!(
+        !Project::parse("disable = [\"SQL execution\"]\n")
+            .expect("it reads")
+            .tests()
+    );
+    assert!(!Project::parse("tests = false\n").expect("it reads").tests());
+    let with = Project::parse("tests = true\n\n[[sink]]\nname = \"Ours\"\nkind = \"command\"\nsymbols = [\"run_shell\"]\n")
+        .expect("it reads");
+    assert!(with.tests());
+    assert_eq!(with.over(Catalog::default(), "go").sinks.len(), 1);
+    // It is a yes or a no.
+    let wrong = Project::parse("tests = \"yes\"\n").expect_err("it is wrong");
+    assert!(wrong.contains("line 1"), "{wrong}");
+    // A rule marked in a file that says it keeps the word.
+    let mut text = "tests = true\n".to_string();
+    Project::mark(&mut text, "run_query", true);
+    assert!(Project::parse(&text).expect("it reads").tests());
+}

@@ -64,6 +64,9 @@ struct Progress {
     /// How many of them it read through: the rest were as they were
     /// the look before.
     parsed: usize,
+    /// How many files of a language with a catalog it left out as
+    /// tests.
+    tests_left_out: usize,
     done: bool,
     cancelled: bool,
     found: Found,
@@ -125,6 +128,16 @@ fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>) {
     }
 }
 
+/// Whether the folder at `root` says in its own rules that its tests
+/// are looked through. Rules that cannot be read say nothing of it:
+/// what is wrong with them is said where the rules are read.
+fn tests_wanted(root: &Path) -> bool {
+    fs::read_to_string(root.join(PROJECT))
+        .ok()
+        .and_then(|text| Project::parse(&text).ok())
+        .is_some_and(|project| project.tests())
+}
+
 /// Reads `files`, which are paths from `root`, and finds the paths
 /// through them. `unsaved` is the text of those that are open in an
 /// editor and not saved, and `kept` what the look before found in
@@ -132,11 +145,13 @@ fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>) {
 ///
 /// A file is read if its language has a catalog: by its name, or, for
 /// a script with no ending to its name, by what its first line says
-/// runs it.
+/// runs it. One its language's pack calls a test is not, unless
+/// `tests` says so, or, if it says nothing, the folder's own rules do.
 #[allow(clippy::too_many_arguments)]
 fn look(
     root: &Path,
     files: &[String],
+    tests: Option<bool>,
     packs: Packs,
     unsaved: &HashMap<String, String>,
     bounds: &Bounds,
@@ -153,6 +168,8 @@ fn look(
             .cloned()
             .or_else(|| fs::read_to_string(root.join(path)).ok())
     };
+    let tests = tests.unwrap_or_else(|| tests_wanted(root));
+    let mut tests_left_out = 0;
     let wanted: Vec<(String, String)> = files
         .iter()
         .filter_map(|path| {
@@ -161,10 +178,23 @@ fn look(
                     Some(text) => Some(text.clone()),
                     None => drift_syntax::read_start(&root.join(path)),
                 })?;
+            let is_test = || {
+                languages
+                    .packs()
+                    .pack(&language)
+                    .is_some_and(|pack| pack.is_test(path))
+            };
+            if !tests && is_test() {
+                tests_left_out += 1;
+                return None;
+            }
             Some((path.clone(), language))
         })
         .collect();
-    shared.change(|progress| progress.files = wanted.len());
+    shared.change(|progress| {
+        progress.files = wanted.len();
+        progress.tests_left_out = tests_left_out;
+    });
     let read = {
         // One look at a time reads a folder: a look that was called
         // off stops at its next file, and this one waits that long.
@@ -211,6 +241,9 @@ struct StartArgs {
     limit: Option<usize>,
     /// What a language server said calls reach.
     calls: Option<Vec<CallArgs>>,
+    /// Whether test files are looked through: if not given, as the
+    /// folder's own rules say, and if they say nothing, not.
+    tests: Option<bool>,
 }
 
 /// A place a server named: a file, by its whole path or its path from
@@ -277,6 +310,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         each,
         limit,
         calls,
+        tests,
     } = parse(args)?;
     let calls = calls.unwrap_or_default();
     if calls.len() > MOST_CALLS {
@@ -328,7 +362,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .name("drift-flow".to_owned())
         .spawn(move || {
             look(
-                &from, &files, packs, &unsaved, &bounds, &known, &kept, &running,
+                &from, &files, tests, packs, &unsaved, &bounds, &known, &kept, &running,
             );
         });
     if spawned.is_err() {
@@ -362,6 +396,7 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "files": progress.files,
         "read": progress.read,
         "parsed": progress.parsed,
+        "tests_left_out": progress.tests_left_out,
         "paths": progress.found.paths,
         "truncated": progress.found.truncated,
         "problems": progress.problems,
