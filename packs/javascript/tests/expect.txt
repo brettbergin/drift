@@ -25,3 +25,6 @@ tag: div
 attribute: className
 string: "app"
 operator: ===
+variable: function scale(value, {{MAX_SIZE}})
+variable: return value * {{MAX_SIZE}}
+constant: console.log({{MAX_SIZE}})

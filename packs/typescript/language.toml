@@ -14,6 +14,7 @@ block = ["/*", "*/"]
 highlights = ["javascript/highlights.scm", "highlights.scm"]
 injections = ["javascript/injections.scm"]
 tags = ["javascript/tags.scm", "tags.scm"]
+locals = ["javascript/locals.scm", "locals.scm"]
 
 # No [types]: macOS calls every .ts file an MPEG-2 video stream, and
 # a type drift declared for the extension would lose to that. Naming

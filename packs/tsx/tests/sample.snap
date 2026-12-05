@@ -69,3 +69,39 @@ export function Heading({ title }: Props): JSX.Element {
   ^^ punctuation
 }
 ^ punctuation
+
+const MAX_SIZE = 42;
+^^^^^ keyword
+      ^^^^^^^^ constant
+               ^ operator
+                 ^^ number
+                   ^ punctuation
+
+function scale(value: number, MAX_SIZE: number): number {
+^^^^^^^^ keyword
+         ^^^^^ function
+              ^ punctuation
+               ^^^^^ variable
+                      ^^^^^^ type
+                            ^ punctuation
+                              ^^^^^^^^ variable
+                                        ^^^^^^ type
+                                              ^ punctuation
+                                                 ^^^^^^ type
+                                                        ^ punctuation
+  return value * MAX_SIZE;
+  ^^^^^^ keyword
+         ^^^^^ variable
+               ^ operator
+                 ^^^^^^^^ variable
+                         ^ punctuation
+}
+^ punctuation
+
+console.log(MAX_SIZE);
+^^^^^^^ variable
+       ^ punctuation
+        ^^^ function
+           ^ punctuation
+            ^^^^^^^^ constant
+                    ^^ punctuation
