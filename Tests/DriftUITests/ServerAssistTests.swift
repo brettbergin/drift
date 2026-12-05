@@ -28,11 +28,11 @@ struct ServerAssistTests {
     /// behaves as the rest of the script says, with `a.demo` open, the
     /// caret at the end of the file, and the server known to be running.
     private func window(
-        capabilities: String, replies: String = "{}", after: String = "{}"
+        capabilities: String, replies: String = "{}", after: String = "{}", languages: [String] = []
     ) throws -> (EditorWindowController, ServedFolder) {
         let folder = try ServedFolder(
             script: "{\"capabilities\": \(capabilities), \"replies\": \(replies), \"after\": \(after)}",
-            files: ["a.demo": text]
+            files: ["a.demo": text], languages: languages
         )
         kept.folders.append(folder)
         let controller = try folder.window()
@@ -100,6 +100,85 @@ struct ServerAssistTests {
         #expect(controller.tipText == "let total: Int\n\nThe sum so far.")
         let sent = asked("textDocument/hover", of: folder)
         #expect((sent.last?["params"] as? [String: Any])?["position"] as? [String: Int] == ["line": 1, "character": 8])
+    }
+
+    /// The traits of the font at `index` of `text`.
+    private func traits(_ text: NSAttributedString, at index: Int) -> NSFontDescriptor.SymbolicTraits {
+        (text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+    }
+
+    private func color(_ text: NSAttributedString, at index: Int) -> NSColor? {
+        text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
+    }
+
+    private var markdownHover: String {
+        hovering(
+            "{\"contents\": {\"kind\": \"markdown\", \"value\": \"```python\\ndef f(x): pass\\n```\\nReturns **the sum**, *maybe*; see `f` and [the docs](https://example.com/f).\"}}"
+        )
+    }
+
+    @Test("A hover's Markdown is drawn as what it marks: bold, italics, code in the editor's font colored as its language, links")
+    func hoverMarkdown() throws {
+        let (controller, _) = try window(
+            capabilities: "{\"hoverProvider\": true}", replies: markdownHover, languages: ["python"]
+        )
+        controller.goTo(TextPosition(line: 1, column: 8))
+        controller.showHover(nil)
+        try answered(controller)
+        let shown = try #require(controller.tip.attributedText)
+        let text = "def f(x): pass\nReturns the sum, maybe; see f and the docs."
+        #expect(shown.string == text)
+        func at(_ part: String) -> Int { (text as NSString).range(of: part).location }
+        // The block: the editor's font, colored as Python.
+        #expect(traits(shown, at: 0).contains(.monoSpace))
+        #expect(color(shown, at: 0) == controller.theme.syntax[SyntaxRole.keyword.number], "def is a keyword")
+        #expect(color(shown, at: at("pass")) == controller.theme.syntax[SyntaxRole.keyword.number])
+        // Prose is not the editor's font; what it marks is bold, or
+        // italic, or code.
+        #expect(!traits(shown, at: at("Returns")).contains(.monoSpace))
+        #expect(traits(shown, at: at("the sum")).contains(.bold))
+        #expect(!traits(shown, at: at("Returns")).contains(.bold))
+        #expect(traits(shown, at: at("maybe")).contains(.italic))
+        #expect(traits(shown, at: at(" f ") + 1).contains(.monoSpace))
+        #expect(shown.attribute(.link, at: at("the docs"), effectiveRange: nil) as? URL == URL(string: "https://example.com/f"))
+        #expect(shown.attribute(.link, at: at("Returns"), effectiveRange: nil) == nil)
+    }
+
+    @Test("A fence in a language no pack is, is the editor's font in the text's own color")
+    func hoverPlainBlock() throws {
+        let (controller, _) = try window(
+            capabilities: "{\"hoverProvider\": true}",
+            replies: hovering("{\"contents\": {\"kind\": \"markdown\", \"value\": \"```cobol\\ndef x\\n```\"}}"),
+            languages: ["python"]
+        )
+        controller.showHover(nil)
+        try answered(controller)
+        let shown = try #require(controller.tip.attributedText)
+        #expect(shown.string == "def x")
+        #expect(traits(shown, at: 0).contains(.monoSpace))
+        #expect(color(shown, at: 0) == controller.theme.text)
+    }
+
+    @Test("A link in a hover opens in the browser when it is clicked; a panel with no link takes no clicks")
+    func hoverLink() throws {
+        let (controller, _) = try window(capabilities: "{\"hoverProvider\": true}", replies: markdownHover)
+        var opened: [URL] = []
+        controller.tip.openLink = { opened.append($0) }
+        controller.showHover(nil)
+        try answered(controller)
+        #expect(controller.tip.takesClicks)
+        let text = controller.tip.attributedText?.string ?? ""
+        let docs = (text as NSString).range(of: "the docs").location + 2
+        controller.tip.click(atCharacter: (text as NSString).range(of: "Returns").location)
+        #expect(opened.isEmpty, "not on a link")
+        controller.tip.click(atCharacter: docs)
+        #expect(opened == [URL(string: "https://example.com/f")])
+
+        let (plain, _) = try window(capabilities: "{\"hoverProvider\": true}", replies: hovering("{\"contents\": \"a thing\"}"))
+        plain.showHover(nil)
+        try answered(plain)
+        #expect(plain.isShowingTip)
+        #expect(!plain.tip.takesClicks)
     }
 
     @Test("A panel by the caret is its window's: it is not put away when another app comes forward")
@@ -405,6 +484,68 @@ struct ServerAssistTests {
         controller.askForCompletions(nil)
         try answered(controller)
         #expect(controller.completionRows.map(\.label) == ["print", "private", "total"])
+    }
+
+    @Test("The selected completion's documentation is shown beside the list, drawn as Markdown")
+    func completionDocumentation() throws {
+        let items = """
+        {"label": "print", "kind": 3, "documentation": {"kind": "markdown", "value": "Prints **x**."}},
+        {"label": "private", "kind": 14},
+        {"label": "printf", "documentation": "Formats *as* it is told."}
+        """
+        let (controller, folder) = try window(capabilities: "{\"completionProvider\": {}}", replies: completing(items))
+        type("p", in: controller)
+        try answered(controller)
+        #expect(controller.completionDocText == "Prints x.")
+        let drawn = try #require(controller.completionDoc.attributedText)
+        let bold = (drawn.attribute(.font, at: 7, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits
+        #expect(bold?.contains(.bold) == true)
+        // Beside the list, not over it.
+        let list = try #require(controller.completionPanel.frame)
+        let beside = try #require(controller.completionDoc.frame)
+        #expect(beside.minX >= list.maxX || beside.maxX <= list.minX, "\(beside) \(list)")
+        // The list is in the server's order to sort by: print, printf,
+        // private. Plain text is not read as Markdown; one with none
+        // says none.
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        #expect(controller.completionDocText == "Formats *as* it is told.")
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        #expect(controller.completionDocText == nil)
+        // A server that cannot say more was not asked to.
+        #expect(asked("completionItem/resolve", of: folder).isEmpty)
+        press(#selector(NSResponder.cancelOperation(_:)), in: controller)
+        #expect(controller.completionDocText == nil, "it goes with the list")
+    }
+
+    @Test("Documentation a list left out is asked for when the completion is selected, once, and shown when it comes")
+    func resolvingDocumentation() throws {
+        let replies = """
+        {"textDocument/completion": {"result": [{"label": "print", "data": 1}, {"label": "private", "data": 2}]},
+         "completionItem/resolve": [
+            {"result": {"label": "print", "documentation": {"kind": "markdown", "value": "Prints `x`."}}},
+            {"result": {"label": "private"}}
+         ]}
+        """
+        let (controller, folder) = try window(
+            capabilities: "{\"completionProvider\": {\"resolveProvider\": true}}", replies: replies
+        )
+        type("p", in: controller)
+        try answered(controller)
+        #expect(controller.isShowingCompletions)
+        #expect(controller.completionDocText == nil, "not until it is said")
+        try answered(controller)
+        #expect(controller.completionDocText == "Prints x.")
+        let first = asked("completionItem/resolve", of: folder)
+        #expect(first.count == 1)
+        #expect((first.first?["params"] as? [String: Any])?["data"] as? Int == 1)
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        try answered(controller)
+        #expect(controller.completionDocText == nil, "it had nothing more to say")
+        press(#selector(NSResponder.moveUp(_:)), in: controller)
+        #expect(controller.completionDocText == "Prints x.", "what was said is kept")
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        #expect(controller.pendingAssist == nil, "nor asked again")
+        #expect(asked("completionItem/resolve", of: folder).count == 2)
     }
 
     @Test("Moving the caret puts the list away, and an answer about where the caret was is not shown")

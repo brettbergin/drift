@@ -331,6 +331,7 @@ fn a_completion_says_what_to_insert_and_how_to_order_and_match_it() {
             kind: None,
             detail: None,
             documentation: None,
+            markdown: false,
             insert: "append".to_owned(),
             replace: None,
             sort: "append".to_owned(),
@@ -354,11 +355,61 @@ fn a_completion_says_what_to_insert_and_how_to_order_and_match_it() {
     assert_eq!(item.kind.as_deref(), Some("method"));
     assert_eq!(item.detail.as_deref(), Some("list.append"));
     assert_eq!(item.documentation.as_deref(), Some("Adds to the *end*."));
+    assert!(item.markdown);
     assert_eq!(item.insert, "append");
     assert_eq!(item.sort, "0001");
     assert_eq!(item.filter, "append");
     assert!(item.preselect);
     assert_eq!(item.extra.len(), 1);
+}
+
+#[test]
+fn a_completions_documentation_is_markdown_only_if_it_says_so() {
+    let docs = |documentation: Value| {
+        let item = read::completions(&json!([{"label": "x", "documentation": documentation}]))
+            .items
+            .remove(0);
+        (item.documentation, item.markdown)
+    };
+    // A string is plain text here, where in a hover it is Markdown.
+    assert_eq!(docs(json!("a *b*")), (Some("a *b*".to_owned()), false));
+    assert_eq!(
+        docs(json!({"kind": "plaintext", "value": "a *b*"})),
+        (Some("a *b*".to_owned()), false)
+    );
+    assert_eq!(
+        docs(json!({"kind": "markdown", "value": "a *b*"})),
+        (Some("a *b*".to_owned()), true)
+    );
+}
+
+#[test]
+fn a_completion_is_kept_as_the_server_gave_it_to_be_resolved() {
+    let answer = json!({"items": [
+        {"label": "append", "data": {"id": 7}},
+        {"no": "label"},
+        {"label": "clear", "kind": 2},
+    ]});
+    // The items a list keeps, as they were, in the same order.
+    assert_eq!(
+        read::completion_sources(&answer),
+        vec![
+            json!({"label": "append", "data": {"id": 7}}),
+            json!({"label": "clear", "kind": 2}),
+        ]
+    );
+    assert_eq!(read::completions(&answer).items.len(), 2);
+    // And what resolving one answers is read as one.
+    let resolved = read::resolved(&json!({
+        "label": "append",
+        "detail": "def append(x)",
+        "documentation": {"kind": "markdown", "value": "Adds **x**."},
+    }))
+    .expect("an item");
+    assert_eq!(resolved.detail.as_deref(), Some("def append(x)"));
+    assert_eq!(resolved.documentation.as_deref(), Some("Adds **x**."));
+    assert!(resolved.markdown);
+    assert_eq!(read::resolved(&Value::Null), None);
 }
 
 #[test]

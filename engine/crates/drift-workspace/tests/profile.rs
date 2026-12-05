@@ -11,7 +11,7 @@
 mod common;
 
 use common::Tree;
-use drift_workspace::{Project, Task};
+use drift_workspace::{Project, Task, project_root};
 
 fn task(name: &str, command: &str) -> Task {
     Task {
@@ -607,5 +607,70 @@ fn a_rust_package_by_itself() {
                 task("run", "cargo run"),
             ],
         }]
+    );
+}
+
+// MARK: The project a file is in
+
+#[test]
+fn a_files_project_is_the_nearest_folder_above_it_that_is_one() {
+    // Each kind of project the profile reads, and a repository.
+    for (marker, text) in [
+        ("pyproject.toml", "[project]\nname = \"p\"\n"),
+        ("setup.py", ""),
+        ("package.json", "{}"),
+        ("Cargo.toml", ""),
+        ("go.mod", "module m\n"),
+        ("Package.swift", ""),
+        ("Makefile", "all:\n"),
+        ("compose.yaml", ""),
+        (".git/HEAD", ""),
+    ] {
+        let tree = Tree::new(&[
+            (&format!("proj/{marker}"), text),
+            ("proj/src/deep/a.txt", "a\n"),
+        ]);
+        let root = tree.path();
+        assert_eq!(
+            project_root(&root.join("proj/src/deep/a.txt"), Some(&root)),
+            Some(root.join("proj")),
+            "{marker}"
+        );
+    }
+}
+
+#[test]
+fn the_nearest_project_wins_and_one_in_a_repository_is_its_own() {
+    let tree = Tree::new(&[
+        ("outer/.git/HEAD", ""),
+        ("outer/inner/Cargo.toml", ""),
+        ("outer/inner/src/lib.rs", ""),
+        ("outer/notes.txt", ""),
+    ]);
+    let root = tree.path();
+    assert_eq!(
+        project_root(&root.join("outer/inner/src/lib.rs"), Some(&root)),
+        Some(root.join("outer/inner"))
+    );
+    assert_eq!(
+        project_root(&root.join("outer/notes.txt"), Some(&root)),
+        Some(root.join("outer"))
+    );
+}
+
+#[test]
+fn a_file_in_no_project_has_none_and_the_search_stops_where_it_is_told() {
+    let tree = Tree::new(&[("loose/notes.txt", ""), ("Makefile", "all:\n")]);
+    let root = tree.path();
+    // The folder with the Makefile is where the search stops, and is
+    // not looked in.
+    assert_eq!(
+        project_root(&root.join("loose/notes.txt"), Some(&root)),
+        None
+    );
+    // Told to stop nowhere, it is found.
+    assert_eq!(
+        project_root(&root.join("loose/notes.txt"), None),
+        Some(root.clone())
     );
 }

@@ -355,6 +355,66 @@ fn a_document_in_no_language_or_with_no_file_is_not_served() {
     assert!(project.log().is_empty(), "nothing was started");
 }
 
+/// An engine that knows the pack, with no folder open.
+fn engine_without_folder(project: &Project) -> Engine {
+    let mut engine = Engine::new();
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": project.top.join("packs"), "grammars": project.top.join("grammars")}),
+    );
+    engine
+}
+
+#[test]
+fn a_file_of_no_open_folder_is_served_from_the_nearest_project_above_it() {
+    let project = Project::new(
+        json!({}),
+        &[
+            ("pkg/Cargo.toml", "[package]\nname = \"pkg\"\n"),
+            ("pkg/src/deep/a.demo", A),
+            ("repo/.git/HEAD", ""),
+            ("repo/b.demo", "b\n"),
+        ],
+    );
+    let mut engine = engine_without_folder(&project);
+    let (_, _) = project.open(&mut engine, "pkg/src/deep/a.demo");
+    let (b, _) = project.open(&mut engine, "repo/b.demo");
+    let status = run(&mut engine, "lsp.status", json!({}));
+    let roots: Vec<&Value> = status["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|server| &server["root"])
+        .collect();
+    assert_eq!(
+        roots,
+        vec![
+            &json!(project.root().join("pkg")),
+            &json!(project.root().join("repo"))
+        ]
+    );
+    // Asked again, it is the same server.
+    let again = run(&mut engine, "lsp.open", json!({"doc": b}));
+    assert_eq!(again["server"]["root"], json!(project.root().join("repo")));
+}
+
+#[test]
+fn a_file_of_no_open_folder_and_no_project_is_served_from_its_own_folder() {
+    let project = Project::new(json!({}), &[("loose/a.demo", A)]);
+    let mut engine = engine_without_folder(&project);
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("loose/a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(
+        opened["server"]["root"],
+        json!(project.root().join("loose"))
+    );
+}
+
 #[test]
 fn a_server_that_is_not_installed_is_named_with_how_to_get_it() {
     let project = Project::bare(&[("a.demo", A)]);
@@ -1088,6 +1148,91 @@ fn completion_answers_with_what_could_be_typed() {
         sent[1]["params"]["context"],
         json!({"triggerKind": 2, "triggerCharacter": "."})
     );
+}
+
+#[test]
+fn a_completion_is_resolved_for_its_documentation_from_the_last_list() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"completionProvider": {"resolveProvider": true}},
+            "replies": {
+                "textDocument/completion": {"result": [
+                    {"label": "print", "data": {"id": 7}},
+                    {"label": "total", "documentation": "a plain *note*"},
+                ]},
+                "completionItem/resolve": {"result": {
+                    "label": "print", "detail": "def print(x)",
+                    "documentation": {"kind": "markdown", "value": "Prints **x**."},
+                }},
+            },
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let listed = run(&mut engine, "lsp.completion", json!({"view": view}));
+    let got = answer(&mut engine, &listed);
+    assert_eq!(got["result"]["items"][1]["documentation"], "a plain *note*");
+    assert_eq!(got["result"]["items"][1]["markdown"], false);
+    let asked = run(
+        &mut engine,
+        "lsp.resolve_completion",
+        json!({"request": listed["request"], "index": 0}),
+    );
+    let resolved = answer(&mut engine, &asked);
+    assert_eq!(resolved["what"], "resolve_completion");
+    assert_eq!(resolved["result"]["detail"], "def print(x)");
+    assert_eq!(resolved["result"]["documentation"], "Prints **x**.");
+    assert_eq!(resolved["result"]["markdown"], true);
+    // The server is handed the item as it gave it.
+    let sent = project.sent_of("completionItem/resolve", 1);
+    assert_eq!(
+        sent[0]["params"],
+        json!({"label": "print", "data": {"id": 7}})
+    );
+
+    // An item of a list that is not the last, or that is not there,
+    // is not asked about.
+    let again = run(&mut engine, "lsp.completion", json!({"view": view}));
+    answer(&mut engine, &again);
+    let stale = engine
+        .run(
+            "lsp.resolve_completion",
+            json!({"request": listed["request"], "index": 0}),
+        )
+        .expect_err("an old list");
+    assert_eq!(stale.code, "no_such_list");
+    let past = engine
+        .run(
+            "lsp.resolve_completion",
+            json!({"request": again["request"], "index": 2}),
+        )
+        .expect_err("no third item");
+    assert_eq!(past.code, "bad_arguments");
+}
+
+#[test]
+fn a_server_that_cannot_resolve_completions_is_not_asked_to() {
+    let project = answering(
+        json!({"completionProvider": {}}),
+        "textDocument/completion",
+        json!([{"label": "print"}]),
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let listed = run(&mut engine, "lsp.completion", json!({"view": view}));
+    answer(&mut engine, &listed);
+    let refused = engine
+        .run(
+            "lsp.resolve_completion",
+            json!({"request": listed["request"], "index": 0}),
+        )
+        .expect_err("it cannot");
+    assert_eq!(refused.code, "unsupported");
+    let status = run(&mut engine, "lsp.status", json!({}));
+    let can = status["servers"][0]["can"].as_array().unwrap();
+    assert!(can.contains(&json!("completion")));
+    assert!(!can.contains(&json!("resolve_completion")));
 }
 
 #[test]

@@ -951,6 +951,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         editors.append(controller)
         controller.showWindow(nil)
+        // Its file is shown to a server now, on its own or in Quick
+        // Edit; one of a folder is again when the window is put on it.
+        if controller.usesLanguageServers { controller.attachToServers() }
         scheduleSessionSave()
         return controller
     }

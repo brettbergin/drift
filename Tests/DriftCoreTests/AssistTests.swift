@@ -62,6 +62,104 @@ struct AssistTests {
         #expect(HoverText.shown(hover("one\ntwo", markdown: false), lines: 2) == "one\ntwo", "what fits is not cut")
     }
 
+    // MARK: A hover's Markdown, rendered
+
+    private typealias Run = StyledText.Run
+
+    private func runs(_ styled: StyledText) -> Set<Run> { Set(styled.runs) }
+
+    @Test("Bold and italics are kept as what they are, and their marks taken off")
+    func emphasis() {
+        let styled = HoverText.styled(hover("Returns **the sum** of *all* values, or _none_, or __both__."))
+        #expect(styled.text == "Returns the sum of all values, or none, or both.")
+        #expect(runs(styled) == [
+            Run(range: 8..<15, style: .strong), Run(range: 19..<22, style: .emphasis),
+            Run(range: 34..<38, style: .emphasis), Run(range: 43..<47, style: .strong),
+        ])
+        let both = HoverText.styled(hover("***very***"))
+        #expect(both.text == "very")
+        #expect(runs(both) == [Run(range: 0..<4, style: .strong), Run(range: 0..<4, style: .emphasis)])
+    }
+
+    @Test("A star or an underscore that marks nothing is left as it is")
+    func notEmphasis() {
+        for text in ["a_name_here and 2 * 3 * 4", "snake_case_name", "* a list item", "x ** y", "an *unclosed one"] {
+            let styled = HoverText.styled(hover(text))
+            #expect(styled.text == text, "\(text)")
+            #expect(styled.runs.isEmpty, "\(text): \(styled.runs)")
+        }
+    }
+
+    @Test("Code in a line is code, ticks and all taken off")
+    func inlineCode() {
+        let styled = HoverText.styled(hover("Call `f(x)` first, then ``a`b``; but ` alone stays"))
+        #expect(styled.text == "Call f(x) first, then a`b; but ` alone stays")
+        #expect(runs(styled) == [Run(range: 5..<9, style: .code), Run(range: 22..<25, style: .code)])
+        // Nothing in code is a mark.
+        let marked = HoverText.styled(hover("`*not* [a](https://x.org)`"))
+        #expect(marked.text == "*not* [a](https://x.org)")
+        #expect(runs(marked) == [Run(range: 0..<24, style: .code)])
+    }
+
+    @Test("A fenced block is code in the language its fence names")
+    func fencedBlock() {
+        let styled = HoverText.styled(hover("```python\ndef f(x):\n\n    return x\n```\n\nDoes **f**."))
+        #expect(styled.text == "def f(x):\n\n    return x\n\nDoes f.")
+        #expect(runs(styled) == [
+            Run(range: 0..<23, style: .block(language: "python")), Run(range: 30..<31, style: .strong),
+        ])
+        let bare = HoverText.styled(hover("~~~\ncode\n~~~"))
+        #expect(runs(bare) == [Run(range: 0..<4, style: .block(language: nil))])
+    }
+
+    @Test("A link to a web page is its text, linked; any other link is its text alone")
+    func links() throws {
+        let styled = HoverText.styled(hover("See [the `docs`](https://example.com/a?b=1) and <https://x.org>."))
+        #expect(styled.text == "See the docs and https://x.org.")
+        let page = try #require(URL(string: "https://example.com/a?b=1"))
+        let other = try #require(URL(string: "https://x.org"))
+        #expect(runs(styled) == [
+            Run(range: 4..<12, style: .link(page)), Run(range: 8..<12, style: .code), Run(range: 17..<30, style: .link(other)),
+        ])
+        for unsafe in ["[here](file:///etc/hosts)", "[here](command:do.it)", "[here](javascript:alert)"] {
+            let shown = HoverText.styled(hover(unsafe))
+            #expect(shown.text == "here", "\(unsafe)")
+            #expect(shown.runs.isEmpty, "\(unsafe): \(shown.runs)")
+        }
+    }
+
+    @Test("A heading is set apart, without its hashes; what is escaped, and HTML's few entities, are themselves")
+    func headingsAndEscapes() {
+        let styled = HoverText.styled(hover("## The *title*\n\\*a\\* &lt;T&gt; &amp;&nbsp;x"))
+        #expect(styled.text == "The title\n*a* <T> & x")
+        #expect(runs(styled) == [Run(range: 0..<9, style: .heading), Run(range: 4..<9, style: .emphasis)])
+    }
+
+    @Test("Text that is not Markdown has no styles, and what is cut keeps its styles within what is left")
+    func plainAndCut() {
+        let plain = HoverText.styled(hover("**not** bold", markdown: false))
+        #expect(plain.text == "**not** bold")
+        #expect(plain.runs.isEmpty)
+        let cut = HoverText.styled(hover("```c\na\nb\nc\nd\n```"), lines: 2)
+        #expect(cut.text == "a\nb\n...")
+        #expect(runs(cut) == [Run(range: 0..<3, style: .block(language: "c"))])
+    }
+
+    @Test("A fence's language is colored by the pack of that name, or one of its usual short names")
+    func fencePacks() {
+        let packs = ["python", "rust", "typescript", "bash", "c"]
+        #expect(HoverText.pack(forFence: "python", among: packs) == "python")
+        #expect(HoverText.pack(forFence: "Python", among: packs) == "python")
+        #expect(HoverText.pack(forFence: "py", among: packs) == "python")
+        #expect(HoverText.pack(forFence: "rs", among: packs) == "rust")
+        #expect(HoverText.pack(forFence: "ts", among: packs) == "typescript")
+        #expect(HoverText.pack(forFence: "sh", among: packs) == "bash")
+        // No pack, or no language named: plain.
+        #expect(HoverText.pack(forFence: "cpp", among: packs) == nil)
+        #expect(HoverText.pack(forFence: "go", among: packs) == nil)
+        #expect(HoverText.pack(forFence: nil, among: packs) == nil)
+    }
+
     // MARK: A signature
 
     private func help(_ signatures: [Servers.Signature], active: Int = 0, parameter: Int? = nil) -> Servers.SignatureHelp {

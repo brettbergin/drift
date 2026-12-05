@@ -1422,6 +1422,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     let tip = TipController()
     /// The panel under the caret that lists what could be typed.
     let completionPanel = CompletionController()
+    /// The panel beside that list that says what the selected one is.
+    let completionDoc = TipController()
 
     /// A change a language server has been asked for and has not yet
     /// answered: a rename, a fix, a reformat (see

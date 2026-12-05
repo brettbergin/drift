@@ -60,6 +60,20 @@ public final class LanguageServers {
         /// The keys it wants to hear of as they are typed. Nil until it
         /// has said what it can do.
         public var triggers: Triggers?
+
+        public init(
+            id: UInt64, name: String, root: String, state: State, message: String? = nil, progress: String? = nil,
+            can: [String]? = nil, triggers: Triggers? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.root = root
+            self.state = state
+            self.message = message
+            self.progress = progress
+            self.can = can
+            self.triggers = triggers
+        }
     }
 
     /// The keys a server wants to hear of as they are typed, as it
@@ -113,9 +127,16 @@ public final class LanguageServers {
         public var problem: String?
     }
 
+    /// Every server that has been started, and every one that was
+    /// looked for and is missing.
     public struct Status: Decodable, Equatable, Sendable {
         public var servers: [Server]
         public var missing: [Missing]
+
+        public init(servers: [Server], missing: [Missing]) {
+            self.servers = servers
+            self.missing = missing
+        }
     }
 
     /// A stretch of text: from a line and column up to another.
@@ -314,6 +335,8 @@ public final class LanguageServers {
         public var kind: String?
         public var detail: String?
         public var documentation: String?
+        /// Whether `documentation` is Markdown.
+        public var markdown: Bool
         /// What choosing it inserts.
         public var insert: String
         /// The stretch that what is inserted replaces; where none is
@@ -326,15 +349,25 @@ public final class LanguageServers {
         /// Changes elsewhere that come with it: an import.
         public var extra: [TextEdit]
         public var preselect: Bool
+        /// Where it is in the list the server gave: what it is asked
+        /// about again by.
+        public var index = 0
+
+        private enum CodingKeys: String, CodingKey {
+            case label, kind, detail, documentation, markdown, insert, replace, sort, filter, extra, preselect
+        }
 
         public init(
-            label: String, kind: String?, detail: String?, documentation: String?, insert: String, replace: Span?,
-            sort: String, filter: String, extra: [TextEdit], preselect: Bool
+            label: String, kind: String?, detail: String?, documentation: String?, markdown: Bool = false,
+            insert: String, replace: Span?, sort: String, filter: String, extra: [TextEdit], preselect: Bool,
+            index: Int = 0
         ) {
             self.label = label
             self.kind = kind
             self.detail = detail
             self.documentation = documentation
+            self.markdown = markdown
+            self.index = index
             self.insert = insert
             self.replace = replace
             self.sort = sort
@@ -352,6 +385,20 @@ public final class LanguageServers {
         public init(items: [CompletionItem], incomplete: Bool) {
             self.items = items
             self.incomplete = incomplete
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case items, incomplete
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            items = try container.decode([CompletionItem].self, forKey: .items)
+            incomplete = try container.decode(Bool.self, forKey: .incomplete)
+            // Each knows where it is in the list as the server gave it.
+            for index in items.indices {
+                items[index].index = index
+            }
         }
     }
 
@@ -575,6 +622,27 @@ public final class LanguageServers {
         }
     }
 
+    /// Lets server `id` go and starts it again, with what it had been
+    /// shown: one that has died, or gone wrong, when the others are
+    /// fine.
+    public func restart(_ id: UInt64) throws(EngineError) {
+        struct One: Encodable {
+            var server: UInt64
+        }
+        let shown = serving.filter { $0.value == id }.map(\.key)
+        let _: Nothing = try session.run(.lspRestart, One(server: id))
+        live[id] = nil
+        for document in shown {
+            serving[document] = nil
+            // The engine has shown it to the server it started; this
+            // asks which that is.
+            guard let again = try? session.run(.lspOpen, Doc(doc: document), as: Shown.self), let server = again.server
+            else { continue }
+            serving[document] = server.id
+            live[server.id] = server
+        }
+    }
+
     /// What can be asked of a server.
     public enum Capability: String, Sendable {
         case hover
@@ -583,6 +651,7 @@ public final class LanguageServers {
         case implementation
         case references
         case completion
+        case resolveCompletion = "resolve_completion"
         case signatureHelp = "signature_help"
         case rename
         case codeActions = "code_actions"
@@ -853,6 +922,29 @@ public final class LanguageServers {
         return try ask(.lspCompletion, place, read: { try $0.read(as: Completions.self) }, then: then)
     }
 
+    private struct Resolve: Encodable {
+        var request: RequestID
+        var index: Int
+    }
+
+    /// More about `item` of the list of completions that answered
+    /// `list`: what a server may leave out of a list, its documentation
+    /// above all. Only the last list answered can be asked about.
+    @discardableResult
+    public func resolve(
+        _ item: CompletionItem, of list: RequestID, then: @escaping (Result<CompletionItem?, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try ask(
+            .lspResolveCompletion, Resolve(request: list, index: item.index),
+            read: { value -> CompletionItem? in
+                guard !value.isNull else { return nil }
+                var said = try value.read(as: CompletionItem.self)
+                said.index = item.index
+                return said
+            }, then: then
+        )
+    }
+
     /// How the function being called at `position`, or at the caret, is
     /// called.
     @discardableResult
@@ -1008,5 +1100,56 @@ public final class LanguageServers {
     /// How much is wrong with `document`, as last heard.
     public func problemCount(in document: EditorDocument) -> ProblemCount {
         counts[document.id] ?? ProblemCount(errors: 0, warnings: 0)
+    }
+}
+
+/// A line of the list of language servers: one that has been started,
+/// with how it is doing and the folder it serves, or one a language
+/// needs that is missing, with how to get it.
+public struct ServerLine: Equatable, Sendable {
+    /// What choosing the line does.
+    public enum Choice: Equatable, Sendable {
+        /// Starts the server again.
+        case restart(UInt64)
+        /// Says how to get it.
+        case install(LanguageServers.Missing)
+    }
+
+    public var title: String
+    public var detail: String
+    public var choice: Choice
+
+    /// How a server is doing, in a word or two. One that failed has
+    /// crashed, and says how, in a line.
+    static func state(of server: LanguageServers.Server) -> String {
+        switch server.state {
+        case .starting:
+            // One that crashed and is being started again says why.
+            let why = server.message?.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first
+            return why.map { "starting again after a crash: \($0)" } ?? "starting"
+        case .running: return server.progress.map { "running: \($0)" } ?? "running"
+        case .stopped: return "stopped"
+        case .failed:
+            let why = server.message?.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first
+            return why.map { "crashed: \($0)" } ?? "crashed"
+        }
+    }
+
+    /// The lines of `status`: the servers that have been started, in
+    /// the order they were, then the missing ones. A folder in `home`
+    /// is written from `~`.
+    public static func lines(_ status: LanguageServers.Status, home: String = NSHomeDirectory()) -> [ServerLine] {
+        func shown(_ root: String) -> String {
+            if root == home { return "~" }
+            return root.hasPrefix(home + "/") ? "~" + root.dropFirst(home.count) : root
+        }
+        let started = status.servers.map { server in
+            ServerLine(title: server.name, detail: "\(state(of: server))   \(shown(server.root))", choice: .restart(server.id))
+        }
+        let missing = status.missing.map { missing in
+            let how = missing.install.map { ". To get it: \($0)" } ?? ": \(missing.program) was not found"
+            return ServerLine(title: missing.name, detail: "missing, for \(missing.language)\(how)", choice: .install(missing))
+        }
+        return started + missing
     }
 }

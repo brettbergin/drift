@@ -6,9 +6,12 @@ import DriftCore
 // and stepped through. (Drawing it under its text is the editor
 // view's.)
 //
-// A file is shown to a server only if it is one of the files of the
-// folder the window is on. A server is started for a project; a file
-// on its own has none, and its folder may be anything.
+// In a window on a folder, a file is shown to a server only if it is
+// one of the folder's files: one reached outside it, such as a system
+// header a definition led to, would start a server of its own. In a
+// window on no folder (a file opened on its own, Quick Edit), the file
+// is shown, and the engine roots its server at the project the file is
+// in, or at its folder if it is in none.
 
 extension EditorWindowController {
     /// The language servers of this window's engine: the same ones
@@ -19,11 +22,12 @@ extension EditorWindowController {
     var isHearingServers: Bool { serverObserver != nil }
 
     /// Shows `tab`'s document to the server for its language, if it is
-    /// a file of this window's folder. A server that is not installed
-    /// is said so once, with how to get it.
+    /// a file of this window's folder, or a file at all in a window on
+    /// no folder. A server that is not installed is said so once, with
+    /// how to get it.
     func attachToServer(_ tab: WindowTab) {
-        guard usesLanguageServers, let workspace, let path = (try? tab.document.info())?.path,
-              workspace.relativePath(of: path) != nil,
+        guard usesLanguageServers, let path = (try? tab.document.info())?.path,
+              workspace.map({ $0.relativePath(of: path) != nil }) ?? true,
               let shown = try? servers.open(tab.document)
         else { return }
         if let missing = shown.missing, toldMissing.insert(missing.language).inserted {
@@ -35,8 +39,8 @@ extension EditorWindowController {
     }
 
     /// Shows every file the window has open to its server: the window
-    /// has just been put on a folder, or servers have just become
-    /// findable.
+    /// has just been made, or put on a folder, or servers have just
+    /// become findable.
     public func attachToServers() {
         // What was missing may have been found, or installed, since it
         // was last said to be.
@@ -169,6 +173,44 @@ extension EditorWindowController {
     @objc public func showProblems(_: Any?) {
         showList(
             problemItems(), placeholder: "Go to a problem", emptyMessage: "No language server has found anything wrong"
+        )
+    }
+
+    // MARK: The servers
+
+    /// What Show Language Servers lists: every server that has been
+    /// started, with how it is doing and the folder it serves, then
+    /// every one a language needs that is missing. Choosing a server
+    /// starts it again; choosing one that is missing says how to get it.
+    func serverItems() -> [PaletteItem] {
+        guard let status = try? servers.status() else { return [] }
+        return ServerLine.lines(status).map { line in
+            PaletteItem(title: line.title, detail: line.detail) { [weak self] in
+                switch line.choice {
+                case let .restart(id): self?.restartServer(id, named: line.title)
+                case let .install(missing): self?.say(LanguageServers.Missing.notice(for: missing))
+                }
+            }
+        }
+    }
+
+    /// Starts server `id` again, with what it had been shown.
+    private func restartServer(_ id: UInt64, named name: String) {
+        do {
+            try servers.restart(id)
+            attachToServers()
+            say("\(name) started again")
+        } catch {
+            show(error, doing: "restart \(name) for")
+        }
+    }
+
+    /// Lists the language servers and how each is doing; choosing one
+    /// starts it again.
+    @objc public func showLanguageServers(_: Any?) {
+        showList(
+            serverItems(), placeholder: "Restart a language server",
+            emptyMessage: "No language server has been started, and none is missing"
         )
     }
 }

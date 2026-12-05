@@ -143,6 +143,8 @@ enum What {
     Implementation,
     References,
     Completion,
+    /// More about one thing a completion offered: its documentation.
+    ResolveCompletion,
     SignatureHelp,
     Rename,
     CodeActions,
@@ -166,6 +168,7 @@ impl What {
         Self::Implementation,
         Self::References,
         Self::Completion,
+        Self::ResolveCompletion,
         Self::SignatureHelp,
         Self::Rename,
         Self::CodeActions,
@@ -185,6 +188,7 @@ impl What {
             Self::Implementation => "implementation",
             Self::References => "references",
             Self::Completion => "completion",
+            Self::ResolveCompletion => "resolve_completion",
             Self::SignatureHelp => "signature_help",
             Self::Rename => "rename",
             Self::CodeActions => "code_actions",
@@ -205,7 +209,7 @@ impl What {
             Self::TypeDefinition => "typeDefinitionProvider",
             Self::Implementation => "implementationProvider",
             Self::References => "referencesProvider",
-            Self::Completion => "completionProvider",
+            Self::Completion | Self::ResolveCompletion => "completionProvider",
             Self::SignatureHelp => "signatureHelpProvider",
             Self::Rename => "renameProvider",
             Self::CodeActions => "codeActionProvider",
@@ -227,6 +231,7 @@ impl What {
             Self::Implementation => "textDocument/implementation",
             Self::References => "textDocument/references",
             Self::Completion => "textDocument/completion",
+            Self::ResolveCompletion => "completionItem/resolve",
             Self::SignatureHelp => "textDocument/signatureHelp",
             Self::Rename => "textDocument/rename",
             Self::CodeActions => "textDocument/codeAction",
@@ -359,6 +364,9 @@ impl Server {
             return true;
         }
         let said = &self.client.capabilities()[what.capability()];
+        if what == What::ResolveCompletion {
+            return said["resolveProvider"] == true;
+        }
         !said.is_null() && *said != Value::Bool(false)
     }
 
@@ -456,6 +464,17 @@ pub(crate) struct Lsp {
     requests: BTreeMap<u64, Asked>,
     /// What has happened and not yet been asked for.
     events: VecDeque<Value>,
+    /// The last list of completions answered, as its server gave it.
+    listed: Option<Listed>,
+}
+
+/// A list of completions, kept as its server gave it so that one of
+/// them can be asked about again.
+struct Listed {
+    /// The request it answered.
+    request: u64,
+    server: u64,
+    items: Vec<Value>,
 }
 
 impl Default for Lsp {
@@ -469,6 +488,7 @@ impl Default for Lsp {
             last_request: 0,
             requests: BTreeMap::new(),
             events: VecDeque::new(),
+            listed: None,
         }
     }
 }
@@ -839,16 +859,24 @@ impl Applied {
 
 impl Engine {
     /// The folder a server for the file at `path` serves: the open
-    /// folder the file is in, the innermost if several, or else the
+    /// folder the file is in, the innermost if several; or for a file
+    /// of no open folder, the project it is part of (the nearest folder
+    /// above it that is one, short of the home folder); or else the
     /// folder the file is in.
     fn lsp_root(&self, path: &Path) -> PathBuf {
-        self.workspaces
+        let open = self
+            .workspaces
             .values()
             .map(drift_workspace::Workspace::root)
             .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.as_os_str().len())
-            .or_else(|| path.parent())
-            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+            .max_by_key(|root| root.as_os_str().len());
+        if let Some(open) = open {
+            return open.to_path_buf();
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        drift_workspace::project_root(path, home.as_deref())
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("/"))
     }
 
     /// Shows document `id` to the server for its language, starting
@@ -1254,7 +1282,16 @@ impl Engine {
                     "doc": asked.doc,
                 });
                 match result {
-                    Ok(value) => answer["result"] = self.lsp_result(&asked, &value),
+                    Ok(value) => {
+                        if asked.what == What::Completion {
+                            self.lsp.listed = Some(Listed {
+                                request,
+                                server: asked.server,
+                                items: read::completion_sources(&value),
+                            });
+                        }
+                        answer["result"] = self.lsp_result(&asked, &value);
+                    }
                     Err(error) => answer["error"] = json!(error.message),
                 }
                 self.lsp.events.push_back(answer);
@@ -1358,6 +1395,7 @@ impl Engine {
                 json!({"locations": self.lsp_shown(&read::locations(value))})
             }
             What::Completion => to_json(&read::completions(value)),
+            What::ResolveCompletion => to_json(&read::resolved(value)),
             What::SignatureHelp => to_json(&read::signature_help(value)),
             What::Rename => json!({"edit": read::workspace_edit(value)}),
             What::CodeActions => {
@@ -1740,6 +1778,51 @@ fn calls(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandE
     Ok(engine.lsp.asked(server, client_id, what, None, None))
 }
 
+#[derive(Deserialize)]
+struct ResolveArgs {
+    /// The request the list of completions answered.
+    request: u64,
+    /// Which of its items, in the order it listed them.
+    index: usize,
+}
+
+/// Asks the server of the last list of completions for more about one
+/// of them: its documentation, which a server may leave out of a list.
+fn lsp_resolve_completion(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ResolveArgs { request, index } = parse(args)?;
+    let Some(listed) = engine
+        .lsp
+        .listed
+        .as_ref()
+        .filter(|listed| listed.request == request)
+    else {
+        return Err(CommandError::new(
+            "no_such_list",
+            format!("{request} is not the last list of completions"),
+        ));
+    };
+    let (server, item) = match listed.items.get(index) {
+        Some(item) => (listed.server, item.clone()),
+        None => {
+            return Err(CommandError::new(
+                "bad_arguments",
+                format!("index: the list has no item {index}"),
+            ));
+        }
+    };
+    let asked = server_named(engine, server)?;
+    if !asked.can(What::ResolveCompletion) {
+        return Err(CommandError::new(
+            "unsupported",
+            format!("{} cannot say more about a completion", asked.name),
+        ));
+    }
+    let client_id = asked.client.request(What::ResolveCompletion.method(), item);
+    Ok(engine
+        .lsp
+        .asked(server, client_id, What::ResolveCompletion, None, None))
+}
+
 fn lsp_incoming_calls(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     calls(engine, args, What::IncomingCalls)
 }
@@ -2059,6 +2142,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "lsp.rename",
         title: "What a Rename Would Change",
         run: lsp_rename,
+    },
+    CommandSpec {
+        name: "lsp.resolve_completion",
+        title: "More About a Completion",
+        run: lsp_resolve_completion,
     },
     CommandSpec {
         name: "lsp.restart",

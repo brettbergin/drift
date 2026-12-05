@@ -16,5 +16,5 @@ mod search;
 
 pub use find::{Found, Ranked, rank};
 pub use index::{Entry, Kind, Workspace};
-pub use profile::{Profile, Project, Task};
+pub use profile::{Profile, Project, Task, project_root};
 pub use search::{FileHits, Hit, Progress, Query, Replaced, Search, TextPattern};

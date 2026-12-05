@@ -13,10 +13,20 @@ final class ServedFolder {
 
     let top: URL
 
+    /// The grammars `make grammars` built, which a test that wants a
+    /// real language's colors uses.
+    static let grammars = repository.appendingPathComponent("build/grammars")
+
+    /// Whether the session knows real languages besides the scripted
+    /// one: their grammars are the built ones.
+    private let hasLanguages: Bool
+
     /// A folder of `files`, served as `script` (JSON) says. `command`,
     /// if given, is what the pack says starts the server, in place of
-    /// the scripted one.
-    init(script: String, files: [String: String], command: [String]? = nil) throws {
+    /// the scripted one. `languages` are the repository's packs the
+    /// session is to know as well, with their built grammars.
+    init(script: String, files: [String: String], command: [String]? = nil, languages: [String] = []) throws {
+        hasLanguages = !languages.isEmpty
         let made = FileManager.default.temporaryDirectory.appendingPathComponent("drift-ui-served-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made.appendingPathComponent("proj"), withIntermediateDirectories: true)
         guard let real = realpath(made.path, nil) else { throw CocoaError(.fileNoSuchFile) }
@@ -48,7 +58,16 @@ final class ServedFolder {
 
         """
         try Data(toml.utf8).write(to: pack.appendingPathComponent("language.toml"))
+        for language in languages {
+            try FileManager.default.copyItem(
+                at: Self.repository.appendingPathComponent("packs/\(language)"),
+                to: top.appendingPathComponent("packs/\(language)")
+            )
+        }
     }
+
+    /// Where the session is told the grammars are.
+    var grammars: URL { hasLanguages ? Self.grammars : top.appendingPathComponent("grammars") }
 
     var root: String { top.appendingPathComponent("proj").path }
 
@@ -76,9 +95,7 @@ final class ServedFolder {
     func window() throws -> EditorWindowController {
         _ = NSApplication.shared
         let session = try EngineSession()
-        _ = try session.configureSyntax(
-            packs: top.appendingPathComponent("packs"), grammars: top.appendingPathComponent("grammars")
-        )
+        _ = try session.configureSyntax(packs: top.appendingPathComponent("packs"), grammars: grammars)
         let controller = EditorWindowController(
             document: try EditorDocument.untitled(in: session), contentSize: NSSize(width: 1000, height: 500)
         )
@@ -160,22 +177,67 @@ struct LanguageServerWindowTests {
         #expect(try controller.servers.status().servers.count == 1, "one server for the folder")
     }
 
-    @Test("A file that was open before the window was put on its folder is shown then")
-    func attachingLater() throws {
-        let folder = try ServedFolder(script: "{}", files: ["a.demo": text])
+    /// A window on no folder, made for the file at `file` as the app
+    /// makes one for a file opened on its own, in a session that knows
+    /// the pack.
+    private func windowOnItsOwn(_ file: String, in folder: ServedFolder) throws -> EditorWindowController {
         _ = NSApplication.shared
         let session = try EngineSession()
         _ = try session.configureSyntax(
             packs: folder.top.appendingPathComponent("packs"), grammars: folder.top.appendingPathComponent("grammars")
         )
-        let document = try EditorDocument.open(path: folder.path("a.demo"), in: session)
+        let document = try EditorDocument.open(path: folder.path(file), in: session)
         let controller = EditorWindowController(document: document, contentSize: NSSize(width: 800, height: 400))
-        #expect(!controller.servers.isServing(document), "a file on its own has no project to serve")
-        #expect(!controller.servers.hasServers)
+        controller.tell = { message, detail in
+            Issue.record("was told \"\(message)\" (\(detail)), which no test said to expect")
+        }
+        // What the app does with a window it has made.
+        controller.attachToServers()
+        return controller
+    }
+
+    @Test("A file opened on its own is shown to a server for the project it is in")
+    func attachingOnItsOwn() throws {
+        let folder = try ServedFolder(
+            script: "{}", files: ["pkg/Cargo.toml": "", "pkg/src/a.demo": text, "loose/b.demo": "b\n"]
+        )
+        let controller = try windowOnItsOwn("pkg/src/a.demo", in: folder)
+        #expect(controller.workspace == nil)
+        #expect(controller.servers.isServing(controller.editorDocument))
+        #expect(try controller.servers.status().servers.map(\.root) == [folder.path("pkg")], "rooted at its project")
+        // One in no project is served from its own folder.
+        let loose = try windowOnItsOwn("loose/b.demo", in: folder)
+        #expect(loose.servers.isServing(loose.editorDocument))
+        #expect(try loose.servers.status().servers.map(\.root) == [folder.path("loose")])
+    }
+
+    @Test("A Quick Edit window's file is shown to a server too")
+    func attachingInQuickEdit() throws {
+        let folder = try ServedFolder(script: "{}", files: ["pkg/Cargo.toml": "", "pkg/a.demo": text])
+        let controller = try windowOnItsOwn("pkg/a.demo", in: folder)
+        controller.beQuickEdit()
+        #expect(controller.isQuickEdit)
+        #expect(controller.servers.isServing(controller.editorDocument))
+        // A file opened into it afterwards is too.
+        try Data("c\n".utf8).write(to: URL(fileURLWithPath: folder.path("pkg/c.demo")))
+        let other = try EditorDocument.open(path: folder.path("pkg/c.demo"), in: controller.editorDocument.session)
+        controller.open(other)
+        #expect(controller.servers.isServing(other))
+        #expect(try controller.servers.status().servers.count == 1, "the same project, the same server")
+    }
+
+    @Test("A file that was open before the window was put on its folder is still served once it is")
+    func attachingLater() throws {
+        let folder = try ServedFolder(script: "{}", files: ["a.demo": text])
+        let controller = try windowOnItsOwn("a.demo", in: folder)
+        let document = controller.editorDocument
+        #expect(controller.servers.isServing(document), "a file on its own is served from its own folder")
+        let session = document.session
         let workspace = try Workspace.open(path: folder.root, in: session)
         try workspace.finishIndexing()
         controller.openFolder(workspace)
         #expect(controller.servers.isServing(document))
+        #expect(try controller.servers.status().servers.count == 1)
     }
 
     @Test("A file outside the window's folder, or in no language a server serves, is shown to none")
@@ -454,6 +516,53 @@ struct LanguageServerWindowTests {
             events.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } }
         }
         #expect(controller.statusText.hasPrefix("fake stopped: the server exited with status 7"), "\(controller.statusText)")
+    }
+
+    @Test("Show Language Servers lists each with how it is doing; choosing one that crashed starts it again")
+    func listingServers() throws {
+        // One that dies each time it starts, so that starting it again
+        // of itself gives up.
+        let folder = try ServedFolder(
+            script: "{\"capabilities\": {\"hoverProvider\": true}, \"after\": {\"initialized\": [{\"exit\": 7}]}}",
+            files: ["a.demo": text]
+        )
+        let controller = try folder.window()
+        controller.openFile("a.demo")
+        var items = controller.serverItems()
+        #expect(items.map(\.title) == ["fake"])
+        // Starting, or already started again after its first death.
+        #expect(items.first?.detail.hasPrefix("starting") == true, "\(items.map(\.detail))")
+        #expect(items.first?.detail.hasSuffix("   \(folder.root)") == true)
+        try hear(controller) { events in
+            events.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } }
+        }
+        items = controller.serverItems()
+        #expect(items.first?.detail.hasPrefix("crashed: the server exited with status 7") == true, "\(items.map(\.detail))")
+        #expect(!controller.servers.isServing(controller.editorDocument))
+        let script = "{\"capabilities\": {\"hoverProvider\": true}}"
+        try Data(script.utf8).write(to: folder.top.appendingPathComponent("script.json"))
+        try #require(items.count == 1)
+        items[0].run()
+        #expect(controller.servers.isServing(controller.editorDocument))
+        #expect(controller.isHearingServers)
+        #expect(controller.statusText.hasPrefix("fake started again   "), "\(controller.statusText)")
+        try hear(controller) { events in
+            events.contains { if case .server(_, _, .running, _) = $0 { true } else { false } }
+        }
+        #expect(controller.serverItems().map(\.detail) == ["running   \(folder.root)"])
+    }
+
+    @Test("A server that is missing is listed with how to get it, which choosing it says")
+    func listingMissing() throws {
+        let folder = try ServedFolder(script: "{}", files: ["a.demo": text], command: ["drift-no-such-server"])
+        let controller = try folder.window()
+        controller.openFile("a.demo")
+        let items = controller.serverItems()
+        #expect(items.map(\.title) == ["fake"])
+        #expect(items.map(\.detail) == ["missing, for demo. To get it: brew install fake-server"])
+        controller.say("something else")
+        items.first?.run()
+        #expect(controller.statusText.hasPrefix("fake is not installed. To get it: brew install fake-server   "))
     }
 
     @Test("A change a server makes shows in the window")

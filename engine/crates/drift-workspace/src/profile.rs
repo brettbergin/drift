@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -736,4 +736,25 @@ pub(crate) fn profile(root: &Path, files: &[String], indexing: bool) -> Profile 
         projects.extend(detect(&root.join(folder), folder, in_cargo_workspace));
     }
     Profile { projects, indexing }
+}
+
+/// The project the file at `path` is part of: the nearest folder above
+/// it that is a project of a kind read here, or that holds a
+/// repository (`.git`). The search stops at `stop`, which is not itself
+/// looked in (the shell gives the home folder, so that a stray Makefile
+/// there does not make a project of everything in it), and never takes
+/// the top of the disk. None for a file in no project.
+#[must_use]
+pub fn project_root(path: &Path, stop: Option<&Path>) -> Option<PathBuf> {
+    let mut folder = path.parent();
+    while let Some(here) = folder {
+        if Some(here) == stop || here.parent().is_none() {
+            return None;
+        }
+        if exists(here, ".git") || !detect(here, "", false).is_empty() {
+            return Some(here.to_path_buf());
+        }
+        folder = here.parent();
+    }
+    None
 }

@@ -171,6 +171,8 @@ pub struct CompletionItem {
     pub detail: Option<String>,
     /// What it is for.
     pub documentation: Option<String>,
+    /// Whether `documentation` is Markdown.
+    pub markdown: bool,
     /// What choosing it inserts.
     pub insert: String,
     /// The stretch that what is inserted replaces; where none is
@@ -568,46 +570,85 @@ fn without_snippet_marks(snippet: &str) -> String {
     out
 }
 
+/// The items of a completion's answer, whichever shape it has.
+fn completion_items(answer: &Value) -> (Vec<&Value>, bool) {
+    match answer {
+        Value::Object(_) => (each(&answer["items"]), answer["isIncomplete"] == true),
+        other => (each(other), false),
+    }
+}
+
+/// A completion's documentation, and whether it is Markdown. Unlike a
+/// hover's, a bare string is plain text.
+fn documentation(value: &Value) -> Option<(String, bool)> {
+    let (text, markdown) = match value {
+        Value::String(text) => (text.clone(), false),
+        Value::Object(_) => (
+            value["value"].as_str()?.to_owned(),
+            value["kind"] == "markdown",
+        ),
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some((text, markdown))
+}
+
+/// One thing a completion offers, or None for what has no label.
+fn completion_item(item: &Value) -> Option<CompletionItem> {
+    let label = text_of(&item["label"])?;
+    let edit = text_edit(&item["textEdit"]);
+    let mut insert = edit
+        .as_ref()
+        .map(|edit| edit.text.clone())
+        .or_else(|| text_of(&item["insertText"]))
+        .unwrap_or_else(|| label.clone());
+    if item["insertTextFormat"] == 2 {
+        insert = without_snippet_marks(&insert);
+    }
+    let documented = documentation(&item["documentation"]);
+    Some(CompletionItem {
+        kind: item["kind"]
+            .as_u64()
+            .and_then(completion_kind)
+            .map(str::to_owned),
+        detail: text_of(&item["detail"]),
+        markdown: documented.as_ref().is_some_and(|(_, markdown)| *markdown),
+        documentation: documented.map(|(text, _)| text),
+        insert,
+        replace: edit.map(|edit| edit.span),
+        sort: text_of(&item["sortText"]).unwrap_or_else(|| label.clone()),
+        filter: text_of(&item["filterText"]).unwrap_or_else(|| label.clone()),
+        extra: text_edits(&item["additionalTextEdits"]),
+        preselect: item["preselect"] == true,
+        label,
+    })
+}
+
 /// What a completion offers.
 #[must_use]
 pub fn completions(answer: &Value) -> Completions {
-    let (items, incomplete) = match answer {
-        Value::Object(_) => (&answer["items"], answer["isIncomplete"] == true),
-        other => (other, false),
-    };
-    let items = each(items)
-        .into_iter()
-        .filter_map(|item| {
-            let label = text_of(&item["label"])?;
-            let edit = text_edit(&item["textEdit"]);
-            let mut insert = edit
-                .as_ref()
-                .map(|edit| edit.text.clone())
-                .or_else(|| text_of(&item["insertText"]))
-                .unwrap_or_else(|| label.clone());
-            if item["insertTextFormat"] == 2 {
-                insert = without_snippet_marks(&insert);
-            }
-            Some(CompletionItem {
-                kind: item["kind"]
-                    .as_u64()
-                    .and_then(completion_kind)
-                    .map(str::to_owned),
-                detail: text_of(&item["detail"]),
-                documentation: marked(&item["documentation"])
-                    .map(|(text, _)| text)
-                    .filter(|text| !text.trim().is_empty()),
-                insert,
-                replace: edit.map(|edit| edit.span),
-                sort: text_of(&item["sortText"]).unwrap_or_else(|| label.clone()),
-                filter: text_of(&item["filterText"]).unwrap_or_else(|| label.clone()),
-                extra: text_edits(&item["additionalTextEdits"]),
-                preselect: item["preselect"] == true,
-                label,
-            })
-        })
-        .collect();
+    let (items, incomplete) = completion_items(answer);
+    let items = items.into_iter().filter_map(completion_item).collect();
     Completions { items, incomplete }
+}
+
+/// The items `completions` keeps, in its order, as the server gave
+/// them: what a server is handed back to say more about one
+/// (`completionItem/resolve`).
+#[must_use]
+pub fn completion_sources(answer: &Value) -> Vec<Value> {
+    completion_items(answer)
+        .0
+        .into_iter()
+        .filter(|item| item["label"].is_string())
+        .cloned()
+        .collect()
+}
+
+/// What a server said more about a completion, or None if it said
+/// nothing that is one.
+#[must_use]
+pub fn resolved(answer: &Value) -> Option<CompletionItem> {
+    completion_item(answer)
 }
 
 /// How many UTF-16 units `text` is.

@@ -183,3 +183,55 @@ extension DriftConfigLocation {
         return TOMLDocument.parse(text)
     }
 }
+
+/// A stretch of text, in UTF-16 units, and the role its language gives
+/// it.
+public struct SyntaxStretch: Equatable, Sendable {
+    public var range: Range<Int>
+    public var role: SyntaxRole
+
+    public init(range: Range<Int>, role: SyntaxRole) {
+        self.range = range
+        self.role = role
+    }
+}
+
+extension EngineSession {
+    /// What each stretch of `text` is in the language pack called
+    /// `language`: how a block of code a server wrote is colored. The
+    /// text is put in a document of its own for as long as this takes,
+    /// which is no file. Nothing is colored in a language no pack is.
+    public func syntaxRoles(of text: String, as language: String) throws(EngineError) -> [SyntaxStretch] {
+        let document = try EditorDocument.untitled(in: self, text: text)
+        defer { try? document.close() }
+        do {
+            try document.setLanguage(language)
+        } catch {
+            return []
+        }
+        try document.finishParsing()
+        let lines = text.components(separatedBy: "\n")
+        // Where each line starts in the whole, in UTF-16 units.
+        var starts: [Int] = []
+        var offset = 0
+        for line in lines {
+            starts.append(offset)
+            offset += line.utf16.count + 1
+        }
+        return withViewport(view: document.view, firstLine: 0, count: UInt32(lines.count)) { viewport in
+            var stretches: [SyntaxStretch] = []
+            for index in 0..<Int(viewport.line_count) {
+                let line = viewport.lines[index]
+                guard starts.indices.contains(Int(line.number)) else { continue }
+                let start = starts[Int(line.number)]
+                for style in UnsafeBufferPointer(start: line.styles, count: Int(line.style_count)) {
+                    guard style.end > style.start, let role = SyntaxRole(number: Int(style.role)), role != .plain else {
+                        continue
+                    }
+                    stretches.append(SyntaxStretch(range: (start + Int(style.start))..<(start + Int(style.end)), role: role))
+                }
+            }
+            return stretches
+        } ?? []
+    }
+}

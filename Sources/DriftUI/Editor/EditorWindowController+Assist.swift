@@ -27,6 +27,14 @@ struct AssistState {
     var pendingHover: LanguageServers.RequestID?
     var pendingSignature: LanguageServers.RequestID?
     var pendingCompletion: LanguageServers.RequestID?
+    /// More about a completion, asked for and not yet said.
+    var pendingResolve: LanguageServers.RequestID?
+    /// The request the list of completions on offer answered: what one
+    /// of them is asked about again by.
+    var listRequest: LanguageServers.RequestID?
+    /// What servers have said more about the completions on offer, by
+    /// where each is in the list; nil where nothing more was said.
+    var resolved: [Int: LanguageServers.CompletionItem?] = [:]
     /// The last thing asked, of any kind.
     var last: LanguageServers.RequestID?
     /// Counts the askings of each kind, so that an answer knows whether
@@ -34,6 +42,7 @@ struct AssistState {
     var hoverToken = 0
     var signatureToken = 0
     var completionToken = 0
+    var resolveToken = 0
     /// The completions on offer, while there are any.
     var completions: CompletionList?
     /// The revision of the text the list was last fitted to: the same
@@ -45,7 +54,8 @@ extension EditorWindowController {
     /// What a language server was last asked for the caret and has not
     /// yet answered.
     var pendingAssist: LanguageServers.RequestID? {
-        [assist.pendingHover, assist.pendingSignature, assist.pendingCompletion].contains(assist.last) ? assist.last : nil
+        [assist.pendingHover, assist.pendingSignature, assist.pendingCompletion, assist.pendingResolve].contains(assist.last)
+            ? assist.last : nil
     }
 
     var isShowingTip: Bool { tip.isShown }
@@ -53,6 +63,9 @@ extension EditorWindowController {
     var tipEmphasis: NSRange? { tip.emphasis }
 
     var isShowingCompletions: Bool { assist.completions != nil }
+    /// What the panel beside the list of completions says, while it is
+    /// up: the selected one's documentation.
+    var completionDocText: String? { completionDoc.text }
     var completionSelection: Int { assist.completions?.selection ?? 0 }
 
     /// The completions on offer, as the list shows them: each with what
@@ -76,6 +89,26 @@ extension EditorWindowController {
         tip.show(text, emphasis: emphasis, by: anchor(at: position), above: kind == .signature, over: window, theme: theme)
         assist.tip = kind
         assist.tipLine = position.line
+    }
+
+    private func showTip(_ styled: NSAttributedString, as kind: AssistState.Tip, at position: TextPosition) {
+        guard let window else { return }
+        tip.show(styled, by: anchor(at: position), above: kind == .signature, over: window)
+        assist.tip = kind
+        assist.tipLine = position.line
+    }
+
+    /// What a server wrote, Markdown or not, as a panel draws it: a
+    /// fenced block colored as its language if a pack is that language.
+    func drawn(_ text: String, markdown: Bool) -> NSAttributedString {
+        let session = editorDocument.session
+        let packs = ((try? session.languages()) ?? []).map(\.name)
+        return TipStyle.attributed(
+            HoverText.styled(text, markdown: markdown), markdown: markdown, theme: theme
+        ) { language, code in
+            guard let pack = HoverText.pack(forFence: language, among: packs) else { return [] }
+            return (try? session.syntaxRoles(of: code, as: pack)) ?? []
+        }
     }
 
     private func closeTip() {
@@ -111,7 +144,7 @@ extension EditorWindowController {
         cancelHover()
         closeTip()
         assist.tipByPointer = quietly
-        if !wrong.isEmpty { showTip(wrong, as: .hover, at: position) }
+        if !wrong.isEmpty { showTip(TipStyle.prose(wrong, theme: theme), as: .hover, at: position) }
         guard canAskServer(.hover), let server = servers.server(for: editorDocument)?.name else {
             if wrong.isEmpty, !quietly { say("Nothing to say here") }
             return
@@ -137,13 +170,20 @@ extension EditorWindowController {
     ) {
         guard token == assist.hoverToken else { return }
         assist.pendingHover = nil
-        let said = ((try? answer.get()) ?? nil).map { HoverText.shown($0) } ?? ""
-        let all = [wrong, said].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        if all.isEmpty {
+        let said = ((try? answer.get()) ?? nil).map { drawn($0.text, markdown: $0.markdown) }
+        var parts: [NSAttributedString] = []
+        if !wrong.isEmpty { parts.append(TipStyle.prose(wrong, theme: theme)) }
+        if let said, said.length > 0 { parts.append(said) }
+        guard !parts.isEmpty else {
             if !quietly { say("\(server) has nothing to say here") }
-        } else {
-            showTip(all, as: .hover, at: position)
+            return
         }
+        let all = NSMutableAttributedString()
+        for (number, part) in parts.enumerated() {
+            if number > 0 { all.append(TipStyle.prose("\n\n", theme: theme)) }
+            all.append(part)
+        }
+        showTip(all, as: .hover, at: position)
     }
 
     // MARK: Signatures
@@ -225,6 +265,7 @@ extension EditorWindowController {
         _ answer: Result<LanguageServers.Completions, LanguageServers.Failure>, asking token: Int, from anchor: TextPosition
     ) {
         guard token == assist.completionToken else { return }
+        let request = assist.pendingCompletion
         assist.pendingCompletion = nil
         // More may have been typed since it was asked; and the caret
         // may have gone, in which case this is for nobody.
@@ -239,20 +280,67 @@ extension EditorWindowController {
         }
         assist.completions = list
         assist.revision = (try? editorDocument.info().revision) ?? 0
+        assist.listRequest = request
+        assist.resolved = [:]
         showCompletions()
     }
 
     private func showCompletions() {
         guard let window, let list = assist.completions else { return }
         completionPanel.show(completionRows, selection: list.selection, by: anchor(at: list.anchor), over: window, theme: theme)
+        showCompletionDoc()
+    }
+
+    /// Shows what the selected completion is beside the list: its
+    /// documentation, as the list gave it or as its server has since
+    /// said. Asks the server for more about one the list said nothing
+    /// of, once.
+    private func showCompletionDoc() {
+        guard let window, let item = assist.completions?.selected, let frame = completionPanel.frame else {
+            completionDoc.close()
+            return
+        }
+        let known = assist.resolved[item.index].map { $0 ?? item } ?? item
+        if let documentation = known.documentation, !documentation.isEmpty {
+            completionDoc.show(drawn(documentation, markdown: known.markdown), beside: frame, over: window)
+            return
+        }
+        completionDoc.close()
+        guard assist.resolved[item.index] == nil, canAskServer(.resolveCompletion), let list = assist.listRequest else {
+            return
+        }
+        if let pending = assist.pendingResolve { servers.cancel(pending) }
+        assist.resolveToken += 1
+        let token = assist.resolveToken
+        assist.pendingResolve = try? servers.resolve(item, of: list) { [weak self] answer in
+            MainActor.assumeIsolated { self?.resolveAnswered(answer, asking: token, about: item) }
+        }
+        assist.last = assist.pendingResolve
+    }
+
+    private func resolveAnswered(
+        _ answer: Result<LanguageServers.CompletionItem?, LanguageServers.Failure>, asking token: Int,
+        about item: LanguageServers.CompletionItem
+    ) {
+        guard token == assist.resolveToken else { return }
+        assist.pendingResolve = nil
+        // What failed is not asked again either: it would fail again.
+        assist.resolved[item.index] = .some((try? answer.get()) ?? nil)
+        if assist.completions?.selected?.index == item.index { showCompletionDoc() }
     }
 
     private func closeCompletions() {
         if let pending = assist.pendingCompletion { servers.cancel(pending) }
         assist.pendingCompletion = nil
         assist.completionToken += 1
+        if let pending = assist.pendingResolve { servers.cancel(pending) }
+        assist.pendingResolve = nil
+        assist.resolveToken += 1
+        assist.resolved = [:]
+        assist.listRequest = nil
         assist.completions = nil
         completionPanel.close()
+        completionDoc.close()
     }
 
     /// Asks the file's language server what could be typed at the
