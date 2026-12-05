@@ -171,12 +171,11 @@ struct GitLinesWindowTests {
         controller.goTo(TextPosition(line: 0, column: 0))
         controller.editor.insertText("typed ", replacementRange: NSRange(location: NSNotFound, length: 0))
         let typed = "typed " + Self.changed
-        // The file's changes are discarded on disk, by way of the list.
-        controller.showChanges(nil)
-        let list = controller.changesPanel.list
-        list.changes.select(try #require(list.changes.rows.firstIndex { $0.path == "long.txt" }))
-        controller.window?.makeFirstResponder(list)
-        controller.discardSelection(nil)
+        // The file's changes are discarded on disk through the engine
+        // (not through this window, which would ask to save first).
+        let workspace = try #require(controller.workspace)
+        let discarding = try controller.git.discard(["long.txt"], in: workspace, confirmed: true) { _ in }
+        try controller.git.wait(for: discarding, timeout: 30)
         try settle(controller)
         #expect(try folder.read("long.txt") == Self.twenty, "git put the file back")
         #expect(try controller.editorDocument.text(in: TextRange(start: 0, end: 1_000_000)) == typed, "what was typed is still here")
@@ -247,7 +246,7 @@ struct GitLinesWindowTests {
         #expect(controller.statusText.hasPrefix("Staged the change at line 11   "), "\(controller.statusText)")
     }
 
-    @Test("With no change at the caret, or text not yet saved, nothing is staged and why is said")
+    @Test("With no change at the caret nothing is staged and why is said")
     func notStagingAChange() throws {
         let (controller, folder) = try window()
         controller.goTo(TextPosition(line: 18, column: 0))
@@ -255,14 +254,69 @@ struct GitLinesWindowTests {
         try settle(controller)
         #expect(controller.statusText.hasPrefix("There is no change at the caret to stage   "), "\(controller.statusText)")
         #expect(try folder.git("show", ":long.txt") == Self.twenty)
-        // git stages what is on disk, which is not yet what is here.
+    }
+
+    /// `changed` with `typed` put at the start of its second line.
+    private func typing(_ typed: String, in controller: EditorWindowController) {
         controller.goTo(TextPosition(line: 1, column: 0))
-        controller.editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.editor.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    @Test("A change in text not yet saved is staged as it is typed, once the file is saved, which is asked first")
+    func stagingUnsavedText() throws {
+        let (controller, folder) = try window()
+        typing("x", in: controller)
+        let typed = Self.changed.replacingOccurrences(of: "line two\n", with: "xline two\n")
+        // git stages what is on disk, which is not yet what is here.
+        folder.agree = false
         controller.stageChange(nil)
-        #expect(controller.gitAsked.isEmpty, "git is not asked")
-        #expect(controller.statusText.hasPrefix("Save first: git stages the file as it is on disk   "), "\(controller.statusText)")
+        #expect(folder.questions.map(\.message) == ["Save long.txt first?"])
+        #expect(folder.questions.first?.detail == "git stages the file as it is on disk, and what is typed here is not saved yet.")
+        #expect(controller.gitAsked.isEmpty, "declined: git is not asked")
         try settle(controller)
+        #expect(try folder.read("long.txt") == Self.changed, "nor is anything saved")
         #expect(try folder.git("show", ":long.txt") == Self.twenty)
+        #expect(controller.statusText.hasPrefix("Nothing was staged: long.txt is not saved   "), "\(controller.statusText)")
+
+        folder.agree = true
+        controller.stageChange(nil)
+        try settle(controller)
+        #expect(folder.questions.count == 2)
+        #expect(try folder.read("long.txt") == typed, "saved")
+        #expect(try !controller.editorDocument.info().dirty)
+        #expect(try folder.git("show", ":long.txt") == Self.twenty.replacingOccurrences(of: "line 2\n", with: "xline two\n"))
+        #expect(controller.statusText.hasPrefix("Staged the change at line 2   "), "\(controller.statusText)")
+    }
+
+    @Test("A change in text not yet saved is discarded once the file is saved; both are asked first")
+    func discardingUnsavedText() throws {
+        let (controller, folder) = try window()
+        typing("x", in: controller)
+        folder.agree = true
+        controller.discardChange(nil)
+        try settle(controller)
+        #expect(folder.questions.map(\.message) == ["Save long.txt first?", "Discard this change to long.txt?"])
+        let without = Self.changed.replacingOccurrences(of: "line two\n", with: "line 2\n")
+        #expect(try folder.read("long.txt") == without)
+        #expect(try controller.editorDocument.text(in: TextRange(start: 0, end: 1_000_000)) == without, "the window shows what is on disk now")
+    }
+
+    @Test("Staging or discarding a whole file with unsaved text asks to save it first too")
+    func wholeFileUnsaved() throws {
+        let (controller, folder) = try window()
+        typing("x", in: controller)
+        controller.window?.makeFirstResponder(controller.editor)
+        folder.agree = false
+        controller.stageSelection(nil)
+        controller.discardSelection(nil)
+        #expect(folder.questions.map(\.message) == ["Save long.txt first?", "Save long.txt first?"])
+        #expect(controller.gitAsked.isEmpty)
+        #expect(controller.statusText.hasPrefix("Nothing was discarded: long.txt is not saved   "), "\(controller.statusText)")
+        folder.agree = true
+        controller.stageSelection(nil)
+        try settle(controller)
+        let typed = Self.changed.replacingOccurrences(of: "line two\n", with: "xline two\n")
+        #expect(try folder.git("show", ":long.txt") == typed, "staged as typed")
     }
 
     @Test("Discard Change asks first; agreed to, the lines go back, on disk and in the window")
