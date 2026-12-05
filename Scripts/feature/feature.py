@@ -2,14 +2,17 @@
 """__NAME__: a feature for drift, written outside drift.
 
 It adds a command, "Add to __TITLE__", and a panel, "__TITLE__", to a
-drift that is running. The command adds an item to the panel; choosing
-an item marks it done, and choosing it again marks it not.
+drift that is running. The command adds an item to the panel; saving a
+file adds one to look it over; choosing an item marks it done, and
+choosing it again marks it not.
 
 Run it while drift is running:
 
     python3 __NAME__.py
 
-and stop it with Ctrl+C: what it added goes when it goes. It needs
+and stop it with Ctrl+C: what it added goes when it goes. Or put its
+folder in drift's features folder (~/.config/drift/features), and drift
+starts it, by what feature.toml says, whenever drift starts. It needs
 nothing but Python 3. docs/extending.md, in drift's repository, is the
 whole of what a feature can ask of drift.
 """
@@ -83,6 +86,8 @@ class Feature:
             commands=[{"id": "__NAME__.add", "title": "Add to __TITLE__"}],
             panels=[{"id": "__NAME__.list", "title": "__TITLE__", "kind": "list"}],
         )
+        # What happens in drift's windows is told only to who asks.
+        self.drift.call("events.subscribe", events=["doc.saved"])
         self.show()
 
     def show(self):
@@ -101,12 +106,22 @@ class Feature:
             self.drift.call("panel.show", panel="__NAME__.list")
             count = len(self.items)
             self.drift.call("app.say", text=f"__TITLE__ has {count} item{'' if count == 1 else 's'}")
+            self.done(event)
+        elif event["event"] == "doc.saved" and event.get("path"):
+            self.items.append((f"Look over {os.path.basename(event['path'])}", False))
+            self.show()
         elif event["event"] == "panel.chosen" and event["panel"] == "__NAME__.list":
             index = int(event["item"])
             if 0 <= index < len(self.items):
                 title, done = self.items[index]
                 self.items[index] = (title, not done)
                 self.show()
+
+    def done(self, event):
+        """Says a run of a command is done: whoever ran it with app.run
+        is answered then, and not before."""
+        if "run" in event:
+            self.drift.call("command.done", run=event["run"])
 
     def run(self):
         """Registers, then does what it is told until drift goes."""
