@@ -71,10 +71,7 @@ struct FolderWindowTests {
 
     /// Waits for `done`, for as long as 30 seconds.
     private func wait(until done: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(30)
-        while !done(), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitOnMain(seconds: 30, until: done)
     }
 
     // MARK: Open Folder

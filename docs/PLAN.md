@@ -1506,6 +1506,18 @@ Done, each with tests written first unless its commit says otherwise:
   start to first output of `echo hi` through zsh, median of 15: 25 ms
   through a login shell and 3 ms now with this machine's own startup
   files; 513 ms and 3 ms with a `.zprofile` that takes half a second.
+- A task ends when it does. Stop Task sends the task's group SIGTERM
+  and, two seconds later, SIGKILL to whatever in it is left (a program
+  that ignores SIGTERM, or one started just as it was sent), and it
+  reaches what the shell started after the shell itself has gone. A
+  task has ended once its shell and its group are gone, though
+  something outside the group (a process drift started in the moment
+  before the task's pipes were marked close-on-exec) still holds its
+  output. The window tests that wait on a task give up only once their
+  time is up and the main thread has come back to them 200 times since:
+  tests that spin the run loop hold the main thread for a minute and
+  more in a whole run, and a task's end was found waiting in the main
+  queue behind a test that had given up.
 - The tree does things to files. A right click on a row offers New
   File, New Folder, Rename..., and Move to Trash, and below the rows
   the first two for the folder itself; with the keyboard in the tree
