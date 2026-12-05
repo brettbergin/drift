@@ -455,7 +455,8 @@ As built so far, the half that needs no server:
 - The index is in the kernel (`symbols.*`). Each file a pack can read
   is parsed with the pack's grammar and asked what it defines, as a
   document's outline is, on threads of its own; a file that has not
-  changed since it was last asked is not asked again, and what is open
+  changed since it was last asked is not asked again; one over 2 MB is
+  asked after the rest, and one over 16 MB not at all; and what is open
   and unsaved answers for its own file. Answers come from the last
   pass that finished, so a name is found a moment late and never half
   found.
@@ -1821,7 +1822,10 @@ Still owed by the half that needs no server:
   being read.** It asks again when you type, as the file finder does.
 - **The index is never measured.** `make bench` does not hold it to a
   limit, and nothing says how long a large folder takes.
-- **A file over 2 MB defines nothing**, as far as the index knows.
+- **A file over 16 MB defines nothing**, as far as the index knows.
+  One over 2 MB is asked after the rest, so that it does not hold
+  them up: what the smaller files define can be found while it is
+  read, and it keeps what it said before until it has been.
 
 **M8 - Git and worktrees.** Section 7.8.
 Exit: in scripted fixture repos, status, staging by hunk, commit, branch,
