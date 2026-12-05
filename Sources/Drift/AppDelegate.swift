@@ -409,6 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 return inOrder.map { $0.described(front: $0 === front) }
             }
             shell.open = { [weak self] path in self?.openFromOutside(path) ?? false }
+            shell.addFolder = { [weak self] path in self?.addFolderFromOutside(path) ?? false }
             shell.engineAsked = { [weak self] changed in
                 for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside(changed) }
             }
@@ -531,6 +532,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private func openFromOutside(_ path: String) -> Bool {
         askedToOpen = true
         return open(path: path) != nil
+    }
+
+    /// Adds the folder at `path` to the window in front, as Add Folder
+    /// to Window does (`drift --add`), and brings that window forward.
+    /// With no window, or only a Quick Edit one, a window opens on it.
+    private func addFolderFromOutside(_ path: String) -> Bool {
+        askedToOpen = true
+        guard let front = frontEditor(), !front.isQuickEdit else { return open(path: path) != nil }
+        let added = front.addFolder(path: path)
+        front.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return added
     }
 
     /// Runs one of the menus' commands for a program outside drift, in

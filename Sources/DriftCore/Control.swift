@@ -176,6 +176,9 @@ public struct ControlShell {
     /// Open the file or the folder at a path, as the launcher does.
     /// Whether it could.
     public var open: (String) -> Bool = { _ in false }
+    /// Add the folder at a path to the window in front, as Add Folder
+    /// to Window does. Whether it is in that window now.
+    public var addFolder: (String) -> Bool = { _ in false }
     /// The engine did something a program asked of it that may have
     /// changed what a window shows: the windows it may have changed
     /// are to show what the engine holds now. Not called for a command
@@ -1267,6 +1270,22 @@ public final class ControlServer {
             }
             guard shell.open(path) else {
                 return .failure(Control.Failure("not_opened", "drift could not open \(path)"))
+            }
+            return .success(.object([:]))
+        case "app.add_folder":
+            // From the root, as app.open's.
+            guard let path = args["path"]?.string, path.hasPrefix("/") else {
+                return .failure(Control.Failure("bad_arguments", "what to add: \"path\", a folder from the root"))
+            }
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else {
+                return .failure(Control.Failure("no_such_file", "there is nothing at \(path)"))
+            }
+            guard isFolder.boolValue else {
+                return .failure(Control.Failure("not_a_folder", "\(path) is a file, not a folder"))
+            }
+            guard shell.addFolder(path) else {
+                return .failure(Control.Failure("not_added", "drift did not add \(path) to the window in front"))
             }
             return .success(.object([:]))
         case "app.say":
