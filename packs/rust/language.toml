@@ -26,3 +26,8 @@ install = "rustup component add rust-analyzer"
 source = "https://github.com/tree-sitter/tree-sitter-rust"
 # v0.24.2
 rev = "77a3747266f4d621d0757825e6b11edcbf991ca5"
+
+# Which files are tests and not the program: flow leaves them out
+# (docs/packs.md).
+[tests]
+folders = ["tests"]

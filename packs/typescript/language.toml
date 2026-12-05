@@ -38,3 +38,9 @@ source = "https://github.com/tree-sitter/tree-sitter-typescript"
 # v0.23.2
 rev = "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"
 path = "typescript"
+
+# Which files are tests and not the program: flow leaves them out
+# (docs/packs.md).
+[tests]
+files = ["*.test.*", "*.spec.*"]
+folders = ["__tests__"]

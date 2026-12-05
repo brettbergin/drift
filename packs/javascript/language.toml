@@ -31,3 +31,9 @@ install = "npm install -g typescript-language-server typescript@6"
 source = "https://github.com/tree-sitter/tree-sitter-javascript"
 # v0.25.0
 rev = "44c892e0be055ac465d5eeddae6d3e194424e7de"
+
+# Which files are tests and not the program: flow leaves them out
+# (docs/packs.md).
+[tests]
+files = ["*.test.*", "*.spec.*"]
+folders = ["__tests__"]
