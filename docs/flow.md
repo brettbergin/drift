@@ -82,10 +82,9 @@ end at. Each hop says how it was worked out and how far to trust it.
   callers. By default a path goes back up once.
 - **The top of a file is not a function.** What is read there is not,
   for that, in reach of every function written under it.
-- **A call by a path is not followed yet.** A call is resolved by the
-  name after its last `.`, so Rust's `db::run(q)` is not taken to be
-  a call to `run`; `run(q)` after `use db::run`, and `store.run(q)`,
-  are.
+- **A call by a path is followed by its last name.** Rust's
+  `db::run(q)` is a call to `run`, as `store.run(q)` is; which `run`
+  is not worked out from the path.
 - **Languages of one family call each other.** JavaScript,
   TypeScript, and TSX are one family; Python, Go, Rust, and Bash are each
   their own.

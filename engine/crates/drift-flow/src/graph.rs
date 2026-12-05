@@ -244,8 +244,9 @@ struct Target {
 /// The name a callee ends in, if it ends in one: `run` of
 /// `self.db.run`. None for what is called but is not a name.
 fn last_name(callee: &str) -> Option<&str> {
+    // `db.run`, and Rust's `db::run`, are both `run`.
     let name = callee
-        .rsplit('.')
+        .rsplit(['.', ':'])
         .next()?
         .trim()
         .trim_end_matches(['?', '!']);

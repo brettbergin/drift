@@ -469,3 +469,36 @@ fn a_file_is_read_by_the_catalog_of_its_language_or_not_at_all() {
         assert_eq!(readers.reads(&languages, path), read, "{path}");
     }
 }
+
+#[test]
+fn a_rust_call_written_with_its_path_is_followed_by_its_last_name() {
+    let mut languages = languages();
+    let (catalogs, problems) = Catalogs::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut readers = Readers::new(catalogs);
+    let files: Vec<File> = [
+        (
+            "main.rs",
+            "fn main() {\n    let q = std::env::var(\"Q\").unwrap();\n    db::run(&q);\n}\n",
+        ),
+        (
+            "db.rs",
+            "pub fn run(q: &str) {\n    std::process::Command::new(q).status().unwrap();\n}\n",
+        ),
+    ]
+    .iter()
+    .filter_map(|(path, text)| readers.read(&mut languages, path, text))
+    .collect();
+    let found: Vec<Vec<String>> = paths(&files, &Bounds::default())
+        .paths
+        .iter()
+        .map(lines)
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]
+            .iter()
+            .any(|line| line.starts_with("calls run at main.rs:3")),
+        "{found:?}"
+    );
+}
