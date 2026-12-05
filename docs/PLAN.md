@@ -1912,12 +1912,22 @@ could not be built without):
   the selection stays where it was. An answer about text that has
   changed again since is dropped.
 - **A file in conflict is shown a place at a time** in the diff view
-  (`ConflictSheet`, read from the marks git writes; `diff3` marks
-  too): our lines, what was there before if the file says, and their
-  lines. Each place is settled by itself with Ours, Theirs, or Both
-  (O, T, B): in a file that is open the window's text is changed,
-  where it can be undone; a file that is not open is written. git is
-  told nothing until the file is staged, which is what settles it.
+  (`ConflictSheet`, from the engine's `git.conflicts`): our lines,
+  what was there before if the file says, and their lines. Each place
+  is settled by itself with Ours, Theirs, or Both (O, T, B), by the
+  engine (`git.resolve_region`), in the file on disk: one side asks
+  first, both does not, and the file is staged with the last place.
+  The key the engine gave a place is sent back with it, so a place
+  that has moved or changed since it was shown is refused, and the
+  file is shown again. A file open with unsaved text is saved first,
+  which is asked.
+- **A fetch, a pull, or a push says how far it has got** in the
+  status line, after what is running ("Fetching... Receiving objects
+  45%"), from the engine's `progress` events (`Git.Event.progress`),
+  and **is called off** by Stop Fetch, Pull, or Push (`git.stop`,
+  `Git.cancel`), which is on only while one runs or waits its turn.
+  One called off says so in a line ("Fetch called off"), with no
+  alert.
 
 Done since, each with tests written first; not yet looked at in the
 running app:
@@ -1950,10 +1960,14 @@ Still owed by the editor's use of git:
   side of the changes is colored as a text of its own, the lines the
   view shows and no others, so a line inside something that starts
   above its hunk (a long string, a comment) may be colored as code.
-- **A file in conflict whose marks are all settled is not staged from
-  the view**: it says to stage the file, and the list of changes does
-  it. Our lines and theirs are not colored as the file's language, and
-  a place cannot be settled with some lines of each side.
+- **Our lines and theirs of a place in conflict are not colored** as
+  the file's language, a place cannot be settled with some lines of
+  each side, and nothing in the view takes what both sides started
+  from, though the engine can (`take: base`). The view shows the file
+  as it is on disk, not text typed since.
+- **Tags and submodules have nothing in a window**: no command lists,
+  makes, deletes, or pushes a tag, or lists or updates submodules, and
+  `Git` (DriftCore) has no calls for them. The engine has both.
 - **Staging from text not yet saved saves it**: there is no staging
   of the text in the window while the file on disk is left as it was,
   which would need the engine to stage text git has not got.
@@ -1986,9 +2000,8 @@ Still owed by the engine's half:
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is not there.
-- **The editor does not yet use** progress, `git.cancel`, conflict
-  blocks, tags, or submodules: the engine has them (section 7.8) and
-  the shell has only their command names.
+- **The editor does not yet use** tags or submodules: the engine has
+  them (section 7.8) and the shell has only their command names.
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.

@@ -414,22 +414,24 @@ extension DiffSheet {
                 number += 1
             }
             part(&rows, region.oursName.isEmpty ? "Ours" : "Ours: \(region.oursName)", .ours, region.ours)
-            if let base = region.base { part(&rows, "Before", .base, base) }
+            if let base = region.base {
+                part(&rows, region.baseName.map { $0.isEmpty ? "Before" : "Before: \($0)" } ?? "Before", .base, base)
+            }
             part(&rows, region.theirsName.isEmpty ? "Theirs" : "Theirs: \(region.theirsName)", .theirs, region.theirs)
         }
     }
 }
 
-/// A file in conflict, read: the places git marked in it as changed on
-/// both sides (`<<<<<<<`, `=======`, `>>>>>>>`, and `|||||||` before
-/// what was there if git was told to say), each of which is settled by
-/// itself, by putting our lines, theirs, or both in place of the marks
-/// and all between them.
+/// A file in conflict as the diff view shows it: the places git marked
+/// in it as changed on both sides, as the engine read them
+/// (`git.conflicts`). Each is settled by itself, by the engine, with
+/// our lines, theirs, or both.
 public struct ConflictSheet: Equatable, Sendable {
     /// One place in conflict.
     public struct Region: Equatable, Sendable {
         /// The file's lines it takes, from 0, marks and all.
         public var lines: Range<Int>
+        /// Each side's lines, without their line endings.
         public var ours: [String]
         /// What was there before either side changed it, if the file
         /// says.
@@ -437,90 +439,28 @@ public struct ConflictSheet: Equatable, Sendable {
         public var theirs: [String]
         /// What git calls each side beside its mark: `HEAD`, a branch.
         public var oursName: String
+        public var baseName: String?
         public var theirsName: String
+        /// What the engine settles it by, and refuses if the place has
+        /// changed since.
+        public var key: String
     }
 
-    /// Which lines settle a place.
-    public enum Take: Sendable {
-        case ours
-        case theirs
-        /// Ours and then theirs.
-        case both
-    }
-
-    /// The file's text.
-    public let text: String
     public private(set) var regions: [Region] = []
-    /// The file's lines, each without its line feed.
-    private var all: [String] = []
 
-    public init(_ text: String) {
-        self.text = text
-        all = text.components(separatedBy: "\n")
-        /// What follows `mark` at the start of `line`, if it starts
-        /// with it and a space or is it alone.
-        func named(_ line: String, _ mark: String) -> String? {
-            let line = line.hasSuffix("\r") ? String(line.dropLast()) : line
-            if line == mark { return "" }
-            return line.hasPrefix(mark + " ") ? String(line.dropFirst(mark.count + 1)) : nil
+    public init(_ conflicts: Git.Conflicts) {
+        /// `line` without its line ending.
+        func shown(_ line: String) -> String {
+            // A carriage return and a line feed are one character.
+            line.hasSuffix("\r\n") || line.hasSuffix("\n") ? String(line.dropLast()) : line
         }
-        enum Part {
-            case ours, base, theirs
+        regions = conflicts.regions.map { region in
+            Region(
+                lines: region.startLine..<region.endLine + 1, ours: region.ours.map(shown), base: region.base?.map(shown),
+                theirs: region.theirs.map(shown), oursName: region.oursLabel, baseName: region.baseLabel,
+                theirsName: region.theirsLabel, key: region.key
+            )
         }
-        var open: (start: Int, region: Region, part: Part)?
-        for (number, line) in all.enumerated() {
-            if let name = named(line, "<<<<<<<") {
-                // A mark that opens inside another: the first was text.
-                open = (number, Region(lines: number..<number, ours: [], base: nil, theirs: [], oursName: name, theirsName: ""), .ours)
-                continue
-            }
-            guard var now = open else { continue }
-            if now.part == .ours, named(line, "|||||||") != nil {
-                now.region.base = []
-                now.part = .base
-            } else if now.part != .theirs, named(line, "=======") == "" {
-                now.part = .theirs
-            } else if now.part == .theirs, let name = named(line, ">>>>>>>") {
-                now.region.theirsName = name
-                now.region.lines = now.start..<number + 1
-                regions.append(now.region)
-                open = nil
-                continue
-            } else {
-                switch now.part {
-                case .ours: now.region.ours.append(line)
-                case .base: now.region.base?.append(line)
-                case .theirs: now.region.theirs.append(line)
-                }
-            }
-            open = now
-        }
-    }
-
-    /// The edit that settles place `region` with `take`: the stretch
-    /// of the text to replace, in UTF-16 places, and what goes there.
-    /// Nil if there is no such place.
-    public func edit(_ region: Int, taking take: Take) -> (range: Range<Int>, text: String)? {
-        guard regions.indices.contains(region) else { return nil }
-        let place = regions[region]
-        let start = all[..<place.lines.lowerBound].reduce(0) { $0 + $1.utf16.count + 1 }
-        let length = all[place.lines].reduce(0) { $0 + $1.utf16.count + 1 }
-        // The last line of the file has no line feed after it.
-        let ended = place.lines.upperBound < all.count
-        let kept: [String] = switch take {
-        case .ours: place.ours
-        case .theirs: place.theirs
-        case .both: place.ours + place.theirs
-        }
-        var put = kept.map { $0 + "\n" }.joined()
-        if !ended, put.hasSuffix("\n") { put.removeLast() }
-        return (start..<start + length - (ended ? 0 : 1), put)
-    }
-
-    /// The whole text with place `region` settled with `take`.
-    public func settled(_ region: Int, taking take: Take) -> String? {
-        guard let edit = edit(region, taking: take) else { return nil }
-        return (text as NSString).replacingCharacters(in: NSRange(edit.range), with: edit.text)
     }
 }
 

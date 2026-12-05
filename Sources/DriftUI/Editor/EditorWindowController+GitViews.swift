@@ -164,17 +164,6 @@ extension EditorWindowController {
         tabs.first { (try? $0.document.info())?.path == file }
     }
 
-    /// The text of `path` as it is to be settled: what a window has of
-    /// it, saved or not, or failing that the file's.
-    private func conflictText(of path: String) -> String? {
-        guard let status = gitStatus else { return nil }
-        let file = status.root + "/" + path
-        if let document = openTab(of: file)?.document, let info = try? document.info() {
-            return try? document.text(in: TextRange(start: 0, end: info.length))
-        }
-        return try? String(contentsOfFile: file, encoding: .utf8)
-    }
-
     /// The diff view, put up with `title` and the keyboard in it.
     private func diffView(titled title: String) -> DiffView {
         let views = gitViews
@@ -211,11 +200,17 @@ extension EditorWindowController {
                 readDiffs(of: path, selectingFirst: selectingFirst || view.sheet.conflicts != nil)
                 return
             }
-            let conflicts = ConflictSheet(conflictText(of: path) ?? "")
-            if view.sheet.conflicts != nil, !selectingFirst {
-                view.sheet.update(conflicts: conflicts)
-            } else {
-                view.sheet = DiffSheet(path: path, conflicts: conflicts)
+            askGit({ git, done in try git.conflicts(of: path, in: workspace, then: done) }) { [weak self] answer in
+                guard let self, still(), let view = gitViews.diffView else { return }
+                switch answer {
+                case let .failure(why): say(why.said)
+                case let .success(read):
+                    if view.sheet.conflicts != nil, !selectingFirst {
+                        view.sheet.update(conflicts: ConflictSheet(read))
+                    } else {
+                        view.sheet = DiffSheet(path: path, conflicts: ConflictSheet(read))
+                    }
+                }
             }
         }
     }
@@ -297,48 +292,48 @@ extension EditorWindowController {
     }
 
     /// Settles place `region` of `conflicts`, which is what the view
-    /// shows of `path`, with the lines `action` names. In a file that
-    /// is open the window's text is changed, where it can be undone
-    /// and is saved when the person saves; a file that is not open is
-    /// written. git is told nothing: staging the file is what says it
-    /// is settled.
+    /// shows of `path`, with the lines `action` names. The engine does
+    /// it, in the file on disk, by the key it gave the place: a file
+    /// open with unsaved text is saved first, which is asked; a place
+    /// that is not what was shown is refused, and the file is shown
+    /// again. Taking one side is asked about first, by the engine.
+    /// With the last place settled the engine stages the file.
     private func settle(_ region: Int, of conflicts: ConflictSheet, in path: String, with action: DiffSheet.Action) {
-        let (take, whose): (ConflictSheet.Take, String)
+        let (take, whose): (Git.Take, String)
         switch action {
         case .takeOurs: (take, whose) = (.ours, "our side")
         case .takeTheirs: (take, whose) = (.theirs, "their side")
         case .takeBoth: (take, whose) = (.both, "both sides")
         default: return
         }
+        guard let workspace, conflicts.regions.indices.contains(region), savedForGit(path, to: "settle") else { return }
         let name = (path as NSString).lastPathComponent
-        guard let status = gitStatus, let edit = conflicts.edit(region, taking: take) else { return }
-        // What is shown is settled only if it is still what is there.
-        guard conflictText(of: path) == conflicts.text else {
-            say("\(name) has changed since it was shown: look again")
-            readChanges()
-            return
+        let key = conflicts.regions[region].key
+        let done = conflicts.regions.count == 1 ? "Took \(whose) of the last conflict in \(name)" : "Took \(whose) of a conflict in \(name)"
+        settleAsking(done, agreed: false) { git, agreed, then in
+            try git.resolveRegion(region, key: key, of: path, taking: take, in: workspace, confirmed: agreed, then: then)
         }
-        let file = status.root + "/" + path
-        if let tab = openTab(of: file) {
-            let range = TextRange(start: UInt64(edit.range.lowerBound), end: UInt64(edit.range.upperBound))
-            guard (try? tab.document.replace(range, with: edit.text)) != nil else {
-                say("\(name) could not be changed")
-                return
-            }
-            documentsWereReloaded([tab.id])
-            gitNotes(tab.document)
-        } else {
-            do {
-                try Data((conflicts.settled(region, taking: take) ?? conflicts.text).utf8).write(to: URL(fileURLWithPath: file))
-            } catch {
-                say("\(name) could not be written: \(error.localizedDescription)")
-                return
+    }
+
+    /// Asks the engine to settle a place, puts its question to the
+    /// person if it has one, and says `done` or git's reason. Refused,
+    /// the file is shown again: it is not as it was shown.
+    private func settleAsking(
+        _ done: String, agreed: Bool,
+        _ ask: @escaping (Git, Bool, @escaping (Result<Git.Asked, Git.Failure>) -> Void) throws -> Git.RequestID
+    ) {
+        askGit({ git, then in try ask(git, agreed, then) }) { [weak self] (answer: Result<Git.Asked, Git.Failure>) in
+            guard let self else { return }
+            switch answer {
+            case let .failure(why):
+                say(why.said)
+                readChanges()
+            case .success(.done):
+                say(done)
+            case let .success(.ask(question)):
+                if confirmGit(question) { settleAsking(done, agreed: true, ask) }
             }
         }
-        say(conflicts.regions.count == 1
-            ? "Took \(whose) of the last conflict in \(name): stage it to settle it"
-            : "Took \(whose) of a conflict in \(name)")
-        readChanges()
     }
 
     /// Opens the file the diff view is on, at the first line `hunk`

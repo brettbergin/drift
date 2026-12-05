@@ -282,66 +282,46 @@ struct GitViewsTests {
 
     // MARK: A conflict
 
-    private static let conflicted = """
-    first
-    <<<<<<< HEAD
-    ours 1
-    ours 2
-    ||||||| base
-    was
-    =======
-    theirs 1
-    >>>>>>> topic
-    between
-    <<<<<<< HEAD
-    =======
-    added by them
-    >>>>>>> topic
-    last
+    /// What `git.conflicts` says of a file in conflict in two places,
+    /// the first with what was there before.
+    private static let conflicted = #"""
+    {"regions": [
+      {"start_line": 1, "end_line": 8, "ours_label": "HEAD", "base_label": "base", "theirs_label": "topic",
+       "ours": ["ours 1\n", "ours 2\n"], "base": ["was\n"], "theirs": ["theirs 1\r\n"], "key": "00000000000000aa"},
+      {"start_line": 10, "end_line": 13, "ours_label": "HEAD", "base_label": null, "theirs_label": "topic",
+       "ours": [], "base": null, "theirs": ["added by them"], "key": "00000000000000bb"}
+    ]}
+    """#
 
-    """
-
-    @Test("A file in conflict is read into the places it is in conflict: our lines, what was there, and their lines")
-    func conflicts() throws {
-        let sheet = ConflictSheet(Self.conflicted)
-        #expect(sheet.regions.count == 2)
-        let first = try #require(sheet.regions.first)
-        #expect(first.lines == 1..<9)
-        #expect(first.ours == ["ours 1", "ours 2"] && first.base == ["was"] && first.theirs == ["theirs 1"])
-        #expect(first.oursName == "HEAD" && first.theirsName == "topic")
-        #expect(sheet.regions[1].ours == [] && sheet.regions[1].base == nil && sheet.regions[1].theirs == ["added by them"])
-        #expect(ConflictSheet("no marks\n=======\nat all\n").regions.isEmpty)
-        #expect(ConflictSheet("<<<<<<< HEAD\nnever closed\n").regions.isEmpty, "marks that do not close are text")
+    private func conflicts() throws -> Git.Conflicts {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(Git.Conflicts.self, from: Data(Self.conflicted.utf8))
     }
 
-    @Test("A place in conflict is settled by itself, with our lines, theirs, or both, and the rest is left as it is")
-    func settling() throws {
-        let sheet = ConflictSheet(Self.conflicted)
-        let rest = "between\n<<<<<<< HEAD\n=======\nadded by them\n>>>>>>> topic\nlast\n"
-        #expect(sheet.settled(0, taking: .ours) == "first\nours 1\nours 2\n" + rest)
-        #expect(sheet.settled(0, taking: .theirs) == "first\ntheirs 1\n" + rest)
-        #expect(sheet.settled(0, taking: .both) == "first\nours 1\nours 2\ntheirs 1\n" + rest)
-        let head = "first\n<<<<<<< HEAD\nours 1\nours 2\n||||||| base\nwas\n=======\ntheirs 1\n>>>>>>> topic\nbetween\n"
-        #expect(sheet.settled(1, taking: .ours) == head + "last\n", "our side of it is no lines")
-        #expect(sheet.settled(1, taking: .theirs) == head + "added by them\nlast\n")
-        #expect(sheet.settled(2, taking: .ours) == nil)
-        // The edit that does it, in UTF-16 places of the text.
-        let edit = try #require(sheet.edit(1, taking: .theirs))
-        #expect((Self.conflicted as NSString).substring(with: NSRange(edit.range)) == "<<<<<<< HEAD\n=======\nadded by them\n>>>>>>> topic\n")
-        #expect(edit.text == "added by them\n")
-        // A conflict at the end of a file with no line ending.
-        let unended = ConflictSheet("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> topic")
-        #expect(unended.settled(0, taking: .both) == "a\nb")
+    @Test("What git says of a file in conflict is read: each place's lines, whose they are, and the key it is settled by")
+    func conflictsRead() throws {
+        let read = try conflicts()
+        #expect(read.regions.count == 2)
+        #expect(read.regions[0].startLine == 1 && read.regions[0].endLine == 8)
+        #expect(read.regions[0].key == "00000000000000aa" && read.regions[1].key == "00000000000000bb")
+        #expect(read.regions[0].base == ["was\n"] && read.regions[1].base == nil)
+        let sheet = ConflictSheet(read)
+        #expect(sheet.regions.map(\.key) == ["00000000000000aa", "00000000000000bb"], "the key is kept, to be sent back")
+        #expect(sheet.regions[0].lines == 1..<9)
+        #expect(sheet.regions[0].ours == ["ours 1", "ours 2"], "lines are shown without their endings")
+        #expect(sheet.regions[0].theirs == ["theirs 1"])
+        #expect(sheet.regions[1].theirs == ["added by them"])
     }
 
     @Test("A file in conflict is shown a place at a time, each settled with our side, theirs, or both")
     func conflictRows() throws {
-        var sheet = DiffSheet(path: "f.txt", conflicts: ConflictSheet(Self.conflicted))
+        var sheet = DiffSheet(path: "f.txt", conflicts: ConflictSheet(try conflicts()))
         #expect(sheet.rows.map { "\($0.kind) \($0.text)" } == [
             "heading Conflicts",
             "hunk Conflict 1 of 2, lines 2 to 9",
             "note Ours: HEAD", "ours ours 1", "ours ours 2",
-            "note Before", "base was",
+            "note Before: base", "base was",
             "note Theirs: topic", "theirs theirs 1",
             "hunk Conflict 2 of 2, lines 11 to 14",
             "note Ours: HEAD", "note Theirs: topic", "theirs added by them",
@@ -353,7 +333,7 @@ struct GitViewsTests {
         #expect(sheet.rows[3].old == 3 && sheet.rows[8].old == 8, "a line's number is its own in the file")
         sheet.selectLine(3)
         #expect(sheet.lines == nil, "a place is settled whole")
-        #expect(DiffSheet(path: "f.txt", conflicts: ConflictSheet("fine\n")).rows.map(\.text) == [
+        #expect(DiffSheet(path: "f.txt", conflicts: ConflictSheet(Git.Conflicts(regions: []))).rows.map(\.text) == [
             "Conflicts", "No conflict marks are left: stage the file to settle it",
         ])
     }

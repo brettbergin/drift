@@ -204,6 +204,7 @@ public enum MainMenu {
             ShellCommand("git.pull", "Pull", #selector(EditorWindowController.pull(_:))),
             ShellCommand("git.push", "Push", #selector(EditorWindowController.push(_:))),
             ShellCommand("git.push_force", "Push, Overwriting...", #selector(EditorWindowController.pushOverwriting(_:))),
+            ShellCommand("git.stop", "Stop Fetch, Pull, or Push", #selector(EditorWindowController.stopRemote(_:))),
             nil,
             ShellCommand("git.log", "Show Log", #selector(EditorWindowController.showLog(_:))),
             ShellCommand("git.history", "Show History", #selector(EditorWindowController.showHistory(_:))),

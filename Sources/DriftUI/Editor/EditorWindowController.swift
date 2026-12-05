@@ -248,6 +248,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// git's views beside this window: a file's changes, the log, and
     /// blame (see EditorWindowController+GitViews.swift).
     let gitViews = GitViewPanels()
+    /// The fetch, pull, or push this window last started.
+    let gitRemote = GitRemoteRun()
     /// What the last git command that asks for a name is showing: what
     /// would be made of what is typed. Kept for a test to type into.
     var gitNaming: PaletteModel?
@@ -1301,6 +1303,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // And only a folder to search, or to know the names of, or
             // to have changes in.
             return workspace != nil
+        case #selector(stopRemote(_:)):
+            // Only while something goes to a remote or comes from one.
+            return gitRemoteRequest != nil
         case #selector(stageSelection(_:)), #selector(unstageSelection(_:)), #selector(stageAll(_:)),
              #selector(unstageAll(_:)), #selector(discardSelection(_:)), #selector(commitChanges(_:)),
              #selector(amendCommit(_:)), #selector(stageChange(_:)), #selector(discardChange(_:)):
@@ -1388,7 +1393,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
-        let said = (underWay + [notice, wrong].compactMap(\.self)).joined(separator: StatusLine.between)
+        // How far what goes to a remote has got is said after it.
+        var running = underWay
+        if let progress = gitRemoteProgress, !running.isEmpty { running[running.count - 1] += " " + progress }
+        let said = (running + [notice, wrong].compactMap(\.self)).joined(separator: StatusLine.between)
         statusSaid = said.isEmpty ? nil : said
         statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
         fitStatus()

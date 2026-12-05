@@ -281,7 +281,7 @@ struct GitViewsDepthWindowTests {
         #expect(throws: RepoFolder.Refused.self) { try folder.git("merge", "-q", "topic") }
     }
 
-    @Test("A file in conflict is shown a place at a time, and each is settled by itself in the file")
+    @Test("A file in conflict is shown a place at a time, and each is settled by itself: a side once that is agreed to, both without asking, and the file is staged with the last")
     func conflict() throws {
         let (controller, folder) = try window(inConflict)
         controller.showChanges(of: "a.txt")
@@ -295,57 +295,174 @@ struct GitViewsDepthWindowTests {
         ])
         let first = DiffSheet.HunkID(part: .conflict, index: 0)
         #expect(view.buttons(of: first).map { view.title(of: $0.action) } == ["Ours", "Theirs", "Both"])
+        let before = try folder.read("a.txt")
 
-        // The first settled with their side, by its button: the file
-        // on disk has it, and the other place is still in conflict.
+        // Their side of the first, by its button: asked first, and
+        // not done if not agreed to.
         let theirs = try #require(view.buttons(of: first).first { $0.action == .takeTheirs })
+        folder.agree = false
+        view.click(at: CGPoint(x: theirs.frame.midX, y: theirs.frame.midY))
+        try settle(controller)
+        #expect(folder.questions.map(\.message) == ["Take their side of conflict 1 in a.txt?"])
+        #expect(try folder.read("a.txt") == before)
+        folder.agree = true
         view.click(at: CGPoint(x: theirs.frame.midX, y: theirs.frame.midY))
         try settle(controller)
         let text = try folder.read("a.txt")
         #expect(text.hasPrefix("line 1\ntwo, theirs\nline 3\n"))
-        #expect(text.contains("<<<<<<< HEAD\neight, ours\n"))
+        #expect(text.contains("<<<<<<< HEAD\neight, ours\n"), "the other place is still in conflict")
         #expect(rows(controller) == [
             "heading Conflicts",
             "hunk Conflict 1 of 1, lines 8 to 12", "note Ours: HEAD", "ours eight, ours", "note Theirs: topic", "theirs eight, theirs",
         ])
         #expect(controller.notice == "Took their side of a conflict in a.txt")
-        #expect(try folder.git("status", "--porcelain").hasPrefix("UU a.txt"), "git is told nothing until the file is staged")
+        #expect(try folder.git("status", "--porcelain").hasPrefix("UU a.txt"))
 
-        // The second with both, by the keyboard.
+        // The last with both, by the keyboard: not asked about, and
+        // the file is staged, so its changes are what the view shows.
         view.keyDown(with: try key("b"))
         try settle(controller)
+        #expect(folder.questions.count == 2, "both sides are kept: nothing to ask")
         #expect(try folder.read("a.txt") == "line 1\ntwo, theirs\nline 3\nline 4\nline 5\nline 6\nline 7\neight, ours\neight, theirs\nline 9\n")
-        #expect(rows(controller) == ["heading Conflicts", "note No conflict marks are left: stage the file to settle it"])
-        #expect(controller.notice == "Took both sides of the last conflict in a.txt: stage it to settle it")
-
-        // Staged, it is in conflict no longer, and its changes are
-        // what the view shows.
-        let workspace = try #require(controller.workspace)
-        let staged = try controller.git.stage(["a.txt"], in: workspace) { _ in }
-        try controller.git.wait(for: staged, timeout: 30)
-        try wait(controller) { rows(controller).first == "heading Staged" }
+        #expect(try folder.git("status", "--porcelain").hasPrefix("M  a.txt"))
+        #expect(controller.notice == "Took both sides of the last conflict in a.txt")
         #expect(rows(controller).first == "heading Staged", "\(rows(controller))")
         #expect(controller.gitViews.diffPanel?.title == "Changes to a.txt")
     }
 
-    @Test("A place in conflict in a file that is open is settled in the window's text, where it can be undone")
+    @Test("A place is settled by the key git gave it: one that has moved or changed since it was shown is refused, and shown again")
+    func conflictThatMoved() throws {
+        let (controller, folder) = try window(inConflict)
+        controller.showChanges(of: "a.txt")
+        try settle(controller)
+        let view = try #require(controller.gitViews.diffView)
+        let shown = try #require(view.sheet.conflicts)
+        #expect(shown.regions.count == 2 && shown.regions.allSatisfy { !$0.key.isEmpty } && shown.regions[0].key != shown.regions[1].key)
+
+        // The file changes behind the view: a line above both places.
+        try folder.write("a.txt", "new first line\n" + folder.read("a.txt"))
+        let moved = try folder.read("a.txt")
+        view.keyDown(with: try key("b"))
+        try settle(controller)
+        #expect(try folder.read("a.txt") == moved, "nothing is done to a place that is not the one shown")
+        #expect(controller.notice?.isEmpty == false && controller.notice?.hasPrefix("Took") == false, "\(controller.notice ?? "")")
+        // Shown again as it is now, it is settled.
+        let again = try #require(view.sheet.conflicts)
+        #expect(again.regions.first?.lines == 2..<7)
+        #expect(again.regions.first?.key != shown.regions.first?.key)
+        view.keyDown(with: try key("b"))
+        try settle(controller)
+        #expect(try folder.read("a.txt").hasPrefix("new first line\nline 1\ntwo, ours\ntwo, theirs\nline 3\n"))
+    }
+
+    @Test("A place in conflict in a file open with unsaved text is settled once the file is saved, which is asked first; the window then has the file as git left it")
     func conflictInAnOpenFile() throws {
         let (controller, folder) = try window(inConflict)
         controller.openFile("a.txt")
         try settle(controller)
-        let before = try folder.read("a.txt")
+        controller.editor.insertText("typed\n", replacementRange: NSRange(location: NSNotFound, length: 0))
         controller.showChanges(of: "a.txt")
         try settle(controller)
         let view = try #require(controller.gitViews.diffView)
-        view.keyDown(with: try key("o"))
+        #expect(view.sheet.hunks.count == 2)
+        folder.agree = false
+        view.keyDown(with: try key("b"))
         try settle(controller)
+        #expect(folder.questions.map(\.message) == ["Save a.txt first?"])
+        #expect(try folder.read("a.txt").hasPrefix("line 1\n<<<<<<< HEAD\n"), "declined, nothing is done")
+        folder.agree = true
+        view.keyDown(with: try key("b"))
+        try settle(controller)
+        // Saved, the places are where the file has them now, and the
+        // first as shown is not what is there: shown again, then done.
+        if try folder.read("a.txt").contains("<<<<<<< HEAD\ntwo, ours") {
+            view.keyDown(with: try key("b"))
+            try settle(controller)
+        }
+        #expect(try folder.read("a.txt").hasPrefix("typed\nline 1\ntwo, ours\ntwo, theirs\nline 3\n"))
         let info = try controller.editorDocument.info()
-        let text = try controller.editorDocument.text(in: TextRange(start: 0, end: info.length))
-        #expect(text.hasPrefix("line 1\ntwo, ours\nline 3\n"))
-        #expect(info.dirty, "the window's text, not yet the file's")
-        #expect(try folder.read("a.txt") == before)
-        #expect(view.sheet.hunks.count == 1, "the view shows the window's text")
-        try controller.editorDocument.undo()
-        #expect(try controller.editorDocument.text(in: TextRange(start: 0, end: controller.editorDocument.info().length)) == before)
+        #expect(!info.dirty)
+        #expect(try controller.editorDocument.text(in: TextRange(start: 0, end: info.length)) == (try folder.read("a.txt")))
+        #expect(view.sheet.hunks.count == 1)
+    }
+
+    // MARK: How far a fetch has got, and calling it off
+
+    /// A bare repository beside `folder`'s that it pushes to and
+    /// follows.
+    private func origin(_ folder: RepoFolder) throws {
+        let origin = folder.top.appendingPathComponent("origin.git").path
+        try folder.git("init", "-q", "--bare", "-b", "main", origin)
+        try folder.git("remote", "add", "origin", origin)
+        try folder.git("push", "-q", "-u", "origin", "main")
+    }
+
+    @Test("While a fetch runs the status line says how far it has got, after that it is running, and no longer once it is done")
+    func progress() throws {
+        let (controller, folder) = try window(origin)
+        _ = folder
+        var heard: [Git.Event] = []
+        let observer = controller.git.observe { heard += $0 }
+        defer { controller.git.stopObserving(observer) }
+        controller.fetch(nil)
+        #expect(controller.statusText.hasPrefix("Fetching...   "), "\(controller.statusText)")
+        let running = try #require(controller.gitRemoteRequest, "the fetch is what can be called off")
+        let workspace = try #require(controller.workspace)
+
+        // What git says of how far it has got, as the engine tells it.
+        controller.gitHearsProgress([.progress(request: running, workspace: workspace.id, phase: "Receiving objects", percent: 45)])
+        #expect(controller.statusText.hasPrefix("Fetching... Receiving objects 45%   "), "\(controller.statusText)")
+        controller.gitHearsProgress([.progress(request: running, workspace: workspace.id, phase: "Resolving deltas", percent: nil)])
+        #expect(controller.statusText.hasPrefix("Fetching... Resolving deltas   "), "\(controller.statusText)")
+        // Of something else, nothing is said.
+        controller.gitHearsProgress([.progress(request: running + 1000, workspace: workspace.id, phase: "Other", percent: 1)])
+        controller.gitHearsProgress([.progress(request: running, workspace: workspace.id + 1000, phase: "Other", percent: 1)])
+        #expect(controller.statusText.hasPrefix("Fetching... Resolving deltas   "), "\(controller.statusText)")
+
+        try settle(controller)
+        #expect(controller.statusText.hasPrefix("Fetched   "), "\(controller.statusText)")
+        #expect(controller.gitRemoteRequest == nil)
+        let stop = NSMenuItem(title: "", action: #selector(EditorWindowController.stopRemote(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(stop), "nothing runs to call off")
+        // Whatever the engine told of this fetch was of this fetch.
+        for event in heard {
+            if case let .progress(request, place, phase, percent) = event {
+                #expect(request == running && place == workspace.id && !phase.isEmpty)
+                #expect(percent.map { (0...100).contains($0) } ?? true)
+            }
+        }
+    }
+
+    @Test("A fetch that is running is called off: git is stopped, and the status line says so in a line, with no alert")
+    func callingOff() throws {
+        let folder = try RepoFolder()
+        kept.folders.append(folder)
+        try origin(folder)
+        // A git whose fetch never ends by itself.
+        let slow = folder.top.appendingPathComponent("slow-git").path
+        try Data("#!/bin/sh\ncase \" $* \" in *\" fetch \"*) sleep 600;; esac\nexec /usr/bin/env git \"$@\"\n".utf8)
+            .write(to: URL(fileURLWithPath: slow))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: slow)
+        let controller = try folder.window(program: slow)
+        kept.controllers.append(controller)
+        try settle(controller)
+        let stop = NSMenuItem(title: "", action: #selector(EditorWindowController.stopRemote(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(stop))
+
+        let started = Date()
+        controller.fetch(nil)
+        #expect(controller.statusText.hasPrefix("Fetching...   "), "\(controller.statusText)")
+        #expect(controller.validateMenuItem(stop))
+        controller.stopRemote(nil)
+        try settle(controller)
+        #expect(Date().timeIntervalSince(started) < 60, "it did not wait for git to end by itself")
+        #expect(controller.statusText.hasPrefix("Fetch called off   "), "\(controller.statusText)")
+        #expect(!controller.statusText.contains("Fetching"))
+        #expect(!controller.validateMenuItem(stop))
+        #expect(folder.questions.isEmpty)
+        // And the next thing asked of git is done.
+        controller.refreshGit()
+        try settle(controller)
+        #expect(controller.gitStatus?.head.branch == "main")
     }
 }
