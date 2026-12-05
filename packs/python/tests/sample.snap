@@ -58,3 +58,18 @@ print(len("x"), 3.14, True)
           ^^^ string
                 ^^^^ number
                       ^^^^ constant
+
+def scale(value, MAX_SIZE):
+^^^ keyword
+    ^^^^^ function
+          ^^^^^ variable
+                 ^^^^^^^^ variable
+    return value * MAX_SIZE
+    ^^^^^^ keyword
+           ^^^^^ variable
+                 ^ operator
+                   ^^^^^^^^ variable
+
+print(MAX_SIZE)
+^^^^^ function
+      ^^^^^^^^ constant

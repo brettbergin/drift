@@ -242,6 +242,11 @@ impl DocSyntax {
         self.syntax.fold_around(text, line, tab_width)
     }
 
+    /// The innermost fold `line` is in, leaving out one it starts.
+    pub fn fold_outside(&self, text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
+        self.syntax.fold_outside(text, line, tab_width)
+    }
+
     /// Whether the colors may change without the text changing: a parse
     /// is owed or under way.
     pub fn pending(&self) -> bool {

@@ -1204,15 +1204,25 @@ Done, each with tests written first:
   shows, are kept as the lines they were under and folded again when
   the window comes back. A line past the end of the file, or one that
   no longer starts anything, is passed over.
+- Fold on what is folded already folds what is around it, so that
+  pressing it again and again folds further and further out; on what
+  nothing is around, it does nothing.
+- `locals` queries are read: a use of a name declared in a scope it
+  is in is colored as the declaration is, so a parameter's uses are
+  the parameter's color whatever the name looks like (`MAX_SIZE` as a
+  parameter is not a constant), and the same name outside is not.
+  Python, JavaScript, TypeScript, TSX, and Rust have one; Python's and
+  Rust's are drift's own, their grammars having none. A parameter is
+  painted as a variable, as a language server's are. Only what is in
+  some scope, within 16 KB above what is on screen, is looked at.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
   is in it unfolded. A file read again from disk comes back unfolded.
-- **Fold on what is already folded does nothing**; it does not go on
-  to fold what is around it.
-- **`locals` queries** (telling a parameter from any other name by
-  where it was declared) are not read; the plan's layout lists them.
+- **A parameter has no role of its own**, so a theme cannot color one
+  apart from any other variable; locals show only where a name's
+  spelling would have made it something else.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 

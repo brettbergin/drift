@@ -382,9 +382,10 @@ public final class EditorDocument {
 
     /// Puts away, under the line it starts on, what `line` starts or
     /// the innermost thing `line` is in: by indentation, or as the
-    /// language's pack names things. With no line, where each cursor
-    /// is. A cursor in what goes is moved to the end of the line it is
-    /// folded under.
+    /// language's pack names things; or, if that is folded already,
+    /// the innermost thing around it that is not. With no line, where
+    /// each cursor is. A cursor in what goes is moved to the end of the
+    /// line it is folded under.
     @discardableResult
     public func fold(at line: UInt64? = nil) throws(EngineError) -> DocumentChange {
         try change(.foldAt, AtLine(doc: id, view: view, line: line))

@@ -171,6 +171,37 @@ fn fold_takes_a_line_instead_of_the_caret() {
 }
 
 #[test]
+fn fold_on_what_is_folded_folds_what_is_around_it() {
+    let (mut engine, view) = open(SOURCE, None);
+    caret(&mut engine, view, 3, 9);
+    let answer = run(&mut engine, "fold.at", json!({"view": view}));
+    assert_eq!(hidden_in(&answer), vec![(2, 3)]);
+    assert_eq!(where_is(&mut engine, view), (1, 16));
+    // Again, with the caret on the line `f`'s body is folded under:
+    // the class goes too, and the caret with it to the class's line.
+    let answer = run(&mut engine, "fold.at", json!({"view": view}));
+    assert_eq!(hidden_in(&answer), vec![(1, 6)]);
+    assert_eq!(where_is(&mut engine, view), (0, 8));
+    // With nothing around the class, a third time does nothing.
+    let answer = run(&mut engine, "fold.at", json!({"view": view}));
+    assert_eq!(hidden_in(&answer), vec![(1, 6)]);
+    // And what was folded first is folded still inside.
+    let answer = run(&mut engine, "fold.open", json!({"view": view}));
+    assert_eq!(hidden_in(&answer), vec![(2, 3)]);
+}
+
+#[test]
+fn fold_at_a_line_whose_fold_is_folded_folds_what_is_around_it() {
+    let (mut engine, view) = open(SOURCE, None);
+    assert_eq!(hidden_in(&fold_at(&mut engine, view, 5)), vec![(6, 6)]);
+    assert_eq!(hidden_in(&fold_at(&mut engine, view, 5)), vec![(1, 6)]);
+    // A hidden line names the fold that hides it, and so climbs too.
+    let (mut engine, view) = open(SOURCE, None);
+    fold_at(&mut engine, view, 2);
+    assert_eq!(hidden_in(&fold_at(&mut engine, view, 3)), vec![(1, 6)]);
+}
+
+#[test]
 fn a_line_that_is_in_nothing_folds_nothing() {
     let (mut engine, view) = open(SOURCE, None);
     assert_eq!(hidden_in(&fold_at(&mut engine, view, 8)), vec![]);
@@ -470,4 +501,12 @@ fn a_markdown_section_folds_under_its_heading() {
     assert_eq!(hidden_in(&answer), vec![]);
     let answer = run(&mut engine, "fold.all", json!({"view": view}));
     assert_eq!(hidden_in(&answer), vec![(1, 6), (9, 10)]);
+}
+
+#[test]
+fn fold_on_a_folded_markdown_section_folds_the_section_around_it() {
+    let source = "# One\n\ntext\n\n## Two\n\nmore\n\n# Three\n\nend\n";
+    let (mut engine, view) = open(source, Some("markdown"));
+    assert_eq!(hidden_in(&fold_at(&mut engine, view, 4)), vec![(5, 6)]);
+    assert_eq!(hidden_in(&fold_at(&mut engine, view, 4)), vec![(1, 6)]);
 }

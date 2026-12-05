@@ -18,3 +18,9 @@ async function main() {
 }
 
 const view = <div className="app">{text}</div>;
+
+function scale(value, MAX_SIZE) {
+  return value * MAX_SIZE;
+}
+
+console.log(MAX_SIZE);

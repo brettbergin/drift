@@ -13,6 +13,7 @@ block = ["/*", "*/"]
 highlights = ["javascript/highlights.scm", "javascript/highlights-jsx.scm", "typescript/highlights.scm"]
 injections = ["javascript/injections.scm"]
 tags = ["javascript/tags.scm", "typescript/tags.scm"]
+locals = ["javascript/locals.scm", "typescript/locals.scm"]
 
 # What macOS calls these files: the types Quick Look offers drift.
 [types]
