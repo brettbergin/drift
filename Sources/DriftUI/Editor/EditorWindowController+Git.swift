@@ -71,7 +71,10 @@ extension EditorWindowController {
         let list = changesPanel.list
         list.onOpen = { [weak self] row in self?.openChange(row) }
         list.onToggle = { [weak self] row in self?.toggle(row) }
-        list.onDiscard = { [weak self] row in self?.discard(row.path, staged: row.section == .staged) }
+        list.onDiscard = { [weak self] row in
+            guard let self, let place = gitPlace(of: row) else { return }
+            discard(row.path, staged: row.section == .staged, in: place)
+        }
         list.onShowChanges = { [weak self] row in self?.showChanges(of: row.path) }
         list.onLeave = leave
     }
@@ -103,12 +106,12 @@ extension EditorWindowController {
                 }
                 return
             }
-            gitStatusAnswered(answer)
+            gitStatusAnswered(answer, root: workspace.root)
         }
         if isAskingGitStatus { gitStatusAskings += 1 }
     }
 
-    private func gitStatusAnswered(_ answer: Result<Git.Status, Git.Failure>) {
+    private func gitStatusAnswered(_ answer: Result<Git.Status, Git.Failure>, root: String) {
         isAskingGitStatus = false
         // Turned off while it was out: what it says is not wanted.
         guard usesGit else { return }
@@ -117,17 +120,25 @@ extension EditorWindowController {
             gitStatus = status.repository ? status : nil
             watchRepository(status.repository ? status.root : nil)
             worktreeRoot = status.repository && Git.isWorktree(status.root) ? status.root : nil
-            changesPanel.show(status)
-            fileTree.marks = marksForTree(gitStatus)
+            if folders.count > 1 {
+                frontFolderHeard(status, root: root)
+            } else {
+                changesPanel.show(status)
+                fileTree.marks = marksForTree(gitStatus)
+            }
             // The index may have moved: what each open file is
             // compared with is fetched again.
             for tab in tabs { trackForGit(tab.document) }
         case let .failure(why):
             gitStatus = nil
             watchRepository(nil)
-            changesPanel.show(nil)
-            fileTree.marks = TreeMarks()
-            changesPanel.summaryLabel.stringValue = why.said
+            if folders.count > 1 {
+                frontFolderHeard(nil, root: root)
+            } else {
+                changesPanel.show(nil)
+                fileTree.marks = TreeMarks()
+                changesPanel.summaryLabel.stringValue = why.said
+            }
             // That there is no git is worth saying, and not each time
             // the folder is read.
             if why.code != "no_git" || !toldNoGit { say(why.said) }
@@ -166,7 +177,9 @@ extension EditorWindowController {
         if events.contains(where: { if case let .lines(document) = $0 { mine.contains(document) } else { false } }) {
             redrawEditors()
         }
-        guard let workspace, events.contains(.changed(workspace: workspace.id)) else { return }
+        // Any of the window's folders: in a window of several, each
+        // one's repository is shown.
+        guard folders.contains(where: { events.contains(.changed(workspace: $0.id)) }) else { return }
         // git may have written files: a discard, a branch switched to.
         reloadFilesGitChanged()
         refreshGit()
@@ -323,6 +336,7 @@ extension EditorWindowController {
         for tab in tabs { try? git.untrack(tab.document) }
         gitSeenRevision = [:]
         gitStatus = nil
+        gitOfFolders.forget()
         isAskingGitStatus = false
         wantsGitStatusAgain = false
         changesPanel.show(nil)
@@ -340,7 +354,7 @@ extension EditorWindowController {
     // MARK: The changes panel
 
     /// Whether the keyboard is somewhere in the changes panel.
-    private var keyboardIsInChanges: Bool {
+    var keyboardIsInChanges: Bool {
         guard let view = window?.firstResponder as? NSView else { return false }
         return view.isDescendant(of: changesPanel)
     }
@@ -355,13 +369,13 @@ extension EditorWindowController {
 
     /// Opens the file of a row of the list.
     private func openChange(_ row: ChangesList.Row) {
-        guard let status = gitStatus else { return }
+        guard let status = gitPlace(of: row)?.status else { return }
         let path = status.root + "/" + row.path
         guard FileManager.default.fileExists(atPath: path) else {
             say("\(row.name) is not there to open")
             return
         }
-        if let workspace, let inside = workspace.relativePath(of: path) {
+        if folders.count < 2, let workspace, let inside = workspace.relativePath(of: path) {
             openFile(inside)
         } else if let document = try? EditorDocument.open(path: path, in: editorDocument.session) {
             openInPlaceOfBlank(document)
@@ -375,6 +389,9 @@ extension EditorWindowController {
     /// row of the list that is selected.
     func gitTarget() -> (path: String, staged: Bool)? {
         if keyboardIsInChanges, let row = changesPanel.list.changes.selected {
+            // In a window of several, what is about the repository in
+            // front is not about a row of another.
+            guard gitPlace(of: row)?.status.root == gitStatus?.root else { return nil }
             return (row.path, row.section == .staged)
         }
         return pathInRepository().map { ($0, false) }
@@ -394,9 +411,9 @@ extension EditorWindowController {
     /// has it open with text not yet saved, the person is asked to
     /// save it first, and it is saved if they agree. If they do not,
     /// that is said and nothing is done.
-    func savedForGit(_ path: String, to verb: String) -> Bool {
-        guard let status = gitStatus else { return true }
-        let whole = status.root + "/" + path
+    func savedForGit(_ path: String, to verb: String, in root: String? = nil) -> Bool {
+        guard let top = root ?? gitStatus?.root else { return true }
+        let whole = top + "/" + path
         guard let tab = tabs.first(where: { tab in
             guard let info = try? tab.document.info() else { return false }
             return info.path == whole && info.dirty
@@ -417,17 +434,28 @@ extension EditorWindowController {
 
     /// Stages the selected file, or the one in front.
     @objc public func stageSelection(_: Any?) {
-        guard let workspace, let target = gitTarget() else {
+        guard let (workspace, status) = gitPlace(fromPanel: keyboardIsInChanges), let target = panelTarget() else {
             say("There is no file here to stage")
             return
         }
-        guard savedForGit(target.path, to: "stage") else { return }
+        guard savedForGit(target.path, to: "stage", in: status.root) else { return }
         tellGit { git, done in try git.stage([target.path], in: workspace, then: done) }
+    }
+
+    /// The file staging and discarding are about: the row selected in
+    /// the list of changes while the keyboard is there, of whichever
+    /// repository, else the one in front. Its path from its
+    /// repository's top, and whether it is a staged row.
+    private func panelTarget() -> (path: String, staged: Bool)? {
+        if keyboardIsInChanges, let row = changesPanel.list.changes.selected {
+            return (row.path, row.section == .staged)
+        }
+        return pathInRepository().map { ($0, false) }
     }
 
     /// Unstages the selected file, or the one in front.
     @objc public func unstageSelection(_: Any?) {
-        guard let workspace, let target = gitTarget() else {
+        guard let (workspace, _) = gitPlace(fromPanel: keyboardIsInChanges), let target = panelTarget() else {
             say("There is no file here to unstage")
             return
         }
@@ -435,21 +463,21 @@ extension EditorWindowController {
     }
 
     @objc public func stageAll(_: Any?) {
-        guard let workspace else { return }
+        guard let (workspace, _) = gitPlace(fromPanel: keyboardIsInChanges) else { return }
         tellGit { git, done in try git.stageAll(in: workspace, then: done) }
     }
 
     @objc public func unstageAll(_: Any?) {
-        guard let workspace else { return }
+        guard let (workspace, _) = gitPlace(fromPanel: keyboardIsInChanges) else { return }
         tellGit { git, done in try git.unstageAll(in: workspace, then: done) }
     }
 
     /// Stages a row's file, or unstages it if it is the staged row.
     private func toggle(_ row: ChangesList.Row) {
-        guard let workspace else { return }
+        guard let (workspace, status) = gitPlace(of: row) else { return }
         if row.section == .staged {
             tellGit { git, done in try git.unstage([row.path], in: workspace, then: done) }
-        } else if savedForGit(row.path, to: "stage") {
+        } else if savedForGit(row.path, to: "stage", in: status.root) {
             tellGit { git, done in try git.stage([row.path], in: workspace, then: done) }
         }
     }
@@ -459,39 +487,38 @@ extension EditorWindowController {
     /// Throws away what is not staged of the selected file, or the one
     /// in front, once that has been agreed to.
     @objc public func discardSelection(_: Any?) {
-        guard let target = gitTarget() else {
+        guard let place = gitPlace(fromPanel: keyboardIsInChanges), let target = panelTarget() else {
             say("There is no file here with changes to discard")
             return
         }
-        discard(target.path, staged: target.staged)
+        discard(target.path, staged: target.staged, in: place)
     }
 
-    private func discard(_ path: String, staged: Bool) {
+    private func discard(_ path: String, staged: Bool, in place: (folder: Workspace, status: Git.Status)) {
         // What is staged is not what discarding throws away: saying so
         // is better than discarding something else.
         guard !staged else {
             say("Unstage \((path as NSString).lastPathComponent) first: what is staged is not discarded")
             return
         }
-        guard savedForGit(path, to: "discard") else { return }
-        discard(path, confirmed: false)
+        guard savedForGit(path, to: "discard", in: place.status.root) else { return }
+        discard(path, in: place.folder, confirmed: false)
     }
 
-    private func discard(_ path: String, confirmed: Bool) {
-        guard let workspace else { return }
+    private func discard(_ path: String, in workspace: Workspace, confirmed: Bool) {
         askGit({ git, done in try git.discard([path], in: workspace, confirmed: confirmed, then: done) }) { [weak self] answer in
-            self?.discardAnswered(answer, of: path)
+            self?.discardAnswered(answer, of: path, in: workspace)
         }
     }
 
-    private func discardAnswered(_ answer: Result<Git.Asked, Git.Failure>, of path: String) {
+    private func discardAnswered(_ answer: Result<Git.Asked, Git.Failure>, of path: String, in workspace: Workspace) {
         switch answer {
         case let .failure(why):
             say(why.said)
         case .success(.done):
             say("Discarded the changes to \((path as NSString).lastPathComponent)")
         case let .success(.ask(question)):
-            if confirmGit(question) { discard(path, confirmed: true) }
+            if confirmGit(question) { discard(path, in: workspace, confirmed: true) }
         }
     }
 
@@ -509,8 +536,10 @@ extension EditorWindowController {
         commit(amend: true)
     }
 
+    /// What is committed goes to the repository chosen in the changes
+    /// panel: in a window of one, the folder's.
     private func commit(amend: Bool) {
-        guard let workspace, gitStatus != nil else { return }
+        guard let (workspace, _) = gitPlace(fromPanel: true) else { return }
         let message = changesPanel.messageField.stringValue
         if message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !amend {
             say("A commit needs a message")

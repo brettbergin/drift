@@ -17,6 +17,9 @@ public final class ChangesListView: NSView {
         case heading(String, Int)
         /// The row of `changes` with this number.
         case file(Int)
+        /// The heading of the repository at this place, in a list by
+        /// repository.
+        case repository(Int)
     }
 
     static let rowHeight: CGFloat = 22
@@ -25,7 +28,10 @@ public final class ChangesListView: NSView {
 
     /// The files, and which is selected.
     public var changes = ChangesList(Git.Status(repository: false, root: "", head: Git.Head(), entries: [])) {
-        didSet { fit() }
+        didSet {
+            fit()
+            if changes.chosen != oldValue.chosen { onChoose?() }
+        }
     }
 
     public var theme: EditorTheme {
@@ -48,6 +54,8 @@ public final class ChangesListView: NSView {
     var onShowChanges: ((ChangesList.Row) -> Void)?
     /// Give the editor the keyboard.
     var onLeave: (() -> Void)?
+    /// Another repository has been chosen, in a list by repository.
+    var onChoose: (() -> Void)?
 
     public init(theme: EditorTheme) {
         self.theme = theme
@@ -64,13 +72,26 @@ public final class ChangesListView: NSView {
 
     /// What is drawn, a line at a time: each part that has files, under
     /// its heading.
+    /// In a list by repository, each repository's heading is over its
+    /// own parts.
     var lines: [DisplayLine] {
+        guard changes.several else { return lines(of: changes.rows.indices) }
         var lines: [DisplayLine] = []
+        for repository in changes.repositories.indices {
+            lines.append(.repository(repository))
+            lines.append(contentsOf: self.lines(of: changes.rows.indices.filter { changes.rows[$0].repository == repository }))
+        }
+        return lines
+    }
+
+    private func lines(of rows: some Sequence<Int>) -> [DisplayLine] {
+        var lines: [DisplayLine] = []
+        let rows = Array(rows)
         for section in ChangesList.Section.allCases {
-            let rows = changes.rows.indices.filter { changes.rows[$0].section == section }
-            guard !rows.isEmpty else { continue }
-            lines.append(.heading(section.title, rows.count))
-            lines.append(contentsOf: rows.map(DisplayLine.file))
+            let these = rows.filter { changes.rows[$0].section == section }
+            guard !these.isEmpty else { continue }
+            lines.append(.heading(section.title, these.count))
+            lines.append(contentsOf: these.map(DisplayLine.file))
         }
         return lines
     }
@@ -119,10 +140,14 @@ public final class ChangesListView: NSView {
 
     // MARK: Acting
 
-    /// What a click at `point` does: on a file's line, selects it.
+    /// What a click at `point` does: on a file's line, selects it; on
+    /// a repository's heading, chooses that repository.
     func click(at point: CGPoint) {
-        guard case let .file(row) = line(at: point) else { return }
-        changes.select(row)
+        switch line(at: point) {
+        case let .file(row): changes.select(row)
+        case let .repository(repository): changes.choose(repository)
+        default: break
+        }
     }
 
     /// Moves the selection as an arrow key would, and keeps it in view.
@@ -220,6 +245,19 @@ public final class ChangesListView: NSView {
                     .font: theme.mono(11), .foregroundColor: theme.statusText,
                 ])
                 text.draw(at: CGPoint(x: 12 * scale, y: frame.midY - text.size().height / 2 + scale))
+            case let .repository(number):
+                // Its name, and where its checkout is; the one chosen,
+                // which a commit goes to, in the text's own color.
+                let repository = changes.repositories[number]
+                let chosen = number == changes.chosen
+                let text = NSMutableAttributedString(string: repository.title, attributes: [
+                    .font: theme.mono(11), .foregroundColor: chosen ? theme.text : theme.text.withAlphaComponent(0.75),
+                ])
+                text.append(NSAttributedString(string: "  \(repository.summary)", attributes: [
+                    .font: theme.mono(11), .foregroundColor: theme.statusText,
+                ]))
+                let room = CGRect(x: 8 * scale, y: frame.midY - text.size().height / 2, width: max(0, frame.width - 16 * scale), height: text.size().height)
+                text.draw(with: room, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             case let .file(number):
                 let row = changes.rows[number]
                 if number == changes.selection {
@@ -366,6 +404,7 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
     /// the checkout is. Nil, or a status of no repository, is a folder
     /// that is in none.
     func show(_ status: Git.Status?) {
+        list.onChoose = nil
         guard let status, status.repository, let summary = status.summary else {
             list.changes.update(Git.Status(repository: false, root: "", head: Git.Head(), entries: []))
             summaryLabel.stringValue = "This folder is not in a git repository"
@@ -373,6 +412,30 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
         }
         list.changes.update(status)
         summaryLabel.stringValue = status.entries.isEmpty ? "\(summary), nothing changed" : summary
+    }
+
+    /// Shows how the repositories of a window of several folders
+    /// stand, a section to each. While none is chosen, the one at
+    /// `front` (the folder in front's) is, or else the first.
+    func show(repositories: [FolderRepository], front: String?) {
+        list.changes.update(repositories: repositories)
+        if list.changes.chosen == nil, !repositories.isEmpty {
+            list.changes.choose(repositories.firstIndex { $0.root == front } ?? 0)
+        }
+        list.onChoose = { [weak self] in self?.sayWhereCommitsGo() }
+        sayWhereCommitsGo()
+    }
+
+    /// In a window of several folders, the line over the list says
+    /// which repository a commit goes to.
+    private func sayWhereCommitsGo() {
+        let changes = list.changes
+        guard changes.several else { return }
+        if let chosen = changes.chosen, changes.repositories.indices.contains(chosen) {
+            summaryLabel.stringValue = "Commits go to \(changes.repositories[chosen].title)"
+        } else {
+            summaryLabel.stringValue = "No folder of this window is in a git repository"
+        }
     }
 
     /// Puts the keyboard in the list, on a file.
