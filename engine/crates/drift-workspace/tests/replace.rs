@@ -249,3 +249,28 @@ fn a_pattern_runs_across_lines_only_where_it_says_a_line_ends() {
     let written = TextPattern::new(r"a\\n", true, true, false).unwrap();
     assert_eq!(ranges(&written, "a\\n\nb"), vec![(0, 3)]);
 }
+
+#[test]
+fn a_replace_can_be_put_back_where_its_files_have_not_changed_since() {
+    let tree = Tree::new(&[
+        ("a.txt", "old\n"),
+        ("b.txt", "old too\n"),
+        ("c.txt", "old again\n"),
+    ]);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let done = workspace
+        .replace(replacing("old", "new"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(done.undo.len(), 3);
+    assert_eq!(done.undo[0].before, b"old\n");
+    fs::write(tree.path().join("b.txt"), "changed\n").unwrap();
+    let leave: HashSet<String> = ["c.txt".to_string()].into();
+    let restored = workspace.restore(&done.undo, &leave);
+    assert_eq!(restored.files, ["a.txt"]);
+    assert_eq!(restored.changed, ["b.txt"]);
+    assert_eq!(restored.skipped, ["c.txt"]);
+    assert_eq!(read(&tree, "a.txt"), "old\n");
+    assert_eq!(read(&tree, "b.txt"), "changed\n");
+    assert_eq!(read(&tree, "c.txt"), "new again\n");
+}
