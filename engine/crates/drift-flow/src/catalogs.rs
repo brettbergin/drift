@@ -15,7 +15,7 @@ pub struct Catalogs {
 }
 
 /// `base`, which is whole, with `own` over it: `own`'s word for what a
-/// function and a call are where it has one, and its rules after
+/// function, a call and an import are where it has one, and its rules after
 /// `base`'s, each taking the place of one of the same name.
 fn over(base: &Catalog, own: &Catalog) -> Catalog {
     let rules = |base: &[Rule], own: &[Rule]| {
@@ -30,6 +30,7 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
         inherits: None,
         functions: own.functions.clone().or_else(|| base.functions.clone()),
         calls: own.calls.clone().or_else(|| base.calls.clone()),
+        imports: own.imports.clone().or_else(|| base.imports.clone()),
         sources: rules(&base.sources, &own.sources),
         sinks: rules(&base.sinks, &own.sinks),
     }
@@ -129,6 +130,19 @@ impl Catalogs {
     #[must_use]
     pub fn family(&self, pack: &str) -> Option<&str> {
         self.whole.get(pack).map(|(_, family)| family.as_str())
+    }
+
+    /// The rules `project` switches off, of each pack in order of its
+    /// name: the pack, whether it is a sink, and the rule.
+    #[must_use]
+    pub fn disabled(&self, project: &Project) -> Vec<(String, bool, Rule)> {
+        let mut off = Vec::new();
+        for (pack, (catalog, _)) in &self.whole {
+            let (sources, sinks) = project.disabled(catalog.clone(), pack);
+            off.extend(sources.into_iter().map(|rule| (pack.clone(), false, rule)));
+            off.extend(sinks.into_iter().map(|rule| (pack.clone(), true, rule)));
+        }
+        off
     }
 
     /// These, with `project`'s rules over each.
