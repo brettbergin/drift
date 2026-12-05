@@ -101,7 +101,7 @@ terminal split an editor.
 | `view.increase_font_size` | Increase Font Size: draw the editor's text a point bigger, in every window, up to 72 points, and the side (the tree and the panels in its place), the tabs, and the status line bigger by as much. The size lasts until Reset Font Size or until drift quits; the size that lasts is `font-size` in your Ghostty config | `cmd+=` |
 | `view.decrease_font_size` | Decrease Font Size: a point smaller, down to 6 points | `cmd+-` |
 | `view.reset_font_size` | Reset Font Size: back to the size your Ghostty config gives, which the text then follows again | `cmd+0` |
-| `view.fold` | Fold: put away, under the line it starts on, whatever the caret is in: what is indented under a line, a Markdown section, a TOML table. A click on a line's mark in the margin does the same for what that line starts | `cmd+opt+[` |
+| `view.fold` | Fold: put away, under the line it starts on, whatever the caret is in: what is indented under a line, a Markdown section, a TOML table; on what is folded already, what is around it. A click on a line's mark in the margin does the same for what that line starts | `cmd+opt+[` |
 | `view.unfold` | Unfold: show what is folded under the caret's line; so does a click on its mark or on the dots after it | `cmd+opt+]` |
 | `view.fold_all` | Fold All: fold everything that can be, at every depth | |
 | `view.unfold_all` | Unfold All: show every line | |

@@ -1194,12 +1194,13 @@ Done, each with tests written first:
   folds what is indented under it, and a closing brace on a line of
   its own stays in view. Where indentation says nothing, a pack names
   what folds in `queries/folds.scm`: a Markdown section, a TOML table.
+- Fold on what is folded already folds what is around it, so that
+  pressing it again and again folds further and further out; on what
+  nothing is around, it does nothing.
 
 Still owed:
 - **Folds are not kept.** A session does not record them, and a file
   read again from disk comes back unfolded.
-- **Fold on what is already folded does nothing**; it does not go on
-  to fold what is around it.
 - **`locals` queries** (telling a parameter from any other name by
   where it was declared) are not read; the plan's layout lists them.
 - **Not tried:** a grammar that needs a C++ scanner (none of the

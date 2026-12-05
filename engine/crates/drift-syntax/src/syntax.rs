@@ -686,10 +686,31 @@ impl Syntax {
         if let Some(own) = named.iter().find(|fold| fold.line == line) {
             return Some(*own);
         }
-        let by_indent = generic::fold_around(text, line, tab_width);
-        if by_indent.is_some_and(|fold| fold.line == line) {
-            return by_indent;
+        if let Some(own) = generic::folds(text, line..line.saturating_add(1), tab_width).first() {
+            return Some(*own);
         }
+        Self::innermost_outside(&named, text, line, tab_width)
+    }
+
+    /// The innermost fold that `line` is one of the lines of, leaving
+    /// out one that starts on it: what is around what `line` starts.
+    /// None for a line that is in nothing.
+    #[must_use]
+    pub fn fold_outside(&self, text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
+        let named = self.named_folds(text, line..line.saturating_add(1));
+        Self::innermost_outside(&named, text, line, tab_width)
+    }
+
+    /// Of what the pack names that touches `line` (`named`) and of what
+    /// folds by indentation, the innermost fold that starts above `line`
+    /// and goes on to it.
+    fn innermost_outside(
+        named: &[Fold],
+        text: &Rope,
+        line: usize,
+        tab_width: usize,
+    ) -> Option<Fold> {
+        let by_indent = generic::fold_outside(text, line, tab_width);
         let around = named
             .iter()
             .filter(|fold| fold.line < line && fold.last >= line)
