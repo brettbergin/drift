@@ -1800,8 +1800,9 @@ const ALL: &[Described] = &[
                 "Of every branch, not only the one checked out.",
             ),
             opt("path", STRING, "Only the commits that changed this file."),
+            opt("waiting", ARRAY, "The commit each column of the graph was waiting for under the last commit of the page before: what that page answered as `waiting`. Each a hash, or null."),
         ],
-        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{graph, commits}`.",
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{graph, waiting, commits}`: `waiting` is what the next page is to be asked with.",
     },
     Described {
         name: "git.poll",
@@ -2042,6 +2043,7 @@ const ALL: &[Described] = &[
                 BOOLEAN,
                 "Put away the files git does not know too.",
             ),
+            opt("paths", ARRAY, "Put away only what has changed in these files, by their paths from the repository's top. Everything when none or left out.").items(STRING),
         ],
         result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{stashed}`: whether there was anything to put away.",
     },
@@ -2434,7 +2436,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "git.worktree_remove",
-        about: "Removes a worktree's folder. Asks first if work in it would be lost.",
+        about: "Removes a worktree's folder. Asks first if work in it would be lost, or if it is locked.",
         access: "git",
         changes: "everything",
         params: &[
@@ -3171,8 +3173,9 @@ const ALL: &[Described] = &[
         changes: "nothing",
         params: &[
             req("doc", NUMBER, "The document, by its number."),
+            opt("since", NUMBER, "The revision the asker last listed: when it is still the one, the answer lists nothing."),
         ],
-        result: "`{marks}`: each an `owner`, the `line` it is on now, a `note`, and a `color`.",
+        result: "`{marks, revision}`: each mark an `owner`, the `line` it is on now, a `note`, and a `color`; or `{revision, unchanged: true}` when `since` is still the revision.",
     },
     Described {
         name: "marks.set",

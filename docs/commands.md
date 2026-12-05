@@ -1003,7 +1003,7 @@ Log: The log, and where each of its commits goes in a drawing of it.
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{graph, commits}`.
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{graph, waiting, commits}`: `waiting` is what the next page is to be asked with.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -1012,6 +1012,7 @@ Log: The log, and where each of its commits goes in a drawing of it.
 | `skip` | number |  | How many of the newest to pass over. |
 | `all` | boolean |  | Of every branch, not only the one checked out. |
 | `path` | string |  | Only the commits that changed this file. |
+| `waiting` | array |  | The commit each column of the graph was waiting for under the last commit of the page before: what that page answered as `waiting`. Each a hash, or null. |
 
 ### `git.poll`
 
@@ -1178,6 +1179,7 @@ Stash: Puts away what has changed. Says whether there was anything.
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `message` | string |  | What to say of it. |
 | `untracked` | boolean |  | Put away the files git does not know too. |
+| `paths` | array of string |  | Put away only what has changed in these files, by their paths from the repository's top. Everything when none or left out. |
 
 ### `git.stash_apply`
 
@@ -1491,7 +1493,7 @@ Prune Worktrees: Forgets the worktrees whose folders have gone.
 
 ### `git.worktree_remove`
 
-Remove a Worktree: Removes a worktree's folder. Asks first if work in it would be lost.
+Remove a Worktree: Removes a worktree's folder. Asks first if work in it would be lost, or if it is locked.
 
 - Access: `git`
 - Changes: everything
@@ -1966,11 +1968,12 @@ List Marks: A document's marks, in the order of its lines and then of their owne
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{marks}`: each an `owner`, the `line` it is on now, a `note`, and a `color`.
+- Gives: `{marks, revision}`: each mark an `owner`, the `line` it is on now, a `note`, and a `color`; or `{revision, unchanged: true}` when `since` is still the revision.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `doc` | number | yes | The document, by its number. |
+| `since` | number |  | The revision the asker last listed: when it is still the one, the answer lists nothing. |
 
 ### `marks.set`
 
