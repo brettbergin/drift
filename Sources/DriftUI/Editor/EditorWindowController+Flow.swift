@@ -182,6 +182,19 @@ extension EditorWindowController {
         flowPanel.summaryLabel.stringValue = "Stopped"
     }
 
+    /// Lets go of whatever look there is, and of what was found: the
+    /// window is no longer on the folder it was found in.
+    func forgetFlows() {
+        stopFlows()
+        flowLook = nil
+        flowFound = nil
+        flowShown = false
+        flowRefresh.forget()
+        flowPanel.list.flows.update([])
+        flowPanel.summaryLabel.stringValue = ""
+        updateFlowMarks()
+    }
+
     /// Lets go of whatever look there is, and of the graph.
     func stopFlows() {
         flowTimer?.invalidate()

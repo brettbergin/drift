@@ -1558,6 +1558,21 @@ Done, each with tests written first unless its commit says otherwise:
   is selected, or the folder itself with nothing selected, through a
   closure the window is given (`TreeFileActions.reveal`), so that a
   test never opens Finder.
+- Open Folder and Close Folder (`file.open_folder`,
+  `file.close_folder`; no default keys). Open Folder asks for a folder
+  and puts this window on it: a folder another window is on brings
+  that window forward instead, and a window on a folder closes that
+  one first. The folder goes into Open Recent. Close Folder lets the
+  window go of its folder and keeps it open with its tabs and what is
+  not saved: the tree and every panel in its place go, the title no
+  longer names it, and what closing the window lets go of goes too
+  (the watcher, the search, git and its views, what flow found, the
+  profile, the servers' news; `letGoOfFolder`). A git answer still
+  on its way for the old folder is not taken. With a task running it
+  asks first, and stops the tasks only if told to. The session keeps
+  the window with no folder, or with the new one and its tree from
+  then on. A window on no folder then shows its files to their
+  servers, as one that never had a folder does. Not tried by hand.
 
 Still owed:
 - **A pack's kind of project is marker files and fixed tasks.** It
