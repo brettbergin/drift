@@ -81,11 +81,14 @@ smoke:
 # it misses a limit. A window scrolls by itself for a few seconds. Then
 # the file finder, over half a million made-up paths, and the search,
 # over a made-up checkout of about a gigabyte (written once, under
-# build/bench/search).
-bench:
+# build/bench/search). Then the index of what a folder defines, over
+# twenty thousand made-up source files (written once, under
+# build/bench/symbols), read with the packs' grammars.
+bench: grammars
 	Scripts/bench.sh
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example find-budget
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example search-budget
+	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-kernel --example symbols-budget
 
 # What drift has reported to the system log lately: each start, and
 # anything that went wrong. `make logs MINUTES=60` for the last hour.
