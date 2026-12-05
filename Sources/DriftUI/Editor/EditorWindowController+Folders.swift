@@ -127,12 +127,12 @@ extension EditorWindowController {
     }
 
     /// The tree's marks from how git says the folder in front's
-    /// repository stands: under its top row in a tree of several.
+    /// repository stands; in a tree of several, every folder's, each
+    /// under its top row.
     func marksForTree(_ status: Git.Status?) -> TreeMarks {
         guard let front = workspace else { return TreeMarks() }
-        let marks = TreeMarks(status, folder: front.root)
-        guard folders.count > 1, let index = folders.firstIndex(where: { $0 === front }) else { return marks }
-        return marks.under(String(index))
+        guard folders.count > 1 else { return TreeMarks(status, folder: front.root) }
+        return marksForFolders(front: status)
     }
 
     /// Opens what a row of the tree is: a file, as a tab.
@@ -252,6 +252,8 @@ extension EditorWindowController {
         attachToServers()
         noteFolderInFront()
         refresh()
+        // And how it stands with git, beside the others.
+        refreshGit()
         onStateChange?()
     }
 
@@ -269,6 +271,7 @@ extension EditorWindowController {
         let open = folders.map { folder in saved.first { $0.path == folder.root }?.treeOpen ?? [] }
         buildTree(open: open, closed: [])
         noteFolderInFront()
+        refreshGit()
     }
 
     // MARK: Remove Folder from Window
@@ -310,6 +313,8 @@ extension EditorWindowController {
             for entry in there { stop(entry) }
         }
         let hadKeyboard = keyboardIsInSide
+        // What flow found there goes with it.
+        if folders[index] === flowFolder { forgetFlows() }
         var now = treeOpenNow()
         now.open.remove(at: index)
         now.closed = Set(now.closed.compactMap { $0 == index ? nil : ($0 > index ? $0 - 1 : $0) })
@@ -319,6 +324,9 @@ extension EditorWindowController {
         if hadKeyboard { window?.makeFirstResponder(fileTree) }
         noteFolderInFront()
         refresh()
+        // Its repository goes from the changes panel; with one folder
+        // left, the panel is as a window of one has it.
+        refreshGit()
         onStateChange?()
     }
 

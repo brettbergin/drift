@@ -1,6 +1,6 @@
 # Several folders in one window: a plan
 
-Status: agreed 2026-12-05; phases 1 and 2 built (see "Phases"). The
+Status: agreed 2026-12-05; all three phases built (see "Phases"). The
 three questions at the end were answered then (see "Settled").
 
 Today a drift window is on one folder or on none. Open Folder and Close
@@ -141,7 +141,12 @@ headless.
    References a language server gives are listed as before, from the
    folder in front.
 3. **Git and flows.** The changes panel by repository, the status
-   line's branch per file, and flows per folder.
+   line's branch per file, and flows per folder. Built. Decided while
+   building: the panel has one message field, which commits to the
+   repository chosen in it (by a row, or a click on its heading; at
+   first the folder in front's), and says which; the rest of the Git
+   menu acts on the repository of the file in front; a look for flows
+   stays the folder's it was made in, whichever folder is in front.
 
 ## Settled
 

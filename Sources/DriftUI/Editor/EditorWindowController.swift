@@ -236,6 +236,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The look through the folder that is under way, or the last
     /// that was.
     var flowLook: FlowLook?
+    /// The folder the look was made in: in a window of several, what
+    /// it found is that folder's, whichever is in front.
+    weak var flowFolder: Workspace?
     /// What the last look that finished found. Nil until one has.
     public internal(set) var flowFound: Flow.Progress?
     /// How many looks this window has started.
@@ -300,6 +303,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     let gitViews = GitViewPanels()
     /// The fetch, pull, or push this window last started.
     let gitRemote = GitRemoteRun()
+    /// How each of a window of several folders stands with git (see
+    /// EditorWindowController+GitFolders.swift).
+    let gitOfFolders = GitOfFolders()
     /// What the last git command that asks for a name is showing: what
     /// would be made of what is typed. Kept for a test to type into.
     var gitNaming: PaletteModel?
@@ -634,8 +640,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         profile = nil
         loadProfile(tries: 100)
         updateSubtitle()
-        gitStatus = nil
-        fileTree.marks = TreeMarks()
+        gitFolderCameInFront()
         refreshGit()
     }
 
@@ -1535,10 +1540,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // Only while something goes to a remote or comes from one.
             return gitRemoteRequest != nil
         case #selector(stageSelection(_:)), #selector(unstageSelection(_:)), #selector(stageAll(_:)),
-             #selector(unstageAll(_:)), #selector(discardSelection(_:)), #selector(commitChanges(_:)),
-             #selector(amendCommit(_:)), #selector(stageChange(_:)), #selector(discardChange(_:)):
+             #selector(unstageAll(_:)), #selector(discardSelection(_:)), #selector(stageChange(_:)),
+             #selector(discardChange(_:)):
             // Only a repository has anything to stage or commit.
-            return gitStatus != nil
+            return gitStatus != nil || (folders.count > 1 && gitPlace(fromPanel: keyboardIsInChanges) != nil)
+        case #selector(commitChanges(_:)), #selector(amendCommit(_:)):
+            // In the repository chosen in the changes panel.
+            return gitPlace(fromPanel: true) != nil
         case #selector(switchBranch(_:)), #selector(newBranch(_:)), #selector(deleteBranch(_:)), #selector(renameBranch(_:)),
              #selector(stashChanges(_:)), #selector(stashEverything(_:)), #selector(popStash(_:)),
              #selector(applyStash(_:)), #selector(dropStash(_:)), #selector(fetch(_:)), #selector(pull(_:)),
@@ -1636,6 +1644,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         if let progress = gitRemoteProgress, !running.isEmpty { running[running.count - 1] += " " + progress }
         let said = (running + [notice, wrong].compactMap(\.self)).joined(separator: StatusLine.between)
         statusSaid = said.isEmpty ? nil : said
+        // The branch is that of the file in front's repository.
+        noteFolderInFront()
         statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self) + featureStatuses
         fitStatus()
         reloadTabBar()

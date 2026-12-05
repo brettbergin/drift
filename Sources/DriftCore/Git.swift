@@ -1604,12 +1604,16 @@ public struct ChangesList: Equatable, Sendable {
         /// What happened to it, as a letter: M, A, D, R, C, T, U, or ?
         /// for a file git does not know.
         public var letter: String
+        /// The place of the repository it is in, in a list by
+        /// repository; 0 in a list of one.
+        public var repository: Int
 
-        public init(section: Section, path: String, from: String?, letter: String) {
+        public init(section: Section, path: String, from: String?, letter: String, repository: Int = 0) {
             self.section = section
             self.path = path
             self.from = from
             self.letter = letter
+            self.repository = repository
         }
 
         /// The file's own name.
@@ -1625,6 +1629,73 @@ public struct ChangesList: Equatable, Sendable {
 
     public init(_ status: Git.Status) {
         rows = Self.rows(of: status)
+    }
+
+    /// A repository's heading in a list by repository.
+    public struct Repository: Equatable, Sendable {
+        public var root: String
+        public var title: String
+        /// Where its checkout is: "main, 2 ahead, 3 changed".
+        public var summary: String
+    }
+
+    /// Whether the list is of several folders, by repository: a window
+    /// of several. A list of one repository's status is not.
+    public private(set) var several = false
+    /// The repositories, in a list by repository; none in one of one.
+    public private(set) var repositories: [Repository] = []
+    /// The repository chosen, in a list by repository: that of the
+    /// selected row, or one whose heading was chosen. What is committed
+    /// goes to it.
+    public private(set) var chosen: Int?
+
+    /// A list by repository, of `repositories`.
+    public init(repositories: [FolderRepository]) {
+        update(repositories: repositories)
+    }
+
+    /// Takes in how the repositories stand now.
+    public mutating func update(repositories found: [FolderRepository]) {
+        let was = selected.map { (root: repositories.indices.contains($0.repository) ? repositories[$0.repository].root : "", row: $0) }
+        let wasChosen = chosen.flatMap { repositories.indices.contains($0) ? repositories[$0].root : nil }
+        let at = selection
+        several = true
+        repositories = found.map { repository in
+            let summary = repository.status.summary ?? ""
+            return Repository(
+                root: repository.root, title: repository.title,
+                summary: repository.status.entries.isEmpty ? "\(summary), nothing changed" : summary
+            )
+        }
+        rows = found.indices.flatMap { index in
+            Self.rows(of: found[index].status).map { row in
+                var row = row
+                row.repository = index
+                return row
+            }
+        }
+        chosen = wasChosen.flatMap { root in repositories.firstIndex { $0.root == root } }
+        guard let was, let at, !rows.isEmpty else {
+            selection = nil
+            return
+        }
+        guard let repository = repositories.firstIndex(where: { $0.root == was.root }) else {
+            selection = nil
+            return
+        }
+        let theirs = rows.indices.filter { rows[$0].repository == repository }
+        selection = theirs.first { rows[$0].section == was.row.section && rows[$0].path == was.row.path }
+            ?? theirs.first { rows[$0].path == was.row.path }
+            ?? (rows.indices.contains(at) && rows[at].repository == repository ? at : theirs.first)
+        if let selection { chosen = rows[selection].repository }
+    }
+
+    /// Chooses the repository at place `index`, as clicking its heading
+    /// does; a row of another is no longer selected.
+    public mutating func choose(_ index: Int) {
+        guard repositories.indices.contains(index) else { return }
+        chosen = index
+        if let row = selected, row.repository != index { selection = nil }
     }
 
     /// The letter for a change.
@@ -1671,17 +1742,19 @@ public struct ChangesList: Equatable, Sendable {
     /// Selects row `index`, or nothing.
     public mutating func select(_ index: Int?) {
         selection = index.flatMap { rows.indices.contains($0) ? $0 : nil }
+        if several, let row = selected { chosen = row.repository }
     }
 
     /// Moves the selection up or down, stopping at the ends. From
     /// nothing, down is the first row and up the last.
     public mutating func move(by delta: Int) {
         guard !rows.isEmpty else { return }
-        guard let selection else {
-            self.selection = delta >= 0 ? 0 : rows.count - 1
-            return
+        if let selection {
+            self.selection = min(max(0, selection + delta), rows.count - 1)
+        } else {
+            selection = delta >= 0 ? 0 : rows.count - 1
         }
-        self.selection = min(max(0, selection + delta), rows.count - 1)
+        if several, let row = selected { chosen = row.repository }
     }
 
     /// Takes in a new status. The selection stays on its file: in the
@@ -1691,6 +1764,9 @@ public struct ChangesList: Equatable, Sendable {
         let was = selected
         let at = selection
         rows = Self.rows(of: status)
+        several = false
+        repositories = []
+        chosen = nil
         guard let was, let at, !rows.isEmpty else {
             selection = nil
             return
