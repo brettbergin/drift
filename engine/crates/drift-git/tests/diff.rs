@@ -395,3 +395,53 @@ fn what_is_staged_is_marked_within_its_lines_too() {
         vec![('-', vec!["x".to_string()]), ('+', vec!["y".to_string()])]
     );
 }
+
+#[test]
+fn lines_gone_and_come_are_paired_by_how_alike_they_are_not_by_where_they_are() {
+    // The two lines changed places as well as changing a word each.
+    let diff = changed_from(
+        "let total = price * count;\nreturn render(view, total);\nkept\n",
+        "return render(page, total);\nlet total = price * amount;\nkept\n",
+    );
+    assert_eq!(kinds(&diff.hunks[0].lines), "--++ ");
+    assert_eq!(
+        marked(&diff),
+        vec![
+            ('-', vec!["count".to_string()]),
+            ('-', vec!["view".to_string()]),
+            ('+', vec!["page".to_string()]),
+            ('+', vec!["amount".to_string()]),
+        ]
+    );
+}
+
+#[test]
+fn a_line_put_in_before_changed_lines_does_not_take_their_partner() {
+    let diff = changed_from(
+        "fn area(width: u32) -> u32 {\nkept\n",
+        "// The area of a square.\nfn area(side: u32) -> u32 {\nkept\n",
+    );
+    assert_eq!(kinds(&diff.hunks[0].lines), "-++ ");
+    assert_eq!(
+        marked(&diff),
+        vec![
+            ('-', vec!["width".to_string()]),
+            ('+', vec![]),
+            ('+', vec!["side".to_string()]),
+        ]
+    );
+}
+
+#[test]
+fn lines_as_alike_as_each_other_are_paired_in_order() {
+    let diff = changed_from("x = 1\nx = 2\nkept\n", "x = 3\nx = 4\nkept\n");
+    assert_eq!(
+        marked(&diff),
+        vec![
+            ('-', vec!["1".to_string()]),
+            ('-', vec!["2".to_string()]),
+            ('+', vec!["3".to_string()]),
+            ('+', vec!["4".to_string()]),
+        ]
+    );
+}

@@ -417,9 +417,16 @@ told when it rests on the dot, and may be left out; `color` is one of
 - **A mark stays on its text.** Lines typed or taken away above it
   move it with its line, and undo moves it back. The engine keeps
   where it is; `marks.list` with a `doc` gives every feature's marks
-  there, each with its `owner` and the `line` it is on now.
+  there, each with its `owner` and the `line` it is on now, and the
+  `revision` that list is. Given `since`, the revision last listed,
+  and nothing has moved, it lists nothing and says `unchanged`. An
+  edit's answer carries the revision as `marks` once a document has
+  had marks, so a window need not ask after a change that moved none.
+- **A file read again from disk keeps them.** Each goes to the line
+  with the text its line had (the nearest, if there are several),
+  failing that stays on the line it was on, and goes when there is no
+  such line any more.
 - **They go with the feature**, and with the document when it closes.
-  A file read again from disk keeps none.
 - A line that two features marked has one dot, the colour of the
   first by name, and both notes. A line that is a step of the open
   flow path shows that step's dot and not a feature's.

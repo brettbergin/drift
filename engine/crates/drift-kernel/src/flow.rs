@@ -138,7 +138,12 @@ fn look(
     };
     let wanted: Vec<&String> = files
         .iter()
-        .filter(|path| readers.reads(&languages, path))
+        .filter(|path| {
+            readers.reads_file(&languages, path, || match unsaved.get(path.as_str()) {
+                Some(text) => Some(text.clone()),
+                None => drift_syntax::read_start(&root.join(path)),
+            })
+        })
         .collect();
     shared.change(|progress| progress.files = wanted.len());
     let mut read: Vec<File> = Vec::new();

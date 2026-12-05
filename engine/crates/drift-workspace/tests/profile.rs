@@ -11,7 +11,7 @@
 mod common;
 
 use common::Tree;
-use drift_workspace::{Project, Task, project_root};
+use drift_workspace::{Detector, DetectorTask, Project, Task, project_root, project_root_with};
 
 fn task(name: &str, command: &str) -> Task {
     Task {
@@ -672,5 +672,101 @@ fn a_file_in_no_project_has_none_and_the_search_stops_where_it_is_told() {
     assert_eq!(
         project_root(&root.join("loose/notes.txt"), None),
         Some(root.clone())
+    );
+}
+
+// MARK: Kinds declared by packs
+
+/// What a pack might declare of a CMake project.
+fn cmake() -> Detector {
+    Detector {
+        kind: "cmake".to_string(),
+        markers: strings(&["CMakeLists.txt"]),
+        manager: None,
+        runtime: strings(&[".cmake-version"]),
+        environment: strings(&["build"]),
+        tasks: vec![
+            DetectorTask {
+                name: "build".to_string(),
+                command: "cmake -B build && cmake --build build".to_string(),
+                when: Vec::new(),
+            },
+            DetectorTask {
+                name: "test".to_string(),
+                command: "ctest --test-dir build".to_string(),
+                when: strings(&["CTestTestfile.cmake", "tests/CMakeLists.txt"]),
+            },
+        ],
+    }
+}
+
+fn declared_projects(tree: &Tree, detectors: &[Detector]) -> Vec<Project> {
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    workspace.profile_with(detectors).projects
+}
+
+#[test]
+fn a_kind_a_pack_declares_is_found_at_the_root_and_under_it() {
+    let tree = Tree::new(&[
+        ("CMakeLists.txt", "project(top)\n"),
+        (".cmake-version", "# pinned\n3.29\n"),
+        ("build/.keep", ""),
+        ("tests/CMakeLists.txt", ""),
+        ("lib/CMakeLists.txt", "project(lib)\n"),
+        ("lib/src/a.c", ""),
+    ]);
+    let found = declared_projects(&tree, &[cmake()]);
+    let mut top = Project {
+        path: String::new(),
+        kind: "cmake".to_string(),
+        name: None,
+        manager: None,
+        runtime: Some("3.29".to_string()),
+        environment: Some("build".to_string()),
+        workspace: false,
+        frameworks: Vec::new(),
+        tools: Vec::new(),
+        tasks: vec![
+            task("build", "cmake -B build && cmake --build build"),
+            task("test", "ctest --test-dir build"),
+        ],
+    };
+    // `lib` has no tests and no build folder; `tests` is a folder of
+    // the project's own and is marked too.
+    let mut lib = top.clone();
+    lib.path = "lib".to_string();
+    lib.runtime = None;
+    lib.environment = None;
+    lib.tasks.truncate(1);
+    let mut tests = lib.clone();
+    tests.path = "tests".to_string();
+    top.path = String::new();
+    assert_eq!(found, vec![top, lib, tests]);
+    // Without the pack, the folder is no project.
+    assert_eq!(projects(&tree), Vec::<Project>::new());
+}
+
+#[test]
+fn a_pack_s_kind_the_code_already_found_adds_nothing() {
+    let tree = Tree::new(&[("Makefile", "all:\n"), ("CMakeLists.txt", "")]);
+    let mut make = cmake();
+    make.kind = "make".to_string();
+    make.markers = strings(&["Makefile"]);
+    let found = declared_projects(&tree, &[make, cmake()]);
+    let kinds: Vec<&str> = found.iter().map(|project| project.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["make", "cmake"]);
+    assert_eq!(found[0].tasks, vec![task("all", "make all")]);
+}
+
+#[test]
+fn a_file_s_project_can_be_of_a_kind_a_pack_declares() {
+    let tree = Tree::new(&[("proj/CMakeLists.txt", ""), ("proj/src/deep/a.c", "")]);
+    let root = tree.path();
+    let file = root.join("proj/src/deep/a.c");
+    assert_eq!(project_root(&file, Some(&root)), None);
+    assert_eq!(
+        project_root_with(&file, Some(&root), &[cmake()]),
+        Some(root.join("proj"))
     );
 }
