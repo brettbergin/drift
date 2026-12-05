@@ -35,7 +35,7 @@ pub use lines::{Changed, ChangedKind, changed, within};
 pub use log::{Commit, GraphRow, graph};
 pub use repo::{
     BlameLine, Branch, ChangedFile, NewWorktree, Push, ReflogEntry, Repo, Resolve, Shown, Side,
-    Stash, Worktree,
+    Stash, Submodule, SubmoduleState, Worktree,
 };
 pub use run::{Error, Failure, Git};
-pub use status::{Change, Entry, Head, Status};
+pub use status::{Change, Entry, Head, Status, SubmoduleChanges};
