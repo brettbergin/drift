@@ -18,6 +18,7 @@
 //! in. Inside, everything is bytes.
 
 mod commands;
+mod describe;
 mod document;
 mod estimate;
 mod flow;
@@ -36,7 +37,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 
+pub use commands::LOAD_BEHIND_BYTES;
 use commands::Target;
+pub use describe::commands_document;
 use document::Document;
 use drift_syntax::{Languages, Packs, Role};
 use drift_workspace::{Search, Workspace, Written};
@@ -96,7 +99,7 @@ pub fn roles() -> Vec<&'static str> {
 pub struct CommandError {
     /// A stable word the shell can switch on: `unknown_command`,
     /// `bad_arguments`, `no_such_document`, `no_such_view`, `last_view`,
-    /// `no_path`, `io`, `bad_request`.
+    /// `no_path`, `io`, `bad_request`, `loading`.
     pub code: &'static str,
     /// For a person.
     pub message: String,
@@ -162,6 +165,10 @@ pub struct Engine {
     /// The looks for flows that are under way or over and not let go
     /// of, each with the folder it is a look through.
     flows: BTreeMap<u64, (u64, flow::Look)>,
+    /// What the last look through each folder found in each of its
+    /// files, by the folder's id: a file that has not changed is not
+    /// read through again.
+    flow_kept: BTreeMap<u64, flow::KeptFiles>,
 }
 
 impl Default for Engine {
@@ -189,6 +196,7 @@ impl Engine {
             lsp: lsp::Lsp::default(),
             git: git::GitWork::default(),
             flows: BTreeMap::new(),
+            flow_kept: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()
@@ -200,6 +208,7 @@ impl Engine {
             .chain(symbols::COMMANDS)
             .chain(lsp::COMMANDS)
             .chain(marks::COMMANDS)
+            .chain(describe::COMMANDS)
         {
             engine.register(*command);
         }
@@ -478,6 +487,20 @@ impl Engine {
             for view in document.views {
                 self.views.remove(&view);
             }
+        }
+    }
+
+    /// Calls off the load of the document `id`, if it is loading, as
+    /// though the reading had failed. For tests of what a load that
+    /// fails leaves behind.
+    #[doc(hidden)]
+    pub fn cancel_load_for_test(&mut self, id: u64) {
+        if let Some(document::Load::Running(load)) = self
+            .documents
+            .get(&id)
+            .and_then(|document| document.load.as_ref())
+        {
+            load.cancel();
         }
     }
 

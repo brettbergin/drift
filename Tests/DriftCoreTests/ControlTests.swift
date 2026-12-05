@@ -23,6 +23,8 @@ final class ListeningDrift: @unchecked Sendable {
     /// that the engine had been asked something.
     private(set) var opened: [String] = []
     private(set) var told = 0
+    /// What the shell was told the engine may have changed, each time.
+    private(set) var changed: [Control.Changed] = []
     /// What the shell says its windows are.
     static let windows = [
         ControlShell.Window(front: true, folder: "/code/app", workspace: 7, tabs: [
@@ -56,7 +58,10 @@ final class ListeningDrift: @unchecked Sendable {
             // A shell may fail to open what is there.
             return !path.hasSuffix("locked.txt")
         }
-        shell.engineAsked = { [weak self] in self?.told += 1 }
+        shell.engineAsked = { [weak self] what in
+            self?.told += 1
+            self?.changed.append(what)
+        }
         // The keys file gives one feature's command a key.
         shell.key = { $0 == "kit.go" ? "cmd+ctrl+g" : nil }
         let session = try EngineSession()

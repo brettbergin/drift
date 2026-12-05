@@ -58,9 +58,23 @@ public enum ControlCommandLine {
         let answer: JSONValue
         do {
             let client = try ControlClient(path: path)
+            // Who is asking: the feature this was run by, if it was
+            // run by one, or else the user, by the token drift keeps
+            // beside its socket. What comes of saying so is the
+            // command's own answer to make clear.
+            if let token = Control.token(socket: path, environment: environment), command != "connection.identify" {
+                let identify = JSONValue.object([
+                    "id": .number(0), "cmd": .string("connection.identify"), "args": .object(["token": .string(token)]),
+                ])
+                try client.send(try JSONEncoder().encode(identify))
+                _ = try client.receive(timeout: 60)
+            }
             let request = JSONValue.object(["id": .number(1), "cmd": .string(command), "args": args])
             try client.send(try JSONEncoder().encode(request))
-            answer = try JSONDecoder().decode(JSONValue.self, from: try client.receive(timeout: 60))
+            // A minute, or as long as the command itself was told to
+            // wait and a little over.
+            let patience = max(60, (args["timeout"]?.number ?? 0) + 5)
+            answer = try JSONDecoder().decode(JSONValue.self, from: try client.receive(timeout: patience))
         } catch let error as ControlSocketError {
             return Outcome(output: "", complaint: "drift: \(error): is drift running?\n", status: 69)
         } catch {
