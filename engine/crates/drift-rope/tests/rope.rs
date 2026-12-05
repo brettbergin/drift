@@ -457,3 +457,59 @@ fn a_large_text_builds_and_edits() {
     assert_eq!(rope.byte_to_line(middle + 9), 80_001);
     rope.check_invariants().expect("rope invariants");
 }
+
+/// What two strings start with in common, in bytes.
+fn shared_start(a: &str, b: &str) -> usize {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
+/// What two strings end with in common, in bytes.
+fn shared_end(a: &str, b: &str) -> usize {
+    a.bytes()
+        .rev()
+        .zip(b.bytes().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+#[test]
+fn what_two_ropes_have_in_common_at_each_end() {
+    let rope = Rope::from(SAMPLE);
+    assert_eq!(rope.common_prefix(&rope.clone()), SAMPLE.len());
+    assert_eq!(rope.common_suffix(&rope.clone(), usize::MAX), SAMPLE.len());
+    assert_eq!(Rope::new().common_prefix(&rope), 0);
+    assert_eq!(rope.common_suffix(&Rope::new(), usize::MAX), 0);
+    // No further back than asked.
+    assert_eq!(rope.common_suffix(&rope.clone(), 3), 3);
+
+    for seed in [7, 8, 9, 0xFEED, 0xC0FF_EE00] {
+        let mut random = Random(seed);
+        let mut model = random.text(5000);
+        let mut rope = Rope::from(model.as_str());
+        for _ in 0..200 {
+            let (before, was) = (rope.clone(), model.clone());
+            let a = random.boundary(&model);
+            let b = random.boundary(&model);
+            let (start, end) = (a.min(b), a.max(b).min(a.min(b) + 50));
+            let end = (0..=end)
+                .rev()
+                .find(|&o| model.is_char_boundary(o))
+                .unwrap_or(start)
+                .max(start);
+            let text = random.text(8);
+            model.replace_range(start..end, &text);
+            rope.replace(start..end, &text);
+            assert_eq!(rope.common_prefix(&before), shared_start(&model, &was));
+            assert_eq!(before.common_prefix(&rope), shared_start(&model, &was));
+            let most = random.below(model.len() + 2);
+            assert_eq!(
+                rope.common_suffix(&before, most),
+                shared_end(&model, &was).min(most)
+            );
+            // The same text, cut into leaves another way.
+            let again = Rope::from(model.as_str());
+            assert_eq!(rope.common_prefix(&again), model.len());
+            assert_eq!(again.common_suffix(&rope, usize::MAX), model.len());
+        }
+    }
+}
