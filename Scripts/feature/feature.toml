@@ -1,9 +1,11 @@
-# What this feature is, for a person and for tools. drift does not read
-# this file: a feature says what it adds itself, when it connects.
+# What this feature is, for a person and for tools. drift reads `run`
+# when this folder is in its features folder (~/.config/drift/features),
+# to start the feature; the rest a feature says itself, when it connects.
 id = "__NAME__"
 title = "__TITLE__"
 
-# How to run it, from this folder.
+# How to run it, from this folder. The program is looked for on your
+# shell's search path.
 run = ["python3", "__NAME__.py"]
 
 # What it adds: the same as it tells drift (`feature.register`).

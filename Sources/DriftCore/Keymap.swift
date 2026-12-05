@@ -14,6 +14,11 @@ import Foundation
 /// A key you give to a command is taken from the command that had it by
 /// default. An empty key (`""`) leaves a command with none. A mistake is
 /// reported with its line and changes nothing else.
+///
+/// A command a feature adds is named the same way, by its id
+/// (`todo.add`). drift cannot know of it until the feature says it, so a
+/// name of a feature's command's shape (two names joined by a dot) that
+/// starts with none of drift's own is kept for whichever feature adds it.
 public struct Keymap: Equatable, Sendable {
     /// A command and the key it has when the file says nothing about it.
     public struct Default: Equatable, Sendable {
@@ -51,6 +56,7 @@ public struct Keymap: Equatable, Sendable {
             }
         }
         let commands = Set(defaults.map(\.command))
+        let groups = Set(commands.map { $0.prefix { $0 != "." } })
 
         // What the file asks for: a key, or none, for each command it names.
         var asked: [String: KeyChord?] = [:]
@@ -60,7 +66,7 @@ public struct Keymap: Equatable, Sendable {
             func problem(_ message: String) {
                 problems.append(Diagnostic(line: entry.line, message: message))
             }
-            guard commands.contains(entry.path) else {
+            guard commands.contains(entry.path) || Self.isFeatures(entry.path, besides: groups) else {
                 problem("there is no command named \(entry.path)")
                 continue
             }
@@ -92,6 +98,23 @@ public struct Keymap: Equatable, Sendable {
                 // Its default, unless the file gave that key away.
                 bindings[command] = chord
             }
+        }
+        // Features' commands have what the file gave them, and nothing
+        // by default.
+        for (command, answer) in asked where !commands.contains(command) {
+            bindings[command] = answer
+        }
+    }
+
+    /// Whether `command` could be a feature's: a feature's name and a
+    /// name of its own, each small letters, digits, `-` and `_` starting
+    /// with a letter, where the first is not one of drift's `groups`.
+    private static func isFeatures(_ command: String, besides groups: Set<Substring>) -> Bool {
+        let parts = command.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, !groups.contains(parts[0]) else { return false }
+        return parts.allSatisfy { part in
+            guard let first = part.unicodeScalars.first, ("a"..."z").contains(first) else { return false }
+            return part.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" }
         }
     }
 

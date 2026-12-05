@@ -186,6 +186,27 @@ terminal split an editor.
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |
 | `tab.previous` | Show Previous Tab | `cmd+shift+[` |
 
+## Features' commands
+
+A command a feature adds ([extending.md](extending.md)) is given a key
+the same way, by its id:
+
+```toml
+todo.add = "cmd+ctrl+t"
+
+[notes]
+new = "ctrl+opt+n"
+```
+
+drift cannot know a feature's commands until the feature has said
+them, so a line it does not know is kept for a feature if it is a
+feature's command's shape (two names of small letters, digits, `-`
+and `_`, joined by a dot) and does not start with one of drift's own
+names (`file`, `edit`, `pane`, and the rest above). The key is on the
+command in the Features menu while its feature is there, and taken
+from a command of drift's that had it, as any key is. A feature's
+command has no key unless the file gives it one.
+
 Keys that are not menu commands (the arrows, Return, Delete, and the
 rest of what a Mac text field does) follow the system's key bindings,
 including your own `~/Library/KeyBindings/DefaultKeyBinding.dict`.
