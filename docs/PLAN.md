@@ -1375,9 +1375,14 @@ Still owed:
   and no undo of a rename or a move (the Trash's Put Back undoes a
   trashing). Go > Back passes over a place in a file renamed since,
   and Open Recent forgets a file that was renamed.
-- **Dragging to and from Finder was not tried by hand.** What a drop
-  does is tested by handing the tree the paths; a real drag from
-  Finder, and a row dragged out to it, were not made with a mouse.
+- **The tree's menu and its drags were not tried by hand.** The
+  running app could not be sent a right click or a drag (nothing here
+  has permission to send it input), so the menu was never seen open,
+  and no row was dragged with a mouse, to a folder, from Finder, or
+  out to it. Tests bring the menu up by asking the tree for it and
+  hand a drop its paths. Seen in the app, through the commands: the
+  name field over its row for Rename File... and for New File in
+  Folder, the new file on disk, and the question before the Trash.
 - **A tab cannot be dragged out to a window of its own**, onto the
   desktop; only to a window that is there.
 - **A task is not a terminal.** It is typed to a line at a time, with
