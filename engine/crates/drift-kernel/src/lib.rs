@@ -168,6 +168,10 @@ pub struct Engine {
     flows: BTreeMap<u64, (u64, flow::Look)>,
     /// The number of the last mark set (`mark.set`).
     last_mark: u64,
+    /// What the last look through each folder found in each of its
+    /// files, by the folder's id: a file that has not changed is not
+    /// read through again.
+    flow_kept: BTreeMap<u64, flow::KeptFiles>,
 }
 
 impl Default for Engine {
@@ -196,6 +200,7 @@ impl Engine {
             git: git::GitWork::default(),
             flows: BTreeMap::new(),
             last_mark: 0,
+            flow_kept: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()

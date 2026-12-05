@@ -327,6 +327,62 @@ public struct FlowList: Equatable, Sendable {
     }
 }
 
+/// When what flow found is to be looked for again by itself, the
+/// folder having changed: a moment after the last change, so that
+/// however much changes together is looked for once; never while a
+/// look is under way; and not put off for ever by a folder that does
+/// not stop changing. It keeps no clock: it is told when things
+/// happen, and asked whether it is time.
+public struct FlowRefresh: Equatable, Sendable {
+    /// How long the folder is to have been left alone before it is
+    /// looked through again, in seconds.
+    public var quiet: TimeInterval
+    /// The longest a change waits to be looked for, however the folder
+    /// goes on changing.
+    public var longest: TimeInterval
+    /// When the first change that has not been looked for came, and
+    /// the last.
+    private var first: Date?
+    private var last: Date?
+
+    public init(quiet: TimeInterval = 1, longest: TimeInterval = 10) {
+        self.quiet = quiet
+        self.longest = longest
+    }
+
+    /// Whether something has changed that has not been looked for.
+    public var isWaiting: Bool { first != nil }
+
+    /// When a look is due. Nil if nothing is waiting.
+    public var due: Date? {
+        guard let first, let last else { return nil }
+        return min(last.addingTimeInterval(quiet), first.addingTimeInterval(longest))
+    }
+
+    /// Something under the folder changed, at `now`.
+    public mutating func changed(at now: Date) {
+        if first == nil { first = now }
+        last = now
+    }
+
+    /// Whether to look now, `looking` being whether a look is under
+    /// way: if so, what was waiting has been taken. A look that is
+    /// under way may have read a file before it changed, so what is
+    /// waiting stays waiting until that look is over.
+    public mutating func take(at now: Date, looking: Bool) -> Bool {
+        guard let due, !looking, now >= due else { return false }
+        forget()
+        return true
+    }
+
+    /// A look has been started some other way: it reads the folder as
+    /// it is, so nothing is waiting.
+    public mutating func forget() {
+        first = nil
+        last = nil
+    }
+}
+
 // MARK: Asking the engine
 
 extension Flow {

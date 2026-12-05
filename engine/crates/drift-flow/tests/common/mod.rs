@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 
 use drift_flow::{
-    Bounds, Catalog, Facts, File, Found, Hop, HopKind, Path, Reader, Resolved, paths,
+    Bounds, Catalog, Catalogs, Facts, File, Found, Hop, HopKind, Path, Reader, Readers, Resolved,
+    paths,
 };
 use drift_rope::Rope;
 use drift_syntax::{Languages, Packs, Syntax};
@@ -244,4 +245,71 @@ fn within(function: Option<&str>) -> &str {
         Some("") => "a function",
         Some(name) => name,
     }
+}
+
+/// Files as the engine takes them: each read by the catalog its
+/// language's pack really has, its language told from its name.
+pub fn real(sources: &[(&str, &str)]) -> Vec<File> {
+    let mut languages = languages();
+    let (catalogs, problems) = Catalogs::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut readers = Readers::new(catalogs);
+    let files = sources
+        .iter()
+        .map(|(path, source)| {
+            readers
+                .read(&mut languages, path, source)
+                .unwrap_or_else(|| panic!("{path} is not read"))
+        })
+        .collect();
+    assert_eq!(readers.take_problems(), Vec::<String>::new());
+    files
+}
+
+/// The paths through `sources`, read by the packs' own catalogs, each
+/// as its lines.
+pub fn really_told(sources: &[(&str, &str)]) -> Vec<Vec<String>> {
+    paths(&real(sources), &Bounds::default())
+        .paths
+        .iter()
+        .map(lines)
+        .collect()
+}
+
+/// Every file under `folder`, in order of path, with its text.
+pub fn under(folder: &std::path::Path) -> Vec<(String, String)> {
+    fn each(top: &std::path::Path, folder: &std::path::Path, found: &mut Vec<(String, String)>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(folder)
+            .unwrap_or_else(|why| panic!("{}: {why}", folder.display()))
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                each(top, &entry, found);
+            } else {
+                let inside = entry.strip_prefix(top).expect("it is under the folder");
+                let text = std::fs::read_to_string(&entry).expect("a fixture is text");
+                found.push((inside.to_string_lossy().into_owned(), text));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    each(folder, folder, &mut found);
+    found
+}
+
+/// The paths through the fixture app `name` (`tests/apps`), each as
+/// its lines.
+pub fn app_told(name: &str) -> Vec<Vec<String>> {
+    let folder = root()
+        .join("engine/crates/drift-flow/tests/apps")
+        .join(name);
+    let files = under(&folder);
+    let sources: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    really_told(&sources)
 }

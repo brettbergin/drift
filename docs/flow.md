@@ -18,7 +18,11 @@ The Flow menu (docs/keys.md has every command):
 - **Find Flows** looks through the folder and lists what it finds
   down the side. One path is open at a time, its steps under it:
   source at the top, sink at the bottom, each with how it was worked
-  out and its line of code.
+  out and its line of code. Once a folder has been looked through,
+  it is looked through again by itself when a file under it changes
+  or is saved: a second after the last change, once for however much
+  changes together, so what is listed is as the folder is. The path
+  that is open stays open.
 - **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
   path. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to
@@ -119,7 +123,14 @@ path's trust is its hops' multiplied.
 | `limit`     | 500   | Paths kept in all                                      |
 
 A look that stops at a bound says so (`truncated`). A file over 2 MB
-is not read.
+is not read. A script with no ending to its name is read by what its
+first line says runs it (`#!/usr/bin/env python3`).
+
+What a look finds in each file is kept for the look after it: a file
+whose text is as it was is not parsed again, and everything is read
+again when the rules change. Files are read on up to eight threads.
+`make bench` holds a look to limits over twelve thousand made-up
+files: 4 s for the first, 1.2 s for one after it.
 
 ## A pack's catalog: flow.toml
 
@@ -236,7 +247,7 @@ with the line that ties it there.
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
 | `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
-| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, paths, truncated, problems}`: `paths` is empty until it is done |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
 | `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |
@@ -310,14 +321,18 @@ functions the server named).
   as its code flow and a rule for each kind of sink (`flow/sql`).
   Lines and columns count from 1 there, and columns are said to be
   UTF-16 units. Paths are relative to the folder, which is given as
-  `SRCROOT`. It has not been checked against the SARIF schema by a
-  validator.
+  `SRCROOT`. A test holds it to the SARIF 2.1.0 schema as OASIS
+  publishes it (`engine/crates/drift-flow/tests/schemas`).
 
 ## What it does not do
 
 - It does not follow values, so it cannot tell a checked value from
   an unchecked one. There is no catalog of sanitizers.
-- It does not ask a language server who calls whom.
-- It does not read imports: a name is matched wherever it is defined.
+- It does not ask a language server who calls whom itself: it takes
+  what it is handed (`calls`).
+- It does not follow `export ... from`, a class that is imported and
+  then called on (`User.create()`), or a module found through a path
+  the program sets up as it runs (`sys.path`, a bundler's aliases):
+  those calls are matched by name.
 - It does not follow data through a variable at the top of a file, a
   field of an object, or a callback handed to another function.
