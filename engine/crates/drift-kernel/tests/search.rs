@@ -1113,11 +1113,11 @@ fn a_search_says_which_of_its_results_are_out_of_date() {
     run(&mut engine, "search.wait", json!({"search": id}));
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": []})
+        json!({"files": [], "unmatched_changed": []})
     );
     // Changed on disk, gone, typed in, and written again as it was: the
-    // first three are out of date; the last is not, nor is a file the
-    // search found nothing in.
+    // first three are out of date; the last is not. A file the search
+    // found nothing in that has changed is named apart.
     fs::write(tree.0.join("a.txt"), "needle moved\n").unwrap();
     fs::remove_file(tree.0.join("b.txt")).unwrap();
     run(
@@ -1129,7 +1129,7 @@ fn a_search_says_which_of_its_results_are_out_of_date() {
     fs::write(tree.0.join("e.txt"), "something\n").unwrap();
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": ["a.txt", "b.txt", "c.txt"]})
+        json!({"files": ["a.txt", "b.txt", "c.txt"], "unmatched_changed": ["e.txt"]})
     );
     assert_eq!(
         refused(&mut engine, "search.stale", json!({"search": 999_999})),
@@ -1163,7 +1163,7 @@ fn a_search_of_unsaved_text_is_out_of_date_once_that_text_changes() {
     // What was searched is what is in the editor, not what is on disk.
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": []})
+        json!({"files": [], "unmatched_changed": []})
     );
     run(
         &mut engine,
@@ -1172,7 +1172,50 @@ fn a_search_of_unsaved_text_is_out_of_date_once_that_text_changes() {
     );
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": ["a.txt"]})
+        json!({"files": ["a.txt"], "unmatched_changed": []})
+    );
+}
+
+#[test]
+fn a_search_notices_a_file_it_found_nothing_in_that_has_changed() {
+    let tree = Tree::new(&[
+        ("a.txt", "needle\n"),
+        ("b.txt", "plain\n"),
+        ("c.txt", "plain\n"),
+        ("d.txt", "plain\n"),
+    ]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let open = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("c.txt")}),
+    );
+    let id = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace": workspace, "pattern": "needle"}),
+    )["search"]
+        .as_u64()
+        .expect("a search");
+    run(&mut engine, "search.wait", json!({"search": id}));
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": [], "unmatched_changed": []})
+    );
+    // Now matching on disk, typed into in the editor, and gone: each is
+    // named, though none of them had a match; the file with a match is
+    // left to `files`.
+    fs::write(tree.0.join("b.txt"), "a needle now\n").unwrap();
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": open["view"], "text": "needle "}),
+    );
+    fs::remove_file(tree.0.join("d.txt")).unwrap();
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": [], "unmatched_changed": ["b.txt", "c.txt", "d.txt"]})
     );
 }
 
