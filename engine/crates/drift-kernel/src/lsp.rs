@@ -156,6 +156,10 @@ enum What {
     /// What each name in a document is. Asked by the engine for itself:
     /// its answer is not an answer to anyone, but colors.
     Tokens,
+    /// A function, and then what it calls, asked by a look for flows
+    /// for itself (`flow.start`): the answers are the look's.
+    FlowItem,
+    FlowCalls,
 }
 
 impl What {
@@ -198,6 +202,8 @@ impl What {
             Self::OutgoingCalls => "outgoing_calls",
             Self::Execute => "execute",
             Self::Tokens => "tokens",
+            Self::FlowItem => "flow_item",
+            Self::FlowCalls => "flow_calls",
         }
     }
 
@@ -214,9 +220,11 @@ impl What {
             Self::Rename => "renameProvider",
             Self::CodeActions => "codeActionProvider",
             Self::Format => "documentFormattingProvider",
-            Self::CallHierarchy | Self::IncomingCalls | Self::OutgoingCalls => {
-                "callHierarchyProvider"
-            }
+            Self::CallHierarchy
+            | Self::IncomingCalls
+            | Self::OutgoingCalls
+            | Self::FlowItem
+            | Self::FlowCalls => "callHierarchyProvider",
             Self::Execute => "executeCommandProvider",
             Self::Tokens => "semanticTokensProvider",
         }
@@ -236,12 +244,19 @@ impl What {
             Self::Rename => "textDocument/rename",
             Self::CodeActions => "textDocument/codeAction",
             Self::Format => "textDocument/formatting",
-            Self::CallHierarchy => "textDocument/prepareCallHierarchy",
+            Self::CallHierarchy | Self::FlowItem => "textDocument/prepareCallHierarchy",
             Self::IncomingCalls => "callHierarchy/incomingCalls",
-            Self::OutgoingCalls => "callHierarchy/outgoingCalls",
+            Self::OutgoingCalls | Self::FlowCalls => "callHierarchy/outgoingCalls",
             Self::Execute => "workspace/executeCommand",
             Self::Tokens => "textDocument/semanticTokens/full",
         }
+    }
+}
+
+impl What {
+    /// Whether it is asked by a look for flows, for itself.
+    fn is_flows(self) -> bool {
+        matches!(self, Self::FlowItem | Self::FlowCalls)
     }
 }
 
@@ -622,6 +637,11 @@ impl Lsp {
                 .collect();
             for request in asked {
                 if let Some(asked) = self.requests.remove(&request) {
+                    if asked.what.is_flows() {
+                        // Nobody asked but a look, which gives up on
+                        // what is not answered in its own time.
+                        continue;
+                    }
                     self.events.push_back(json!({
                         "type": "answer",
                         "request": request,
@@ -637,6 +657,96 @@ impl Lsp {
 
     fn server_by_id(&mut self, id: u64) -> Option<&mut Server> {
         self.servers.iter_mut().find(|server| server.id == id)
+    }
+
+    /// Whether a server is there, or on its way, for the folder at
+    /// `root`.
+    pub(crate) fn serves(&self, root: &Path) -> bool {
+        self.servers
+            .iter()
+            .any(|server| server.is_there() && server.root == root)
+    }
+
+    /// The servers running for the folder at `root` that say they
+    /// know who calls whom: the number and the name of each.
+    pub(crate) fn know_calls(&self, root: &Path) -> Vec<(u64, String)> {
+        self.servers
+            .iter()
+            .filter(|server| {
+                server.root == root
+                    && *server.client.state() == State::Running
+                    && server.can(What::FlowCalls)
+            })
+            .map(|server| (server.id, server.name.clone()))
+            .collect()
+    }
+
+    /// How long a look for flows gives the servers it asks.
+    pub(crate) fn patience(&self) -> Duration {
+        self.timeout
+    }
+
+    /// Shows server `server` the file at `uri`, whose text is `text`,
+    /// for a look for flows to ask about, unless it has been shown it
+    /// already. Whether it was shown it now, and so is to have it
+    /// taken away again ([`Lsp::flow_take_back`]).
+    pub(crate) fn flow_show(&mut self, server: u64, uri: &str, language: &str, text: &str) -> bool {
+        let Some(server) = self.server_by_id(server) else {
+            return false;
+        };
+        if server.open.values().any(|shown| shown.uri == uri) {
+            return false;
+        }
+        server.client.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {
+                "uri": uri, "languageId": language, "version": 1, "text": text,
+            }}),
+        );
+        true
+    }
+
+    /// Takes back what [`Lsp::flow_show`] showed, unless an editor
+    /// has shown it the file since.
+    pub(crate) fn flow_take_back(&mut self, server: u64, uri: &str) {
+        let Some(server) = self.server_by_id(server) else {
+            return;
+        };
+        if server.is_there() && !server.open.values().any(|shown| shown.uri == uri) {
+            server.client.notify(
+                "textDocument/didClose",
+                json!({"textDocument": {"uri": uri}}),
+            );
+        }
+    }
+
+    /// Asks server `server` about a function for a look for flows:
+    /// which function is at a place (`calls` false), or what a
+    /// function calls. The number its answer will come back to the
+    /// look under ([`Engine::flow_answered`]). None if the server is
+    /// not there.
+    pub(crate) fn flow_ask(&mut self, server: u64, calls: bool, params: Value) -> Option<u64> {
+        let what = if calls {
+            What::FlowCalls
+        } else {
+            What::FlowItem
+        };
+        let asked = self
+            .server_by_id(server)
+            .filter(|server| server.is_there())?;
+        let client_id = asked.client.request(what.method(), params);
+        self.asked(server, client_id, what, None, None)["request"].as_u64()
+    }
+
+    /// Gives up on something a look for flows asked: the server is
+    /// told, and whatever it answers is thrown away.
+    pub(crate) fn flow_give_up(&mut self, request: u64) {
+        let Some(asked) = self.requests.remove(&request) else {
+            return;
+        };
+        if let Some(server) = self.server_by_id(asked.server) {
+            server.client.cancel(asked.client_id);
+        }
     }
 }
 
@@ -1102,7 +1212,7 @@ impl Engine {
     /// Takes in what has happened: tells the servers what was typed,
     /// hears what they have said, and gives up on what has taken too
     /// long.
-    fn lsp_pump(&mut self) {
+    pub(crate) fn lsp_pump(&mut self) {
         let now = Instant::now();
         for index in 0..self.lsp.servers.len() {
             if self.lsp.servers[index].again_at.is_some_and(|at| at <= now) {
@@ -1183,6 +1293,10 @@ impl Engine {
             }
             if asked.what == What::Tokens {
                 // Nobody asked but the engine.
+                continue;
+            }
+            if asked.what.is_flows() {
+                self.flow_answered(request, None);
                 continue;
             }
             self.lsp.events.push_back(json!({
@@ -1273,6 +1387,10 @@ impl Engine {
                 };
                 if asked.what == What::Tokens {
                     self.lsp_colored(index, &asked, result.ok().as_ref());
+                    return;
+                }
+                if asked.what.is_flows() {
+                    self.flow_answered(request, result.ok().as_ref());
                     return;
                 }
                 let mut answer = json!({
@@ -1426,7 +1544,7 @@ impl Engine {
             What::IncomingCalls => calls(read::incoming_calls(value)),
             What::OutgoingCalls => calls(read::outgoing_calls(value)),
             // The engine's own asking is answered elsewhere.
-            What::Execute | What::Tokens => value.clone(),
+            What::Execute | What::Tokens | What::FlowItem | What::FlowCalls => value.clone(),
         }
     }
 

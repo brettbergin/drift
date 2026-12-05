@@ -7,6 +7,11 @@
 //!   starting another calls off the one before. Text that is open and
 //!   not saved is read as it is, not as it is on disk. A file whose
 //!   text is as it was the look before is not read through again.
+//! - Where a language server that is running for the folder says it
+//!   knows who calls whom, it is asked what each function calls
+//!   before imports and names are gone by. Nothing waits on it: the
+//!   asking is done between one `flow.poll` and the next, and a
+//!   server that is too long answering is given up on.
 //! - `flow.export` writes what a look found as Markdown or as SARIF.
 //! - A folder's own rules are in `.drift/flow.toml`, read over the
 //!   packs' each time a look starts. `flow.mark` adds a rule to it,
@@ -23,11 +28,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use drift_flow::{
-    Bounds, Catalogs, File, Found, Kept, Project, Readers, Rule, Told, markdown, paths_told, sarif,
-    shown,
+    Bounds, Catalogs, File, Found, Kept, Place, Project, Readers, Rule, Told, ToldCall, calling,
+    markdown, paths_told, sarif, shown,
 };
+use drift_lsp::read as said;
+use drift_lsp::uri::file_uri;
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -53,17 +61,26 @@ struct Progress {
     /// How many of them it read through: the rest were as they were
     /// the look before.
     parsed: usize,
+    /// How many functions a language server was asked about.
+    asked: usize,
     done: bool,
     cancelled: bool,
     found: Found,
     problems: Vec<String>,
 }
 
+/// The files of a folder, read, and what was wrong with the rules
+/// they were read by.
+type ReadThrough = (Vec<Arc<File>>, Vec<String>);
+
 /// What a look and whoever asks about it share.
 struct Shared {
     cancelled: AtomicBool,
     progress: Mutex<Progress>,
     done: Condvar,
+    /// The files once they are read, set down here for the engine to
+    /// pick up when a language server is to be asked about them.
+    read: Mutex<Option<ReadThrough>>,
 }
 
 impl Shared {
@@ -106,11 +123,39 @@ fn script_start(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> O
     start.starts_with("#!").then_some(start)
 }
 
+/// The most functions a look asks language servers about, and the
+/// longest it gives them to answer in all, however long a server is
+/// given for one answer (`lsp.configure`).
+const MOST_ASKED: usize = 2000;
+const MOST_ASKING: Duration = Duration::from_secs(10);
+
+/// A language server being asked who calls whom, for a look.
+struct Asking {
+    files: Vec<Arc<File>>,
+    problems: Vec<String>,
+    /// What has been asked and not answered, by the number its answer
+    /// comes back under: the server asked, which file and which of
+    /// its functions it is about, and whether it is what the function
+    /// calls that was asked (or only which function is there).
+    waiting: HashMap<u64, (u64, usize, usize, bool)>,
+    /// What has been said so far.
+    told: Vec<Told>,
+    /// The files shown to a server for the asking, to take back.
+    lent: Vec<(u64, String)>,
+    /// When what has not been answered is given up on.
+    until: Instant,
+}
+
 /// A look through a folder, under way or over.
 pub(crate) struct Look {
     /// The folder's root, which the files' paths are from.
     root: PathBuf,
     shared: Arc<Shared>,
+    asked: Arc<Asked>,
+    /// Whether a language server may be asked once the files are
+    /// read: one was there for the folder when the look started.
+    may_ask: bool,
+    asking: Option<Asking>,
 }
 
 impl Drop for Look {
@@ -267,6 +312,239 @@ impl Engine {
     }
 }
 
+/// A place a language server gave, as flow says one.
+fn place(span: &said::Span) -> Place {
+    let small = |number: u64| u32::try_from(number).unwrap_or(u32::MAX);
+    Place {
+        line: small(span.line),
+        column: small(span.column),
+        end_line: small(span.end_line),
+        end_column: small(span.end_column),
+    }
+}
+
+impl Engine {
+    /// Lets go of every look for which `which` holds of its number
+    /// and its folder's: it is called off, what it had asked of a
+    /// language server is given up on, and the files it had shown one
+    /// are taken back.
+    pub(crate) fn flow_let_go(&mut self, which: impl Fn(u64, u64) -> bool) {
+        let going: Vec<u64> = self
+            .flows
+            .iter()
+            .filter(|(id, (workspace, _))| which(**id, *workspace))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in going {
+            let Some((_, mut look)) = self.flows.remove(&id) else {
+                continue;
+            };
+            if let Some(asking) = look.asking.take() {
+                for request in asking.waiting.keys() {
+                    self.lsp.flow_give_up(*request);
+                }
+                for (server, uri) in &asking.lent {
+                    self.lsp.flow_take_back(*server, uri);
+                }
+            }
+        }
+    }
+
+    /// Takes each look on as far as it can go without waiting: one
+    /// whose files are read asks the folder's language servers who
+    /// calls whom, and one that has its answers, or has waited long
+    /// enough for them, sets its search going.
+    pub(crate) fn flow_pump(&mut self) {
+        let asking = |look: &Look| look.may_ask || look.asking.is_some();
+        if !self.flows.values().any(|(_, look)| asking(look)) {
+            return;
+        }
+        self.lsp_pump();
+        let ids: Vec<u64> = self.flows.keys().copied().collect();
+        for id in ids {
+            self.flow_ask(id);
+            self.flow_asked(id);
+        }
+    }
+
+    /// Asks the language servers of look `id`'s folder what each
+    /// function calls, if the look's files are read and it has not
+    /// asked yet.
+    fn flow_ask(&mut self, id: u64) {
+        let Some((_, look)) = self.flows.get_mut(&id) else {
+            return;
+        };
+        if !look.may_ask || look.asking.is_some() {
+            return;
+        }
+        let read = look
+            .shared
+            .read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some((files, problems)) = read else {
+            return;
+        };
+        look.may_ask = false;
+        let mut asking = Asking {
+            files,
+            problems,
+            waiting: HashMap::new(),
+            told: Vec::new(),
+            lent: Vec::new(),
+            until: Instant::now() + self.lsp.patience().min(MOST_ASKING),
+        };
+        let mut asked = 0;
+        'servers: for (server, name) in self.lsp.know_calls(&look.root) {
+            // The languages it serves, and what it calls each.
+            let serves: HashMap<String, String> = self
+                .languages
+                .borrow()
+                .packs()
+                .all()
+                .iter()
+                .filter(|pack| pack.lsp.servers.iter().any(|named| named.name == name))
+                .map(|pack| (pack.name.clone(), pack.lsp.language_id.clone()))
+                .collect();
+            for (index, file) in asking.files.iter().enumerate() {
+                let Some(language) = serves.get(&file.language) else {
+                    continue;
+                };
+                let functions = calling(&file.facts);
+                if functions.is_empty() {
+                    continue;
+                }
+                if asked + functions.len() > MOST_ASKED {
+                    break 'servers;
+                }
+                let Some(text) = look.asked.text_of(&file.path) else {
+                    continue;
+                };
+                let uri = file_uri(&look.root.join(&file.path));
+                if self.lsp.flow_show(server, &uri, language, &text) {
+                    asking.lent.push((server, uri.clone()));
+                }
+                for function in functions {
+                    let at = file.facts.functions[function].at;
+                    let params = json!({
+                        "textDocument": {"uri": uri},
+                        "position": {"line": at.line, "character": at.column},
+                    });
+                    if let Some(request) = self.lsp.flow_ask(server, false, params) {
+                        asking
+                            .waiting
+                            .insert(request, (server, index, function, false));
+                        asked += 1;
+                    }
+                }
+            }
+        }
+        look.shared.change(|progress| progress.asked = asked);
+        look.asking = Some(asking);
+    }
+
+    /// Sets look `id`'s search going if it was asking a language
+    /// server and has been answered, or has waited long enough.
+    fn flow_asked(&mut self, id: u64) {
+        let Some((_, look)) = self.flows.get_mut(&id) else {
+            return;
+        };
+        let over = look.asking.as_ref().is_some_and(|asking| {
+            asking.waiting.is_empty()
+                || Instant::now() >= asking.until
+                || look.shared.cancelled.load(Ordering::Relaxed)
+        });
+        if !over {
+            return;
+        }
+        let Some(asking) = look.asking.take() else {
+            return;
+        };
+        for request in asking.waiting.keys() {
+            self.lsp.flow_give_up(*request);
+        }
+        for (server, uri) in &asking.lent {
+            self.lsp.flow_take_back(*server, uri);
+        }
+        let (shared, asked) = (look.shared.clone(), look.asked.clone());
+        let Asking {
+            files,
+            told,
+            problems,
+            ..
+        } = asking;
+        let spawned = thread::Builder::new()
+            .name("drift-flow".to_owned())
+            .spawn(move || search(&asked, &files, &told, problems, &shared));
+        if spawned.is_err() {
+            look.shared.finish(|progress| {
+                progress
+                    .problems
+                    .push("no thread could be started to look".to_string());
+            });
+        }
+    }
+
+    /// A language server has answered something a look asked, or has
+    /// been given up on (`answer` is None).
+    pub(crate) fn flow_answered(&mut self, request: u64, answer: Option<&Value>) {
+        for (_, look) in self.flows.values_mut() {
+            let Some(asking) = &mut look.asking else {
+                continue;
+            };
+            let Some((server, file, function, calls)) = asking.waiting.remove(&request) else {
+                continue;
+            };
+            let Some(answer) = answer else {
+                return;
+            };
+            if !calls {
+                // Which function is there, as the server knows it:
+                // handed back to it whole, to ask what it calls.
+                if let Some(item) = said::call_items(answer).into_iter().next()
+                    && let Some(next) = self.lsp.flow_ask(server, true, json!({"item": item.raw}))
+                {
+                    asking.waiting.insert(next, (server, file, function, true));
+                }
+                return;
+            }
+            let read = &asking.files[file];
+            // A file's path as a report names it: from the folder's
+            // root. Empty for one that is not under it.
+            let named = |path: &str| {
+                Path::new(path)
+                    .strip_prefix(&look.root)
+                    .map(|inside| {
+                        inside
+                            .components()
+                            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                            .collect::<Vec<String>>()
+                            .join("/")
+                    })
+                    .unwrap_or_default()
+            };
+            let calls = said::outgoing_calls(answer)
+                .iter()
+                .flat_map(|call| {
+                    let (to_file, to) = (named(&call.item.path), place(&call.item.span));
+                    call.sites.iter().map(move |site| ToldCall {
+                        at: place(site),
+                        to_file: to_file.clone(),
+                        to,
+                    })
+                })
+                .collect();
+            asking.told.push(Told {
+                file: read.path.clone(),
+                function: read.facts.functions[function].at,
+                calls,
+            });
+            return;
+        }
+    }
+}
+
 /// Sets a look through a folder going. Whatever look that folder had
 /// is called off.
 fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -303,25 +581,36 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     );
     let packs = engine.languages.borrow().packs().clone();
     let kept = engine.flow_kept.entry(workspace).or_default().clone();
-    let asked = Asked {
+    let may_ask = engine.lsp.serves(&root);
+    let asked = Arc::new(Asked {
         root: root.clone(),
         files,
         packs,
         unsaved,
         bounds,
         kept,
-    };
+    });
     let shared = Arc::new(Shared {
         cancelled: AtomicBool::new(false),
         progress: Mutex::new(Progress::default()),
         done: Condvar::new(),
+        read: Mutex::new(None),
     });
-    let running = shared.clone();
+    let (running, going_by) = (shared.clone(), asked.clone());
     let spawned = thread::Builder::new()
         .name("drift-flow".to_owned())
         .spawn(move || {
-            if let Some((files, problems)) = read(&asked, &running) {
-                search(&asked, &files, &[], problems, &running);
+            let Some((files, problems)) = read(&going_by, &running) else {
+                return;
+            };
+            if may_ask {
+                // Set down for the engine, which asks the server and
+                // sets the search going when it has.
+                *running.read.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some((files, problems));
+                running.done.notify_all();
+            } else {
+                search(&going_by, &files, &[], problems, &running);
             }
         });
     if spawned.is_err() {
@@ -332,9 +621,16 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 .push("no thread could be started to look".to_string())
         });
     }
-    engine.flows.retain(|_, (of, _)| *of != workspace);
+    engine.flow_let_go(|_, of| of == workspace);
     let id = engine.next_id();
-    engine.flows.insert(id, (workspace, Look { root, shared }));
+    let look = Look {
+        root,
+        shared,
+        asked,
+        may_ask,
+        asking: None,
+    };
+    engine.flows.insert(id, (workspace, look));
     // A folder still being listed is looked through as far as it is
     // listed.
     Ok(json!({"flow": id, "listing": listing}))
@@ -343,6 +639,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 /// How a look is getting on; and, once it is done, what it found.
 fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let FlowArgs { flow } = parse(args)?;
+    engine.flow_pump();
     let look = engine.flow(flow)?;
     let progress = look
         .shared
@@ -355,6 +652,7 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "files": progress.files,
         "read": progress.read,
         "parsed": progress.parsed,
+        "asked": progress.asked,
         "paths": progress.found.paths,
         "truncated": progress.found.truncated,
         "problems": progress.problems,
@@ -365,27 +663,32 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 fn flow_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let FlowArgs { flow } = parse(args)?;
     let shared = engine.flow(flow)?.shared.clone();
-    let mut progress = shared
-        .progress
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    while !progress.done {
-        progress = shared
-            .done
-            .wait(progress)
+    loop {
+        // A server that is being asked is heard here, as it would be
+        // between one `flow.poll` and the next.
+        engine.flow_pump();
+        let progress = shared
+            .progress
+            .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if progress.done {
+            return Ok(Value::Null);
+        }
+        drop(
+            shared
+                .done
+                .wait_timeout(progress, Duration::from_millis(5))
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
-    Ok(Value::Null)
 }
 
 /// Calls a look off and forgets it.
 fn flow_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let FlowArgs { flow } = parse(args)?;
-    engine
-        .flows
-        .remove(&flow)
-        .map(|_| Value::Null)
-        .ok_or_else(|| no_such_flow(flow))
+    engine.flow(flow)?;
+    engine.flow_let_go(|id, _| id == flow);
+    Ok(Value::Null)
 }
 
 #[derive(Deserialize)]

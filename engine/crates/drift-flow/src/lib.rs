@@ -33,6 +33,7 @@ pub use catalogs::Catalogs;
 pub use export::{markdown, sarif};
 pub use facts::{Call, Export, Facts, Function, Import, Imported, Place, Reader, Site, shown};
 pub use graph::{
-    Bounds, End, File, Found, Hop, HopKind, Path, Resolved, Told, ToldCall, paths, paths_told,
+    Bounds, End, File, Found, Hop, HopKind, Path, Resolved, Told, ToldCall, calling, paths,
+    paths_told,
 };
 pub use readers::{Kept, Read, Readers};

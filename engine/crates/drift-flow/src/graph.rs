@@ -313,6 +313,23 @@ fn innermost(
         .map(|(index, _)| index)
 }
 
+/// Which of a file's functions have a name and make a call that is
+/// written in them and in no function inside them: the ones a
+/// language server can usefully be asked about, in the order of the
+/// file.
+#[must_use]
+pub fn calling(facts: &Facts) -> Vec<usize> {
+    let mut calling: Vec<usize> = facts
+        .calls
+        .iter()
+        .filter_map(|call| innermost(&facts.functions, &call.bytes, None))
+        .filter(|function| !facts.functions[*function].name.is_empty())
+        .collect();
+    calling.sort_unstable();
+    calling.dedup();
+    calling
+}
+
 impl<'a> Map<'a> {
     fn new(files: &'a [&'a File], told: &[Told], bounds: &Bounds) -> Self {
         let mut map = Self {
