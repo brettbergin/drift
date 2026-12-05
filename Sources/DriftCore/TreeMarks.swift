@@ -65,6 +65,15 @@ public struct TreeMarks: Sendable {
         }
     }
 
+    /// These marks and `other`'s together: a row both mark is marked
+    /// as the two come to.
+    public func merged(with other: TreeMarks) -> TreeMarks {
+        var both = self
+        both.files.merge(other.files) { $0.with($1) }
+        both.folders.merge(other.folders) { $0.with($1) }
+        return both
+    }
+
     /// Whether nothing is marked.
     public var isEmpty: Bool {
         files.isEmpty && folders.isEmpty
