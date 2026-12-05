@@ -382,9 +382,10 @@ public final class EditorDocument {
 
     /// Puts away, under the line it starts on, what `line` starts or
     /// the innermost thing `line` is in: by indentation, or as the
-    /// language's pack names things. With no line, where each cursor
-    /// is. A cursor in what goes is moved to the end of the line it is
-    /// folded under.
+    /// language's pack names things; or, if that is folded already,
+    /// the innermost thing around it that is not. With no line, where
+    /// each cursor is. A cursor in what goes is moved to the end of the
+    /// line it is folded under.
     @discardableResult
     public func fold(at line: UInt64? = nil) throws(EngineError) -> DocumentChange {
         try change(.foldAt, AtLine(doc: id, view: view, line: line))
@@ -415,6 +416,24 @@ public final class EditorDocument {
     @discardableResult
     public func unfoldAll() throws(EngineError) -> DocumentChange {
         try change(.foldNone, target)
+    }
+
+    /// The lines this view has something folded under, first to last:
+    /// what a session keeps of its folds.
+    public func foldedLines() throws(EngineError) -> [UInt64] {
+        // A fold is under the line before its first hidden one.
+        try refresh().folds.hidden.compactMap { $0.lowerBound > 0 ? $0.lowerBound - 1 : nil }
+    }
+
+    /// Folds again what each of `lines` starts, as a session kept them.
+    /// The file may have changed since: a line past its end, or with
+    /// nothing under it to fold, or already folded away, is passed over.
+    public func refold(_ lines: [UInt64]) throws(EngineError) {
+        for line in lines.sorted() {
+            let state = try refresh()
+            guard line + 1 < state.lines, !state.folds.isHidden(line), !state.folds.isHidden(line + 1) else { continue }
+            try toggleFold(at: line)
+        }
     }
 
     /// Puts every cursor that is by a bracket just before that

@@ -43,6 +43,21 @@ struct SearchTests {
         #expect(try search.poll(after: 1).files.map(\.path) == ["src/b.rs"])
     }
 
+    @Test("A match across lines is listed on the line it starts on, and says where it ends")
+    func acrossLines() throws {
+        let folder = try ScratchFolder(["a.txt": "start one\ntwo end\n"])
+        let workspace = try open(folder)
+        let search = try workspace.search(SearchQuery(pattern: #"one\ntwo"#, regex: true))
+        try search.wait()
+        let hit = try #require(try search.poll().files.first?.hits.first)
+        #expect(hit.line == 0)
+        #expect(hit.column == 6)
+        #expect(hit.length == 3, "as much of it as is on that line")
+        #expect(hit.end == TextPosition(line: 1, column: 3))
+        let one = SearchHit(line: 2, column: 4, length: 5, text: "x", textColumn: 0, replaced: nil)
+        #expect(one.end == TextPosition(line: 2, column: 9), "a match on one line ends where its length says")
+    }
+
     @Test("A search takes its options, its globs, and what each match would become")
     func options() throws {
         let folder = try sample()
@@ -125,12 +140,29 @@ struct SearchTests {
 
     /// The marks on line `line` of `document`: where each starts and
     /// ends, and its kind.
-    private func marks(_ document: EditorDocument, line: UInt64 = 0) -> [[Int]] {
-        document.session.withViewport(view: document.view, firstLine: line, count: 1) { viewport -> [[Int]] in
+    private func marks(_ document: EditorDocument, line: UInt64 = 0, scope: UInt64 = 0) -> [[Int]] {
+        document.session.withViewport(view: document.view, scope: scope, firstLine: line, count: 1) { viewport -> [[Int]] in
             guard viewport.line_count > 0 else { return [] }
             let marks = UnsafeBufferPointer(start: viewport.lines[0].marks, count: Int(viewport.lines[0].mark_count))
             return marks.map { [Int($0.start), Int($0.end), Int($0.kind)] }
         } ?? []
+    }
+
+    @Test("What one scope looks for is drawn only for that scope; the pins are drawn for every one")
+    func scopes() throws {
+        let session = try EngineSession()
+        let document = try EditorDocument.untitled(in: session, text: "alpha beta gamma\n")
+        try session.setHighlight(SearchQuery(pattern: "alpha"), slot: 0, scope: 3)
+        try session.setHighlight(SearchQuery(pattern: "beta"), slot: 0, scope: 4)
+        try session.setHighlight(SearchQuery(pattern: "gamma"), slot: 1)
+        #expect(marks(document, scope: 3) == [[0, 5, 1], [11, 16, 2]])
+        #expect(marks(document, scope: 4) == [[6, 10, 1], [11, 16, 2]])
+        #expect(marks(document) == [[11, 16, 2]])
+        #expect(try session.highlights(scope: 4) == [0: SearchQuery(pattern: "beta"), 1: SearchQuery(pattern: "gamma")])
+        try session.clearHighlight(slot: 0, scope: 3)
+        #expect(marks(document, scope: 3) == [[11, 16, 2]])
+        #expect(marks(document, scope: 4) == [[6, 10, 1], [11, 16, 2]], "the other scope's is left alone")
+        #expect(throws: EngineError.self) { try session.setHighlight(SearchQuery(pattern: "x"), slot: 2, scope: 4) }
     }
 
     @Test("What is highlighted is marked in every document, each slot in a kind of its own")

@@ -23,6 +23,12 @@ import DriftCore
 public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenuItemValidation {
     public let document: EditorDocument
     public let pasteboard: NSPasteboard
+    /// Whose search this pane draws: what is being looked for in this
+    /// scope is picked out, and no other's (the pins are everyone's).
+    /// A window gives each of its panes its own.
+    public var highlightScope: UInt64 = 0 {
+        didSet { if highlightScope != oldValue { needsDisplay = true } }
+    }
     public var theme: EditorTheme {
         didSet { themeDidChange() }
     }
@@ -323,7 +329,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// The line `number` in rows, fetched from the engine. Nil past the
     /// end. Not for use while a viewport is borrowed: this borrows one.
     private func wrappedLine(_ number: UInt64) -> WrappedLine? {
-        document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> WrappedLine? in
+        document.session.withViewport(view: document.view, scope: highlightScope, firstLine: number, count: 1) { viewport -> WrappedLine? in
             viewport.line_count > 0 ? self.wrap(viewport.lines[0], number: number) : nil
         } ?? nil
     }
@@ -877,7 +883,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
 
     /// Line `number` as it is drawn unwrapped. Nil past the end.
     private func lineShape(_ number: UInt64) -> LineShape? {
-        document.session.withViewport(view: document.view, firstLine: number, count: 1) { viewport -> LineShape? in
+        document.session.withViewport(view: document.view, scope: highlightScope, firstLine: number, count: 1) { viewport -> LineShape? in
             guard viewport.line_count > 0 else { return nil }
             let line = viewport.lines[0]
             guard line.is_long else { return .whole(self.shape(line)) }
@@ -1190,7 +1196,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         // From the line on the first row in view: the engine hands over
         // the lines in view from there, leaving out what is folded.
         let first = folds.line(atRow: firstVisibleRow)
-        _ = document.session.withViewport(view: document.view, firstLine: first, count: UInt32(visibleLineCount)) { viewport in
+        _ = document.session.withViewport(view: document.view, scope: highlightScope, firstLine: first, count: UInt32(visibleLineCount)) { viewport in
             if viewport.pending { isWaitingForColors = true }
             for index in 0..<Int(viewport.line_count) {
                 let line = viewport.lines[index]
@@ -1296,7 +1302,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         // view. The anchor counts the lines in view; the engine is asked
         // from the line that is, and leaves out what is folded.
         let first = folds.line(atRow: anchor.line)
-        _ = document.session.withViewport(view: document.view, firstLine: first, count: UInt32(visibleLineCount)) { viewport in
+        _ = document.session.withViewport(view: document.view, scope: highlightScope, firstLine: first, count: UInt32(visibleLineCount)) { viewport in
             if viewport.pending { isWaitingForColors = true }
             for index in 0..<Int(viewport.line_count) {
                 guard top < bounds.height else { break }
@@ -1542,7 +1548,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         }
         guard point.x >= textOrigin.x - characterWidth * 1.5, point.x < textOrigin.x else { return false }
         let line = position(at: point).line
-        let state = document.session.withViewport(view: document.view, firstLine: line, count: 1) { viewport -> UInt8 in
+        let state = document.session.withViewport(view: document.view, scope: highlightScope, firstLine: line, count: 1) { viewport -> UInt8 in
             viewport.line_count > 0 && viewport.lines[0].number == line ? viewport.lines[0].fold : 0
         } ?? 0
         guard Int32(state) != DRIFT_FOLD_NONE else { return false }

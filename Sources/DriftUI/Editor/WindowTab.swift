@@ -25,6 +25,10 @@ public final class WindowTab {
     /// The pane view that shows the document through `document` itself.
     /// Any other pane showing it has a view of its own.
     weak var holder: EditorView?
+    /// Where a saved session had the caret and the scroll, for a tab
+    /// that has come back from one and has not been shown since: the
+    /// first pane to show it puts them there.
+    var restoredPlace: (caret: TextPosition, scroll: Session.Point)?
 
     init(document: EditorDocument) {
         self.document = document

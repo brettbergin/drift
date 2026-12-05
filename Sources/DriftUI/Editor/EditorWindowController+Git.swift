@@ -101,12 +101,14 @@ extension EditorWindowController {
         case let .success(status):
             gitStatus = status.repository ? status : nil
             changesPanel.show(status)
+            fileTree.marks = TreeMarks(gitStatus, folder: workspace?.root ?? "")
             // The index may have moved: what each open file is
             // compared with is fetched again.
             for tab in tabs { trackForGit(tab.document) }
         case let .failure(why):
             gitStatus = nil
             changesPanel.show(nil)
+            fileTree.marks = TreeMarks()
             changesPanel.summaryLabel.stringValue = why.said
             // That there is no git is worth saying, and not each time
             // the folder is read.
@@ -434,7 +436,7 @@ extension EditorWindowController {
         case let .success(commit):
             // Only what was committed is cleared: more may have been
             // typed since.
-            if changesPanel.messageField.stringValue == message { changesPanel.messageField.stringValue = "" }
+            if changesPanel.messageField.stringValue == message { changesPanel.setMessage("") }
             say("\(amend ? "Amended" : "Committed") \(commit.id.prefix(7)): \(commit.subject)")
         case let .failure(why):
             say(why.said)

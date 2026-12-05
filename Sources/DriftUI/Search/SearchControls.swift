@@ -86,10 +86,35 @@ public final class ChipButton: NSButton {
 /// to put in its place, which files.
 @MainActor
 public final class BoxedField: NSView {
-    public let field = NSTextField()
+    public let field: NSTextField = LineField()
     private let placeholder: String
     /// How tall the box is, which its look says.
     private var height: NSLayoutConstraint?
+    /// How tall the field is, when it shows more than one line.
+    private var fieldHeight: NSLayoutConstraint?
+
+    /// The most lines a field that takes several shows at once; past
+    /// them it scrolls.
+    public static let mostLines = 8
+
+    /// Whether the field takes more than one line, Option-Return
+    /// starting the next, and grows to show them. Return is still for
+    /// whoever hears the field.
+    public var takesLines = false {
+        didSet {
+            field.usesSingleLineMode = !takesLines
+            field.lineBreakMode = takesLines ? .byClipping : .byTruncatingTail
+            fitLines()
+        }
+    }
+
+    /// How many lines the field shows: one for each it has, up to
+    /// `mostLines`, and one for a field that takes only one.
+    public var shownLines: Int {
+        guard takesLines else { return 1 }
+        let lines = field.stringValue.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        return min(lines, Self.mostLines)
+    }
 
     public var theme: EditorTheme {
         didSet { restyle() }
@@ -106,7 +131,9 @@ public final class BoxedField: NSView {
         field.drawsBackground = false
         field.focusRingType = .none
         field.lineBreakMode = .byTruncatingTail
-        field.usesSingleLineMode = true
+        // A line break pasted in, or typed with Option-Return, is kept:
+        // it is something to look for. The field stays one line tall.
+        field.usesSingleLineMode = false
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.translatesAutoresizingMaskIntoConstraints = false
@@ -130,10 +157,27 @@ public final class BoxedField: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    /// Makes the box as tall as the lines its field has. Called as
+    /// they are typed, and by whoever sets them.
+    public func fitLines() {
+        let lines = CGFloat(shownLines)
+        let line = ceil(NSLayoutManager().defaultLineHeight(for: theme.mono(12)))
+        height?.constant = theme.scaled(22) + (lines - 1) * line
+        // One line is as tall as the field says it is.
+        if lines > 1 {
+            let fieldHeight = fieldHeight ?? field.heightAnchor.constraint(equalToConstant: 0)
+            self.fieldHeight = fieldHeight
+            fieldHeight.constant = lines * line + 2
+            fieldHeight.isActive = true
+        } else {
+            fieldHeight?.isActive = false
+        }
+    }
+
     private func restyle() {
         layer?.cornerRadius = 5 * theme.scale
         layer?.backgroundColor = theme.text.withAlphaComponent(0.08).cgColor
-        height?.constant = theme.scaled(22)
+        fitLines()
         field.font = theme.mono(12)
         field.textColor = theme.text
         field.placeholderAttributedString = NSAttributedString(
@@ -145,5 +189,18 @@ public final class BoxedField: NSView {
     /// A click anywhere on the box is a click in the field.
     override public func mouseDown(with _: NSEvent) {
         window?.makeFirstResponder(field)
+    }
+}
+
+/// A field one line tall that keeps the line breaks put in it, which
+/// a field in single-line mode turns into spaces: text that runs
+/// across lines is something to look for. The line with the caret is
+/// the one shown.
+@MainActor
+final class LineField: NSTextField {
+    override var intrinsicContentSize: NSSize {
+        guard let cell = cell?.copy() as? NSCell else { return super.intrinsicContentSize }
+        cell.stringValue = "X"
+        return NSSize(width: NSView.noIntrinsicMetric, height: cell.cellSize.height)
     }
 }

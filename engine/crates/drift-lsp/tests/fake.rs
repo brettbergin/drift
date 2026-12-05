@@ -234,6 +234,29 @@ fn it_stops_when_told_to_exit_or_when_its_script_says_to_die() {
     );
     assert_eq!(written.len(), 1);
     assert_eq!(written[0]["id"], 1);
+    // Dying after a kind of message, having said what comes before.
+    let written = run(
+        &json!({
+            "replies": {"x/a": {"result": 1}},
+            "after": {"textDocument/didOpen": [
+                {"notify": "x/said", "params": {}},
+                {"exit": 4},
+                {"notify": "x/never", "params": {}},
+            ]},
+        }),
+        &[
+            notification("textDocument/didOpen", json!({})),
+            request(1, "x/a", json!(null)),
+        ],
+    );
+    assert_eq!(methods_of(&written), vec!["x/said"], "{written:?}");
+}
+
+fn methods_of(written: &[Value]) -> Vec<&str> {
+    written
+        .iter()
+        .map(|message| message["method"].as_str().unwrap_or("(an answer)"))
+        .collect()
 }
 
 #[test]

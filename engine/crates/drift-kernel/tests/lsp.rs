@@ -614,6 +614,234 @@ fn a_file_read_again_from_disk_is_told_to_the_server_whole() {
     );
 }
 
+/// A server that takes what changed, not the whole text.
+const INCREMENTAL: &str = r#"{"textDocumentSync": {"openClose": true, "change": 2}}"#;
+
+/// Where each line of `text` starts, as a server counts lines: after
+/// `\r\n`, `\n`, or a lone `\r`.
+fn server_line_starts(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut starts = vec![0];
+    let mut at = 0;
+    while at < bytes.len() {
+        let width = match bytes[at] {
+            b'\r' if bytes.get(at + 1) == Some(&b'\n') => 2,
+            b'\r' | b'\n' => 1,
+            _ => 0,
+        };
+        if width > 0 {
+            starts.push(at + width);
+            at += width;
+        } else {
+            at += 1;
+        }
+    }
+    starts
+}
+
+/// The byte a position names in `text`, its column in UTF-16 units: on
+/// a line that is there, at the start of a character, and not past the
+/// end of the line's own text.
+fn server_byte(text: &str, position: &Value) -> usize {
+    let line = position["line"].as_u64().unwrap() as usize;
+    let column = position["character"].as_u64().unwrap() as usize;
+    let starts = server_line_starts(text);
+    assert!(line < starts.len(), "no line {line} in {text:?}");
+    let start = starts[line];
+    let end = starts.get(line + 1).map_or(text.len(), |&next| {
+        next - if text[..next].ends_with("\r\n") { 2 } else { 1 }
+    });
+    let mut counted = 0;
+    for (at, character) in text[start..end].char_indices() {
+        if counted == column {
+            return start + at;
+        }
+        counted += character.len_utf16();
+        assert!(
+            counted <= column,
+            "{position} is inside a character of {text:?}"
+        );
+    }
+    assert_eq!(
+        counted, column,
+        "{position} is past the end of its line in {text:?}"
+    );
+    end
+}
+
+/// Whether `text` holds a `\r` that ends a line for a server and not
+/// for the editor.
+fn has_lone_return(text: &str) -> bool {
+    text.match_indices('\r')
+        .any(|(at, _)| text.as_bytes().get(at + 1) != Some(&b'\n'))
+}
+
+/// The text a server that was shown `opened` has after every change
+/// it has been sent, made the way the protocol says. With `only_what_changed`,
+/// it must not have been sent the whole text unless the text it had
+/// held a lone return.
+fn server_text(opened: &str, changes: &[Value], only_what_changed: bool) -> String {
+    let mut text = opened.to_owned();
+    for message in changes {
+        for change in message["params"]["contentChanges"].as_array().unwrap() {
+            let new = change["text"].as_str().unwrap();
+            match change.get("range") {
+                None => {
+                    assert!(
+                        !only_what_changed || has_lone_return(&text),
+                        "the whole text, for a change to {text:?}"
+                    );
+                    text = new.to_owned();
+                }
+                Some(range) => {
+                    let start = server_byte(&text, &range["start"]);
+                    let end = server_byte(&text, &range["end"]);
+                    text.replace_range(start..end, new);
+                }
+            }
+        }
+    }
+    text
+}
+
+#[test]
+fn a_server_that_takes_changes_is_told_only_what_changed() {
+    let project = Project::new(
+        json!({"capabilities": serde_json::from_str::<Value>(INCREMENTAL).unwrap()}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    // `print(total)` becomes `print(\u{1F600}total)`.
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 6}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "\u{1F600}"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    // Then a key after it: its column counts the face as two.
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    let changes = project.sent_of("textDocument/didChange", 2);
+    assert_eq!(
+        changes[0]["params"],
+        json!({
+            "textDocument": {"uri": project.uri("a.demo"), "version": 2},
+            "contentChanges": [{"range": range(1, 6, 1, 6), "text": "\u{1F600}"}],
+        })
+    );
+    assert_eq!(
+        changes[1]["params"]["contentChanges"],
+        json!([{"range": range(1, 8, 1, 8), "text": "x"}])
+    );
+    assert_eq!(changes[1]["params"]["textDocument"]["version"], 3);
+}
+
+#[test]
+fn a_server_told_only_what_changed_always_has_the_editors_text() {
+    // Lines that end both ways are kept as they are, so both reach the
+    // server.
+    let opened = "fn \u{e9}t\u{e9}() {\r\n    \u{1F600} \u{4e2d}\n}\r\nlast";
+    let project = Project::new(
+        json!({"capabilities": serde_json::from_str::<Value>(INCREMENTAL).unwrap()}),
+        &[("a.demo", opened)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    assert_eq!(text_of(&mut engine, doc), opened);
+    const PIECES: &[&str] = &[
+        "a",
+        " ",
+        "\u{e9}",
+        "\u{e8}",
+        "\u{4e2d}",
+        "\u{1F600}",
+        "\n",
+        "\r\n",
+        "(",
+    ];
+    let mut seed: u64 = 0x5EED_1234;
+    let mut random = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below.max(1) as u64) as usize
+    };
+    for round in 0..60 {
+        for _ in 0..=random(3) {
+            let text = text_of(&mut engine, doc);
+            let units = text.encode_utf16().count() as u64;
+            let inserted: String = (0..random(4))
+                .map(|_| PIECES[random(PIECES.len())])
+                .collect();
+            match random(6) {
+                // Two cursors, typing at once.
+                0 => {
+                    let lines = text.split('\n').count() as u64;
+                    run(
+                        &mut engine,
+                        "cursor.set",
+                        json!({"view": view, "line": 0, "column": random(4)}),
+                    );
+                    run(
+                        &mut engine,
+                        "cursor.add",
+                        json!({"view": view, "line": lines - 1, "column": 0}),
+                    );
+                    run(
+                        &mut engine,
+                        "edit.insert",
+                        json!({"view": view, "text": inserted}),
+                    );
+                }
+                1 => {
+                    run(&mut engine, "edit.undo", json!({"view": view}));
+                }
+                _ => {
+                    let a = random(units as usize + 1) as u64;
+                    let b = (a + random(4) as u64).min(units);
+                    run(
+                        &mut engine,
+                        "edit.replace",
+                        json!({"view": view, "start": a, "end": b, "text": inserted}),
+                    );
+                }
+            }
+        }
+        run(&mut engine, "lsp.poll", json!({}));
+        let now = text_of(&mut engine, doc);
+        // What has been sent so far, once it has all arrived.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let changes: Vec<Value> = project
+                .log()
+                .into_iter()
+                .filter(|message| message["method"] == "textDocument/didChange")
+                .collect();
+            let server = server_text(opened, &changes, true);
+            if server == now {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "round {round}: the server has {server:?}, the editor {now:?}"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 // MARK: Asking
 
 /// A project whose server can do `capabilities` and answers
@@ -1176,6 +1404,46 @@ fn a_server_says_what_it_can_be_asked_once_it_has_said_what_it_can_do() {
 }
 
 #[test]
+fn a_server_says_which_keys_it_wants_to_hear_of() {
+    let project = Project::new(
+        json!({"capabilities": {
+            "completionProvider": {"triggerCharacters": [":", ">", 7]},
+            "signatureHelpProvider": {"triggerCharacters": ["<"], "retriggerCharacters": [";"]},
+        }}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(opened["server"]["triggers"], Value::Null, "not known yet");
+    events_until(&mut engine, is_running);
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(
+        status["servers"][0]["triggers"],
+        json!({"completion": [":", ">"], "signature": ["<"], "signature_again": [";"]}),
+        "what is not a string is not a key"
+    );
+
+    // One that names none names none; what to do then is the shell's.
+    let project = Project::new(
+        json!({"capabilities": {"completionProvider": {}}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(
+        status["servers"][0]["triggers"],
+        json!({"completion": [], "signature": [], "signature_again": []})
+    );
+}
+
+#[test]
 fn a_refusal_from_the_server_is_an_answer_that_says_why() {
     let project = Project::new(
         json!({
@@ -1601,34 +1869,49 @@ fn what_a_server_says_to_the_person_and_how_far_it_has_got_are_events() {
 
 // MARK: Ending
 
+/// Every event that arrives in the next `long`.
+fn events_for(engine: &mut Engine, long: Duration) -> Vec<Value> {
+    let deadline = Instant::now() + long;
+    let mut seen = Vec::new();
+    while Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let waited = run(
+            engine,
+            "lsp.wait",
+            json!({"timeout_ms": left.as_millis() as u64}),
+        );
+        seen.extend(waited["events"].as_array().cloned().unwrap_or_default());
+    }
+    seen
+}
+
+fn is_server(event: &Value, state: &str) -> bool {
+    event["type"] == "server" && event["state"] == state
+}
+
 #[test]
-fn a_server_that_dies_is_an_event_and_can_be_started_again() {
+fn a_server_that_dies_is_started_again_and_shown_what_was_open() {
     let project = Project::new(
         json!({
             "capabilities": {"hoverProvider": true},
             "stderr": "demo: cannot go on",
-            "replies": {"textDocument/hover": [{"exit": 7}, {"result": {"contents": "back"}}]},
+            "replies": {"textDocument/hover": {"exit": 7}},
         }),
-        &[("a.demo", A)],
+        &[("a.demo", A), ("b.demo", "b\n")],
     );
     let (mut engine, _) = project.engine();
-    let (_, view) = project.open(&mut engine, "a.demo");
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    project.open(&mut engine, "b.demo");
+    events_until(&mut engine, is_running);
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
     let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
-    let events = events_until(&mut engine, |event| {
-        event["type"] == "server" && event["state"] == "failed"
-    });
-    let failed = events.last().unwrap();
-    assert!(
-        failed["message"].as_str().unwrap().contains("status 7"),
-        "{failed}"
-    );
-    assert!(
-        failed["message"]
-            .as_str()
-            .unwrap()
-            .contains("demo: cannot go on"),
-        "{failed}"
-    );
+    let events = events_until(&mut engine, |event| is_server(event, "starting"));
+    // Why it went is said, and that it is being started again.
+    let going = events.last().unwrap();
+    assert_eq!(going["id"], server);
+    let why = going["message"].as_str().unwrap();
+    assert!(why.contains("status 7"), "{going}");
+    assert!(why.contains("demo: cannot go on"), "{going}");
     // What it had been asked is answered, with that.
     assert!(
         events.iter().any(|event| event["type"] == "answer"
@@ -1637,15 +1920,122 @@ fn a_server_that_dies_is_an_event_and_can_be_started_again() {
         "{events:?}"
     );
     let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(status["servers"][0]["state"], "starting");
+    // Until it is back, it cannot be asked; what is typed meanwhile
+    // is in what it is shown when it is.
+    let refused = engine
+        .run("lsp.hover", json!({"view": view}))
+        .expect_err("it is not back yet");
+    assert_eq!(refused.code, "no_server");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+
+    let events = events_until(&mut engine, is_running);
+    assert_eq!(
+        events.last().unwrap()["id"],
+        server,
+        "the same server, again"
+    );
+    assert!(
+        !events.iter().any(|event| is_server(event, "failed")),
+        "{events:?}"
+    );
+    let opened = project.sent_of("textDocument/didOpen", 4);
+    let log = project.log();
+    assert_eq!(
+        methods(&log)
+            .iter()
+            .filter(|&&method| method == "initialize")
+            .count(),
+        2
+    );
+    let again: Vec<(&Value, &Value, &Value)> = opened[2..]
+        .iter()
+        .map(|message| {
+            let shown = &message["params"]["textDocument"];
+            (&shown["uri"], &shown["version"], &shown["text"])
+        })
+        .collect();
+    assert_eq!(
+        again,
+        vec![
+            (
+                &json!(project.uri("a.demo")),
+                &json!(1),
+                &json!(format!("x{A}"))
+            ),
+            (&json!(project.uri("b.demo")), &json!(1), &json!("b\n")),
+        ]
+    );
+    // And it is told what is typed from there.
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "y"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    let changes = project.sent_of("textDocument/didChange", 1);
+    assert_eq!(changes[0]["params"]["textDocument"]["version"], 2);
+    assert_eq!(text_of(&mut engine, doc), format!("xy{A}"));
+}
+
+#[test]
+fn a_server_that_keeps_dying_is_given_up_on_and_that_is_said_once() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"hoverProvider": true},
+            "stderr": "demo: cannot go on",
+            "after": {"initialized": [{"exit": 7}]},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let mut events = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !events.iter().any(|event| is_server(event, "failed")) {
+        assert!(
+            Instant::now() < deadline,
+            "it was never given up on: {events:?}"
+        );
+        events.extend(events_for(&mut engine, Duration::from_millis(100)));
+    }
+    // Nothing more comes of it.
+    events.extend(events_for(&mut engine, Duration::from_millis(1500)));
+    let starting = events
+        .iter()
+        .filter(|event| is_server(event, "starting"))
+        .count();
+    let failed: Vec<&Value> = events
+        .iter()
+        .filter(|event| is_server(event, "failed"))
+        .collect();
+    assert_eq!(starting, 3, "started again three times: {events:?}");
+    assert_eq!(failed.len(), 1, "given up on once: {events:?}");
+    assert!(
+        failed[0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("the server exited with status 7"),
+        "{}",
+        failed[0]
+    );
+    let started = methods(&project.log())
+        .iter()
+        .filter(|&&method| method == "initialize")
+        .count();
+    assert_eq!(started, 4);
+    let status = run(&mut engine, "lsp.status", json!({}));
     assert_eq!(status["servers"][0]["state"], "failed");
     let refused = engine
         .run("lsp.hover", json!({"view": view}))
         .expect_err("it is gone");
     assert_eq!(refused.code, "no_server");
 
-    // Started again, it is shown what is open, and answers. (The
-    // script is one that does not die this time: a list of answers
-    // starts again with each start of the program.)
+    // Started again by hand, it is shown what is open, and answers.
     project.write_script(&json!({
         "capabilities": {"hoverProvider": true},
         "replies": {"textDocument/hover": {"result": {"contents": "back"}}},
@@ -1653,10 +2043,52 @@ fn a_server_that_dies_is_an_event_and_can_be_started_again() {
     let server = status["servers"][0]["id"].clone();
     run(&mut engine, "lsp.restart", json!({"server": server}));
     events_until(&mut engine, is_running);
-    assert_eq!(project.sent_of("textDocument/didOpen", 2).len(), 2);
+    // (Each start before died before it could be shown anything.)
+    let opened = project.sent_of("textDocument/didOpen", 1);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(
+        opened[0]["params"]["textDocument"]["uri"],
+        project.uri("a.demo")
+    );
     let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
     let got = answer(&mut engine, &asked);
     assert!(got.get("error").is_none(), "{got}");
+}
+
+#[test]
+fn a_server_drift_lets_go_of_is_not_started_again() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(&mut engine, "lsp.stop", json!({}));
+    let events = events_for(&mut engine, Duration::from_millis(800));
+    assert_eq!(events, Vec::<Value>::new());
+    let started = methods(&project.log())
+        .iter()
+        .filter(|&&method| method == "initialize")
+        .count();
+    assert_eq!(started, 1);
+
+    // Nor one started again by hand: the one let go stays gone.
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(&mut engine, "lsp.restart", json!({}));
+    events_until(&mut engine, is_running);
+    let events = events_for(&mut engine, Duration::from_millis(800));
+    assert_eq!(events, Vec::<Value>::new());
+    let started = methods(&project.log())
+        .iter()
+        .filter(|&&method| method == "initialize")
+        .count();
+    assert_eq!(started, 3);
+    assert_eq!(
+        run(&mut engine, "lsp.status", json!({}))["servers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]

@@ -154,6 +154,13 @@ typedef struct {
 // drift_viewport on this engine, or a drift_send that changes the document.
 bool drift_viewport(DriftEngine *engine, uint64_t view, uint64_t first_line, uint32_t line_count, DriftViewport *out);
 
+// As drift_viewport, for whoever is looking as `scope` (a window, say): what
+// that scope looks for (`highlight.set` with slot 0 and that scope) is marked,
+// and no other scope's. The pins are marked for every scope. drift_viewport is
+// scope 0. Borrowed the same way, until the next drift_viewport or
+// drift_viewport_for.
+bool drift_viewport_for(DriftEngine *engine, uint64_t scope, uint64_t view, uint64_t first_line, uint32_t line_count, DriftViewport *out);
+
 // Fills `out` with one slice of one line of what `view` shows: the text of
 // `column_count` columns of `line` from `start_column`, with the carets and
 // the parts of selections in it. Their columns count from the slice's start,

@@ -14,6 +14,7 @@ block = ["/*", "*/"]
 highlights = ["javascript/highlights.scm", "highlights.scm"]
 injections = ["javascript/injections.scm"]
 tags = ["javascript/tags.scm", "tags.scm"]
+locals = ["javascript/locals.scm", "locals.scm"]
 
 # No [types]: macOS calls every .ts file an MPEG-2 video stream, and
 # a type drift declared for the extension would lose to that. Naming
@@ -28,7 +29,9 @@ tags = ["javascript/tags.scm", "tags.scm"]
 [[lsp.servers]]
 name = "typescript-language-server"
 command = ["typescript-language-server", "--stdio"]
-install = "npm install -g typescript-language-server typescript"
+# typescript-language-server drives TypeScript's tsserver.js, which
+# TypeScript 7 no longer has, so the TypeScript it is given is 6.
+install = "npm install -g typescript-language-server typescript@6"
 
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-typescript"

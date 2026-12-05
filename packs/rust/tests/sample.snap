@@ -53,6 +53,7 @@ impl Greeter {
                                                       ^ punctuation
         if times == 0 {
         ^^ keyword
+           ^^^^^ variable
                     ^ number
                       ^ punctuation
             return None;
@@ -79,6 +80,7 @@ impl Greeter {
                  ^ punctuation
                   ^^^^^^ function
                         ^ punctuation
+                         ^^^^^ variable
                                ^^ keyword
                                   ^^^^^ type
                                        ^^ punctuation
@@ -113,5 +115,38 @@ fn main() {
                  ^ punctuation
                    ^^^^ number
                        ^^ punctuation
+}
+^ punctuation
+
+fn scale(value: usize, MAX_SIZE: usize) -> usize {
+^^ keyword
+   ^^^^^ function
+        ^ punctuation
+         ^^^^^ variable
+              ^ punctuation
+                ^^^^^ type
+                     ^ punctuation
+                       ^^^^^^^^ variable
+                               ^ punctuation
+                                 ^^^^^ type
+                                      ^ punctuation
+                                           ^^^^^ type
+                                                 ^ punctuation
+    value * MAX_SIZE
+    ^^^^^ variable
+          ^ operator
+            ^^^^^^^^ variable
+}
+^ punctuation
+
+fn limit() -> usize {
+^^ keyword
+   ^^^^^ function
+        ^^ punctuation
+              ^^^^^ type
+                    ^ punctuation
+    MAX_SIZE + 1
+    ^^^^^^^^ constant
+               ^ number
 }
 ^ punctuation

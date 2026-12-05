@@ -345,6 +345,45 @@ fn a_remotes_branches_are_listed_as_a_remotes_and_its_own_pointer_is_not_one() {
 }
 
 #[test]
+fn a_remotes_branch_is_told_from_the_remotes_own_name_when_that_has_a_slash_in_it() {
+    let fixture = Fixture::new();
+    one_commit(&fixture);
+    fixture.git(&["branch", "feature/x"]);
+    // git refuses a remote whose name is the start of another's, so
+    // there is only ever one that can be meant.
+    for remote in ["upstream", "team/origin"] {
+        let bare = fixture
+            .top()
+            .join(format!("{}.git", remote.replace('/', "-")));
+        fixture.git(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+        fixture.git(&["remote", "add", remote, bare.to_str().unwrap()]);
+    }
+    fixture.git(&["push", "-q", "upstream", "main"]);
+    fixture.git(&["push", "-q", "team/origin", "main", "feature/x"]);
+    let branches = fixture.repo().branches().unwrap();
+    let remotes: Vec<(&str, Option<&str>)> = branches
+        .iter()
+        .filter(|branch| branch.remote)
+        .map(|branch| (branch.name.as_str(), branch.remote_name.as_deref()))
+        .collect();
+    assert_eq!(
+        remotes,
+        vec![
+            ("team/origin/feature/x", Some("team/origin")),
+            ("team/origin/main", Some("team/origin")),
+            ("upstream/main", Some("upstream")),
+        ]
+    );
+    assert!(
+        branches
+            .iter()
+            .filter(|branch| !branch.remote)
+            .all(|branch| branch.remote_name.is_none()),
+        "a branch here is on no remote"
+    );
+}
+
+#[test]
 fn renaming_a_branch_is_git_branch_m() {
     let (ours, gits) = twins(|fixture| {
         one_commit(fixture);

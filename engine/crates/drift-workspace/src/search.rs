@@ -9,8 +9,9 @@
 //!
 //! A file is read whole and searched as bytes: plain text by `memchr`'s
 //! substring search, anything else by `regex`. Line numbers are worked
-//! out only for the lines that match. A match never runs from one line
-//! into the next.
+//! out only for the lines that match. A match runs from one line into
+//! the next only when what is looked for says where a line ends: a line
+//! break in the text, or `\n` in a regular expression.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -80,6 +81,10 @@ pub struct Hit {
     pub text_column: usize,
     /// What the match would become, if a replacement was asked for.
     pub replaced: Option<String>,
+    /// Where a match that runs on past its line ends: the line, from 0,
+    /// and where on it, in UTF-16 units. None for a match on one line,
+    /// which ends `length` after `column`.
+    pub end: Option<(usize, usize)>,
 }
 
 /// The matches in one file.
@@ -127,6 +132,8 @@ enum Matcher {
 pub struct TextPattern {
     matcher: Matcher,
     whole_word: bool,
+    /// Whether a match may run on past the end of its line.
+    crosses_lines: bool,
 }
 
 /// A query made ready to run.
@@ -143,6 +150,28 @@ pub(crate) struct Plan {
 /// Part of a word, for telling a whole word from a piece of one.
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+}
+
+/// Whether `pattern` says where a line ends: it has a line break in it,
+/// or, as a regular expression, `\n`. Only then may a match of it run
+/// from one line into the next; `\s` and the like could take a line's
+/// end too, but are taken to mean the space on one line.
+fn says_line_end(pattern: &str, regex: bool) -> bool {
+    if pattern.contains('\n') {
+        return true;
+    }
+    if !regex {
+        return false;
+    }
+    let mut characters = pattern.chars();
+    while let Some(character) = characters.next() {
+        // What follows a backslash is the one character it escapes, so
+        // `\\n` is a backslash and an `n`.
+        if character == '\\' && characters.next() == Some('n') {
+            return true;
+        }
+    }
+    false
 }
 
 /// How many UTF-16 units `bytes` is as text; what is not UTF-8 counts
@@ -186,7 +215,15 @@ impl TextPattern {
         Ok(Self {
             matcher,
             whole_word,
+            crosses_lines: says_line_end(pattern, regex),
         })
+    }
+
+    /// Whether a match may run on past the end of its line: the
+    /// pattern says where a line ends.
+    #[must_use]
+    pub fn crosses_lines(&self) -> bool {
+        self.crosses_lines
     }
 
     /// Every match in `text`, each as where it starts and ends, in
@@ -203,8 +240,9 @@ impl TextPattern {
     }
 
     /// Where the next match at or after `from` is in `text`: its start
-    /// and its end. A match is on one line, has something in it, and is
-    /// a whole word if that was asked for.
+    /// and its end. A match has something in it, is a whole word if
+    /// that was asked for, and is on one line unless the pattern says
+    /// where a line ends.
     #[must_use]
     pub fn next(&self, text: &[u8], mut from: usize) -> Option<(usize, usize)> {
         while from <= text.len() {
@@ -216,7 +254,7 @@ impl TextPattern {
                 Matcher::Pattern(pattern) => {
                     let found = pattern.find_at(text, from)?;
                     let (start, end) = (found.start(), found.end());
-                    if text[start..end].contains(&b'\n') {
+                    if !self.crosses_lines && text[start..end].contains(&b'\n') {
                         // It ran on into the next line. What of it is on
                         // the line it started on, if anything is.
                         let line_end = start
@@ -277,7 +315,8 @@ impl TextPattern {
     /// Adds to `becomes` what the match at `start` of `text` is
     /// replaced by: `replacement`, with `$1` and the like filled in
     /// from the match's groups if `expands` and this is a regular
-    /// expression. `line_end` is where the match's line ends.
+    /// expression. `line_end` is where the match's line ends, past
+    /// which it is not looked at unless it may run on.
     fn replace(
         &self,
         text: &[u8],
@@ -289,7 +328,12 @@ impl TextPattern {
     ) {
         match &self.matcher {
             Matcher::Pattern(pattern) if expands => {
-                if let Some(groups) = pattern.captures_at(&text[..line_end], start) {
+                let looked_at = if self.crosses_lines {
+                    text.len()
+                } else {
+                    line_end
+                };
+                if let Some(groups) = pattern.captures_at(&text[..looked_at], start) {
                     groups.expand(replacement, becomes);
                 }
             }
@@ -424,6 +468,11 @@ impl Plan {
             if line_end > line_start && text[line_end - 1] == b'\r' {
                 line_end -= 1;
             }
+            // A match that runs on past its line says where it ends.
+            let ends_after = memchr::memrchr(b'\n', &text[start..end]).map(|last| {
+                let lines = memchr::memchr_iter(b'\n', &text[start..end]).count();
+                (line + lines, units(&text[start + last + 1..end]))
+            });
             let end = end.min(line_end.max(start));
             let column = units(&text[line_start..start]);
             let length = units(&text[start..end]);
@@ -448,6 +497,7 @@ impl Plan {
                 text: String::from_utf8_lossy(&text[shown_from..shown_to]).into_owned(),
                 text_column: units(&text[shown_from..start]),
                 replaced: self.replaced(text, start, whole_line_end),
+                end: ends_after,
             });
         }
         found

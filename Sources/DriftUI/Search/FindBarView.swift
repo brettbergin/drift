@@ -2,7 +2,8 @@ import AppKit
 import DriftCore
 
 /// The find bar: under the panes, a field for what to look for, a few
-/// words on how that went, the options, and buttons to step. Asked for
+/// words on how that went, the options (Find in Selection among them),
+/// and buttons to step. Asked for
 /// a replace as well, it has a second row: what to put in a match's
 /// place, and buttons to do it once or everywhere.
 ///
@@ -26,6 +27,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     public let caseButton: ChipButton
     public let wordButton: ChipButton
     public let regexButton: ChipButton
+    public let selectionButton: ChipButton
     public let previousButton: ChipButton
     public let nextButton: ChipButton
     public let closeButton: ChipButton
@@ -52,7 +54,10 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     }
 
     private var chips: [ChipButton] {
-        [caseButton, wordButton, regexButton, previousButton, nextButton, closeButton, replaceButton, replaceAllButton]
+        [
+            caseButton, wordButton, regexButton, selectionButton, previousButton, nextButton, closeButton, replaceButton,
+            replaceAllButton,
+        ]
     }
 
     /// Whether the replace row is there.
@@ -72,6 +77,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
         caseButton = ChipButton("Aa", isSwitch: true, tip: "Match Case", theme: theme)
         wordButton = ChipButton("W", isSwitch: true, tip: "Whole Word", theme: theme)
         regexButton = ChipButton(".*", isSwitch: true, tip: "Regular Expression", theme: theme)
+        selectionButton = ChipButton("Find in Selection", symbol: "text.alignleft", isSwitch: true, theme: theme)
         previousButton = ChipButton("Find Previous", symbol: "chevron.up", theme: theme)
         nextButton = ChipButton("Find Next", symbol: "chevron.down", theme: theme)
         closeButton = ChipButton("Close", symbol: "xmark", theme: theme)
@@ -93,7 +99,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
             addSubview(chip)
             chip.target = self
         }
-        for chip in [caseButton, wordButton, regexButton] { chip.action = #selector(optionPressed(_:)) }
+        for chip in [caseButton, wordButton, regexButton, selectionButton] { chip.action = #selector(optionPressed(_:)) }
         previousButton.action = #selector(previousPressed(_:))
         nextButton.action = #selector(nextPressed(_:))
         closeButton.action = #selector(closePressed(_:))
@@ -113,7 +119,8 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
             caseButton.leadingAnchor.constraint(equalTo: countLabel.trailingAnchor, constant: 8),
             wordButton.leadingAnchor.constraint(equalTo: caseButton.trailingAnchor, constant: 2),
             regexButton.leadingAnchor.constraint(equalTo: wordButton.trailingAnchor, constant: 2),
-            previousButton.leadingAnchor.constraint(equalTo: regexButton.trailingAnchor, constant: 8),
+            selectionButton.leadingAnchor.constraint(equalTo: regexButton.trailingAnchor, constant: 2),
+            previousButton.leadingAnchor.constraint(equalTo: selectionButton.trailingAnchor, constant: 8),
             nextButton.leadingAnchor.constraint(equalTo: previousButton.trailingAnchor),
             closeButton.leadingAnchor.constraint(equalTo: nextButton.trailingAnchor, constant: 4),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -125,7 +132,8 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
             replaceButton.centerYAnchor.constraint(equalTo: replaceBox.centerYAnchor),
             replaceAllButton.centerYAnchor.constraint(equalTo: replaceBox.centerYAnchor),
         ]
-        for view in [countLabel, caseButton, wordButton, regexButton, previousButton, nextButton, closeButton] as [NSView] {
+        for view in [countLabel, caseButton, wordButton, regexButton, selectionButton, previousButton, nextButton, closeButton]
+            as [NSView] {
             constraints.append(view.centerYAnchor.constraint(equalTo: findBox.centerYAnchor))
         }
         NSLayoutConstraint.activate(constraints)

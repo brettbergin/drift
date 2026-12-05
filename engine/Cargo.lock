@@ -110,6 +110,7 @@ dependencies = [
 name = "drift-lsp"
 version = "0.0.1"
 dependencies = [
+ "drift-rope",
  "serde",
  "serde_json",
 ]

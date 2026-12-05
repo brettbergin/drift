@@ -425,9 +425,12 @@ with nothing to do: a gigabyte is searched whole in a tenth of a
 second, so there is no index to keep current. The files are read, not
 mapped: a file is only looked at once per search, and what is open and
 unsaved is searched as it is in the editor. What is being looked for
-is one highlight for the whole engine (slot 0) and the pins are eight
-more (slots 1 to 8), each a kind of mark a viewport's lines carry, so
-every pane of every window draws them from the same place.
+(slot 0) is kept by scope: each window looks as a scope of its own,
+and its panes draw only that scope's (`drift_viewport_for`). The pins
+are eight more (slots 1 to 8), everyone's. Each is a kind of mark a
+viewport's lines carry, so every pane draws them from the same place.
+A match runs across lines only when the pattern says where a line
+ends: a line break in the text, or `\n` in a regular expression.
 
 ### 7.6 Navigation and LSP (M7)
 
@@ -466,6 +469,12 @@ As built so far, the half that needs no server:
   less than the search finds and no more exact.
 - Back and Forward (`JumpList`) work as a browser's do. A place is a
   line of a file; it does not follow edits made above it.
+- The breadcrumbs (`Breadcrumbs`) are a bar between the tabs and the
+  panes: the folders down to the file in front, the file, and the
+  things in it the caret is inside, from the outline, which says
+  where each thing starts and ends. A heading's section ends at the
+  next heading as high. Clicking a thing goes to it; clicking a
+  folder or the file lists what is beside it.
 
 As built, the engine's half of the client:
 
@@ -480,10 +489,18 @@ As built, the engine's half of the client:
   for (`lsp.poll`). Three threads to a server, beside the one that
   types: one reads, one writes, one keeps the last of what it
   complains of. Only `lsp.wait` waits, and it is for tests.
-- **A server is shown the whole text**, each time events are asked for
-  and before anything is asked of it. Sending only what changed is not
-  built. What is said before a server has answered its introduction is
-  held, and sent in order once it has.
+- **A server is told what changed**, each time events are asked for
+  and before anything is asked of it: only the stretch that changed,
+  if it says it can take that (`textDocumentSync` change 2), and the
+  whole text if not. What changed is found by setting the text the
+  server has beside the text as it is (`drift-lsp`'s `sync`), so it
+  does not matter what made the edits. What is said before a server
+  has answered its introduction is held, and sent in order once it
+  has.
+- **A server that dies is started again**, a little later each time,
+  and shown again what it had been shown. One that dies too often in
+  a short while is left dead and said once to have failed; one drift
+  lets go of stays gone.
 - **A server is named by its pack** (`[lsp]`, `docs/packs.md`), looked
   for in the project and then on the search path the shell gives, and
   started once for a folder however many documents it serves. One that
@@ -1194,14 +1211,29 @@ Done, each with tests written first:
   folds what is indented under it, and a closing brace on a line of
   its own stays in view. Where indentation says nothing, a pack names
   what folds in `queries/folds.scm`: a Markdown section, a TOML table.
+- Folds in the session: each pane's, and each tab's that no pane
+  shows, are kept as the lines they were under and folded again when
+  the window comes back. A line past the end of the file, or one that
+  no longer starts anything, is passed over.
+- Fold on what is folded already folds what is around it, so that
+  pressing it again and again folds further and further out; on what
+  nothing is around, it does nothing.
+- `locals` queries are read: a use of a name declared in a scope it
+  is in is colored as the declaration is, so a parameter's uses are
+  the parameter's color whatever the name looks like (`MAX_SIZE` as a
+  parameter is not a constant), and the same name outside is not.
+  Python, JavaScript, TypeScript, TSX, and Rust have one; Python's and
+  Rust's are drift's own, their grammars having none. A parameter is
+  painted as a variable, as a language server's are. Only what is in
+  some scope, within 16 KB above what is on screen, is looked at.
 
 Still owed:
-- **Folds are not kept.** A session does not record them, and a file
-  read again from disk comes back unfolded.
-- **Fold on what is already folded does nothing**; it does not go on
-  to fold what is around it.
-- **`locals` queries** (telling a parameter from any other name by
-  where it was declared) are not read; the plan's layout lists them.
+- **Folds are kept only as the outermost ones.** Folds inside a fold
+  are not in the session, so unfolding one that came back shows what
+  is in it unfolded. A file read again from disk comes back unfolded.
+- **A parameter has no role of its own**, so a theme cannot color one
+  apart from any other variable; locals show only where a name's
+  spelling would have made it something else.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1235,6 +1267,13 @@ Done, each with tests written first unless its commit says otherwise:
 - Open Recent (Control+R), and the session: a window comes back on
   its folder with its tabs, the tab each pane showed, and every
   document that was never saved.
+- A tab that no pane shows comes back with its caret, its scroll, and
+  its folds where they were, when it is next shown.
+- The tree's edge drags, to make it wider or narrower (120 to 600
+  points at the usual size, and bigger with the text as the usual
+  width is), and the session keeps which folders were open in the
+  tree and how wide it was dragged to. A folder that has gone since
+  is left closed, and a width from outside is brought within bounds.
 - Dragging tabs. A tab dragged along its bar goes in the gap it is
   let go at (`TabOrder` does the counting). Let go of over another
   drift window's tab bar, where its bar would be while it has one tab,
@@ -1261,11 +1300,9 @@ Still owed:
 - **Detectors declared by packs.** Each kind of project is a detector
   written in Rust; a pack cannot add one.
 - **The tree only opens files.** No new file, rename, move, or delete
-  from it, and nothing can be dragged. Which folders were open in it
-  is not in the session, and its width is fixed.
+  from it, and nothing can be dragged into or out of it.
 - **A tab cannot be dragged out to a window of its own**, onto the
-  desktop; only to a window that is there. A tab that is not showing
-  in any pane comes back at its top.
+  desktop; only to a window that is there.
 - **A task is not a terminal.** It is typed to a line at a time, with
   no terminal of its own (a program that asks whether it has one is
   told no, and one that draws a screen cannot); a background color is
@@ -1314,18 +1351,38 @@ Done, each with tests written first:
   search panel what that is looking for, stays picked out in every
   file in a color of its own, eight at once. Each has a chip in the
   status line; clicking it lets go of the pin.
+- Pins outlive the app: the session keeps them, and they come back in
+  the slots they had. It keeps which of the tree, the search panel,
+  and the changes a window on a folder showed down its side, too. What
+  the search panel was asking for is not kept, so it comes back empty.
+- Each window its own: what a window's find bar or search panel looks
+  for is picked out in that window's panes and no other's. In a
+  window the two keep their own; the one used last is picked out
+  (stepping through the bar's matches is using it), and putting it
+  away brings back the other's.
+- Find in Selection (Cmd+Option+L, or the switch on the find bar):
+  the bar finds, replaces, and picks out only in what was selected
+  when it was turned on, which follows the edits. With nothing
+  selected it stays off.
+- Across lines: a pattern that says where a line ends, a line break
+  pasted into the field (or typed with Option-Return), or `\n` in a
+  regular expression, matches across lines: in the find bar, on
+  screen, and in the search of a folder and its replace, within `make
+  bench`'s limits. A result across lines is listed on its first line
+  and shown selected whole. `\s` and the like keep to one line.
 
 Still owed:
-- **Pins do not outlive the app.** The session does not record them,
-  nor which of the tree and the search panel a window showed.
-- **One thing is looked for at a time, in the whole app.** The find
-  bar and the search panel, in any window, share one highlight: the
-  one typed in last has it.
 - **A replace across files cannot be undone from drift**, only by git
   or by hand, and it is all of the results or none: a result or a file
   cannot be left out of it, except by a glob.
-- **A match never crosses lines**, in a document or across a folder,
-  and a find cannot be kept to the selection.
+- **Find in Selection is plain.** What it keeps to is not shaded, and
+  it stays with the document it was turned on in: in another, the bar
+  finds nothing until it is turned off and on again.
+- **A match across lines has edges.** On screen it is marked only if
+  it starts less than 64 KB above what is shown. A folder's files are
+  searched as they are on disk, so in a file with Windows line endings
+  `\n` does not match (`\r\n` does); a document is searched with them
+  as `\n`.
 - **Results go stale.** They are as the files were when the search
   ran, until what is asked for changes; there is no history of
   searches.
@@ -1396,11 +1453,14 @@ trips; against real Python and TypeScript servers, go to definition,
 references, and call hierarchy work in fixture projects; with no server
 the symbol index still answers.
 
-Built, with the second clause of the exit unmet (the real Python and
-TypeScript servers, below). Built first: the symbol index, and the
+Built to its exit. The second clause, the real Python and TypeScript
+servers, was met on 2026-12-04 with both installed into a folder of
+their own for the run (below). Built first: the symbol index, and the
 commands that go by it alone (`go.definition`, F12 or a click with Command held;
 `go.references`, Shift+F12; `go.symbol_in_folder`, Cmd+Opt+O;
-`go.back` and `go.forward`, Ctrl+- and Ctrl+Shift+-). The last clause
+`go.back` and `go.forward`, Ctrl+- and Ctrl+Shift+-). Each window's
+jump list is kept in the session, so Back goes where it went before
+drift quit. The last clause
 of the exit is met: with no server the index answers. Looked at in the
 running app on a folder of a Python, a Rust, and a TypeScript file:
 the list of the folder's symbols narrowed as typed, Go to Definition
@@ -1416,7 +1476,12 @@ tokens; and so do the things a server asks of its client. Against the
 real servers this Mac has: clangd went to a definition, listed four
 uses, named both callers of a function, said what a name is, renamed a
 function in four places, and reported an undeclared name at its line
-and column; sourcekit-lsp went to a definition.
+and column; sourcekit-lsp went to a definition. pyright and
+typescript-language-server, each installed for the run, did what
+clangd did: went to a definition, listed four uses, named the caller
+of a function, said what a name is, offered a name after three of its
+letters, renamed a function in four places, and reported an
+undeclared name at its line and column.
 
 Built, in the editor (section 7.6): a window on a folder starts the
 servers its files' packs name. What one finds wrong is underlined,
@@ -1445,19 +1510,76 @@ Rename, quick fix, formatting,
 callers, the problems list, and semantic colors have not been looked
 at in the running app; tests drive them against the scripted server.
 
+Built, in the editor: the breadcrumbs (section 7.6), with tests
+written first. The outline now says where all of each thing starts
+and ends, and whether a parse is still owed. A bar under the tabs
+says where the caret is: the folders from the window's folder, the
+file, and the things the caret is inside. It follows the caret and
+the tab in front, asks for the outline again a moment after typing
+stops, gives way at its start when narrow, and grows with the text.
+Clicking a thing goes to its name, and Back comes back; clicking a
+folder or the file lists what is in its folder. A document that is no
+file has no bar, nor does a Quick Edit window. Looked at in the
+running app, on drift's own folder with a Swift file open: the bar
+read `Sources > DriftUI > Editor > BreadcrumbBarView.swift >
+BreadcrumbBarView > crumbFrames`, and after seven presses of Cmd+= it
+was taller with bigger words, and the folders had given way to a mark
+at its start.
+
+Done since, each with tests written first:
+- **Only what changed is sent**, to a server that says it can take
+  that; one that does not is sent the whole text, as before. A change
+  is told as the stretch of the server's text it replaces, counted in
+  the encoding agreed with the server, and never starts or ends inside
+  a character or a `\r\n`. Edits at several places at once are told
+  as one stretch, from the first to the last. A text holding a `\r`
+  on its own, which ends a line for a server and not for the editor,
+  is sent whole until it has none. A test applies what is sent, the
+  way the protocol says, to random text edited at random in every
+  encoding, and another does the same end to end against the scripted
+  server with undos and two cursors.
+- **A server's own trigger characters are read.** Completions are
+  asked for after the keys its `completionProvider` lists, and
+  signature help after those its `signatureHelpProvider` lists, and
+  after its `retriggerCharacters` while one is shown. A server that
+  lists none for either keeps the keys drift used before: `.`, and
+  `(` and `,`.
+- **A server that dies is started again**, under the same number,
+  after 0.2 s, then 0.4 s, then 0.8 s, and shown again every document
+  it had been shown, as each is now. A fourth death within a minute
+  leaves it dead, and that is said once in the status line, as a
+  death was before. A server drift lets go of (`lsp.stop`, closing its
+  folder, Restart Language Servers) is not started again.
+
 Still owed by the client:
-- **Python and TypeScript, which the exit names, have never run.**
-  Neither server is on this Mac, and drift does not fetch servers. The
-  tests are written (`tests/lsp_real.rs`) and say they were skipped,
-  with the command to install each: `npm install -g pyright` and
-  `npm install -g typescript-language-server typescript`. Until they
-  run, that clause of the exit is not met.
+- **Python and TypeScript run only where their servers are
+  installed.** They ran on 2026-12-04, on this Mac, against pyright
+  1.1.414 and typescript-language-server 6.1.0 with TypeScript 6.0.3,
+  installed into a folder outside the repository rather than globally:
+
+  ```sh
+  npm install --prefix ~/lsp-servers pyright typescript-language-server typescript@6
+  make grammars
+  PATH=~/lsp-servers/node_modules/.bin:$PATH \
+    cargo test --manifest-path engine/Cargo.toml -p drift-kernel --test lsp_real
+  ```
+
+  All of `tests/lsp_real.rs` passed: definition, references, and
+  incoming calls, as the exit asks, and hover, completion, rename, and
+  diagnostics, for each. TypeScript 7, which `npm install typescript`
+  now gives, has no `tsserver.js`, and typescript-language-server
+  will not start beside it, so the packs' install command names
+  TypeScript 6. Without the servers on the search path, as in `make
+  check`, the tests say they were skipped and pass; nothing runs them
+  on a schedule, so a server's next release is not tried until someone
+  does this again.
 - **sourcekit-lsp was asked only for a definition.** Its uses and
   callers come from an index a build writes, which no test waits for.
-- **The whole text is sent on every change.** For a megabyte that is a
-  megabyte each time; only what changed should be.
-- **A server that dies stays dead** until it is restarted by hand
-  (`lsp.restart`).
+- **Columns are counted in UTF-16 only.** It is all drift offers a
+  server, since the editor counts that way and every position a
+  server gives is read as UTF-16. Offering UTF-8, which some servers
+  prefer, needs every position in every answer read in what was
+  agreed; what is sent on a change already can be.
 - **An edit that makes, renames, or deletes a file is refused**, and
   says so.
 - **Text with no grammar gets no semantic colors**, only text a pack's
@@ -1468,9 +1590,6 @@ Still owed by the client:
 Still owed by the editor's use of servers:
 - **A file opened on its own gets no server**, and neither does a
   Quick Edit window. Only the files of a window's folder do.
-- **A server's own trigger characters are not read.** Signature help
-  is asked for after `(` and `,`, and completions after `.` and as a
-  name is typed, whatever the server says sets it off.
 - **A completion shows its name, its kind, and what the server puts
   beside it, not its documentation.**
 - **A hover is plain text.** Markdown's marks are taken off, not
@@ -1481,12 +1600,17 @@ Still owed by the editor's use of servers:
   missing or has stopped is said once in the status line.
 
 Still owed by the half that needs no server:
-- **Peek and breadcrumbs.** Neither is built. The outline knows where
-  a thing's name is and not where the thing ends, which breadcrumbs
-  need.
+- **Peek is not built.**
+- **The breadcrumbs know only what the outline knows.** A Rust `impl`
+  block is not in it, so a method's crumbs skip it; a thing's crumb
+  goes to it and does not list what is beside it, as a folder's does;
+  and the mark that stands for crumbs that gave way cannot be clicked.
+  The bar cannot be put away.
 - **A place does not follow edits.** Back goes to the line a jump was
   made from by its number; lines added above it since move what is
-  there.
+  there. The jump list is in the session, so the same is true of a
+  file changed between runs. Only places in files are kept: a place in
+  a document that was never saved is not.
 - **The list of symbols does not refill while the folder is still
   being read.** It asks again when you type, as the file finder does.
 - **The index is never measured.** `make bench` does not hold it to a
@@ -1567,6 +1691,28 @@ Push were not tried (this repository had no remote then), nor anything
 that stashes, switches, deletes, or makes a worktree here; tests do
 all of those in repositories of their own.
 
+Done since, each with tests written first; not yet looked at in the
+running app:
+- A remote's branch is told from the remote's own name. The engine
+  says which configured remote each of a remote's branches is on (the
+  longest whose name and a `/` start it), so Switch Branch on
+  `team/origin/idea` checks out `idea`, not `origin/idea`.
+- A commit's message can have more than one line. In the changes
+  panel Option-Return starts the next line and the field grows to
+  show up to eight; Return still commits, and git gets the message as
+  typed, its body under its first line. The down arrow goes down the
+  lines, and from the last into the list.
+- The tree marks what has changed: a dot at the end of each row git
+  says is new (green), changed (blue), or going (red), in the look's
+  change colours. A folder has one if anything in it has changed, as
+  that has if it is all one way, and blue if not; a file that is gone
+  has no row, so its folders say so. Which mark a row has is decided
+  in DriftCore (`TreeMarks`).
+- While a fetch, a pull, or a push runs the status line says so
+  ("Fetching...", "Pulling...", "Pushing main..."), before anything
+  else said there, until it is done or refused. Typing does not take
+  it away.
+
 Still owed by the editor's use of git:
 - **There is no view of a file's changes**, and what is staged cannot
   be unstaged a change at a time: both are in the engine.
@@ -1586,13 +1732,6 @@ Still owed by the editor's use of git:
   from a window, though the engine can do both.
 - **A stash is made with git's own words for it**, and a list of
   stashes does not say what each holds.
-- **Nothing is said while a fetch, a pull, or a push runs**: the
-  status line says when it is done.
-- **A remote's branch is told from its name**: what follows the first
-  `/` is taken as the branch, which is wrong for a remote whose own
-  name has a `/` in it.
-- **A commit's message is one line.**
-- **The tree does not show which files have changed.**
 - **Nothing turns git off**: there is no setting for it.
 - **A window on a folder inside a repository does not see a commit
   made in a terminal** until it comes to the front: the folder it

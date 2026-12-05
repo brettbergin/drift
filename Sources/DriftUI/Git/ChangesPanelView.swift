@@ -300,6 +300,7 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
     public init(theme: EditorTheme) {
         self.theme = theme
         messageBox = BoxedField(placeholder: "Message for a commit", theme: theme)
+        messageBox.takesLines = true
         commitButton = ChipButton("Commit", tip: "Commit what is staged", theme: theme)
         list = ChangesListView(theme: theme)
         super.init(frame: .zero)
@@ -380,14 +381,30 @@ public final class ChangesPanelView: NSView, NSTextFieldDelegate {
         onCommit?()
     }
 
-    /// Return commits; the down arrow goes into the list; Escape gives
-    /// the editor the keyboard.
-    public func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+    /// Sets what the message says, and fits the field to its lines.
+    func setMessage(_ message: String) {
+        messageField.stringValue = message
+        messageBox.fitLines()
+    }
+
+    /// The field grows and shrinks with the lines typed.
+    public func controlTextDidChange(_: Notification) {
+        messageBox.fitLines()
+    }
+
+    /// Return commits, and Option-Return starts the message's next
+    /// line; the down arrow goes into the list from its last line;
+    /// Escape gives the editor the keyboard.
+    public func control(_: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch NSStringFromSelector(selector) {
         case "insertNewline:":
             onCommit?()
             return true
         case "moveDown:":
+            let text = textView.string as NSString
+            let caret = textView.selectedRange().location
+            guard text.range(of: "\n", range: NSRange(location: caret, length: text.length - caret)).location == NSNotFound
+            else { return false }
             enterList()
             return true
         case "cancelOperation:":

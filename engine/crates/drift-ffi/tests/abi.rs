@@ -5,7 +5,7 @@ use std::ffi::{CStr, CString};
 use drift::{
     DriftLine, DriftRowEstimate, DriftViewport, drift_abi_version, drift_engine_free,
     drift_engine_new, drift_engine_version, drift_line_slice, drift_row_estimate, drift_send,
-    drift_viewport,
+    drift_viewport, drift_viewport_for,
 };
 use serde_json::{Value, json};
 
@@ -591,4 +591,38 @@ fn a_slice_of_nothing_is_refused_not_crashed() {
     }
     assert_eq!(lent_text(&slice), "wo");
     assert_eq!((slice.start, slice.length, slice.is_long), (1, 3, false));
+}
+
+#[test]
+fn a_viewport_drawn_for_a_scope_marks_what_that_scope_looks_for() {
+    let engine = Handle::new();
+    let view = engine.result("doc.new", json!({"text": "alpha beta\n"}))["view"]
+        .as_u64()
+        .expect("a view");
+    engine.result(
+        "highlight.set",
+        json!({"slot": 0, "scope": 5, "pattern": "beta"}),
+    );
+    let marks = |scope: Option<u64>| {
+        let mut viewport = DriftViewport::default();
+        // SAFETY: a live engine and a place for the answer.
+        let filled = unsafe {
+            match scope {
+                Some(scope) => drift_viewport_for(engine.0, scope, view, 0, 1, &mut viewport),
+                None => drift_viewport(engine.0, view, 0, 1, &mut viewport),
+            }
+        };
+        assert!(filled);
+        // SAFETY: `line_count` lines, borrowed until the next viewport.
+        let line = unsafe { &*viewport.lines };
+        // SAFETY: `marks` holds `mark_count` entries for as long.
+        let marks = unsafe { std::slice::from_raw_parts(line.marks, line.mark_count as usize) };
+        marks
+            .iter()
+            .map(|mark| (mark.start, mark.end))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marks(Some(5)), vec![(6, 10)]);
+    assert_eq!(marks(Some(6)), vec![], "another scope's is not drawn");
+    assert_eq!(marks(None), vec![], "nor is it in scope 0's");
 }
