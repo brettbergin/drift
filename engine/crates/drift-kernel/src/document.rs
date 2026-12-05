@@ -298,7 +298,8 @@ impl Document {
     }
 
     /// Colors `viewport`, which holds lines of this document: from its
-    /// tree if it has one, and as any text is colored if it does not.
+    /// tree if it has one, and as any text is colored if it does not;
+    /// and either way, with what a language server says its names are.
     pub fn paint(&self, viewport: &mut Viewport, languages: &mut Languages) {
         let text = self.buffer.text();
         match self.syntax.borrow_mut().as_mut() {
@@ -318,7 +319,18 @@ impl Document {
                 viewport.paint(&spans);
                 viewport.pending = syntax.pending();
             }
-            None => viewport.paint_generic(),
+            None => {
+                // Text no grammar colors is colored as any text is,
+                // and over that goes what a language server says, if
+                // one has said.
+                let tokens = self.token_spans(&viewport.byte_range());
+                if tokens.is_empty() {
+                    viewport.paint_generic();
+                } else {
+                    let spans = overlaid(viewport.generic_spans(), tokens);
+                    viewport.paint(&spans);
+                }
+            }
         }
     }
 
