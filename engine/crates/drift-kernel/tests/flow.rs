@@ -535,3 +535,168 @@ fn what_is_looked_for_can_be_asked() {
     );
     assert_eq!(languages[3]["family"], "javascript");
 }
+
+#[test]
+fn a_script_with_no_extension_is_read_by_what_its_first_line_runs() {
+    let tree = app();
+    tree.write(
+        "bin/serve",
+        "#!/usr/bin/env python3\nimport sys\n\n\ndef main():\n    eval(sys.argv[1])\n",
+    );
+    tree.write(
+        "bin/start",
+        "#!/usr/bin/env node\nfunction main() {\n  eval(process.argv[2]);\n}\n",
+    );
+    // Neither of these says it is a program a catalog knows.
+    tree.write(
+        "LICENSE",
+        "request.args and eval(sys.argv) are words here.\n",
+    );
+    tree.write("bin/build", "#!/bin/sh\neval \"$1\"\n");
+    let (mut engine, workspace) = tree.open();
+    let found = looked(&mut engine, workspace, json!({}));
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(
+        found["files"], 4,
+        "the two with names a catalog knows, and the two scripts: {found}"
+    );
+    assert_eq!(found["read"], 4);
+    let mut all = told(&found);
+    all.sort();
+    assert_eq!(
+        all,
+        [
+            vec![
+                "app.py:6 Flask request data",
+                "calls run_query at app.py:7",
+                "store/db.py:1 SQL execution"
+            ],
+            vec!["bin/serve:5 Command line", "bin/serve:5 Code evaluation"],
+            vec!["bin/start:2 Command line", "bin/start:2 Code evaluation"],
+        ]
+    );
+}
+
+#[test]
+fn a_file_that_has_not_changed_is_not_read_through_again() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let first = looked(&mut engine, workspace, json!({}));
+    assert_eq!((&first["read"], &first["parsed"]), (&json!(2), &json!(2)));
+    assert_eq!(told(&first).len(), 1);
+
+    // Nothing changed: what was found in each file the look before is
+    // what is found now, and no file is parsed.
+    let again = looked(&mut engine, workspace, json!({}));
+    assert_eq!((&again["read"], &again["parsed"]), (&json!(2), &json!(0)));
+    assert_eq!(again["paths"], first["paths"]);
+
+    // One file changed on disk: that one is parsed, and what is found
+    // is as the file is now.
+    tree.write("store/db.py", "def run_query(q):\n    return q\n");
+    let changed = looked(&mut engine, workspace, json!({}));
+    assert_eq!(
+        (&changed["read"], &changed["parsed"]),
+        (&json!(2), &json!(1))
+    );
+    assert!(told(&changed).is_empty(), "the query is gone");
+    tree.write("store/db.py", DB);
+    let back = looked(&mut engine, workspace, json!({}));
+    assert_eq!(back["parsed"], 1);
+    assert_eq!(back["paths"], first["paths"]);
+
+    // Text that is open and not saved is its own text: parsed when it
+    // is first seen, and not again while it stays as it is.
+    let doc = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.path("app.py")}),
+    )["id"]
+        .as_u64()
+        .expect("an id");
+    let start = APP.find("db.run_query(q)").expect("the call") as u64;
+    run(
+        &mut engine,
+        "edit.replace",
+        json!({"doc": doc, "start": start, "end": start + "db.run_query(q)".len() as u64, "text": "render(q)"}),
+    );
+    let unsaved = looked(&mut engine, workspace, json!({}));
+    assert_eq!(unsaved["parsed"], 1);
+    assert!(told(&unsaved).is_empty());
+    assert_eq!(looked(&mut engine, workspace, json!({}))["parsed"], 0);
+    run(&mut engine, "edit.undo", json!({"doc": doc}));
+    let undone = looked(&mut engine, workspace, json!({}));
+    assert_eq!(undone["parsed"], 1);
+    assert_eq!(undone["paths"], first["paths"]);
+}
+
+#[test]
+fn what_was_read_before_is_not_kept_when_the_rules_change() {
+    let tree = app();
+    tree.write("app.py", "def handle(message):\n    audit(read_queue())\n");
+    let (mut engine, workspace) = tree.open();
+    assert!(told(&looked(&mut engine, workspace, json!({}))).is_empty());
+    assert_eq!(looked(&mut engine, workspace, json!({}))["parsed"], 0);
+    for (name, what) in [("read_queue", "source"), ("audit", "sink")] {
+        run(
+            &mut engine,
+            "flow.mark",
+            json!({"workspace": workspace, "name": name, "as": what}),
+        );
+    }
+    // The files are as they were, and what is looked for in them is
+    // not: each is read through again.
+    let marked = looked(&mut engine, workspace, json!({}));
+    assert_eq!(marked["parsed"], 2);
+    assert_eq!(
+        told(&marked),
+        [["app.py:1 read_queue (marked)", "app.py:1 audit (marked)"]]
+    );
+    assert_eq!(looked(&mut engine, workspace, json!({}))["parsed"], 0);
+}
+
+#[test]
+fn a_folder_of_many_files_is_read_whole_and_in_the_order_of_its_paths() {
+    // Enough files that they are read several at a time.
+    let mut files: Vec<(String, String)> = Vec::new();
+    for number in 0..120 {
+        files.push((
+            format!("routes/route_{number:03}.py"),
+            format!(
+                "from store.save_{number:03} import keep_{number:03}\n\n\ndef route_{number:03}():\n    keep_{number:03}(request.args)\n"
+            ),
+        ));
+        files.push((
+            format!("store/save_{number:03}.py"),
+            format!("def keep_{number:03}(value):\n    cursor.execute(value)\n"),
+        ));
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let tree = Tree::new(&borrowed);
+    let (mut engine, workspace) = tree.open();
+    let found = looked(&mut engine, workspace, json!({}));
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(
+        (&found["files"], &found["read"], &found["parsed"]),
+        (&json!(240), &json!(240), &json!(240))
+    );
+    let all = told(&found);
+    assert_eq!(all.len(), 120);
+    for (number, path) in all.iter().enumerate() {
+        assert_eq!(
+            path,
+            &[
+                format!("routes/route_{number:03}.py:4 Flask request data"),
+                format!("calls keep_{number:03} at routes/route_{number:03}.py:4"),
+                format!("store/save_{number:03}.py:1 SQL execution"),
+            ],
+            "each route's own, in the order of the routes"
+        );
+    }
+    let again = looked(&mut engine, workspace, json!({}));
+    assert_eq!(again["parsed"], 0);
+    assert_eq!(again["paths"], found["paths"]);
+}

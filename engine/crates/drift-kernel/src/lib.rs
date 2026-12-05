@@ -158,6 +158,10 @@ pub struct Engine {
     /// The looks for flows that are under way or over and not let go
     /// of, each with the folder it is a look through.
     flows: BTreeMap<u64, (u64, flow::Look)>,
+    /// What the last look through each folder found in each of its
+    /// files, by the folder's id: a file that has not changed is not
+    /// read through again.
+    flow_kept: BTreeMap<u64, flow::KeptFiles>,
 }
 
 impl Default for Engine {
@@ -184,6 +188,7 @@ impl Engine {
             lsp: lsp::Lsp::default(),
             git: git::GitWork::default(),
             flows: BTreeMap::new(),
+            flow_kept: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()

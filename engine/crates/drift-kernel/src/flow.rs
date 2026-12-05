@@ -5,7 +5,8 @@
 //!   once; `flow.poll` says how it is getting on, and hands over what
 //!   was found once it is done. A folder has one look at a time:
 //!   starting another calls off the one before. Text that is open and
-//!   not saved is read as it is, not as it is on disk.
+//!   not saved is read as it is, not as it is on disk. A file whose
+//!   text is as it was the look before is not read through again.
 //! - `flow.export` writes what a look found as Markdown or as SARIF.
 //! - A folder's own rules are in `.drift/flow.toml`, read over the
 //!   packs' each time a look starts. `flow.mark` adds a rule to it,
@@ -17,13 +18,15 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Bounds, Catalogs, File, Found, Project, Readers, Rule, markdown, paths, sarif, shown,
+    Bounds, Catalogs, File, Found, Kept, Project, Readers, Rule, Told, markdown, paths_told, sarif,
+    shown,
 };
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
@@ -47,6 +50,9 @@ struct Progress {
     /// How many files it has to read, and how many it has.
     files: usize,
     read: usize,
+    /// How many of them it read through: the rest were as they were
+    /// the look before.
+    parsed: usize,
     done: bool,
     cancelled: bool,
     found: Found,
@@ -72,6 +78,32 @@ impl Shared {
         });
         self.done.notify_all();
     }
+}
+
+/// What a look through a folder found in each of its files, for the
+/// look after it.
+pub(crate) type KeptFiles = Arc<Mutex<Kept>>;
+
+/// How much of a file with no ending to its name is read to see
+/// whether it is a script, and of what language.
+const SCRIPT_START_BYTES: u64 = 512;
+
+/// How the file at `path` under `root` begins, if it begins as a
+/// script does, with `#!`: enough of it to tell its language by.
+fn script_start(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> Option<String> {
+    let start = match unsaved.get(path) {
+        Some(text) => text.chars().take(SCRIPT_START_BYTES as usize).collect(),
+        None => {
+            let mut start = Vec::new();
+            fs::File::open(root.join(path))
+                .ok()?
+                .take(SCRIPT_START_BYTES)
+                .read_to_end(&mut start)
+                .ok()?;
+            String::from_utf8_lossy(&start).into_owned()
+        }
+    };
+    start.starts_with("#!").then_some(start)
 }
 
 /// A look through a folder, under way or over.
@@ -104,55 +136,100 @@ fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>) {
     }
 }
 
-/// Reads `files`, which are paths from `root`, and finds the paths
-/// through them. `unsaved` is the text of those that are open in an
-/// editor and not saved.
-fn look(
-    root: &Path,
-    files: &[String],
+/// What a look has to go by.
+struct Asked {
+    /// The folder's root, which the files' paths are from.
+    root: PathBuf,
+    /// The folder's files, as paths from its root.
+    files: Arc<Vec<String>>,
     packs: Packs,
-    unsaved: &HashMap<String, String>,
-    bounds: &Bounds,
-    shared: &Shared,
-) {
-    let mut languages = Languages::new(packs);
-    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
-    let mut readers = Readers::new(catalogs);
-    let text_of = |path: &str| {
-        unsaved
+    /// The text of the files that are open in an editor and not
+    /// saved.
+    unsaved: HashMap<String, String>,
+    bounds: Bounds,
+    kept: KeptFiles,
+}
+
+impl Asked {
+    fn text_of(&self, path: &str) -> Option<String> {
+        self.unsaved
             .get(path)
             .cloned()
-            .or_else(|| fs::read_to_string(root.join(path)).ok())
-    };
-    let wanted: Vec<&String> = files
+            .or_else(|| fs::read_to_string(self.root.join(path)).ok())
+    }
+}
+
+/// Reads the folder's files: those of a language that has a catalog,
+/// by their names, and scripts with no ending to their names by what
+/// their first line says runs them. None if the look was called off,
+/// which it has then said.
+fn read(asked: &Asked, shared: &Shared) -> Option<(Vec<Arc<File>>, Vec<String>)> {
+    let mut languages = Languages::new(asked.packs.clone());
+    let (catalogs, mut problems) = catalogs_for(&asked.root, languages.packs());
+    let mut readers = Readers::new(catalogs);
+    let wanted: Vec<(String, String)> = asked
+        .files
         .iter()
-        .filter(|path| readers.reads(&languages, path))
+        .filter_map(|path| {
+            let named = languages
+                .packs()
+                .detect(Some(Path::new(path)), "")
+                .is_some();
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let start = if named || name.trim_start_matches('.').contains('.') {
+                String::new()
+            } else {
+                script_start(&asked.root, path, &asked.unsaved)?
+            };
+            let language = readers.language(&languages, path, &start)?;
+            Some((path.clone(), language))
+        })
         .collect();
     shared.change(|progress| progress.files = wanted.len());
-    let mut read: Vec<File> = Vec::new();
-    for path in wanted {
-        if shared.cancelled.load(Ordering::Relaxed) {
-            shared.finish(|progress| progress.cancelled = true);
-            return;
-        }
-        if let Some(text) = text_of(path)
-            && let Some(file) = readers.read(&mut languages, path, &text)
-        {
-            read.push(file);
-        }
-        shared.change(|progress| progress.read += 1);
+    let read = {
+        // One look at a time reads a folder: a look that was called
+        // off stops at its next file, and this one waits that long.
+        let mut kept = asked.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        readers.read_all(
+            &mut languages,
+            &wanted,
+            &|path| asked.text_of(path),
+            &mut kept,
+            &|| {
+                shared.change(|progress| progress.read += 1);
+                !shared.cancelled.load(Ordering::Relaxed)
+            },
+        )
+    };
+    if read.stopped || shared.cancelled.load(Ordering::Relaxed) {
+        shared.finish(|progress| progress.cancelled = true);
+        return None;
     }
-    let mut found = paths(&read, bounds);
+    shared.change(|progress| progress.parsed = read.parsed);
+    problems.extend(readers.take_problems());
+    problems.extend(languages.take_problems());
+    Some((read.files, problems))
+}
+
+/// Finds the paths through `files`, which were read, with what a
+/// language server said of who calls whom in them, and says the look
+/// is over.
+fn search(
+    asked: &Asked,
+    files: &[Arc<File>],
+    told: &[Told],
+    problems: Vec<String>,
+    shared: &Shared,
+) {
+    let mut found = paths_told(files, told, &asked.bounds);
     // The line of each hop, from the few files the paths go through.
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     found.show(|file, line| {
         let text = texts
             .entry(file.to_string())
-            .or_insert_with(|| text_of(file));
+            .or_insert_with(|| asked.text_of(file));
         text.as_deref()?.lines().nth(line as usize).map(shown)
     });
-    problems.extend(readers.take_problems());
-    problems.extend(languages.take_problems());
     shared.finish(|progress| {
         progress.found = found;
         progress.problems = problems;
@@ -225,16 +302,27 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         folder.is_indexing(),
     );
     let packs = engine.languages.borrow().packs().clone();
+    let kept = engine.flow_kept.entry(workspace).or_default().clone();
+    let asked = Asked {
+        root: root.clone(),
+        files,
+        packs,
+        unsaved,
+        bounds,
+        kept,
+    };
     let shared = Arc::new(Shared {
         cancelled: AtomicBool::new(false),
         progress: Mutex::new(Progress::default()),
         done: Condvar::new(),
     });
-    let (running, from) = (shared.clone(), root.clone());
+    let running = shared.clone();
     let spawned = thread::Builder::new()
         .name("drift-flow".to_owned())
         .spawn(move || {
-            look(&from, &files, packs, &unsaved, &bounds, &running);
+            if let Some((files, problems)) = read(&asked, &running) {
+                search(&asked, &files, &[], problems, &running);
+            }
         });
     if spawned.is_err() {
         // No thread to be had: a look that found nothing, and says so.
@@ -266,6 +354,7 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "cancelled": progress.cancelled,
         "files": progress.files,
         "read": progress.read,
+        "parsed": progress.parsed,
         "paths": progress.found.paths,
         "truncated": progress.found.truncated,
         "problems": progress.problems,
