@@ -12,6 +12,14 @@
 //!   and `flow.catalog` says what is being looked for.
 //! - `flow.wait` is for tests.
 //!
+//! A look can be told what a language server said calls reach
+//! (`calls`): those calls are taken to reach that and nothing else,
+//! and the rest are worked out by name. The look does not ask a server
+//! itself: servers are the main thread's, and are asked only about
+//! documents they have been shown, so the shell asks
+//! (`lsp.call_hierarchy`, `lsp.outgoing_calls`) and hands the answers
+//! over when it starts the look.
+//!
 //! What is found is `drift-flow`'s to say. It is reachability, not
 //! proof.
 
@@ -23,7 +31,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Bounds, Catalogs, File, Found, Project, Readers, Rule, markdown, paths, sarif, shown,
+    Bounds, Catalogs, Defined, File, Found, Known, Project, Readers, Rule, Spot, markdown,
+    paths_with, sarif, shown,
 };
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
@@ -40,6 +49,8 @@ const PROJECT: &str = ".drift/flow.toml";
 const MOST_DEPTH: usize = 32;
 const MOST_EACH: usize = 20;
 const MOST_PATHS: usize = 5000;
+/// The most calls a look may be told a server's answer for.
+const MOST_CALLS: usize = 100_000;
 
 /// How a look is getting on, and what it found.
 #[derive(Default)]
@@ -113,6 +124,7 @@ fn look(
     packs: Packs,
     unsaved: &HashMap<String, String>,
     bounds: &Bounds,
+    known: &[Known],
     shared: &Shared,
 ) {
     let mut languages = Languages::new(packs);
@@ -142,7 +154,7 @@ fn look(
         }
         shared.change(|progress| progress.read += 1);
     }
-    let mut found = paths(&read, bounds);
+    let mut found = paths_with(&read, bounds, known);
     // The line of each hop, from the few files the paths go through.
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     found.show(|file, line| {
@@ -170,6 +182,44 @@ struct StartArgs {
     each: Option<usize>,
     /// The most paths kept in all.
     limit: Option<usize>,
+    /// What a language server said calls reach.
+    calls: Option<Vec<CallArgs>>,
+}
+
+/// A place a server named: a file, by its whole path or its path from
+/// the folder's root, and a line and column there. What a server's
+/// call item has besides is let be, so that one can be handed over as
+/// it came.
+#[derive(Deserialize)]
+struct SpotArgs {
+    path: String,
+    line: u32,
+    column: u32,
+}
+
+/// What a server said a call reaches: where the call is, and the name
+/// of the function it reaches, or null for nothing in the folder.
+#[derive(Deserialize)]
+struct CallArgs {
+    #[serde(flatten)]
+    at: SpotArgs,
+    to: Option<SpotArgs>,
+}
+
+impl SpotArgs {
+    /// As flow takes it, with its path from `root`.
+    fn spot(self, root: &Path) -> Spot {
+        let path = Path::new(&self.path)
+            .strip_prefix(root)
+            .map_or(self.path.clone(), |from| {
+                from.to_string_lossy().into_owned()
+            });
+        Spot {
+            file: path,
+            line: self.line,
+            column: self.column,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -199,7 +249,15 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         returns,
         each,
         limit,
+        calls,
     } = parse(args)?;
+    let calls = calls.unwrap_or_default();
+    if calls.len() > MOST_CALLS {
+        return Err(CommandError::new(
+            "bad_arguments",
+            format!("calls: a look is told of at most {MOST_CALLS}"),
+        ));
+    }
     let usual = Bounds::default();
     let bounds = Bounds {
         depth: depth.unwrap_or(usual.depth).min(MOST_DEPTH),
@@ -225,6 +283,13 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         folder.is_indexing(),
     );
     let packs = engine.languages.borrow().packs().clone();
+    let known: Vec<Known> = calls
+        .into_iter()
+        .map(|call| Known {
+            at: call.at.spot(&root),
+            to: call.to.map(|to| to.spot(&root)),
+        })
+        .collect();
     let shared = Arc::new(Shared {
         cancelled: AtomicBool::new(false),
         progress: Mutex::new(Progress::default()),
@@ -234,7 +299,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let spawned = thread::Builder::new()
         .name("drift-flow".to_owned())
         .spawn(move || {
-            look(&from, &files, packs, &unsaved, &bounds, &running);
+            look(&from, &files, packs, &unsaved, &bounds, &known, &running);
         });
     if spawned.is_err() {
         // No thread to be had: a look that found nothing, and says so.
@@ -345,6 +410,10 @@ struct MarkArgs {
     /// `source` or `sink`.
     #[serde(rename = "as")]
     what: String,
+    /// The one function whose calls are meant, if only one's are: its
+    /// file, from the folder, and the line its name is on, from 0.
+    #[serde(default)]
+    defined: Option<Defined>,
 }
 
 /// Adds a rule to a folder's own that makes calls of a name sources,
@@ -354,6 +423,7 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         workspace,
         name,
         what,
+        defined,
     } = parse(args)?;
     let sink = match what.as_str() {
         "sink" => true,
@@ -376,10 +446,22 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             "what is marked is a name: letters, digits, `_`, `$`, and `.`",
         ));
     }
+    if let Some(at) = &defined {
+        let inside = !at.file.is_empty()
+            && std::path::Path::new(&at.file)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !inside {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "a definition's file is a path inside the folder, from it",
+            ));
+        }
+    }
     let path = engine.workspace(workspace)?.root().join(PROJECT);
     let before = fs::read_to_string(&path).unwrap_or_default();
     let mut text = before.clone();
-    Project::mark(&mut text, name, sink);
+    Project::mark_defined(&mut text, name, sink, defined.as_ref());
     let changed = text != before;
     if changed {
         if let Some(folder) = path.parent() {
@@ -387,7 +469,7 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         }
         fs::write(&path, text).map_err(|error| io_error(&error))?;
     }
-    Ok(json!({"path": path, "changed": changed}))
+    Ok(json!({"path": path, "changed": changed, "defined": defined.is_some()}))
 }
 
 #[derive(Deserialize)]
@@ -402,6 +484,27 @@ fn flow_catalog(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     let WorkspaceArgs { workspace } = parse(args)?;
     let root = engine.workspace(workspace)?.root().to_path_buf();
     let (catalogs, problems) = catalogs_for(&root, engine.languages.borrow().packs());
+    // What the folder switches off, of what the packs and it say.
+    let disabled: Vec<Value> = fs::read_to_string(root.join(PROJECT))
+        .ok()
+        .and_then(|text| Project::parse(&text).ok())
+        .map(|project| {
+            let (whole, _) = Catalogs::load(engine.languages.borrow().packs());
+            whole
+                .disabled(&project)
+                .into_iter()
+                .map(|(pack, sink, rule)| {
+                    json!({
+                        "name": rule.name,
+                        "language": pack,
+                        "kind": rule.kind,
+                        "framework": rule.framework,
+                        "as": if sink { "sink" } else { "source" },
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let rules = |rules: &[Rule]| -> Vec<Value> {
         rules
             .iter()
@@ -421,7 +524,7 @@ fn flow_catalog(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
             }))
         })
         .collect();
-    Ok(json!({"languages": languages, "problems": problems}))
+    Ok(json!({"languages": languages, "disabled": disabled, "problems": problems}))
 }
 
 pub(crate) const COMMANDS: &[CommandSpec] = &[

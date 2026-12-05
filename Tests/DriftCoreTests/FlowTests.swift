@@ -43,10 +43,10 @@ struct FlowTests {
         try #require(found.paths.count == 1)
         let path = found.paths[0]
         #expect(path.title == "Flask request data to SQL execution")
-        #expect(path.summary == "1 hop, trust 0.60")
+        #expect(path.summary == "1 hop, trust 0.90")
         #expect(path.steps.map(\.place) == ["app.py:7", "app.py:8", "store/db.py:2"])
         #expect(path.steps.map(\.title) == ["Source: Flask request data", "Calls run_query", "Sink: SQL execution"])
-        #expect(path.steps.map(\.detail) == ["in search", "by name: the only function of that name", "in run_query"])
+        #expect(path.steps.map(\.detail) == ["in search", "by import: the function of that name in the file it is imported from", "in run_query"])
         #expect(path.steps.map(\.text) == ["q = request.args.get('q')", "return db.run_query(q)", "cursor.execute(q)"])
         #expect(path.source.kind == "request")
         #expect(path.source.at == Flow.Place(line: 6, column: 8, endLine: 6, endColumn: 20))
