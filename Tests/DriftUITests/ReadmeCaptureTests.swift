@@ -1,0 +1,505 @@
+import AppKit
+import DriftCore
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import DriftUI
+
+/// The pictures in the README, drawn from drift's own views.
+///
+/// Skipped unless `DRIFT_CAPTURE_DIR` names a folder to write them to:
+///
+///     DRIFT_CAPTURE_DIR=$PWD/docs/images swift test --filter ReadmeCaptures
+///
+/// Each window is a test window: made unseen as every window in a test
+/// run is (`TestWindows`), on a small invented folder made in a
+/// temporary directory, and driven by the commands a person would
+/// choose. What is written is the window's content view drawn into a
+/// bitmap at twice its size, not the screen. Nothing of this Mac is in
+/// them: the folders are `shop-api` and `shop-lib`, git runs with an
+/// environment of its own, and the theme is drift's standard one.
+@MainActor
+@Suite("README captures", .serialized, .enabled(if: ProcessInfo.processInfo.environment["DRIFT_CAPTURE_DIR"] != nil))
+struct ReadmeCaptures {
+    private static let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    private static var out: URL {
+        URL(fileURLWithPath: ProcessInfo.processInfo.environment["DRIFT_CAPTURE_DIR"] ?? "")
+    }
+
+    private static let size = NSSize(width: 1400, height: 900)
+
+    private final class Kept {
+        var places: [ShopPlace] = []
+    }
+
+    private let kept = Kept()
+
+    // MARK: The pictures
+
+    @Test("flow.png: Find Flows, one path open, its lines tinted")
+    func flow() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        let controller = try window(on: [place.api], git: false)
+        try findAndOpenSQLPath(controller)
+        // Onto the call in the middle of the path, so its line is the
+        // stronger tint and the source's beside it the lighter.
+        controller.nextFlowStep(nil)
+        controller.nextFlowStep(nil)
+        settle(controller)
+        try write(controller.window?.contentView?.superview, "flow.png")
+    }
+
+    @Test("flow-graph.png: Show Flow Graph")
+    func flowGraph() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        let controller = try window(on: [place.api], git: false)
+        try findAndOpenSQLPath(controller)
+        controller.nextFlowStep(nil)
+        controller.showFlowGraph(nil)
+        let panel = try #require(controller.flowGraphPanel)
+        panel.layoutIfNeeded()
+        settle(controller)
+        try write(panel.contentView, "flow-graph.png")
+        controller.closeFlowGraph()
+    }
+
+    @Test("workspace.png: one window, two folders in the tree")
+    func workspace() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        let controller = try window(on: [place.api, place.lib], git: true)
+        let tree = controller.fileTree
+        for name in ["shop", "shop_lib"] {
+            if let row = tree.tree.rows.firstIndex(where: { $0.entry.name == name && !$0.isExpanded }) {
+                tree.tree.toggle(row)
+            }
+        }
+        if let row = tree.tree.rows.first(where: { $0.entry.name == "money.py" }) {
+            tree.onOpen?(row.entry)
+        }
+        if let row = tree.tree.rows.firstIndex(where: { $0.entry.name == "money.py" }) {
+            tree.tree.select(row)
+        }
+        try settleGit(controller)
+        try write(controller.window?.contentView?.superview, "workspace.png")
+    }
+
+    @Test("git.png: the changes panel, a staged and an unstaged change, the margin marked")
+    func git() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        // One change staged, one not.
+        try place.write("shop-api/README.md", ShopPlace.readme + "\n## Running the tests\n\n    pytest -q\n")
+        try place.git("add", "README.md", in: place.api)
+        try place.write("shop-api/shop/catalog.py", ShopPlace.catalogChanged)
+        let controller = try window(on: [place.api], git: true)
+        controller.openFile("shop/catalog.py")
+        try settleGit(controller)
+        controller.showChanges(nil)
+        try settleGit(controller)
+        let list = controller.changesPanel.list
+        if let index = list.changes.rows.firstIndex(where: { $0.path == "shop/catalog.py" }) {
+            list.changes.select(index)
+        }
+        controller.window?.makeFirstResponder(controller.editor)
+        settle(controller)
+        try write(controller.window?.contentView?.superview, "git.png")
+    }
+
+    @Test("markdown.png: Markdown Preview beside README.md")
+    func markdown() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        let controller = try window(on: [place.api], git: false)
+        controller.openFile("README.md")
+        controller.toggleMarkdownPreview(nil)
+        settle(controller)
+        try write(controller.window?.contentView?.superview, "markdown.png")
+    }
+
+    @Test("demo.gif: Find Flows, then Next Step along one path")
+    func demo() throws {
+        let place = try ShopPlace()
+        kept.places.append(place)
+        let controller = try window(on: [place.api], git: false)
+        controller.openFile("app.py")
+        var frames: [(CGImage, Double)] = []
+        func frame(_ seconds: Double) throws {
+            settle(controller)
+            frames.append((try image(of: controller.window?.contentView?.superview, scale: 1), seconds))
+        }
+        try frame(1.2)
+        try findAndOpenSQLPath(controller)
+        try frame(1.4)
+        for _ in 0..<5 {
+            controller.nextFlowStep(nil)
+            try frame(1.3)
+        }
+        try writeGIF(frames, "demo.gif", width: 1200)
+    }
+
+    // MARK: Windows
+
+    /// A window on `folders`, the first in front, in a session that
+    /// knows the packs; git on or off, run with the place's own
+    /// environment. Nothing in it may put up an alert.
+    private func window(on folders: [String], git: Bool) throws -> EditorWindowController {
+        _ = NSApplication.shared
+        let session = try EngineSession()
+        try session.configureSyntax(
+            packs: Self.root.appendingPathComponent("packs"), grammars: Self.root.appendingPathComponent("build/grammars")
+        )
+        try session.git.configure(program: nil, environment: kept.places.last?.environment ?? [:])
+        let controller = EditorWindowController(document: try EditorDocument.untitled(in: session), contentSize: Self.size)
+        controller.grid.animation = .off
+        controller.usesGit = git
+        // No language server: whether one is installed is this Mac's business.
+        controller.usesLanguageServers = false
+        controller.askToSave = { info in
+            Issue.record("asked about \(info.name)")
+            return .cancel
+        }
+        controller.tell = { message, detail in Issue.record("told \(message) \(detail)") }
+        controller.confirmGit = { _ in false }
+        let first = try Workspace.open(path: folders[0], in: session)
+        try first.finishIndexing()
+        controller.openFolder(first)
+        for more in folders.dropFirst() {
+            controller.askForFolderToAdd = { more }
+            controller.addFolderToWindow(nil)
+        }
+        opaque(controller)
+        controller.window?.layoutIfNeeded()
+        if git { try settleGit(controller) }
+        return controller
+    }
+
+    /// The window's glass shows what is behind the window, which a
+    /// window drawn into a bitmap has none of: it comes out a flat
+    /// grey. In its place, an opaque dark fill under everything, about
+    /// what the glass looks like over a dark desktop.
+    private func opaque(_ controller: EditorWindowController) {
+        guard let window = controller.window else { return }
+        window.appearance = NSAppearance(named: .darkAqua)
+        let fill = Fill(frame: controller.glass.bounds)
+        fill.autoresizingMask = [.width, .height]
+        controller.glass.addSubview(fill, positioned: .below, relativeTo: nil)
+    }
+
+    private final class Fill: NSView {
+        override func draw(_: NSRect) {
+            NSColor(srgbRed: 0.145, green: 0.145, blue: 0.155, alpha: 1).setFill()
+            bounds.fill()
+        }
+    }
+
+    /// Looks through the folder and opens the path that ends in SQL,
+    /// with the list on its own row.
+    private func findAndOpenSQLPath(_ controller: EditorWindowController) throws {
+        controller.findFlows(nil)
+        try controller.finishLookingForFlows()
+        let list = controller.flowPanel.list
+        let sql = try #require(list.flows.paths.firstIndex { $0.title.hasSuffix("SQL execution") }, "no SQL path found")
+        let row = try #require(list.flows.rows.firstIndex(of: .path(sql)))
+        list.select(row)
+        if list.flows.open != sql { list.toggleSelected() }
+        #expect(list.flows.open == sql)
+    }
+
+    /// Waits until git has answered what the window asked.
+    private func settleGit(_ controller: EditorWindowController) throws {
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if let asked = controller.gitAsked.first {
+                try controller.git.wait(for: asked, timeout: 30)
+                continue
+            }
+            let behind = try controller.tabs.map(\.document).first { try !controller.git.lines(of: $0).current }
+            guard let behind else { break }
+            try controller.git.wait(forLinesOf: behind, timeout: 0.1)
+        }
+        controller.refresh()
+        settle(controller)
+    }
+
+    /// Lets what was queued on the main thread run, and lays the window out.
+    private func settle(_ controller: EditorWindowController) {
+        for _ in 0..<5 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        controller.window?.layoutIfNeeded()
+        controller.window?.displayIfNeeded()
+    }
+
+    // MARK: Pictures
+
+    /// `view` drawn into a bitmap at `scale` times its size.
+    private func image(of view: NSView?, scale: CGFloat) throws -> CGImage {
+        let view = try #require(view)
+        view.layoutSubtreeIfNeeded()
+        let bounds = view.bounds
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale), pixelsHigh: Int(bounds.height * scale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.size = bounds.size
+        view.cacheDisplay(in: bounds, to: bitmap)
+        return try #require(bitmap.cgImage)
+    }
+
+    private func write(_ view: NSView?, _ name: String) throws {
+        let picture = try image(of: view, scale: 2)
+        let url = Self.out.appendingPathComponent(name)
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, picture, [kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+
+    /// The frames, each shown for its seconds, as a looping GIF `width` pixels wide.
+    private func writeGIF(_ frames: [(CGImage, Double)], _ name: String, width: Int) throws {
+        let url = Self.out.appendingPathComponent(name)
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, frames.count, nil))
+        CGImageDestinationSetProperties(
+            destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary
+        )
+        for (picture, seconds) in frames {
+            let height = Int((Double(picture.height) * Double(width) / Double(picture.width)).rounded())
+            let context = try #require(CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.interpolationQuality = .high
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let scaled = try #require(context.makeImage())
+            CGImageDestinationAddImage(
+                destination, scaled,
+                [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: seconds, kCGImagePropertyGIFUnclampedDelayTime: seconds]]
+                    as CFDictionary
+            )
+        }
+        #expect(CGImageDestinationFinalize(destination))
+    }
+}
+
+/// Two small invented folders in a temporary directory, gone when this
+/// is let go of: `shop-api`, a Flask app in a git repository with a few
+/// commits, and `shop-lib`, a library beside it.
+final class ShopPlace {
+    let top: URL
+
+    var api: String { top.appendingPathComponent("shop-api").path }
+    var lib: String { top.appendingPathComponent("shop-lib").path }
+
+    var environment: [String: String] {
+        let home = top.appendingPathComponent("home").path
+        return [
+            "HOME": home, "XDG_CONFIG_HOME": home,
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_AUTHOR_NAME": "Ada", "GIT_AUTHOR_EMAIL": "ada@example.com",
+            "GIT_COMMITTER_NAME": "Ada", "GIT_COMMITTER_EMAIL": "ada@example.com",
+            "GIT_TERMINAL_PROMPT": "0",
+        ]
+    }
+
+    static let readme = """
+    # shop-api
+
+    A small HTTP API for the shop's product catalog, written with
+    [Flask](https://flask.palletsprojects.com).
+
+    ## Endpoints
+
+    | Method | Path        | What it does                         |
+    |--------|-------------|--------------------------------------|
+    | GET    | `/products` | Products whose name matches `q`      |
+    | GET    | `/health`   | `{"ok": true}` while the app is up   |
+
+    ## Running it
+
+    ```sh
+    pip install -r requirements.txt
+    flask --app app run --debug
+    ```
+
+    Then open <http://127.0.0.1:5000/products?q=mug>.
+
+    > **Note:** the catalog lives in `shop.db`, made by `python -m shop.store --init`.
+
+    """
+
+    static let app = """
+    import subprocess
+
+    from flask import Flask, jsonify, request
+
+    from shop import catalog
+
+    app = Flask(__name__)
+    PAGE_SIZE = 20
+
+
+    @app.get("/products")
+    def list_products():
+        term = request.args.get("q", "")
+        return jsonify(catalog.search(term, PAGE_SIZE))
+
+
+    @app.post("/reports")
+    def build_report():
+        month = request.form["month"]
+        subprocess.run(f"bin/sales-report --month {month}", shell=True)
+        return {"queued": month}
+
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    """
+
+    static let catalog = """
+    from shop import store
+
+
+    def search(term, limit):
+        \"\"\"Products whose name matches term, best sellers first.\"\"\"
+        rows = store.find_products(term)
+        rows.sort(key=lambda row: row["sold"], reverse=True)
+        return rows[:limit]
+
+    """
+
+    static let catalogChanged = """
+    from shop import store
+
+    DEFAULT_LIMIT = 20
+
+
+    def search(term, limit=DEFAULT_LIMIT):
+        \"\"\"Products whose name matches term, best sellers first.\"\"\"
+        rows = store.find_products(term.strip())
+        rows.sort(key=lambda row: row["sold"], reverse=True)
+        return rows[:limit]
+
+    """
+
+    static let store = """
+    import sqlite3
+
+    DB_PATH = "shop.db"
+
+
+    def connect():
+        connection = sqlite3.connect(DB_PATH)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+
+    def find_products(term):
+        cursor = connect().cursor()
+        query = "SELECT id, name, price, sold FROM products WHERE name LIKE '%" + term + "%'"
+        cursor.execute(query)
+        return [dict(row) for row in cursor.fetchall()]
+
+    """
+
+    init() throws {
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("drift-capture-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made.appendingPathComponent("home"), withIntermediateDirectories: true)
+        guard let real = realpath(made.path, nil) else { throw CocoaError(.fileNoSuchFile) }
+        defer { free(real) }
+        top = URL(fileURLWithPath: String(cString: real))
+
+        try write("shop-api/requirements.txt", "flask>=3.0\n")
+        try write("shop-api/.gitignore", "__pycache__/\nshop.db\n")
+        try write("shop-api/shop/__init__.py", "")
+        try write("shop-api/shop/store.py", Self.store)
+        try git("init", "-q", "-b", "main", in: api)
+        try commit("Add the product store", at: "2026-11-02T09:14:00+00:00")
+        try write("shop-api/shop/catalog.py", Self.catalog)
+        try commit("Search the catalog by name", at: "2026-11-03T16:40:00+00:00")
+        try write("shop-api/app.py", Self.app)
+        try commit("Serve /products and /health", at: "2026-11-05T11:02:00+00:00")
+        try write("shop-api/README.md", Self.readme)
+        try commit("Say how to run it", at: "2026-11-06T10:21:00+00:00")
+        // One change in no commit.
+        try write("shop-api/app.py", Self.app.replacingOccurrences(
+            of: "    return {\"ok\": True}\n",
+            with: "    return {\"ok\": True, \"version\": \"0.3.0\"}\n"
+        ))
+
+        try write("shop-lib/README.md", "# shop-lib\n\nMoney and tax helpers shared by the shop's services.\n")
+        try write("shop-lib/pyproject.toml", "[project]\nname = \"shop-lib\"\nversion = \"0.3.0\"\n")
+        try write("shop-lib/shop_lib/__init__.py", "")
+        try write("shop-lib/shop_lib/money.py", """
+        from decimal import ROUND_HALF_UP, Decimal
+
+        CENT = Decimal("0.01")
+
+
+        def to_cents(amount):
+            \"\"\"An amount in dollars, as a whole number of cents.\"\"\"
+            return int((Decimal(str(amount)) / CENT).quantize(Decimal(1), ROUND_HALF_UP))
+
+
+        def format_price(cents, currency="USD"):
+            return f"{cents / 100:,.2f} {currency}"
+
+        """)
+        try write("shop-lib/shop_lib/tax.py", """
+        from shop_lib.money import to_cents
+
+        RATES = {"CA": 0.0725, "NY": 0.04, "OR": 0.0}
+
+
+        def sales_tax(cents, state):
+            return to_cents(cents / 100 * RATES.get(state, 0.0))
+
+        """)
+        try git("init", "-q", "-b", "main", in: lib)
+        try git("add", "-A", in: lib)
+        try git("commit", "-q", "-m", "Money and tax helpers", in: lib, date: "2026-10-28T15:00:00+00:00")
+    }
+
+    func write(_ file: String, _ text: String) throws {
+        let url = top.appendingPathComponent(file)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    private func commit(_ message: String, at date: String) throws {
+        try git("add", "-A", in: api)
+        try git("commit", "-q", "-m", message, in: api, date: date)
+    }
+
+    @discardableResult
+    func git(_ arguments: String..., in folder: String, date: String = "2026-11-06T10:21:00+00:00") throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git"] + arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: folder)
+        process.environment = ProcessInfo.processInfo.environment
+            .merging(environment) { _, ours in ours }
+            .merging(["GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date]) { _, ours in ours }
+        let (printed, complaint) = (Pipe(), Pipe())
+        process.standardOutput = printed
+        process.standardError = complaint
+        try process.run()
+        let said = printed.fileHandleForReading.readDataToEndOfFile()
+        let complained = complaint.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw RepoFolder.Refused(description: "git \(arguments.joined(separator: " ")): \(String(decoding: complained, as: UTF8.self))")
+        }
+        return String(decoding: said, as: UTF8.self)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: top)
+    }
+}
