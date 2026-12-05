@@ -377,6 +377,51 @@ fn a_large_file_survives_load_and_save() {
     );
 }
 
+#[test]
+fn load_reads_every_kind_of_file_as_decode_does() {
+    // Large enough to be built on several threads, so whichever way load
+    // takes, it must land where decode does.
+    let line = "2026-12-05 worker caf\u{e9} \u{1F600} request ok\n";
+    let large = line.repeat(120_000);
+    let mut not_utf8 = large.clone().into_bytes();
+    let middle = not_utf8.len() / 2;
+    not_utf8[middle] = 0xE9;
+    let mut nul_at_start = large.clone().into_bytes();
+    nul_at_start[10] = 0;
+    let mut with_bom = b"\xEF\xBB\xBF".to_vec();
+    with_bom.extend_from_slice(large.as_bytes());
+    let mut mixed = large.replace('\n', "\r\n").into_bytes();
+    mixed.extend_from_slice(b"last\n");
+    let mut lone_cr = large.clone().into_bytes();
+    lone_cr[middle] = b'\r';
+    let fixtures: Vec<(&str, Vec<u8>)> = vec![
+        ("utf8", large.clone().into_bytes()),
+        ("not utf8 halfway", not_utf8),
+        ("nul near the start", nul_at_start),
+        ("byte order mark", with_bom),
+        ("crlf", large.replace('\n', "\r\n").into_bytes()),
+        ("mixed", mixed),
+        ("lone cr", lone_cr),
+        ("utf16", utf16(&line.repeat(1000), true)),
+        ("small", b"one\ntwo".to_vec()),
+        ("empty", Vec::new()),
+    ];
+    let scratch = Scratch::new();
+    for (name, bytes) in fixtures {
+        let path = scratch.path("fixture.txt");
+        fs::write(&path, &bytes).expect("write fixture");
+        let loaded = load(&path).expect("load");
+        let decoded = decode(&bytes);
+        loaded.text.check_invariants().expect("rope invariants");
+        assert!(
+            loaded.text.to_string() == decoded.text,
+            "{name}: text differs"
+        );
+        assert_eq!(loaded.format, decoded.format, "{name}");
+        assert_eq!(loaded.is_binary, decoded.is_binary, "{name}");
+    }
+}
+
 // MARK: Changes on disk
 
 #[test]
