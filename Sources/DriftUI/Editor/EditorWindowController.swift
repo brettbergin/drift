@@ -595,6 +595,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
+        TestWindows.keepOffScreen()
         editor = EditorView(document: document, theme: theme)
         grid = PaneGridView(first: editor)
         tabs = [WindowTab(document: document)]
@@ -736,6 +737,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         ])
 
         super.init(window: window)
+        TestWindows.keepOffScreen(window)
         window.delegate = self
         window.center()
         window.initialFirstResponder = editor
