@@ -358,6 +358,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             useControlSocket()
         }
         control?.requiresToken = settings.controlRequiresToken
+        if settings.usesGit != before.usesGit {
+            for editor in editors { editor.usesGit = usesGit && settings.usesGit }
+        }
     }
 
     // MARK: The control channel
@@ -924,7 +927,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // A window from a saved session is then put back as it was.
         controller.wrapsLines = settings.softWrap
         controller.usesLanguageServers = settings.languageServers && knowsWhereToolsAre
-        controller.usesGit = usesGit
+        controller.usesGit = usesGit && settings.usesGit
         controller.control = control
         controller.onClose = { [weak self] closed in
             guard let self else { return }

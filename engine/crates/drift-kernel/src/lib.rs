@@ -40,7 +40,7 @@ use commands::Target;
 pub use describe::commands_document;
 use document::Document;
 use drift_syntax::{Languages, Packs, Role};
-use drift_workspace::{Search, Workspace};
+use drift_workspace::{Search, Workspace, Written};
 pub use estimate::{MAX_ESTIMATE_BYTES, RowEstimate};
 use search::Highlight;
 pub use syntax::PARSE_NOW_BYTES;
@@ -143,6 +143,9 @@ pub struct Engine {
     /// The searches that are running or have run and not been let go
     /// of, each with the folder it is a search of.
     searches: BTreeMap<u64, (u64, Search)>,
+    /// The replaces across files that can still be undone, oldest
+    /// first: each by its id, with its folder and the files it wrote.
+    replaces: Vec<(u64, u64, Vec<Written>)>,
     /// The pins: what is picked out in every document's text, for
     /// everyone, by slot (1 to 8).
     highlights: BTreeMap<u8, Highlight>,
@@ -180,6 +183,7 @@ impl Engine {
             languages: RefCell::new(Languages::new(Packs::default())),
             workspaces: BTreeMap::new(),
             searches: BTreeMap::new(),
+            replaces: Vec::new(),
             highlights: BTreeMap::new(),
             looked_for: BTreeMap::new(),
             symbols: BTreeMap::new(),

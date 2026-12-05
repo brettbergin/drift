@@ -62,6 +62,10 @@ pub struct Stash {
     pub commit: String,
     /// When it was put away, in seconds since 1970.
     pub time: i64,
+    /// The files it holds, by path from the repository's top: those
+    /// git knows that it changed, and those it did not know, if it
+    /// took them. In order of path.
+    pub files: Vec<String>,
 }
 
 /// One of a repository's worktrees.
@@ -770,10 +774,15 @@ impl Repo {
 
     // Stashes.
 
-    /// What has been put away, newest first.
+    /// What has been put away, newest first, each with the files it
+    /// holds.
     pub fn stashes(&self) -> Done<Vec<Stash>> {
-        let printed = self.run(&["stash", "list", "--format=%gd%x1f%H%x1f%ct%x1f%gs%x1e"])?;
-        Ok(text(&printed)
+        let printed = self.run(&[
+            "stash",
+            "list",
+            "--format=%gd%x1f%H%x1f%P%x1f%ct%x1f%gs%x1e",
+        ])?;
+        let listed: Vec<_> = text(&printed)
             .split(log::END)
             .filter_map(|record| {
                 let mut parts = record.trim_start_matches('\n').split(log::PART);
@@ -781,19 +790,65 @@ impl Repo {
                 Some((
                     name,
                     parts.next()?.to_string(),
+                    parts.next()?.split(' ').count(),
                     parts.next()?.parse().unwrap_or(0),
                     parts.next()?.to_string(),
                 ))
             })
+            .collect();
+        listed
+            .into_iter()
             .enumerate()
-            .map(|(index, (name, commit, time, message))| Stash {
-                index,
-                name,
-                message,
-                commit,
-                time,
+            .map(|(index, (name, commit, parents, time, message))| {
+                let files = self.stash_files(&commit, parents)?;
+                Ok(Stash {
+                    index,
+                    name,
+                    message,
+                    commit,
+                    time,
+                    files,
+                })
             })
-            .collect())
+            .collect()
+    }
+
+    /// The files the stash `commit` holds. Its first parent is where
+    /// the checkout was, and it is what the files git knew were made;
+    /// a third parent, if it has one, holds the files git did not
+    /// know.
+    fn stash_files(&self, commit: &str, parents: usize) -> Done<Vec<String>> {
+        let paths = |printed: Vec<u8>| -> Vec<String> {
+            printed
+                .split(|byte| *byte == 0)
+                .filter(|path| !path.is_empty())
+                .map(text)
+                .collect()
+        };
+        let before = format!("{commit}^1");
+        let mut files = paths(self.run(&[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-commit-id",
+            &before,
+            commit,
+        ])?);
+        if parents >= 3 {
+            let unknown = format!("{commit}^3");
+            files.extend(paths(self.run(&[
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                "--full-tree",
+                &unknown,
+            ])?));
+        }
+        files.sort();
+        files.dedup();
+        Ok(files)
     }
 
     /// The newest stash's commit, if there is a stash.

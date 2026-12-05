@@ -2195,6 +2195,14 @@ const ALL: &[Described] = &[
         result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
     },
     Described {
+        name: "git.untrack",
+        about: "Lets go of what the index holds of an open document's file: its lines are no longer marked or compared, until it is tracked again.",
+        access: "read",
+        changes: "document",
+        params: &[req("doc", NUMBER, "The open document, by its number.")],
+        result: "`{}`.",
+    },
+    Described {
         name: "git.wait",
         about: "Does not answer until a request has been answered, or something has happened, or the time is up. For tests: it holds every window up while it waits.",
         access: "read",
@@ -3083,7 +3091,26 @@ const ALL: &[Described] = &[
             )
             .items(STRING),
         ],
-        result: "`{files, replacements, skipped, failed, reloaded}`: how many files were changed and matches replaced, the files passed over, the ones that could not be written, and the open documents read again.",
+        result: "`{files, replacements, skipped, failed, reloaded, undo}`: how many files were changed and matches replaced, the files passed over, the ones that could not be written, the open documents read again, and the number `search.undo` takes it back by.",
+    },
+    Described {
+        name: "search.stale",
+        about: "Which files a search found matches in are not as they were when it searched them: changed on disk or in the editor, or gone.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "search",
+                NUMBER,
+                "The search, by the number `search.start` gave it.",
+            ),
+            opt(
+                "after",
+                NUMBER,
+                "How many files with matches the caller has already: the answer starts after them.",
+            ),
+        ],
+        result: "`{files}`: the paths of the files that have changed since.",
     },
     Described {
         name: "search.start",
@@ -3124,6 +3151,18 @@ const ALL: &[Described] = &[
             opt("limit", NUMBER, "The most matches to find before stopping."),
         ],
         result: "`{search}`: the search's number, for `search.poll`.",
+    },
+    Described {
+        name: "search.undo",
+        about: "Undoes a replace across files: puts back each file it wrote as it was, unless it has changed since or is open with unsaved changes. A replace is undone once.",
+        access: "files",
+        changes: "everything",
+        params: &[req(
+            "undo",
+            NUMBER,
+            "The replace, by the number `search.replace` answered with as `undo`.",
+        )],
+        result: "`{files, skipped, changed, failed, reloaded}`: how many files were put back, the ones passed over, the ones that had changed since, the ones that could not be written, and the open documents read again.",
     },
     Described {
         name: "search.wait",

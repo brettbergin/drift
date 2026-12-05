@@ -447,6 +447,45 @@ fn with_nothing_changed_there_is_nothing_to_stash() {
     assert_eq!(ours.state(), gits.state());
 }
 
+#[test]
+fn each_stash_is_listed_with_the_files_it_holds_known_to_git_or_not() {
+    let (ours, _) = twins(one_commit);
+    // Staged, changed, and gone, in a folder too.
+    ours.write("a.txt", "one, changed\n");
+    ours.write("dir/c.txt", "three\n");
+    ours.git(&["add", "dir/c.txt"]);
+    ours.git(&["rm", "-q", "b.txt"]);
+    assert!(ours.repo().stash(Some("tracked"), false).unwrap());
+    // A file git does not know, alone, and with one a name could be
+    // confused by.
+    ours.write("only new.txt", "new\n");
+    ours.write("line\nbreak.txt", "odd\n");
+    assert!(ours.repo().stash(Some("untracked"), true).unwrap());
+    // Both kinds at once.
+    ours.write("a.txt", "one, again\n");
+    ours.write("fresh.txt", "fresh\n");
+    assert!(ours.repo().stash(None, true).unwrap());
+
+    let stashes = ours.repo().stashes().unwrap();
+    let files: Vec<Vec<&str>> = stashes
+        .iter()
+        .map(|stash| stash.files.iter().map(String::as_str).collect())
+        .collect();
+    assert_eq!(
+        files,
+        vec![
+            vec!["a.txt", "fresh.txt"],
+            vec!["line\nbreak.txt", "only new.txt"],
+            vec!["a.txt", "b.txt", "dir/c.txt"],
+        ]
+    );
+    assert_eq!(
+        stashes.iter().map(|stash| stash.index).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert!(stashes[2].message.ends_with("tracked"), "{:?}", stashes[2]);
+}
+
 fn two_stashes(fixture: &Fixture) {
     one_commit(fixture);
     fixture.write("a.txt", "the older idea\n");

@@ -69,6 +69,20 @@ struct SettingsTests {
         #expect(Settings.all.first { $0.name == "control.require_token" }?.standard == "false")
     }
 
+    @Test("Whether drift uses git is read from the git table, and it does unless it says not")
+    func usesGit() {
+        #expect(Settings().usesGit)
+        #expect(!settings("[git]\nenabled = false\n").usesGit)
+        #expect(settings("git.enabled = true").usesGit)
+        #expect(settings("[git]\nenabled = false\n").diagnostics.isEmpty)
+        #expect(settings("[git]\nenabled = false\n") != Settings())
+        let wrong = settings("[git]\nenabled = \"no\"\n")
+        #expect(wrong.usesGit, "a value that is not one changes nothing")
+        #expect(wrong.diagnostics.map(\.message) == ["git.enabled is true or false, without quotes"])
+        let listed = Settings.all.first { $0.name == "git.enabled" }
+        #expect(listed?.standard == "true")
+    }
+
     @Test("Settings that say the same are equal, however the file was written")
     func equality() {
         #expect(settings("[editor]\nsoft_wrap = true") == settings("# mine\neditor.soft_wrap = true"))
