@@ -86,6 +86,7 @@ bench:
 	Scripts/bench.sh
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example find-budget
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example search-budget
+	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-buffer --example load-budget
 
 # What drift has reported to the system log lately: each start, and
 # anything that went wrong. `make logs MINUTES=60` for the last hour.
