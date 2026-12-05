@@ -1175,3 +1175,122 @@ fn a_search_of_unsaved_text_is_out_of_date_once_that_text_changes() {
         json!({"files": ["a.txt"]})
     );
 }
+
+// MARK: Finding in large documents
+
+/// About `bytes` of lines of every length up to a few hundred bytes,
+/// some with a word to find in them, so that however a large text is cut
+/// up to be looked through, matches sit at every distance from the cuts.
+fn large_text(bytes: usize) -> String {
+    let mut text = String::with_capacity(bytes + 512);
+    let mut line = 0usize;
+    while text.len() < bytes {
+        let width = line * 37 % 300;
+        if line % 11 == 3 {
+            text.push_str("Needle ");
+        }
+        text.push_str(&"x".repeat(width));
+        if line % 7 == 2 {
+            text.push_str(" needle");
+        }
+        text.push('\n');
+        line += 1;
+    }
+    text
+}
+
+/// What `find.next` says about `pattern` in the document of `view`.
+fn found(engine: &mut Engine, view: u64, pattern: Value) -> Value {
+    let mut args = pattern;
+    args["view"] = json!(view);
+    run(engine, "find.next", args)
+}
+
+#[test]
+fn find_looks_through_a_document_over_64_mb() {
+    let mut engine = Engine::new();
+    let mut text = "plain line\n".repeat(7 << 20);
+    text.push_str("the needle is here\n");
+    assert!(text.len() > 64 << 20);
+    let view = document(&mut engine, &text);
+    let plain = found(&mut engine, view, json!({"pattern": "needle"}));
+    assert_eq!(plain["found"], json!(true));
+    assert_eq!(plain["count"], json!(1));
+    let at = text.find("needle").unwrap();
+    assert_eq!(selection(&mut engine, view), (at as u64, at as u64 + 6));
+    let regex = found(
+        &mut engine,
+        view,
+        json!({"pattern": r"^the \w+", "regex": true}),
+    );
+    assert_eq!(regex["count"], json!(1));
+}
+
+#[test]
+fn find_counts_in_a_large_document_as_in_the_text_itself() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let needles = text.matches("needle").count();
+    let any_case = needles + text.matches("Needle").count();
+    let line_ends = text
+        .lines()
+        .filter(|line| line.ends_with(" needle"))
+        .count();
+    for (pattern, count) in [
+        (
+            json!({"pattern": "needle", "case_sensitive": true}),
+            needles,
+        ),
+        (json!({"pattern": "needle"}), any_case),
+        (json!({"pattern": "NEEDLE", "whole_word": true}), any_case),
+        (
+            json!({"pattern": r" needle$", "regex": true, "case_sensitive": true}),
+            line_ends,
+        ),
+        (
+            json!({"pattern": r"^Needle", "regex": true, "case_sensitive": true}),
+            text.matches("Needle").count(),
+        ),
+    ] {
+        let answer = found(&mut engine, view, pattern.clone());
+        assert_eq!(answer["count"], json!(count), "{pattern}");
+    }
+}
+
+#[test]
+fn replace_all_in_a_large_document_replaces_every_match() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": r"(n)eedle", "regex": true, "case_sensitive": true, "replacement": "${1}ail", "all": true}),
+    );
+    assert_eq!(done["replaced"], json!(text.matches("needle").count()));
+    assert_eq!(done["count"], json!(0));
+    let now = run(
+        &mut engine,
+        "doc.text",
+        json!({"view": view, "start": 0, "end": text.len() + 10}),
+    );
+    assert!(
+        now.as_str() == Some(text.replace("needle", "nail").as_str()),
+        "the text differs"
+    );
+}
+
+#[test]
+fn a_pattern_across_lines_in_a_document_over_64_mb_is_still_too_large() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, &"plain line\n".repeat(7 << 20));
+    assert_eq!(
+        refused(
+            &mut engine,
+            "find.next",
+            json!({"view": view, "pattern": r"line\nplain", "regex": true})
+        ),
+        "too_large"
+    );
+}
