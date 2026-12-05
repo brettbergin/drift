@@ -611,6 +611,62 @@ struct LanguageServersTests {
         #expect(try again.get() == nil)
     }
 
+    @Test("One server that died can be started again by itself, with what it had been shown")
+    func restartingOne() throws {
+        let (project, servers, document) = try served(
+            capabilities: "{\"hoverProvider\": true}", replies: "{\"textDocument/hover\": {\"exit\": 7}}"
+        )
+        _ = try servers.hover(in: document, at: nil) { _ in }
+        try servers.waitForEvents(timeout: 10) { $0.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } } }
+        let dead = try #require(try servers.status().servers.first)
+        #expect(dead.state == .failed)
+        #expect(!servers.isServing(document))
+        try project.write(script: "{\"capabilities\": {\"hoverProvider\": true}, \"replies\": {\"textDocument/hover\": {\"result\": null}}}")
+        try servers.restart(dead.id)
+        #expect(servers.isServing(document))
+        #expect(try servers.status().servers.map(\.state).allSatisfy { $0 != .failed })
+        let again = try answered(servers) { try servers.hover(in: document, at: nil, then: $0) }
+        #expect(try again.get() == nil)
+    }
+
+    @Test("The list of servers says how each is doing, where it serves, and how to get one that is missing")
+    func serverLines() {
+        typealias Server = LanguageServers.Server
+        let status = LanguageServers.Status(
+            servers: [
+                Server(id: 1, name: "clangd", root: "/Users/me/code/app", state: .running),
+                Server(id: 2, name: "pyright", root: "/tmp/py", state: .running, progress: "indexing"),
+                Server(id: 3, name: "gopls", root: "/Users/me/go", state: .starting),
+                Server(id: 4, name: "rust-analyzer", root: "/Users/me/rs", state: .failed, message: "exited with status 7\nmore"),
+                Server(id: 5, name: "sourcekit-lsp", root: "/Users/me", state: .stopped),
+            ],
+            missing: [
+                LanguageServers.Missing(
+                    name: "typescript-language-server", language: "typescript", program: "typescript-language-server",
+                    install: "npm install -g typescript-language-server typescript"
+                ),
+                LanguageServers.Missing(name: "zls", language: "zig", program: "zls", install: nil),
+            ]
+        )
+        let lines = ServerLine.lines(status, home: "/Users/me")
+        #expect(lines.map(\.title) == [
+            "clangd", "pyright", "gopls", "rust-analyzer", "sourcekit-lsp", "typescript-language-server", "zls",
+        ])
+        #expect(lines.map(\.detail) == [
+            "running   ~/code/app",
+            "running: indexing   /tmp/py",
+            "starting   ~/go",
+            "crashed: exited with status 7   ~/rs",
+            "stopped   ~",
+            "missing, for typescript. To get it: npm install -g typescript-language-server typescript",
+            "missing, for zig: zls was not found",
+        ])
+        #expect(lines.map(\.choice) == [
+            .restart(1), .restart(2), .restart(3), .restart(4), .restart(5),
+            .install(status.missing[0]), .install(status.missing[1]),
+        ])
+    }
+
     @Test("Whether there is anything to listen for")
     func listening() throws {
         let session = try EngineSession()

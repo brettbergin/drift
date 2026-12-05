@@ -175,4 +175,42 @@ extension EditorWindowController {
             problemItems(), placeholder: "Go to a problem", emptyMessage: "No language server has found anything wrong"
         )
     }
+
+    // MARK: The servers
+
+    /// What Show Language Servers lists: every server that has been
+    /// started, with how it is doing and the folder it serves, then
+    /// every one a language needs that is missing. Choosing a server
+    /// starts it again; choosing one that is missing says how to get it.
+    func serverItems() -> [PaletteItem] {
+        guard let status = try? servers.status() else { return [] }
+        return ServerLine.lines(status).map { line in
+            PaletteItem(title: line.title, detail: line.detail) { [weak self] in
+                switch line.choice {
+                case let .restart(id): self?.restartServer(id, named: line.title)
+                case let .install(missing): self?.say(LanguageServers.Missing.notice(for: missing))
+                }
+            }
+        }
+    }
+
+    /// Starts server `id` again, with what it had been shown.
+    private func restartServer(_ id: UInt64, named name: String) {
+        do {
+            try servers.restart(id)
+            attachToServers()
+            say("\(name) started again")
+        } catch {
+            show(error, doing: "restart \(name) for")
+        }
+    }
+
+    /// Lists the language servers and how each is doing; choosing one
+    /// starts it again.
+    @objc public func showLanguageServers(_: Any?) {
+        showList(
+            serverItems(), placeholder: "Restart a language server",
+            emptyMessage: "No language server has been started, and none is missing"
+        )
+    }
 }

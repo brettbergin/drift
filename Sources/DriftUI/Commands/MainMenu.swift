@@ -167,6 +167,8 @@ public enum MainMenu {
         ("Project", [
             ShellCommand("task.run", "Run Task...", #selector(EditorWindowController.showRunTask(_:)), "cmd+shift+b"),
             ShellCommand("task.stop", "Stop Task", #selector(EditorWindowController.stopTask(_:))),
+            nil,
+            ShellCommand("project.servers", "Show Language Servers...", #selector(EditorWindowController.showLanguageServers(_:))),
         ]),
         ("Git", [
             // VS Code's key for its source control view.

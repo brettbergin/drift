@@ -518,6 +518,51 @@ struct LanguageServerWindowTests {
         #expect(controller.statusText.hasPrefix("fake stopped: the server exited with status 7"), "\(controller.statusText)")
     }
 
+    @Test("Show Language Servers lists each with how it is doing; choosing one that crashed starts it again")
+    func listingServers() throws {
+        let folder = try ServedFolder(
+            script: "{\"capabilities\": {\"hoverProvider\": true}, \"replies\": {\"textDocument/hover\": {\"exit\": 7}}}",
+            files: ["a.demo": text]
+        )
+        let controller = try folder.window()
+        controller.openFile("a.demo")
+        try hear(controller) { events in
+            events.contains { if case .server(_, _, .running, _) = $0 { true } else { false } }
+        }
+        var items = controller.serverItems()
+        #expect(items.map(\.title) == ["fake"])
+        #expect(items.map(\.detail) == ["running   \(folder.root)"])
+        try controller.servers.hover(in: controller.editorDocument, at: nil) { _ in }
+        try hear(controller) { events in
+            events.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } }
+        }
+        items = controller.serverItems()
+        #expect(items.first?.detail.hasPrefix("crashed: the server exited with status 7") == true, "\(items.map(\.detail))")
+        #expect(!controller.servers.isServing(controller.editorDocument))
+        let script = "{\"capabilities\": {\"hoverProvider\": true}}"
+        try Data(script.utf8).write(to: folder.top.appendingPathComponent("script.json"))
+        try #require(items.count == 1)
+        items[0].run()
+        #expect(controller.servers.isServing(controller.editorDocument))
+        #expect(controller.isHearingServers)
+        #expect(controller.statusText.hasPrefix("fake started again   "), "\(controller.statusText)")
+        let now = controller.serverItems().map(\.detail)
+        #expect(now == ["starting   \(folder.root)"] || now == ["running   \(folder.root)"], "\(now)")
+    }
+
+    @Test("A server that is missing is listed with how to get it, which choosing it says")
+    func listingMissing() throws {
+        let folder = try ServedFolder(script: "{}", files: ["a.demo": text], command: ["drift-no-such-server"])
+        let controller = try folder.window()
+        controller.openFile("a.demo")
+        let items = controller.serverItems()
+        #expect(items.map(\.title) == ["fake"])
+        #expect(items.map(\.detail) == ["missing, for demo. To get it: brew install fake-server"])
+        controller.say("something else")
+        items.first?.run()
+        #expect(controller.statusText.hasPrefix("fake is not installed. To get it: brew install fake-server   "))
+    }
+
     @Test("A change a server makes shows in the window")
     func editedByAServer() throws {
         let folder = try ServedFolder(
