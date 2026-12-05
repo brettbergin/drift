@@ -614,7 +614,9 @@ struct LanguageServersTests {
     @Test("One server that died can be started again by itself, with what it had been shown")
     func restartingOne() throws {
         let (project, servers, document) = try served(
-            capabilities: "{\"hoverProvider\": true}", replies: "{\"textDocument/hover\": {\"exit\": 7}}"
+            // One that dies each time it starts, so that starting it
+            // again of itself gives up.
+            capabilities: "{\"hoverProvider\": true}", after: "{\"initialized\": [{\"exit\": 7}]}"
         )
         _ = try servers.hover(in: document, at: nil) { _ in }
         try servers.waitForEvents(timeout: 10) { $0.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } } }
@@ -639,6 +641,7 @@ struct LanguageServersTests {
                 Server(id: 3, name: "gopls", root: "/Users/me/go", state: .starting),
                 Server(id: 4, name: "rust-analyzer", root: "/Users/me/rs", state: .failed, message: "exited with status 7\nmore"),
                 Server(id: 5, name: "sourcekit-lsp", root: "/Users/me", state: .stopped),
+                Server(id: 6, name: "pylsp", root: "/tmp/b", state: .starting, message: "exited with status 1\nmore"),
             ],
             missing: [
                 LanguageServers.Missing(
@@ -650,7 +653,7 @@ struct LanguageServersTests {
         )
         let lines = ServerLine.lines(status, home: "/Users/me")
         #expect(lines.map(\.title) == [
-            "clangd", "pyright", "gopls", "rust-analyzer", "sourcekit-lsp", "typescript-language-server", "zls",
+            "clangd", "pyright", "gopls", "rust-analyzer", "sourcekit-lsp", "pylsp", "typescript-language-server", "zls",
         ])
         #expect(lines.map(\.detail) == [
             "running   ~/code/app",
@@ -658,11 +661,12 @@ struct LanguageServersTests {
             "starting   ~/go",
             "crashed: exited with status 7   ~/rs",
             "stopped   ~",
+            "starting again after a crash: exited with status 1   /tmp/b",
             "missing, for typescript. To get it: npm install -g typescript-language-server typescript",
             "missing, for zig: zls was not found",
         ])
         #expect(lines.map(\.choice) == [
-            .restart(1), .restart(2), .restart(3), .restart(4), .restart(5),
+            .restart(1), .restart(2), .restart(3), .restart(4), .restart(5), .restart(6),
             .install(status.missing[0]), .install(status.missing[1]),
         ])
     }

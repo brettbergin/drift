@@ -1123,7 +1123,10 @@ public struct ServerLine: Equatable, Sendable {
     /// crashed, and says how, in a line.
     static func state(of server: LanguageServers.Server) -> String {
         switch server.state {
-        case .starting: return "starting"
+        case .starting:
+            // One that crashed and is being started again says why.
+            let why = server.message?.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first
+            return why.map { "starting again after a crash: \($0)" } ?? "starting"
         case .running: return server.progress.map { "running: \($0)" } ?? "running"
         case .stopped: return "stopped"
         case .failed:

@@ -1598,7 +1598,8 @@ says otherwise:
   that one is selected, once.
 - **Show Language Servers...** (Project menu) lists every server that
   has been started, with how it is doing (starting, running, stopped,
-  or crashed and why) and the folder it serves, and every one a
+  starting again after a crash, or crashed for good, and why) and the
+  folder it serves, and every one a
   language needs that is missing, with how to get it. Choosing a
   server starts that one again.
 

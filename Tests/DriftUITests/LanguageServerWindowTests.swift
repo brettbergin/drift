@@ -520,19 +520,19 @@ struct LanguageServerWindowTests {
 
     @Test("Show Language Servers lists each with how it is doing; choosing one that crashed starts it again")
     func listingServers() throws {
+        // One that dies each time it starts, so that starting it again
+        // of itself gives up.
         let folder = try ServedFolder(
-            script: "{\"capabilities\": {\"hoverProvider\": true}, \"replies\": {\"textDocument/hover\": {\"exit\": 7}}}",
+            script: "{\"capabilities\": {\"hoverProvider\": true}, \"after\": {\"initialized\": [{\"exit\": 7}]}}",
             files: ["a.demo": text]
         )
         let controller = try folder.window()
         controller.openFile("a.demo")
-        try hear(controller) { events in
-            events.contains { if case .server(_, _, .running, _) = $0 { true } else { false } }
-        }
         var items = controller.serverItems()
         #expect(items.map(\.title) == ["fake"])
-        #expect(items.map(\.detail) == ["running   \(folder.root)"])
-        try controller.servers.hover(in: controller.editorDocument, at: nil) { _ in }
+        // Starting, or already started again after its first death.
+        #expect(items.first?.detail.hasPrefix("starting") == true, "\(items.map(\.detail))")
+        #expect(items.first?.detail.hasSuffix("   \(folder.root)") == true)
         try hear(controller) { events in
             events.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } }
         }
@@ -546,8 +546,10 @@ struct LanguageServerWindowTests {
         #expect(controller.servers.isServing(controller.editorDocument))
         #expect(controller.isHearingServers)
         #expect(controller.statusText.hasPrefix("fake started again   "), "\(controller.statusText)")
-        let now = controller.serverItems().map(\.detail)
-        #expect(now == ["starting   \(folder.root)"] || now == ["running   \(folder.root)"], "\(now)")
+        try hear(controller) { events in
+            events.contains { if case .server(_, _, .running, _) = $0 { true } else { false } }
+        }
+        #expect(controller.serverItems().map(\.detail) == ["running   \(folder.root)"])
     }
 
     @Test("A server that is missing is listed with how to get it, which choosing it says")
