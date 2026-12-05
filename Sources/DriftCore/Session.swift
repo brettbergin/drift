@@ -168,6 +168,16 @@ public struct Session: Codable, Equatable, Sendable {
         public var tabs: [Tab] = []
         /// The folder the window was opened on, if it was.
         public var folder: String?
+        /// The folders open in its tree, by their paths from `folder`,
+        /// in the order of the tree's rows. Nil when none were.
+        public var treeOpen: [String]?
+        /// How wide its sidebar was dragged to, in points at the usual
+        /// size of the side; nil for the usual width.
+        public var sidebarWidth: Double?
+
+        /// How narrow and how wide a sidebar may be, in points at the
+        /// usual size of the side.
+        public static let sidebarWidths: ClosedRange<Double> = 120...600
 
         // Where you were, beyond the panes (see SessionState.swift).
 
@@ -235,6 +245,8 @@ public struct Session: Codable, Equatable, Sendable {
             case places
             case side
             case jumps
+            case treeOpen
+            case sidebarWidth
         }
 
         public init(from decoder: any Decoder) throws {
@@ -292,6 +304,21 @@ public struct Session: Codable, Equatable, Sendable {
             places = read.filter { (0..<count).contains($0.tab) }
             side = (try? container.decodeIfPresent(Side.self, forKey: .side)) ?? nil
             jumps = (try? container.decodeIfPresent(Jumps.self, forKey: .jumps)) ?? nil
+            // The tree and the sidebar are the same: nonsense costs that
+            // one, and a path that could reach outside the folder is
+            // not taken.
+            treeOpen = ((try? container.decodeIfPresent([String].self, forKey: .treeOpen)) ?? nil)?
+                .filter(Self.isInsideFolder)
+            sidebarWidth = ((try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? nil)
+        }
+
+        /// Whether `path` names something inside a folder, by its path
+        /// from it: not absolute, not empty, and no name on the way that
+        /// is empty or climbs.
+        static func isInsideFolder(_ path: String) -> Bool {
+            !path.isEmpty && !path.hasPrefix("/")
+                && path.split(separator: "/", omittingEmptySubsequences: false)
+                .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
         }
     }
 
@@ -356,6 +383,20 @@ public struct Session: Codable, Equatable, Sendable {
             if let folder = window.folder, !isFolder(folder) { window.folder = nil }
             if window.folder == nil { window.side = nil }
             window.jumps = window.jumps?.forgetting { !isFile($0.path) }
+            // The folders still there in the tree of one that still is,
+            // and a width that can be used.
+            if let folder = window.folder {
+                window.treeOpen = window.treeOpen.map { paths in
+                    paths.filter { Window.isInsideFolder($0) && isFolder(folder + "/" + $0) }
+                }
+                window.sidebarWidth = window.sidebarWidth.flatMap { width in
+                    width.isFinite
+                        ? min(max(width, Window.sidebarWidths.lowerBound), Window.sidebarWidths.upperBound) : nil
+                }
+            } else {
+                window.treeOpen = nil
+                window.sidebarWidth = nil
+            }
             /// The window with nothing open in it, if it may be that.
             func empty() -> Window? {
                 guard window.folder != nil else { return nil }

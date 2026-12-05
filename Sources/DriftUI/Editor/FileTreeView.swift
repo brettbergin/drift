@@ -28,7 +28,10 @@ public final class FileTreeView: NSView {
 
     /// The rows, what is open, and what is selected.
     public var tree = FileTree { _ in [] } {
-        didSet { fit() }
+        didSet {
+            fit()
+            if tree.expandedPaths != oldValue.expandedPaths { onExpandedChange?() }
+        }
     }
 
     public var theme: EditorTheme {
@@ -38,6 +41,8 @@ public final class FileTreeView: NSView {
 
     /// Called with a file that was clicked, or chosen with Return.
     public var onOpen: ((Workspace.Entry) -> Void)?
+    /// Called when a folder in the tree is opened or closed.
+    public var onExpandedChange: (() -> Void)?
 
     public init(theme: EditorTheme) {
         self.theme = theme
