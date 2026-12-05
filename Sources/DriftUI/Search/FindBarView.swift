@@ -42,6 +42,10 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
     var onReplace: ((Bool) -> Void)?
     /// Put the bar away.
     var onClose: (() -> Void)?
+    /// The up arrow in the find field, or with false the down arrow:
+    /// what was looked for before this, or after. Says whether it put
+    /// anything in the field.
+    var onHistory: ((Bool) -> Bool)?
 
     public var theme: EditorTheme {
         didSet {
@@ -202,6 +206,11 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
         case "cancelOperation:":
             onClose?()
             return true
+        case "moveUp:", "moveDown:":
+            // Through what was looked for before. In a field of
+            // several lines the arrows go between the lines.
+            guard control === field, !field.stringValue.contains(where: \.isNewline) else { return false }
+            return onHistory?(NSStringFromSelector(selector) == "moveUp:") ?? false
         default:
             return false
         }

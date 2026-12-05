@@ -91,6 +91,7 @@ public enum MainMenu {
             ShellCommand("find.use_selection", "Use Selection for Find", #selector(EditorWindowController.useSelectionForFind(_:)), "cmd+e"),
             ShellCommand("find.in_selection", "Find in Selection", #selector(EditorWindowController.findInSelection(_:)), "cmd+opt+l"),
             ShellCommand("find.in_files", "Find in Files...", #selector(EditorWindowController.showFindInFiles(_:)), "cmd+shift+f"),
+            ShellCommand("find.undo_replace_in_files", "Undo Replace in Files", #selector(EditorWindowController.undoReplaceInFiles(_:))),
             nil,
             ShellCommand("pin.add", "Pin Selection", #selector(EditorWindowController.pinSelection(_:)), "cmd+shift+h"),
             ShellCommand("pin.clear", "Clear Pins", #selector(EditorWindowController.clearPins(_:))),

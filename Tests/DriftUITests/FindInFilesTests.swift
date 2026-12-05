@@ -511,4 +511,232 @@ struct FindInFilesTests {
         #expect(controller.editor.document.state?.revision == (try controller.editorDocument.info().revision))
         #expect(!controller.currentTab.isDirty)
     }
+
+    // MARK: Left out of a replace
+
+    /// Presses a key in the list that has no selector of its own.
+    private func press(key code: UInt16, in controller: EditorWindowController) throws {
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: code
+        ))
+        controller.searchPanel.list.keyDown(with: event)
+    }
+
+    private func isStruckOut(_ row: Int, in controller: EditorWindowController) -> Bool {
+        guard let title = controller.searchPanel.list.title(of: row), title.length > 0 else { return false }
+        return title.attribute(.strikethroughStyle, at: 0, effectiveRange: nil) != nil
+            && title.attribute(.strikethroughStyle, at: title.length - 1, effectiveRange: nil) != nil
+    }
+
+    @Test("Delete on a match leaves it out of Replace All: struck out, counted out, and not replaced; again takes it back in")
+    func leavingOutAMatch() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        type("pin", into: panel.replaceField, of: controller)
+        controller.search.finish()
+        // The first match on the third line of a.txt: "Needle".
+        panel.list.results.select(2)
+        #expect(!isStruckOut(2, in: controller))
+        try press(key: 51, in: controller)
+        #expect(isStruckOut(2, in: controller))
+        #expect(!isStruckOut(1, in: controller) && !isStruckOut(0, in: controller))
+        #expect(panel.summaryLabel.stringValue == "4 results in 2 files, 1 left out")
+        #expect(panel.list.countText(of: "a.txt", count: 3) == "2 of 3")
+        try press(key: 51, in: controller)
+        #expect(!isStruckOut(2, in: controller))
+        #expect(panel.summaryLabel.stringValue == "4 results in 2 files")
+        try press(key: 117, in: controller)
+        var asked: [SearchResults.Question] = []
+        controller.search.confirm = { question in
+            asked.append(question)
+            return true
+        }
+        panel.replaceAllButton.performClick(nil)
+        #expect(asked.map(\.message) == ["Replace 3 results in 2 files?"])
+        #expect(asked.first?.detail.hasPrefix("Every \"needle\" becomes \"pin\", but for the 1 left out.") == true)
+        #expect(try read("a.txt", in: folder) == "first pin\nnothing\nNeedle and pin\n")
+        #expect(try read("src/b.rs", in: folder) == "fn pin() {}\n")
+        #expect(panel.summaryLabel.stringValue == "Replaced 3 in 2 files")
+    }
+
+    @Test("A click with Option on a file's row leaves the whole file out, and does not put its matches away")
+    func leavingOutAFile() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        panel.list.click(at: middle(panel.list.rowFrame(0)), leavingOut: true)
+        #expect(rows(controller).count == 6, "its matches are still listed")
+        #expect((0...3).allSatisfy { isStruckOut($0, in: controller) })
+        #expect(!isStruckOut(4, in: controller) && !isStruckOut(5, in: controller))
+        #expect(panel.summaryLabel.stringValue == "4 results in 2 files, 3 left out")
+        #expect(panel.list.countText(of: "a.txt", count: 3) == "0 of 3")
+        // What it would become is typed afterwards: what was left out
+        // still is.
+        type("pin", into: panel.replaceField, of: controller)
+        controller.search.finish()
+        #expect(isStruckOut(0, in: controller))
+        #expect(panel.summaryLabel.stringValue == "4 results in 2 files, 3 left out")
+        var asked: [String] = []
+        controller.search.confirm = { question in
+            asked.append(question.message)
+            return true
+        }
+        panel.replaceAllButton.performClick(nil)
+        #expect(asked == ["Replace 1 result in 1 file?"])
+        #expect(try read("a.txt", in: folder) == "first needle\nnothing\nNeedle and needle\n")
+        #expect(try read("src/b.rs", in: folder) == "fn pin() {}\n")
+    }
+
+    @Test("Looking for something else starts with nothing left out, and with everything left out Replace All asks nothing")
+    func leftOutEnds() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        type("pin", into: panel.replaceField, of: controller)
+        controller.search.finish()
+        panel.list.click(at: middle(panel.list.rowFrame(0)), leavingOut: true)
+        panel.list.click(at: middle(panel.list.rowFrame(4)), leavingOut: true)
+        #expect(controller.search.results.replaceCount == 0)
+        panel.replaceAllButton.performClick(nil)
+        #expect(try read("a.txt", in: folder) == "first needle\nnothing\nNeedle and needle\n")
+        type("first", into: panel.field, of: controller)
+        controller.search.finish()
+        #expect(panel.summaryLabel.stringValue == "1 result in 1 file")
+        #expect(!isStruckOut(0, in: controller))
+    }
+
+    // MARK: What was looked for before
+
+    @Test("Up in the search field steps back through what was looked for; down comes forward, and then goes into the list")
+    func history() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        let (up, down) = (#selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)))
+        look(for: "needle", in: controller)
+        #expect(controller.histories.search.entries.isEmpty, "only typed, so far")
+        #expect(panel.control(panel.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(controller.histories.search.entries == ["needle"])
+        controller.window?.makeFirstResponder(panel.field)
+        type("none", into: panel.field, of: controller)
+        controller.search.finish()
+        #expect(panel.control(panel.field, textView: NSTextView(), doCommandBy: up))
+        #expect(panel.field.stringValue == "needle")
+        controller.search.finish()
+        #expect(rows(controller).count == 6, "and it is looked for again")
+        #expect(panel.control(panel.field, textView: NSTextView(), doCommandBy: down))
+        #expect(panel.field.stringValue == "none")
+        controller.search.finish()
+        #expect(rows(controller).count == 2)
+        // Nobody is stepping now: down goes into the list, as it did.
+        #expect(panel.control(panel.field, textView: NSTextView(), doCommandBy: down))
+        #expect(panel.field.stringValue == "none")
+        #expect(controller.window?.firstResponder === panel.list)
+        #expect(controller.histories.search.entries == ["needle", "none"])
+        // The other fields have no history.
+        #expect(!panel.control(panel.replaceField, textView: NSTextView(), doCommandBy: up))
+    }
+
+    // MARK: Undo
+
+    @Test("After Replace All, Undo Replace puts the files back, from its button or the menu, once")
+    func undo() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        controller.openFile("src/b.rs")
+        let panel = controller.searchPanel
+        let undo = item(#selector(EditorWindowController.undoReplaceInFiles(_:)))
+        #expect(!controller.validateMenuItem(undo))
+        #expect(panel.notice == .none)
+        look(for: "needle", in: controller)
+        type("pin", into: panel.replaceField, of: controller)
+        controller.search.confirm = { _ in true }
+        panel.replaceAllButton.performClick(nil)
+        #expect(try read("src/b.rs", in: folder) == "fn pin() {}\n")
+        #expect(panel.notice == .undo)
+        #expect(!panel.undoButton.isHidden)
+        #expect(controller.validateMenuItem(undo))
+        panel.undoButton.performClick(nil)
+        #expect(try read("a.txt", in: folder) == "first needle\nnothing\nNeedle and needle\n")
+        #expect(try read("src/b.rs", in: folder) == "fn needle() {}\n")
+        #expect(panel.summaryLabel.stringValue == "Put back 2 files")
+        #expect(panel.notice == .none)
+        #expect(panel.undoButton.isHidden)
+        #expect(!controller.validateMenuItem(undo))
+        // The open file shows what is on disk again.
+        #expect(try controller.editorDocument.text(in: TextRange(start: 0, end: 100)) == "fn needle() {}\n")
+        // And from the menu.
+        panel.replaceAllButton.performClick(nil)
+        #expect(try read("src/b.rs", in: folder) == "fn pin() {}\n")
+        controller.undoReplaceInFiles(nil)
+        #expect(try read("src/b.rs", in: folder) == "fn needle() {}\n")
+        controller.undoReplaceInFiles(nil)
+        #expect(panel.summaryLabel.stringValue == "Put back 2 files", "there was nothing more to undo")
+    }
+
+    @Test("An undo leaves alone a file that has changed since the replace, and names it")
+    func undoAndChangedFiles() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        type("pin", into: panel.replaceField, of: controller)
+        controller.search.confirm = { _ in true }
+        panel.replaceAllButton.performClick(nil)
+        try "mine now\n".write(toFile: folder.path + "/src/b.rs", atomically: true, encoding: .utf8)
+        var told: [(String, String)] = []
+        controller.search.report = { message, detail in told.append((message, detail)) }
+        panel.undoButton.performClick(nil)
+        #expect(try read("a.txt", in: folder) == "first needle\nnothing\nNeedle and needle\n")
+        #expect(try read("src/b.rs", in: folder) == "mine now\n")
+        #expect(told.count == 1)
+        #expect(told.first?.0 == "Put back 1 file; 1 file was left")
+        #expect(told.first?.1 == "Changed since the replace, or gone, and left alone:\nsrc/b.rs")
+        #expect(panel.summaryLabel.stringValue == "Put back 1 file; 1 file was left")
+    }
+
+    // MARK: Out of date
+
+    @Test("When the window comes to the front, results in files that have changed are said to be out of date, and Search Again looks again")
+    func stale() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(panel.notice == .none)
+        #expect(panel.searchAgainButton.isHidden)
+        try "no more\n".write(toFile: folder.path + "/src/b.rs", atomically: true, encoding: .utf8)
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(panel.notice == .stale)
+        #expect(panel.noticeLabel.stringValue == "Results may be out of date")
+        #expect(!panel.noticeLabel.isHidden && !panel.searchAgainButton.isHidden)
+        #expect(controller.search.results.stale == ["src/b.rs"])
+        #expect(rows(controller).count == 6, "the list is as it was")
+        panel.searchAgainButton.performClick(nil)
+        controller.search.finish()
+        #expect(panel.notice == .none)
+        #expect(!controller.search.results.isStale)
+        #expect(rows(controller).count == 4)
+        #expect(panel.summaryLabel.stringValue == "3 results in 1 file")
+    }
+
+    @Test("Saving a file the results are in says they may be out of date")
+    func staleAfterSave() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        controller.openFile("src/b.rs")
+        controller.editor.insertText("// ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(panel.notice == .none, "not asked on every key")
+        #expect(controller.save())
+        #expect(panel.notice == .stale)
+        #expect(controller.search.results.stale == ["src/b.rs"])
+    }
 }

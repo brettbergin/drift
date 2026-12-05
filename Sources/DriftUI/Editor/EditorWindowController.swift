@@ -504,6 +504,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The document the last find was asked of: what the bar says is
     /// about that one.
     var foundIn: DocumentID?
+    /// The document Find in Selection was turned on in, while it is on.
+    var findKeptIn: DocumentID?
     /// Called when what is picked out in every document's text has
     /// changed, so that other windows can show it too.
     public var onHighlightChange: (() -> Void)?
@@ -1285,6 +1287,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return tabs.count > 1
         case #selector(stopTask(_:)):
             return running[currentTab.id] != nil
+        case #selector(undoReplaceInFiles(_:)):
+            return search.canUndoReplace
         case #selector(toggleSidebar(_:)):
             // There is a side to show only on a folder, or while a
             // feature's panel is what it holds.
@@ -1394,6 +1398,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         reloadTabBar()
         updateBreadcrumbs(info)
         revealCurrent()
+        findFollowsDocument()
         updateFindLabel()
         onTabsChange?()
     }
@@ -1947,6 +1952,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let open = fileTree.tree.expandedPaths
         saved.treeOpen = open.isEmpty ? nil : open
         saved.sidebarWidth = treeWidth == Self.sidebarWidth ? nil : Double(treeWidth)
+        saved.search = search.saved
     }
 
     /// Puts the window, its tabs, its panes, and each pane's caret and
@@ -1995,6 +2001,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
         }
         restoreSide(saved.side)
+        restoreSearch(saved.search)
         if let kept = saved.jumps { jumps = kept.list }
 
         // The tree as it was: its folders open, and as wide.
@@ -2128,6 +2135,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tab.info = try? tab.document.info()
             control?.documentSaved(tab.id, path: tab.path)
             refresh()
+            // What a search listed in this file may not be there now.
+            search.checkStale()
             return true
         } catch {
             show(error, doing: "save")
@@ -2227,6 +2236,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What was done to the repository while the window was away:
         // in a terminal, as like as not.
         refreshGit()
+        search.checkStale()
         guard let info = try? editorDocument.info(), info.disk == "changed" else { return }
         if !info.dirty {
             // Nothing of ours to lose: just show what is on disk now.
