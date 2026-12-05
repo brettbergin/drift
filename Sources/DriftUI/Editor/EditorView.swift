@@ -76,6 +76,29 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     public var isReadOnly = false {
         didSet { needsDisplay = true }
     }
+    /// How far the reading of the document's file has got, from 0 to
+    /// 1, while the view shows only the file's first lines; nil
+    /// otherwise. While it is set a thin bar along the top says how
+    /// far, and the view takes no typing, deleting, pasting, or
+    /// undoing, though its caret is drawn and moves.
+    public var loadProgress: Double? {
+        didSet { if loadProgress != oldValue { needsDisplay = true } }
+    }
+    /// How thick the bar that says how far a load has got is.
+    public static let loadBarHeight: CGFloat = 2
+
+    /// Where the bar that says how far the load has got is drawn: along
+    /// the top, from the left, as much of the width as has been read.
+    /// Nil when nothing is loading.
+    public func loadBarRect() -> CGRect? {
+        guard let loadProgress else { return nil }
+        let fraction = CGFloat(min(1, max(0, loadProgress)))
+        return CGRect(x: 0, y: 0, width: bounds.width * fraction, height: Self.loadBarHeight)
+    }
+
+    /// Whether the text is not to be changed from here: a preview, or
+    /// a file still being read.
+    private var takesNoEdits: Bool { isReadOnly || loadProgress != nil }
     /// Whether to fade this view while it does not have the keyboard, as
     /// Ghostty fades an unfocused split. For one pane among several.
     public var fadesWhenUnfocused = false {
@@ -154,7 +177,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Where the primary caret is.
     public private(set) var caret = TextPosition(line: 0, column: 0)
     private var selection = DriftCore.TextRange(start: 0, end: 0)
-    private var lines: UInt64 = 1
+    private(set) var lines: UInt64 = 1
     /// Which lines this view shows: all but the ones it has folded
     /// away. The view scrolls, draws, and takes clicks by rows, counting
     /// only the lines in view; this turns a line into its row and back.
@@ -1210,6 +1233,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         }
 
         drawScrollBar(in: context)
+        if let bar = loadBarRect() {
+            context.setFillColor(theme.caret.cgColor)
+            context.fill(bar)
+        }
 
         // Ghostty dims an unfocused split by drawing its background color
         // over it, as strong as unfocused-split-opacity leaves room for.
@@ -1943,7 +1970,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     override public func doCommand(by selector: Selector) {
         let name = NSStringFromSelector(selector)
         if let onAssistKey, onAssistKey(self, name) { return }
-        if isReadOnly, Self.deletions[name] != nil || Self.edits.contains(name) {
+        if takesNoEdits, Self.deletions[name] != nil || Self.edits.contains(name) {
             return
         }
         if wrapsLines, let backward = Self.rowDeletions[name] {
@@ -2005,19 +2032,19 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         switch item.action {
         case #selector(undo(_:)), #selector(redo(_:)), #selector(cut(_:)), #selector(paste(_:)),
              #selector(toggleComment(_:)):
-            return !isReadOnly
+            return !takesNoEdits
         default:
             return true
         }
     }
 
     @objc public func undo(_: Any?) {
-        guard !isReadOnly else { return }
+        guard !takesNoEdits else { return }
         perform { try document.undo() }
     }
 
     @objc public func redo(_: Any?) {
-        guard !isReadOnly else { return }
+        guard !takesNoEdits else { return }
         perform { try document.redo() }
     }
 
@@ -2031,20 +2058,20 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         guard let texts = try? document.selectedText(), texts.contains(where: { !$0.isEmpty }) else { return }
         copy(nil)
         // From a view that only shows, cutting is copying.
-        guard !isReadOnly else { return }
+        guard !takesNoEdits else { return }
         // Replacing every selection with nothing removes the selections
         // and leaves bare carets alone.
         perform { try document.insert("") }
     }
 
     @objc public func paste(_: Any?) {
-        guard !isReadOnly else { return }
+        guard !takesNoEdits else { return }
         guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
         perform { try document.paste(text.replacingOccurrences(of: "\r\n", with: "\n")) }
     }
 
     @objc public func toggleComment(_: Any?) {
-        guard !isReadOnly else { return }
+        guard !takesNoEdits else { return }
         perform { try document.toggleComment() }
     }
 
@@ -2091,7 +2118,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     }
 
     public func insertText(_ string: Any, replacementRange: NSRange) {
-        guard !isReadOnly else { return }
+        guard !takesNoEdits else { return }
         let text = Self.string(string)
         if let composing = marked {
             // The input method is done: what it composed becomes this.
@@ -2106,7 +2133,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     }
 
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        guard !isReadOnly else { return }
+        guard !takesNoEdits else { return }
         let text = Self.string(string)
         let target = marked ?? (replacementRange.location != NSNotFound ? replacementRange : self.selectedRange())
         if marked == nil {

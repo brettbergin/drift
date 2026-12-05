@@ -72,9 +72,27 @@ public final class EditorDocument {
 
     /// The document for the file at `path`, through its first view.
     /// Opening a file that is already open gives the same document.
-    public static func open(path: String, in session: EngineSession) throws(EngineError) -> EditorDocument {
-        let info: DocumentInfo = try session.run(.docOpen, ["path": path])
+    ///
+    /// A large file (32 MB or more) is opened behind its window: the
+    /// document is there at once with the file's first lines, takes no
+    /// typing or saving, and says so in its info's `loading`; the rest
+    /// is read on a thread of the engine's. Ask after it with
+    /// `loadProgress`, which is also what takes the whole text in.
+    /// `behindFrom` puts another size in place of the 32 MB, for tests.
+    public static func open(
+        path: String, in session: EngineSession, behindFrom: UInt64? = nil
+    ) throws(EngineError) -> EditorDocument {
+        let info: DocumentInfo = try session.run(.docOpen, Open(path: path, behindFrom: behindFrom))
         return EditorDocument(session: session, id: info.id, view: info.view)
+    }
+
+    /// How the reading of a file opened behind its window is getting
+    /// on. The asking that finds it read takes the whole text in and
+    /// says `done`: every view of the document then needs to look
+    /// again (`refresh`). A document that was never loading says it is
+    /// not.
+    public func loadProgress() throws(EngineError) -> DocumentLoad {
+        try session.run(.docLoading, target)
     }
 
     // MARK: Views
@@ -107,6 +125,12 @@ public final class EditorDocument {
     private struct Target: Encodable {
         let doc: DocumentID
         let view: ViewID
+    }
+
+    private struct Open: Encodable {
+        let path: String
+        /// Left out, the engine's own limit decides.
+        let behindFrom: UInt64?
     }
 
     private struct AtLine: Encodable {
