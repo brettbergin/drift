@@ -949,16 +949,18 @@ fn syntax_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 /// name, its kind in its language pack's word for it, where its name
 /// starts, where all of it starts and ends, and how many of the things
 /// before it it is inside. Nothing for a document in no language, or in
-/// one whose pack names nothing.
+/// one whose pack names nothing. And whether a parse is still owed, so
+/// that what it defines may change without the text changing: asked
+/// again once it is done, the outline is of the text as it is.
 fn syntax_outline(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     let (document, _) = engine.target(&target)?;
-    let symbols = match document.syntax.get_mut() {
+    let (symbols, pending) = match document.syntax.get_mut() {
         Some(syntax) => {
             syntax.follow(&mut document.buffer);
-            syntax.outline(document.buffer.text())
+            (syntax.outline(document.buffer.text()), syntax.pending())
         }
-        None => Vec::new(),
+        None => (Vec::new(), false),
     };
     let symbols: Vec<Value> = symbols
         .iter()
@@ -972,7 +974,7 @@ fn syntax_outline(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
             listed
         })
         .collect();
-    Ok(json!({"symbols": symbols}))
+    Ok(json!({"symbols": symbols, "pending": pending}))
 }
 
 /// Puts a document in a language whatever its file is called, or with

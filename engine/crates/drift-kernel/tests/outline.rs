@@ -208,3 +208,47 @@ fn the_outline_follows_the_text() {
         .collect();
     assert_eq!(names, vec!["one", "two"]);
 }
+
+#[test]
+fn the_outline_says_whether_a_parse_is_still_owed() {
+    let mut engine = engine();
+    let view = run(&mut engine, "doc.new", json!({"text": PYTHON}))["view"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "doc.set_language",
+        json!({"view": view, "language": "python"}),
+    );
+    let answer = run(&mut engine, "syntax.outline", json!({"view": view}));
+    assert_eq!(
+        answer["pending"],
+        json!(false),
+        "a small text is parsed at once"
+    );
+
+    // A text too large to parse while typing is parsed elsewhere, and
+    // until then its outline is from the tree before the edit.
+    let large = "def f():\n    pass\n".repeat(20_000);
+    assert!(large.len() > drift_kernel::PARSE_NOW_BYTES);
+    let view = run(&mut engine, "doc.new", json!({"text": large}))["view"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "doc.set_language",
+        json!({"view": view, "language": "python"}),
+    );
+    run(&mut engine, "syntax.wait", json!({"view": view}));
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "def g(): pass\n"}),
+    );
+    let answer = run(&mut engine, "syntax.outline", json!({"view": view}));
+    assert_eq!(answer["pending"], json!(true), "just after an edit");
+    run(&mut engine, "syntax.wait", json!({"view": view}));
+    let answer = run(&mut engine, "syntax.outline", json!({"view": view}));
+    assert_eq!(answer["pending"], json!(false));
+    assert_eq!(answer["symbols"][0]["name"], json!("g"));
+}

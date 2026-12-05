@@ -75,12 +75,21 @@ extension EditorDocument {
 
     private struct Answer: Decodable {
         var symbols: [OutlineSymbol]
+        var pending: Bool
     }
 
     /// What the document defines, in the order of its text. Empty for a
     /// document in no language, or in one whose pack names nothing.
     public func outline() throws(EngineError) -> [OutlineSymbol] {
+        try outlineSoFar().symbols
+    }
+
+    /// What the document defines, as `outline` says, and whether a
+    /// parse is still owed. While one is, what it defines may change
+    /// without the text changing: asked again once the parse is done,
+    /// the outline is of the text as it is.
+    public func outlineSoFar() throws(EngineError) -> (symbols: [OutlineSymbol], pending: Bool) {
         let answer: Answer = try session.run(.syntaxOutline, Asked(doc: id, view: view))
-        return answer.symbols
+        return (answer.symbols, answer.pending)
     }
 }

@@ -36,6 +36,23 @@ struct OutlineTests {
         ])
     }
 
+    @Test("The outline says whether a parse is still owed: a large file is parsed apart after an edit")
+    func pending() throws {
+        let small = try document(python, language: "python").outlineSoFar()
+        #expect(small.symbols.map(\.name) == ["Greeter", "greet", "main"])
+        #expect(!small.pending)
+
+        let large = try document(String(repeating: "def f():\n    pass\n", count: 20000), language: "python")
+        try large.finishParsing()
+        try large.setCursor(TextPosition(line: 0, column: 0))
+        try large.insert("def g(): pass\n")
+        #expect(try large.outlineSoFar().pending, "just after the edit")
+        try large.finishParsing()
+        let done = try large.outlineSoFar()
+        #expect(!done.pending)
+        #expect(done.symbols.first?.name == "g")
+    }
+
     @Test("Text in no language has no outline")
     func noLanguage() throws {
         #expect(try document(python, language: nil).outline().isEmpty)
