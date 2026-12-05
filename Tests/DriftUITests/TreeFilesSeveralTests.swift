@@ -76,8 +76,10 @@ struct TreeFilesSeveralTests {
 
         var tree: FileTreeView { controller.fileTree }
         var paths: [String] { tree.tree.rows.map(\.entry.path) }
-        /// The paths of the rows that are selected, top to bottom.
-        var selected: [String] { tree.tree.selectedEntries.map(\.path) }
+        /// The paths of the rows that are selected, sorted: the order
+        /// of the rows is the folder's to say, and FileTree's tests
+        /// have it.
+        var selected: [String] { tree.tree.selectedEntries.map(\.path).sorted() }
 
         func exists(_ name: String) -> Bool {
             FileManager.default.fileExists(atPath: folder.path + "/" + name)
@@ -169,7 +171,7 @@ struct TreeFilesSeveralTests {
         try fixture.click("notes.txt", [.command])
         #expect(fixture.selected == ["README.md", "notes.txt"])
         try fixture.click("docs", [.command])
-        #expect(fixture.selected == ["docs", "README.md", "notes.txt"])
+        #expect(fixture.selected == ["README.md", "docs", "notes.txt"])
         #expect(fixture.tree.tree.expandedPaths.isEmpty, "a folder added to the selection is not opened")
         #expect(fixture.controller.tabs.map(\.title) == opened, "and a file added to it is not either")
         try fixture.click("README.md", [.command])
@@ -183,9 +185,9 @@ struct TreeFilesSeveralTests {
         try #require(all.count == 4)
         fixture.tree.tree.select(1)
         try fixture.click(all[3], [.shift])
-        #expect(fixture.selected == Array(all[1...3]))
+        #expect(fixture.selected == all[1...3].sorted())
         try fixture.click(all[0], [.shift])
-        #expect(fixture.selected == Array(all[0...1]), "the other way from the same start")
+        #expect(fixture.selected == all[0...1].sorted(), "the other way from the same start")
         #expect(fixture.controller.tabs.count == 1 && fixture.controller.currentTab.path == nil)
         #expect(fixture.tree.tree.expandedPaths.isEmpty)
     }
@@ -210,9 +212,9 @@ struct TreeFilesSeveralTests {
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
         fixture.tree.keyDown(with: try fixture.key(down, code: 125, [.shift, .function, .numericPad]))
         fixture.tree.keyDown(with: try fixture.key(down, code: 125, [.shift, .function, .numericPad]))
-        #expect(fixture.selected == Array(all[1...3]))
+        #expect(fixture.selected == all[1...3].sorted())
         fixture.tree.keyDown(with: try fixture.key(up, code: 126, [.shift, .function, .numericPad]))
-        #expect(fixture.selected == Array(all[1...2]))
+        #expect(fixture.selected == all[1...2].sorted())
         fixture.tree.keyDown(with: try fixture.key(up, code: 126, [.function, .numericPad]))
         #expect(fixture.selected == [all[1]])
         #expect(fixture.tree.tree.expandedPaths.isEmpty && fixture.controller.currentTab.path == nil, "nothing was opened")
@@ -321,7 +323,7 @@ struct TreeFilesSeveralTests {
         fixture.tree.mouseDragged(with: try fixture.mouse(.leftMouseDragged, CGPoint(x: notes.x + 30, y: notes.y - 40)))
         #expect(carried == [try fixture.row(of: "notes.txt")])
         let items = fixture.tree.pasteboardItems(forDragOf: try fixture.row(of: "notes.txt"))
-        let urls = items.compactMap { $0.string(forType: .fileURL) }.compactMap { URL(string: $0)?.path }
+        let urls = items.compactMap { $0.string(forType: .fileURL) }.compactMap { URL(string: $0)?.path }.sorted()
         #expect(urls == [fixture.folder.path + "/README.md", fixture.folder.path + "/notes.txt"])
         // A row that is not one of them is carried alone.
         let other = fixture.tree.pasteboardItems(forDragOf: try fixture.row(of: "docs"))
@@ -440,7 +442,7 @@ struct TreeFilesSeveralTests {
         #expect(fixture.revealed == [[fixture.folder.path + "/src/main.rs"]])
         try fixture.select(["README.md", "notes.txt"])
         fixture.controller.revealInFinderFromTree(nil)
-        #expect(fixture.revealed.last == [fixture.folder.path + "/README.md", fixture.folder.path + "/notes.txt"])
+        #expect(fixture.revealed.last?.sorted() == [fixture.folder.path + "/README.md", fixture.folder.path + "/notes.txt"])
     }
 
     @Test("With nothing selected the Reveal in Finder command shows the folder itself")

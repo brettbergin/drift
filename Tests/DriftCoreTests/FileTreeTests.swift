@@ -327,8 +327,9 @@ struct FileTreeTests {
         disk.folders[""] = disk.folders[""]?.filter { $0.path != "README.md" }
         tree.reload()
         #expect(tree.selectedEntries.map(\.path) == ["src/main.rs"])
-        tree.toggleSelected(4)
-        tree.toggle(1)
+        // v docs, plan.md, v src, > core, main.rs, Makefile
+        tree.toggleSelected(5)
+        tree.toggle(2)
         #expect(tree.selectedEntries.map(\.path) == ["Makefile"], "what a closed folder hides is no longer selected")
     }
 }
