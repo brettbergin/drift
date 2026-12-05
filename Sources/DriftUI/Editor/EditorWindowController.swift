@@ -1034,7 +1034,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refresh()
     }
 
-
     /// Whether `tab` may close: yes if it has nothing unsaved, and
     /// otherwise what the person says.
     private func mayClose(_ tab: WindowTab) -> Bool {
@@ -1472,7 +1471,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     // MARK: Tasks and recents
 
     /// The shell tasks run through. Nil, the usual case, is the user's
-    /// own, as a login shell.
+    /// own, in their login shell's environment (`taskEnvironment`).
     public var taskShell: String?
     /// The login shell's environment, if it is known yet (see
     /// `ShellEnvironment`): a task runs in it, through a shell that is
