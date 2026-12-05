@@ -455,6 +455,149 @@ struct FlowWindowTests {
         try controller.finishLookingForFlows()
     }
 
+    // MARK: Looking again when the folder changes
+
+    private static let harmless = "def run_query(q):\n    return q\n"
+
+    /// The titles of the paths that are listed.
+    private func listed(_ controller: EditorWindowController) -> [String] {
+        controller.flowPanel.list.flows.paths.map(\.title)
+    }
+
+    /// A moment well past when a look that is owed is due.
+    private var later: Date { Date().addingTimeInterval(60) }
+
+    @Test("When a file under the folder changes, what is listed is made again, once, a moment later")
+    func changed() throws {
+        let (controller, folder) = try window()
+        try find(controller)
+        #expect(listed(controller) == ["Flask request data to Code evaluation", "Flask request data to SQL execution"])
+        let looks = controller.flowLooks
+
+        // The query is taken out of the file, and the folder says it
+        // has changed, as it does several times for one save.
+        try folder.write("store/db.py", Self.harmless)
+        for _ in 0 ..< 3 { controller.reloadFolder() }
+        #expect(controller.flowLooks == looks, "not at once")
+        #expect(controller.flowRefresh.isWaiting)
+        controller.refreshFlowsIfDue(at: Date().addingTimeInterval(-60))
+        #expect(controller.flowLooks == looks, "and not before it is due")
+
+        controller.refreshFlowsIfDue(at: later)
+        #expect(controller.flowLooks == looks + 1, "one look for all of it")
+        try controller.finishLookingForFlows()
+        #expect(listed(controller) == ["Flask request data to Code evaluation"], "as the folder is now")
+        #expect(controller.flowPanel.summaryLabel.stringValue == "1 path, in 2 files")
+        #expect(controller.notice == "1 flow found", "the count changed, and is said")
+        #expect(!controller.flowRefresh.isWaiting)
+        controller.refreshFlowsIfDue(at: later)
+        #expect(controller.flowLooks == looks + 1, "nothing more is owed")
+    }
+
+    @Test("Saving a file of the folder makes what is listed again, as the file is now")
+    func saved() throws {
+        let (controller, folder) = try window()
+        try find(controller)
+        let looks = controller.flowLooks
+        controller.openFile("store/db.py")
+        controller.editor.selectAll(nil)
+        controller.editor.insertText(Self.harmless, replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(!controller.flowRefresh.isWaiting, "typing is not a change to the folder")
+        #expect(controller.save())
+        #expect(folder.read("store/db.py") == Self.harmless)
+        #expect(controller.flowRefresh.isWaiting)
+        controller.refreshFlowsIfDue(at: later)
+        #expect(controller.flowLooks == looks + 1)
+        try controller.finishLookingForFlows()
+        #expect(listed(controller) == ["Flask request data to Code evaluation"])
+    }
+
+    @Test("The path that is open stays open when the list is made again, and nothing is said if the count is the same")
+    func keptOpen() throws {
+        let (controller, folder) = try window()
+        try find(controller)
+        controller.flowPanel.list.flows.select(controller.flowPanel.list.flows.rows.count - 1)
+        controller.flowPanel.list.flows.toggle()
+        let open = try #require(controller.flowPanel.list.flows.open)
+        #expect(listed(controller)[open] == "Flask request data to SQL execution")
+        controller.say("Something else")
+
+        let looks = controller.flowLooks
+        try folder.write("app.py", Self.app + "\n\n# Nothing that changes what is called.\n")
+        controller.reloadFolder()
+        controller.refreshFlowsIfDue(at: later)
+        #expect(controller.flowLooks == looks + 1)
+        try controller.finishLookingForFlows()
+        #expect(controller.flowPanel.summaryLabel.stringValue == "2 paths, in 2 files")
+        let now = try #require(controller.flowPanel.list.flows.open)
+        #expect(listed(controller)[now] == "Flask request data to SQL execution")
+        #expect(controller.notice == "Something else", "what is listed is what was: nothing to say")
+    }
+
+    @Test("A folder in which nothing has been looked for is not looked through because it changed")
+    func notAsked() throws {
+        let (controller, folder) = try window()
+        try folder.write("store/db.py", Self.harmless)
+        controller.reloadFolder()
+        controller.openFile("store/db.py")
+        #expect(controller.save())
+        #expect(!controller.flowRefresh.isWaiting)
+        controller.refreshFlowsIfDue(at: later)
+        #expect(controller.flowLooks == 0)
+        #expect(controller.flowLook == nil)
+        // Nor one whose look was called off.
+        controller.findFlows(nil)
+        controller.stopLookingForFlows(nil)
+        controller.reloadFolder()
+        #expect(!controller.flowRefresh.isWaiting)
+    }
+
+    @Test("What changes while a look is under way is looked for when that look is over, and a look by hand owes nothing")
+    func whileLooking() throws {
+        let (controller, folder) = try window()
+        try find(controller)
+        let looks = controller.flowLooks
+        // A look by hand, with a change that came before it: the look
+        // is of the folder as it is, and nothing is owed.
+        try folder.write("store/db.py", Self.harmless)
+        controller.reloadFolder()
+        #expect(controller.flowRefresh.isWaiting)
+        controller.findFlows(nil)
+        #expect(!controller.flowRefresh.isWaiting)
+        #expect(controller.flowLooks == looks + 1)
+        // A change while it looks: not looked for until it is over.
+        try folder.write("store/db.py", Self.db)
+        controller.reloadFolder()
+        if controller.isLookingForFlows {
+            controller.refreshFlowsIfDue(at: later)
+            #expect(controller.flowLooks == looks + 1, "one look at a time")
+            #expect(controller.flowRefresh.isWaiting)
+        }
+        try controller.finishLookingForFlows()
+        controller.refreshFlowsIfDue(at: later)
+        #expect(controller.flowLooks == looks + 2)
+        try controller.finishLookingForFlows()
+        #expect(listed(controller).count == 2, "the query is back")
+    }
+
+    @Test("Left to itself, the list is made again a moment after the folder changes")
+    func byItself() throws {
+        let (controller, folder) = try window()
+        try find(controller)
+        let looks = controller.flowLooks
+        controller.flowRefresh.quiet = 0.05
+        try folder.write("store/db.py", Self.harmless)
+        controller.reloadFolder()
+        // No one asks: the window's own clock does. Long enough for a
+        // busy machine, and no longer than it takes.
+        let deadline = Date().addingTimeInterval(30)
+        while listed(controller).count != 1, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        #expect(listed(controller) == ["Flask request data to Code evaluation"])
+        #expect(controller.flowLooks > looks)
+    }
+
     @Test("A window that closes calls its look off")
     func closing() throws {
         let (controller, _) = try window()

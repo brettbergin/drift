@@ -209,6 +209,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var flowShown = false
     /// Asks now and then how the look is getting on.
     var flowTimer: Timer?
+    /// When what was found is to be looked for again, the folder
+    /// having changed; and what goes off when it is time.
+    var flowRefresh = FlowRefresh()
+    var flowRefreshTimer: Timer?
+    /// Whether the look that is under way was started by the folder
+    /// changing, not by being asked for: it says less.
+    var flowLookIsItsOwn = false
     /// The window the graph is drawn in, while it is up.
     var flowGraphPanel: NSPanel?
     /// The graph, while it is up.
@@ -435,6 +442,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         loadProfile(tries: 100)
         // What changed may be what git would say has changed.
         refreshGit()
+        // And what flow found may no longer be what there is to find.
+        flowsMayHaveChanged()
     }
 
     /// Asks what kind of project the folder is, and asks again shortly
@@ -2111,6 +2120,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tab.askedAboutDiskChange = false
             tab.info = try? tab.document.info()
             control?.documentSaved(tab.id, path: tab.path)
+            flowsMayHaveChanged()
             refresh()
             return true
         } catch {

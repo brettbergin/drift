@@ -49,9 +49,12 @@ public enum Flow {
         case encloses
     }
 
-    /// How a hop was worked out: by `name` (the function called is one
-    /// of `candidates` of that name, all in the calling file if
-    /// `sameFile`), or as `written` (one function is inside another).
+    /// How a hop was worked out: by a language `server`, which said
+    /// what is called; by what the calling file imports (`import`: the
+    /// function called is one of `candidates` of that name in the
+    /// module it names); by `name` (one of `candidates` of that name,
+    /// all in the calling file if `sameFile`); or as `written` (one
+    /// function is inside another).
     public struct Resolved: Decodable, Equatable, Sendable {
         public var how: String
         public var candidates: Int?
@@ -138,13 +141,27 @@ extension Flow.Hop {
 
     /// How it was worked out, in a few words.
     public var workedOut: String {
-        guard resolved.how == "name" else { return "written inside it" }
-        let here = resolved.sameFile == true
-        switch (resolved.candidates ?? 1, here) {
-        case (1, true): return "by name: the function of that name in this file"
-        case (1, false): return "by name: the only function of that name"
-        case let (many, true): return "by name: one of \(many) functions of that name in this file"
-        case let (many, false): return "by name: one of \(many) functions of that name"
+        let candidates = resolved.candidates ?? 1
+        switch resolved.how {
+        case "written":
+            return "written inside it"
+        case "server":
+            return "by the language server"
+        case "import":
+            return candidates == 1
+                ? "by what this file imports"
+                : "by what this file imports: one of \(candidates) functions of that name there"
+        case "name":
+            let here = resolved.sameFile == true
+            switch (candidates, here) {
+            case (1, true): return "by name: the function of that name in this file"
+            case (1, false): return "by name: the only function of that name"
+            case let (many, true): return "by name: one of \(many) functions of that name in this file"
+            case let (many, false): return "by name: one of \(many) functions of that name"
+            }
+        default:
+            // A way this does not know yet, said as it came.
+            return "by \(resolved.how)"
         }
     }
 }
@@ -288,6 +305,62 @@ public struct FlowList: Equatable, Sendable {
             go(to: .step(path: path, step: wanted))
             return true
         }
+    }
+}
+
+/// When what flow found is to be looked for again by itself, the
+/// folder having changed: a moment after the last change, so that
+/// however much changes together is looked for once; never while a
+/// look is under way; and not put off for ever by a folder that does
+/// not stop changing. It keeps no clock: it is told when things
+/// happen, and asked whether it is time.
+public struct FlowRefresh: Equatable, Sendable {
+    /// How long the folder is to have been left alone before it is
+    /// looked through again, in seconds.
+    public var quiet: TimeInterval
+    /// The longest a change waits to be looked for, however the folder
+    /// goes on changing.
+    public var longest: TimeInterval
+    /// When the first change that has not been looked for came, and
+    /// the last.
+    private var first: Date?
+    private var last: Date?
+
+    public init(quiet: TimeInterval = 1, longest: TimeInterval = 10) {
+        self.quiet = quiet
+        self.longest = longest
+    }
+
+    /// Whether something has changed that has not been looked for.
+    public var isWaiting: Bool { first != nil }
+
+    /// When a look is due. Nil if nothing is waiting.
+    public var due: Date? {
+        guard let first, let last else { return nil }
+        return min(last.addingTimeInterval(quiet), first.addingTimeInterval(longest))
+    }
+
+    /// Something under the folder changed, at `now`.
+    public mutating func changed(at now: Date) {
+        if first == nil { first = now }
+        last = now
+    }
+
+    /// Whether to look now, `looking` being whether a look is under
+    /// way: if so, what was waiting has been taken. A look that is
+    /// under way may have read a file before it changed, so what is
+    /// waiting stays waiting until that look is over.
+    public mutating func take(at now: Date, looking: Bool) -> Bool {
+        guard let due, !looking, now >= due else { return false }
+        forget()
+        return true
+    }
+
+    /// A look has been started some other way: it reads the folder as
+    /// it is, so nothing is waiting.
+    public mutating func forget() {
+        first = nil
+        last = nil
     }
 }
 
