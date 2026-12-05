@@ -3331,11 +3331,11 @@ const ALL: &[Described] = &[
             ),
             opt(
                 "after",
-                NUMBER,
-                "How many files with matches the caller has already: the answer starts after them.",
+                ANY,
+                "How many files with matches the caller has already: the answer starts after them. Of a search across folders, a list of as many for each folder, in their order.",
             ),
         ],
-        result: "The files with matches after the first `after`, each with its matches (`line`, `column`, `length`, `text`), and how far the search has got.",
+        result: "The files with matches after the first `after`, each with its matches (`line`, `column`, `length`, `text`), and how far the search has got. Of a search across folders, the same for each folder in `folders`, each with its `workspace`, and over them how far the whole has got.",
     },
     Described {
         name: "search.replace",
@@ -3401,19 +3401,25 @@ const ALL: &[Described] = &[
                 "How many files with matches the caller has already: the answer starts after them.",
             ),
         ],
-        result: "`{files}`: the paths of the files that have changed since.",
+        result: "`{files, unmatched_changed}`: the paths of the files listed that have changed since, and of those it found nothing in that have. Of a search across folders, `{folders}`: the same for each folder, each with its `workspace`.",
     },
     Described {
         name: "search.start",
-        about: "Sets a search of a folder going. Whatever search that folder had is called off.",
+        about: "Sets a search of a folder going, or of each of several at once. Whatever search a folder had is called off, and with it any search across folders that was of it.",
         access: "read",
         changes: "nothing",
         params: &[
-            req(
+            opt(
                 "workspace",
                 NUMBER,
-                "The open folder, by the number `workspace.open` gave it.",
+                "The open folder, by the number `workspace.open` gave it. Give this or `workspaces`.",
             ),
+            opt(
+                "workspaces",
+                ARRAY,
+                "Several open folders at once, in their order, in place of `workspace`: for a window of several folders.",
+            )
+            .items(NUMBER),
             req("pattern", STRING, "What to look for."),
             opt(
                 "regex",
@@ -3441,7 +3447,7 @@ const ALL: &[Described] = &[
             ),
             opt("limit", NUMBER, "The most matches to find before stopping."),
         ],
-        result: "`{search}`: the search's number, for `search.poll`.",
+        result: "`{search}`: the search's number, for `search.poll`. Asked of `workspaces`, also `folders`: each folder's own `{workspace, search}`, which can be asked on its own.",
     },
     Described {
         name: "search.undo",
@@ -3534,19 +3540,25 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "symbols.find",
-        about: "The names that what was typed fits best, best first; with nothing typed, every name in order.",
+        about: "The names that what was typed fits best, best first; with nothing typed, every name in order. Of several folders, ranked together.",
         access: "read",
         changes: "nothing",
         params: &[
-            req(
+            opt(
                 "workspace",
                 NUMBER,
-                "The open folder, by the number `workspace.open` gave it.",
+                "The open folder, by the number `workspace.open` gave it. Give this or `workspaces`.",
             ),
+            opt(
+                "workspaces",
+                ARRAY,
+                "Several open folders at once, in their order, in place of `workspace`: for a window of several folders.",
+            )
+            .items(NUMBER),
             opt("query", STRING, "What was typed."),
             opt("limit", NUMBER, "The most to give."),
         ],
-        result: "`{symbols, total, indexing}`.",
+        result: "`{symbols, total, indexing}`: asked of `workspaces`, each symbol also says the `workspace` it is of.",
     },
     Described {
         name: "symbols.status",
@@ -3747,19 +3759,25 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "workspace.find",
-        about: "The files that what was typed fits best, best first.",
+        about: "The files that what was typed fits best, best first; of several folders, ranked together.",
         access: "read",
         changes: "nothing",
         params: &[
-            req(
+            opt(
                 "workspace",
                 NUMBER,
-                "The open folder, by the number `workspace.open` gave it.",
+                "The open folder, by the number `workspace.open` gave it. Give this or `workspaces`.",
             ),
+            opt(
+                "workspaces",
+                ARRAY,
+                "Several open folders at once, in their order, in place of `workspace`: for a window of several folders.",
+            )
+            .items(NUMBER),
             req("query", STRING, "What was typed."),
             opt("limit", NUMBER, "The most to give."),
         ],
-        result: "`{matches, total, indexing}`: each match a `path` and the `positions` in it that fit what was typed.",
+        result: "`{matches, total, indexing}`: each match a `path` and the `positions` in it that fit what was typed; asked of `workspaces`, each also says the `workspace` it is of.",
     },
     Described {
         name: "workspace.open",

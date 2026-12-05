@@ -29,6 +29,7 @@ extension SearchResults {
     public func isLeftOut(row index: Int) -> Bool {
         guard rows.indices.contains(index) else { return false }
         switch rows[index] {
+        case .folder: return false
         case let .file(path, _, _): return isLeftOut(file: path)
         case let .hit(path, hit): return isLeftOut(hit, in: path)
         }
@@ -43,6 +44,8 @@ extension SearchResults {
         case let .hit(path, hit):
             let place = SearchPlace(path: path, hit: hit)
             if leftOut.remove(place) == nil { leftOut.insert(place) }
+        case .folder:
+            return
         case let .file(path, _, _):
             guard let file = files.first(where: { $0.path == path }) else { return }
             let places = file.hits.map { SearchPlace(path: path, hit: $0) }
@@ -82,6 +85,17 @@ extension SearchResults {
             if left.isEmpty { return nil }
             if left.count == file.hits.count { return SearchLeftOut(path: file.path) }
             return SearchLeftOut(path: file.path, hits: left.map { SearchLeftOut.Hit(line: $0.line, column: $0.column) })
+        }
+    }
+
+    /// What a replace in the folder at place `folder` among several is
+    /// to leave as it is, by paths from that folder. Nothing for the
+    /// results of one folder.
+    public func leaving(folder: Int) -> [SearchLeftOut] {
+        guard isAcrossFolders else { return [] }
+        return leaving.compactMap { left in
+            guard let (index, relative) = WindowFolders.split(left.path), index == folder else { return nil }
+            return SearchLeftOut(path: relative, hits: left.hits)
         }
     }
 

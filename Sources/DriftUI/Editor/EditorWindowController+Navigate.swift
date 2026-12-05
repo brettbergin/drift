@@ -279,8 +279,15 @@ extension EditorWindowController {
 
     /// What the folder defines that `query` fits, best first, as rows
     /// of a list: each a name, with what it is and where beside it.
+    /// Of several folders, ranked together, each with its folder's
+    /// name.
     func folderSymbolResults(_ query: String) -> [PaletteModel.Result] {
-        guard let workspace, let found = try? workspace.symbols(matching: query, limit: 50) else { return [] }
+        guard let workspace else { return [] }
+        let across = listsAcrossFolders
+        let asked = across
+            ? try? Workspace.symbols(matching: query, across: folders, limit: 50)
+            : try? workspace.symbols(matching: query, limit: 50)
+        guard let found = asked else { return [] }
         return found.symbols.map { symbol in
             // The engine counts a name's letters in UTF-16 units; a row
             // marks characters.
@@ -289,6 +296,14 @@ extension EditorWindowController {
             for (index, character) in symbol.name.enumerated() {
                 places[units] = index
                 units += character.utf16.count
+            }
+            if across, let owner = windowFolder(id: symbol.workspace) {
+                let detail = "\(symbol.kind)   \(folderLabel(owner))  \(symbol.path):\(symbol.line + 1)"
+                let item = PaletteItem(title: symbol.name, detail: detail) { [weak self, weak owner] in
+                    guard let owner else { return }
+                    self?.jump(to: symbol, in: owner)
+                }
+                return PaletteModel.Result(item: item, positions: symbol.positions.compactMap { places[$0] })
             }
             let item = PaletteItem(title: symbol.name, detail: SymbolRows.detail(symbol)) { [weak self] in
                 self?.jump(to: symbol)
@@ -306,7 +321,7 @@ extension EditorWindowController {
         }
         let model = PaletteModel { [weak self] query in self?.folderSymbolResults(query) ?? [] }
         // While the folder is being read, the list fills as it is.
-        model.stillFilling = { [weak self] in (try? self?.workspace?.symbolStatus())?.indexing ?? false }
+        model.stillFilling = { [weak self] in self?.anyFolderReadingSymbols() ?? false }
         model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         return model
     }

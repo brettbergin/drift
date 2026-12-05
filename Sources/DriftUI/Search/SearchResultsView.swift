@@ -135,6 +135,8 @@ public final class SearchResultsView: NSView {
     func collapse() {
         guard let index = results.selection else { return }
         switch results.rows[index] {
+        case .folder:
+            break
         case let .file(_, _, isCollapsed):
             if !isCollapsed { results.toggle(index) }
         case let .hit(path, _):
@@ -264,6 +266,7 @@ public final class SearchResultsView: NSView {
     func title(of index: Int) -> NSAttributedString? {
         guard results.rows.indices.contains(index) else { return nil }
         switch results.rows[index] {
+        case let .folder(_, name, _): return folderTitle(name)
         case let .file(path, _, _): return fileTitle(path)
         case let .hit(path, hit): return text(of: hit, leftOut: results.isLeftOut(hit, in: path))
         }
@@ -280,8 +283,11 @@ public final class SearchResultsView: NSView {
     /// replace leaves all of it, and fainter when it has changed since
     /// it was searched.
     private func fileTitle(_ path: String) -> NSMutableAttributedString {
-        let name = (path as NSString).lastPathComponent
-        let folder = (path as NSString).deletingLastPathComponent
+        // Of several folders, from its own folder's root: the folder's
+        // row above says which.
+        let shown = results.shownPath(path)
+        let name = (shown as NSString).lastPathComponent
+        let folder = (shown as NSString).deletingLastPathComponent
         let stale = results.stale.contains(path)
         let title = NSMutableAttributedString(string: name, attributes: [
             .font: theme.mono(12, weight: .medium), .foregroundColor: theme.text.withAlphaComponent(stale ? 0.45 : 1),
@@ -295,6 +301,13 @@ public final class SearchResultsView: NSView {
             title.addAttributes(Self.struckOut(theme), range: NSRange(location: 0, length: title.length))
         }
         return title
+    }
+
+    /// The row over one of several folders' results: its name.
+    private func folderTitle(_ name: String) -> NSMutableAttributedString {
+        NSMutableAttributedString(string: name, attributes: [
+            .font: theme.mono(11, weight: .semibold), .foregroundColor: theme.statusText,
+        ])
     }
 
     override public func draw(_ dirty: NSRect) {
@@ -312,6 +325,18 @@ public final class SearchResultsView: NSView {
                 pill.fill()
             }
             switch row {
+            case let .folder(_, name, count):
+                let number = NSAttributedString(string: "\(count)", attributes: [
+                    .font: theme.mono(10.5), .foregroundColor: theme.statusText,
+                ])
+                let numberSize = number.size()
+                number.draw(at: CGPoint(x: frame.maxX - 12 * scale - numberSize.width, y: frame.midY - numberSize.height / 2))
+                let title = folderTitle(name)
+                title.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: title.length))
+                let height = title.size().height
+                let start = 10 * scale
+                let room = max(0, frame.maxX - 12 * scale - numberSize.width - 8 * scale - start)
+                title.draw(in: CGRect(x: start, y: frame.midY - height / 2, width: room, height: height))
             case let .file(path, count, isCollapsed):
                 // A small arrow: across for put away, down for open.
                 let mark = NSBezierPath()

@@ -1,7 +1,7 @@
 # Several folders in one window: a plan
 
-Status: agreed 2026-12-05; phases 1 and 3 built (see "Phases"). The three
-questions at the end were answered then (see "Settled").
+Status: agreed 2026-12-05; all three phases built (see "Phases"). The
+three questions at the end were answered then (see "Settled").
 
 Today a drift window is on one folder or on none. Open Folder and Close
 Folder (`file.open_folder`, `file.close_folder`) change which folder
@@ -130,7 +130,16 @@ headless.
    `drift --add` goes through a new shell command, `app.add_folder`.
 2. **Lists across folders.** The engine's `workspaces` arguments, then
    Go to File, Go to Symbol, Find in Files, references with no server,
-   and Run Task across folders.
+   and Run Task across folders. Built. Decided while building: a
+   search across folders is one search per folder under one number,
+   and each folder's own number can be asked too; `search.poll` takes
+   `after` as a list, one for each folder. Replace All asks once and
+   replaces in each folder, which keeps its own undo; Undo Replace in
+   Files puts back each. A task's tab is named with its folder, so the
+   same command in two folders has two tabs. Every row of a list names
+   its folder in a window of several, not only where two would clash.
+   References a language server gives are listed as before, from the
+   folder in front.
 3. **Git and flows.** The changes panel by repository, the status
    line's branch per file, and flows per folder. Built. Decided while
    building: the panel has one message field, which commits to the

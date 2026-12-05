@@ -15,25 +15,67 @@ public final class FolderSearchController {
     public var workspace: Workspace? {
         didSet {
             guard workspace !== oldValue else { return }
-            stop()
-            query = nil
-            panel.list.results = SearchResults()
-            panel.summaryLabel.stringValue = ""
-            // What another folder's replace wrote is not this one's
-            // to put back.
-            lastUndo = nil
-            panel.notice = .none
+            searchedMayHaveChanged()
         }
+    }
+
+    /// Every folder of the window, in its order. With two or more, a
+    /// search is of all of them, and its results come under a row for
+    /// each folder (docs/workspaces.md); with one, it is of `workspace`
+    /// alone, as it always was.
+    public var folders: [Workspace] = [] {
+        didSet { searchedMayHaveChanged() }
+    }
+
+    /// Whether a search is of several folders at once.
+    public var isAcrossFolders: Bool { folders.count > 1 }
+
+    /// The folders a search looks through.
+    private var searched: [Workspace] {
+        isAcrossFolders ? folders : workspace.map { [$0] } ?? []
+    }
+
+    /// The folders the list's results are of, as `searched` was last.
+    private var searchedNow: [ObjectIdentifier] = []
+
+    /// What was found in other folders is not to be listed for these:
+    /// the list is emptied when the folders searched change.
+    private func searchedMayHaveChanged() {
+        let now = searched.map(ObjectIdentifier.init)
+        guard now != searchedNow else { return }
+        searchedNow = now
+        stop()
+        query = nil
+        panel.list.results = SearchResults()
+        panel.summaryLabel.stringValue = ""
+        // What another folder's replace wrote is not this one's to
+        // put back.
+        lastUndos = []
+        panel.notice = .none
+    }
+
+    /// The names the folders searched are shown by, each with its
+    /// parent's where two are the same (`WindowFolders.labels`).
+    private var folderNames: [String] {
+        WindowFolders.labels(for: folders.map(\.root)).map(\.text)
+    }
+
+    /// The whole path of `path`, a path of the list's results.
+    func wholePath(_ path: String) -> String? {
+        guard isAcrossFolders else { return workspace?.path(of: path) }
+        guard let (index, relative) = WindowFolders.split(path), folders.indices.contains(index) else { return nil }
+        return folders[index].path(of: relative)
     }
 
     /// What has been looked for before, here and in other windows.
     public var histories = SearchHistories()
 
     /// What to hand the engine to put back what the last Replace All
-    /// wrote. Nil with nothing to put back.
-    public private(set) var lastUndo: UInt64?
+    /// wrote: one for each folder it wrote in. Empty with nothing to
+    /// put back.
+    public private(set) var lastUndos: [UInt64] = []
     /// Whether there is a replace across the folder to put back.
-    public var canUndoReplace: Bool { workspace != nil && lastUndo != nil }
+    public var canUndoReplace: Bool { workspace != nil && !lastUndos.isEmpty }
 
     /// Who is looking: the scope what the list's results are for is
     /// picked out for. A window gives its search its own.
@@ -41,6 +83,8 @@ public final class FolderSearchController {
 
     /// The search that is running, or has run.
     private var search: FolderSearch?
+    /// The search of several folders that is running, or has run.
+    private var across: FoldersSearch?
     private var timer: Timer?
     /// Waits for the folder's files to be gathered (`startWhenGathered`).
     private var gathering: Timer?
@@ -100,11 +144,24 @@ public final class FolderSearchController {
         }
         panel.onLeave = { [weak self] in self?.onLeave?() }
         panel.list.onLeave = { [weak self] in self?.onLeave?() }
-        panel.list.onPreview = { [weak self] path, hit in self?.onShow?(path, hit, false) }
+        panel.list.onPreview = { [weak self] path, hit in self?.show(path, hit, takeKeyboard: false) }
         panel.list.onOpen = { [weak self] path, hit in
             self?.remember()
-            self?.onShow?(path, hit, true)
+            self?.show(path, hit, takeKeyboard: true)
         }
+    }
+
+    /// Shows a match: of several folders, by its whole path, since the
+    /// window cannot tell from a path of the list which folder it is.
+    /// (What a language server listed is named as a search of one
+    /// folder names it, whatever the window has.)
+    private func show(_ path: String, _ hit: SearchHit, takeKeyboard: Bool) {
+        guard results.isAcrossFolders else {
+            onShow?(path, hit, takeKeyboard)
+            return
+        }
+        guard let whole = wholePath(path) else { return }
+        onShow?(whole, hit, takeKeyboard)
     }
 
     /// Takes in that what the field holds was looked for in earnest:
@@ -165,11 +222,11 @@ public final class FolderSearchController {
     private func awaitGathered(asking asked: SearchQuery?, tries: Int) {
         gathering?.invalidate()
         gathering = nil
-        guard let workspace, let asked, (try? workspace.status())?.indexing == true, tries > 0 else { return }
+        guard let asked, stillGathering(), tries > 0 else { return }
         let timer = Timer(timeInterval: 0.2, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.wanted() == asked else { return }
-                if (try? self.workspace?.status())?.indexing == true {
+                if self.stillGathering() {
                     self.awaitGathered(asking: asked, tries: tries - 1)
                 } else {
                     self.start()
@@ -178,6 +235,12 @@ public final class FolderSearchController {
         }
         RunLoop.main.add(timer, forMode: .common)
         gathering = timer
+    }
+
+    /// Whether the files of any folder searched are still being
+    /// gathered.
+    private func stillGathering() -> Bool {
+        searched.contains { (try? $0.status())?.indexing == true }
     }
 
     /// Whether `one` and `other` look for the same thing in the same
@@ -230,7 +293,7 @@ public final class FolderSearchController {
         // replace still is.
         let wanted = wanted()
         let leftOut = wanted.map { Self.sameSearch(query, $0) } == true ? results.leftOut : []
-        var fresh = SearchResults()
+        var fresh = isAcrossFolders ? SearchResults(folders: folderNames) : SearchResults()
         fresh.leaveOut(leftOut)
         panel.list.results = fresh
         panel.summaryLabel.toolTip = nil
@@ -243,7 +306,11 @@ public final class FolderSearchController {
             return
         }
         do {
-            search = try workspace.search(wanted)
+            if isAcrossFolders {
+                across = try Workspace.search(wanted, across: folders)
+            } else {
+                search = try workspace.search(wanted)
+            }
             query = wanted
             panel.summaryLabel.stringValue = "Looking..."
         } catch {
@@ -260,7 +327,7 @@ public final class FolderSearchController {
         onHighlightChange?()
         // Most of a search is there at once.
         poll()
-        if search != nil, !results.isDone {
+        if search != nil || across != nil, !results.isDone {
             let timer = Timer(timeInterval: Self.pollEvery, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.poll() }
             }
@@ -271,6 +338,21 @@ public final class FolderSearchController {
 
     /// Takes in what the search has found since it was last asked.
     private func poll() {
+        if let across {
+            guard let parts = try? across.poll(after: folders.indices.map { results.received(folder: $0) }) else {
+                stop()
+                return
+            }
+            for (index, progress) in parts.enumerated() {
+                panel.list.results.add(progress, folder: index)
+            }
+            panel.summaryLabel.stringValue = results.summary
+            if results.isDone {
+                timer?.invalidate()
+                timer = nil
+            }
+            return
+        }
         guard let search else { return }
         guard let progress = try? search.poll(after: results.received) else {
             stop()
@@ -290,18 +372,36 @@ public final class FolderSearchController {
     /// drawn fainter; a file that had no match and has changed may
     /// have one now, and has no row to show it.
     public func checkStale() {
-        guard let search, results.isDone, !results.rows.isEmpty, let stale = try? search.staleness() else { return }
-        let elsewhere = stale.unmatchedChanged?.isEmpty == false
-        guard panel.list.results.markStale(stale.files, elsewhere: elsewhere) else { return }
+        guard results.isDone, !results.rows.isEmpty, let (files, elsewhere) = staleness() else { return }
+        guard panel.list.results.markStale(files, elsewhere: elsewhere) else { return }
         panel.notice = results.isStale ? .stale : .none
+    }
+
+    /// The files listed that have changed since the search looked, by
+    /// paths of the list, and whether any it found nothing in has; of
+    /// several folders, all of theirs together.
+    private func staleness() -> (files: [String], elsewhere: Bool)? {
+        if let across {
+            guard let each = try? across.staleness() else { return nil }
+            var files: [String] = []
+            var elsewhere = false
+            for (index, stale) in each.enumerated() {
+                files += stale.files.map { WindowFolders.treePath(folder: index, $0) }
+                elsewhere = elsewhere || stale.unmatchedChanged?.isEmpty == false
+            }
+            return (files, elsewhere)
+        }
+        guard let stale = try? search?.staleness() else { return nil }
+        return (stale.files, stale.unmatchedChanged?.isEmpty == false)
     }
 
     /// Does not return until the search is over and all of what it
     /// found is in the list. For Replace All, which says how much it
     /// would change, and for tests.
     public func finish() {
-        guard let search, !results.isDone else { return }
-        try? search.wait()
+        guard search != nil || across != nil, !results.isDone else { return }
+        try? search?.wait()
+        try? across?.wait()
         poll()
     }
 
@@ -335,8 +435,12 @@ public final class FolderSearchController {
     public func stop() {
         timer?.invalidate()
         timer = nil
-        if let search, !results.isDone { try? search.cancel() }
+        if !results.isDone {
+            try? search?.cancel()
+            try? across?.cancel()
+        }
         search = nil
+        across = nil
     }
 
     /// Replaces every match with what the replace field holds: says how
@@ -354,7 +458,7 @@ public final class FolderSearchController {
         let question = results.replaceQuestion(pattern: wanted.pattern, replacement: wanted.replacement ?? "")
         guard confirm(question) else { return }
         do {
-            let outcome = try workspace.replace(wanted, leaving: results.leaving)
+            let outcome = try replace(wanted, in: workspace)
             stop()
             // What was listed is no longer there to find.
             panel.list.results = SearchResults()
@@ -363,9 +467,9 @@ public final class FolderSearchController {
             onHighlightChange?()
             panel.summaryLabel.stringValue = outcome.summary
             // What it wrote can be put back, from here or the menu.
-            if let undo = outcome.undo { lastUndo = undo }
-            panel.notice = outcome.undo == nil ? .none : .undo
-            onReplaced?(outcome)
+            if !outcome.undos.isEmpty { lastUndos = outcome.undos }
+            panel.notice = outcome.undos.isEmpty ? .none : .undo
+            onReplaced?(outcome.whole)
             if let problems = outcome.problems { report(outcome.summary, problems) }
         } catch {
             var why = "\(error)"
@@ -374,17 +478,55 @@ public final class FolderSearchController {
         }
     }
 
+    /// What a Replace All did: in each folder it wrote in, and all of
+    /// it together.
+    private struct Replaced {
+        var whole: ReplaceOutcome
+        var undos: [UInt64]
+        var summary: String { whole.summary }
+        var problems: String? { whole.problems }
+    }
+
+    /// Replaces what `wanted` finds, but for what the list leaves out:
+    /// in `workspace`, or in each of several folders, asked once. Each
+    /// folder's replace is its own to undo; a folder that cannot be
+    /// written to stops the rest, and what was written before it can
+    /// still be put back.
+    private func replace(_ wanted: SearchQuery, in workspace: Workspace) throws(EngineError) -> Replaced {
+        guard isAcrossFolders else {
+            let outcome = try workspace.replace(wanted, leaving: results.leaving)
+            return Replaced(whole: outcome, undos: outcome.undo.map { [$0] } ?? [])
+        }
+        let names = folderNames
+        var each: [(String, ReplaceOutcome)] = []
+        for (index, folder) in folders.enumerated() {
+            do {
+                each.append((names[index], try folder.replace(wanted, leaving: results.leaving(folder: index))))
+            } catch {
+                lastUndos = each.compactMap(\.1.undo)
+                throw error
+            }
+        }
+        return Replaced(whole: ReplaceOutcome.across(each), undos: each.compactMap(\.1.undo))
+    }
+
     /// Undo Replace in Files: puts back the files the last Replace All
     /// wrote, as they were before it, and says what happened. A file
     /// that has changed since, or is open with unsaved changes, is
     /// left alone and named.
     public func undoReplace() {
-        guard let workspace, let undo = lastUndo else { return }
+        guard let workspace, !lastUndos.isEmpty else { return }
         // Once, however it goes: the engine has let go of it.
-        lastUndo = nil
+        let undos = lastUndos
+        lastUndos = []
         panel.notice = .none
         do {
-            let outcome = try workspace.undoReplace(undo)
+            // Each folder's, as it was written.
+            var each: [UndoOutcome] = []
+            for undo in undos {
+                each.append(try workspace.undoReplace(undo))
+            }
+            let outcome = UndoOutcome.across(each)
             // What is listed, if anything, was found after the replace.
             if !results.rows.isEmpty { start() }
             panel.summaryLabel.stringValue = outcome.summary

@@ -42,10 +42,14 @@ public final class Workspace {
         public var path: String
         /// Which of the path's letters matched, in UTF-16 units.
         public var positions: [Int]
+        /// The folder it is of, by its `id`, when several were asked
+        /// at once (`find(_:across:limit:)`); nil when one was.
+        public var workspace: UInt64?
 
-        public init(path: String, positions: [Int]) {
+        public init(path: String, positions: [Int], workspace: UInt64? = nil) {
             self.path = path
             self.positions = positions
+            self.workspace = workspace
         }
     }
 
@@ -123,6 +127,22 @@ public final class Workspace {
     /// The `limit` files that `query` fits best, best first.
     public func find(_ query: String, limit: Int = 50) throws(EngineError) -> Found {
         try session.run(.workspaceFind, Query(workspace: id, query: query, limit: limit))
+    }
+
+    private struct QueryAcross: Encodable {
+        var workspaces: [UInt64]
+        var query: String
+        var limit: Int
+    }
+
+    /// The `limit` files of all of `folders` that `query` fits best,
+    /// ranked together, best first: each says which folder it is of.
+    /// The folders are open in one session.
+    public static func find(_ query: String, across folders: [Workspace], limit: Int = 50) throws(EngineError) -> Found {
+        guard let first = folders.first else { return Found(matches: [], total: 0, indexing: false) }
+        return try first.session.run(
+            .workspaceFind, QueryAcross(workspaces: folders.map(\.id), query: query, limit: limit)
+        )
     }
 
     /// Gathers the files again: something under the root has changed.

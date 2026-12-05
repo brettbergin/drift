@@ -211,6 +211,7 @@ struct ServerNavigationTests {
         try answered(controller)
         let rows = controller.search.results.rows.map { row -> String in
             switch row {
+            case let .folder(_, name, count): "\(name) (\(count))"
             case let .file(path, count, _): "\(path) (\(count))"
             case let .hit(_, hit): "  \(hit.line + 1): \(hit.text)"
             }
