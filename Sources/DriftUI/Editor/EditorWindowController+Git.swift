@@ -103,6 +103,7 @@ extension EditorWindowController {
         switch answer {
         case let .success(status):
             gitStatus = status.repository ? status : nil
+            watchRepository(status.repository ? status.root : nil)
             changesPanel.show(status)
             fileTree.marks = TreeMarks(gitStatus, folder: workspace?.root ?? "")
             // The index may have moved: what each open file is
@@ -110,6 +111,7 @@ extension EditorWindowController {
             for tab in tabs { trackForGit(tab.document) }
         case let .failure(why):
             gitStatus = nil
+            watchRepository(nil)
             changesPanel.show(nil)
             fileTree.marks = TreeMarks()
             changesPanel.summaryLabel.stringValue = why.said
@@ -122,6 +124,24 @@ extension EditorWindowController {
         if wantsGitStatusAgain {
             wantsGitStatusAgain = false
             refreshGit()
+        }
+    }
+
+    /// Watches the own files of the repository checked out at `root`
+    /// (its `HEAD`, index, and refs) where they are not in the folder,
+    /// which is watched already: a window on a folder inside a
+    /// repository, or on a worktree, then sees a commit made in a
+    /// terminal. Nil watches nothing. What git is asked does not write
+    /// there (`GIT_OPTIONAL_LOCKS=0`), so asking does not set it off.
+    private func watchRepository(_ root: String?) {
+        let folders = root.flatMap { root in workspace.map { Git.repositoryFolders(of: root, outside: $0.root) } } ?? []
+        guard folders != repositoryWatched else { return }
+        repositoryWatched = folders
+        repositoryWatcher?.stop()
+        repositoryWatcher = folders.isEmpty ? nil : DirectoryWatcher(
+            directories: folders.map { URL(fileURLWithPath: $0) }, latency: 0.5
+        ) { [weak self] in
+            MainActor.assumeIsolated { self?.refreshGit() }
         }
     }
 
@@ -296,6 +316,7 @@ extension EditorWindowController {
     func stopHearingGit() {
         if let gitObserver { git.stopObserving(gitObserver) }
         gitObserver = nil
+        watchRepository(nil)
         gitViews.closeAll()
     }
 

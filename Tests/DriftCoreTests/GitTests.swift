@@ -743,6 +743,32 @@ struct ChangesTests {
         #expect(Git.worktreePlace(for: "/tmp/x", beside: "/code/drift") == "/code/drift--tmp-x")
     }
 
+    @Test("The folders that hold a repository's own files are found from its checkout, leaving out those inside the window's folder")
+    func repositoryFolders() throws {
+        let fixture = try GitFixture()
+        let root = fixture.root
+        let own = root + "/.git"
+        // A window on the top has the repository's files in its folder.
+        #expect(Git.repositoryFolders(of: root, outside: root) == [])
+        // A window on a folder inside it does not.
+        try fixture.write("src/x.txt", "x\n")
+        #expect(Git.repositoryFolders(of: root, outside: root + "/src") == [own])
+        // A worktree's own files are in a folder of the repository's,
+        // which holds what is shared too: that one folder is watched.
+        let side = fixture.top.appendingPathComponent("side").path
+        try fixture.git("worktree", "add", "-q", "-b", "side", side)
+        #expect(Git.repositoryFolders(of: side, outside: side) == [own])
+        // Kept apart (`git init --separate-git-dir`), as a submodule's
+        // are, the folder named by a relative path is found as well.
+        let apart = fixture.top.appendingPathComponent("apart").path
+        try FileManager.default.createDirectory(atPath: apart + "/checkout", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: apart + "/store/x.git", withIntermediateDirectories: true)
+        try Data("gitdir: ../store/x.git\n".utf8).write(to: URL(fileURLWithPath: apart + "/checkout/.git"))
+        #expect(Git.repositoryFolders(of: apart + "/checkout", outside: apart + "/checkout") == [apart + "/store/x.git"])
+        // A folder that is in no repository has none.
+        #expect(Git.repositoryFolders(of: fixture.top.appendingPathComponent("home").path, outside: root) == [])
+    }
+
     @Test("Worktrees are listed with the repository's own folder first, and the rest by name")
     func worktreesInOrder() {
         // git names the repository's own first, whatever it is called.

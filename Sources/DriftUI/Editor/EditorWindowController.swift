@@ -222,6 +222,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var gitAsked: Set<Git.RequestID> = []
     /// Tells this window when a repository changes.
     var gitObserver: Git.ObserverID?
+    /// Watches the repository's own files when they are not in the
+    /// folder (`Git.repositoryFolders`), and which folders those are.
+    var repositoryWatcher: DirectoryWatcher?
+    var repositoryWatched: [String] = []
     /// Whether git has been asked how the repository stands and has
     /// not said yet; and whether it is to be asked again when it has.
     var isAskingGitStatus = false

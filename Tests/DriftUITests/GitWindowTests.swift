@@ -321,6 +321,26 @@ struct GitWindowTests {
         #expect(controller.validateMenuItem(stage))
     }
 
+    @Test("A window on a folder inside a repository sees a commit made in a terminal, without coming to the front")
+    func watchesTheRepository() async throws {
+        let folder = try RepoFolder()
+        kept.folders.append(folder)
+        try folder.write("a.txt", "a, changed\n")
+        let controller = try folder.window(on: folder.path("src"))
+        try settle(controller)
+        #expect(controller.statusText.hasSuffix("   main, 1 changed"), "\(controller.statusText)")
+        // Nothing in src changes: only the repository's own files do.
+        try folder.git("commit", "-q", "-a", "-m", "in a terminal")
+        // The main queue, which the watcher calls on, has to be let go
+        // of to be called on: a busy machine is given a minute.
+        let deadline = Date().addingTimeInterval(60)
+        while !controller.statusText.hasSuffix("   main"), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            try settle(controller)
+        }
+        #expect(controller.statusText.hasSuffix("   main"), "\(controller.statusText)")
+    }
+
     // MARK: What has changed
 
     private func severalChanges(_ folder: RepoFolder) throws {

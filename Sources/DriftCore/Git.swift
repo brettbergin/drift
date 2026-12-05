@@ -1326,6 +1326,47 @@ extension Git {
             .appendingPathComponent("\(folder.lastPathComponent)-\(safe)")
     }
 
+    /// The folders that hold the own files (`HEAD`, the index, refs)
+    /// of the repository checked out at `root`, other than any inside
+    /// `folder`: what a window on `folder` has to watch besides it to
+    /// see a commit made in a terminal. Read from `root/.git`, a folder
+    /// or a file naming one; a worktree's names a folder inside the
+    /// repository's own, whose files it shares (`commondir`), and then
+    /// only that one is given.
+    public static func repositoryFolders(of root: String, outside folder: String) -> [String] {
+        let files = FileManager.default
+        let dotGit = (root as NSString).appendingPathComponent(".git")
+        var isFolder: ObjCBool = false
+        guard files.fileExists(atPath: dotGit, isDirectory: &isFolder) else { return [] }
+        var own = dotGit
+        if !isFolder.boolValue {
+            guard let said = try? String(contentsOfFile: dotGit, encoding: .utf8),
+                  let line = said.split(separator: "\n").first, line.hasPrefix("gitdir: ")
+            else { return [] }
+            own = resolved(String(line.dropFirst("gitdir: ".count)), from: root)
+        }
+        var found = [own]
+        if let shared = try? String(contentsOfFile: (own as NSString).appendingPathComponent("commondir"), encoding: .utf8) {
+            found.append(resolved(shared.trimmingCharacters(in: .whitespacesAndNewlines), from: own))
+        }
+        // A folder inside another that is watched is watched already.
+        let inside = { (path: String, other: String) in path == other || path.hasPrefix(other + "/") }
+        var kept: [String] = []
+        for path in found where !inside(path, folder) {
+            if kept.contains(where: { inside(path, $0) }) { continue }
+            kept.removeAll { inside($0, path) }
+            kept.append(path)
+        }
+        return kept
+    }
+
+    /// `path` as a whole path: as it is if it is one, else from `base`.
+    private static func resolved(_ path: String, from base: String) -> String {
+        let whole = path.hasPrefix("/") ? path : (base as NSString).appendingPathComponent(path)
+        // Not `standardizingPath`, which takes `/private` off a path.
+        return URL(fileURLWithPath: whole).standardized.path
+    }
+
     /// Worktrees as a list shows them: the repository's own folder,
     /// which git names first, then the rest by name.
     public static func inOrder(_ worktrees: [Worktree]) -> [Worktree] {
