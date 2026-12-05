@@ -1573,6 +1573,30 @@ Done, each with tests written first unless its commit says otherwise:
   the window with no folder, or with the new one and its tree from
   then on. A window on no folder then shows its files to their
   servers, as one that never had a folder does. Not tried by hand.
+- Several folders in a window, phase 1 of `docs/workspaces.md`: Add
+  Folder to Window and Remove Folder from Window (`file.add_folder`,
+  `file.remove_folder`; no default keys). A window holds an ordered
+  list of folders; what worked on its one folder (search, Go to File,
+  tasks, git, flows, the subtitle) works on the folder in front, that
+  of the file in front or else the first, and follows it when a file
+  of another comes in front. Adding a folder the window has, or one
+  inside one it has, shows and selects it in the tree; a folder that
+  holds one of the window's is refused with a message (decided: not
+  replaced, which would close folders unasked). With two or more the
+  tree has a top row for each, in the order added, its parent's name
+  in grey where two names clash; top rows open and close, drag to
+  reorder, and offer Remove Folder from Window in place of Rename,
+  Duplicate, and Move to Trash. With one, the tree is as before. The
+  tree's file actions work in the folder of their row (a file dragged
+  from one folder of the window into another is copied). Each folder
+  has its own watcher and engine workspace. Remove asks first only
+  about a task running in that folder; the last folder goes as Close
+  Folder; Open Folder with several asks first; Close Folder closes
+  all. The session writes `folders` for a window with several and
+  still writes `folder` and `treeOpen` as the first's; a folder gone
+  is dropped when it comes back, and top rows come back open.
+  `drift --add <folder>` adds through the new shell command
+  `app.add_folder`. Not tried by hand.
 
 Still owed:
 - **A pack's kind of project is marker files and fixed tasks.** It
