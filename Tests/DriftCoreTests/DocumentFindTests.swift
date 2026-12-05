@@ -39,6 +39,59 @@ struct DocumentFindTests {
         #expect(try document.session.highlights()[0] == SearchQuery(pattern: "two"))
     }
 
+    @Test("A find picks its matches out for its own scope, and ending it lets go of only that")
+    func scoped() throws {
+        let document = try document("one two one two one\n")
+        let session = document.session
+        try session.setHighlight(SearchQuery(pattern: "one"), slot: 0, scope: 8)
+        var find = DocumentFind()
+        find.scope = 9
+        find.pattern = "two"
+        find.update(in: document)
+        #expect(try session.highlights(scope: 9)[0] == SearchQuery(pattern: "two"))
+        #expect(try session.highlights(scope: 8)[0] == SearchQuery(pattern: "one"), "another scope keeps its own")
+        #expect(try session.highlights()[0] == nil)
+        find.end(in: session)
+        #expect(try session.highlights(scope: 9)[0] == nil)
+        #expect(try session.highlights(scope: 8)[0] == SearchQuery(pattern: "one"))
+    }
+
+    @Test("A find can be kept to what was selected, and picks out only what is in it")
+    func inSelection() throws {
+        let document = try document("one two\none two\none two\n")
+        var find = DocumentFind()
+        find.scope = 5
+        let keptNothing = find.keepToSelection(in: document)
+        #expect(!keptNothing, "nothing selected is nothing to keep to")
+        #expect(!find.inSelection)
+        try document.setSelection(TextRange(start: 8, end: 16))
+        let kept = find.keepToSelection(in: document)
+        #expect(kept)
+        #expect(find.inSelection)
+        try document.setSelection(TextRange(start: 0, end: 0))
+        find.pattern = "one"
+        find.update(in: document)
+        #expect(find.label == "1 of 1")
+        #expect(try document.info().selection == TextRange(start: 8, end: 11))
+        find.next(in: document)
+        #expect(find.label == "1 of 1", "and round to it again")
+        // Picked out in what is kept only.
+        let marked = (0..<3).map { line in
+            document.session.withViewport(view: document.view, scope: 5, firstLine: UInt64(line), count: 1) { viewport in
+                Int(viewport.lines[0].mark_count)
+            } ?? -1
+        }
+        #expect(marked == [0, 1, 0])
+        find.replacement = "1"
+        find.replaceAll(in: document)
+        #expect(try text(document) == "one two\n1 two\none two\n")
+        find.letGoOfSelection(in: document)
+        #expect(!find.inSelection)
+        find.update(in: document)
+        #expect(find.result?.count == 2, "the whole document again")
+        #expect(find.label == "2 of 2", "from where the replace left the selection")
+    }
+
     @Test("Next and previous move through the matches, and go round")
     func stepping() throws {
         let document = try document("one two one two one\n")

@@ -110,6 +110,24 @@ fn a_folder_is_searched_and_what_is_found_comes_back_by_file_and_line() {
 }
 
 #[test]
+fn a_match_across_lines_in_a_folder_says_where_it_ends() {
+    let tree = Tree::new(&[("a.txt", "start one\ntwo end\n")]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let found = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": r"one\ntwo", "regex": true}),
+    );
+    assert_eq!(
+        found["files"][0]["hits"],
+        json!([
+            {"line": 0, "column": 6, "length": 3, "text": "start one", "text_column": 6, "replaced": null,
+             "end_line": 1, "end_column": 3},
+        ])
+    );
+}
+
+#[test]
 fn the_options_of_a_search_are_its_arguments() {
     let tree = sample();
     let mut engine = Engine::new();
@@ -433,6 +451,109 @@ fn several_things_can_be_marked_at_once_each_in_its_own_kind() {
     );
 }
 
+/// As [`marks`], for what is drawn for whoever is looking as `scope`.
+fn marks_for(engine: &Engine, scope: u64, view: u64, count: u32) -> Vec<Vec<(u32, u32, u8)>> {
+    let viewport = engine
+        .viewport_for(scope, view, 0, count)
+        .expect("a viewport");
+    viewport
+        .lines
+        .iter()
+        .map(|line| {
+            viewport
+                .marks(line)
+                .iter()
+                .map(|mark| (mark.start, mark.end, mark.kind))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn each_scope_looks_for_its_own_thing_and_the_pins_are_everyones() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "alpha beta gamma\n");
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "scope": 7, "pattern": "alpha"}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "scope": 9, "pattern": "beta"}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 1, "pattern": "gamma"}),
+    );
+    let pin = (11, 16, MARK_FOUND + 1);
+    assert_eq!(
+        marks_for(&engine, 7, view, 1),
+        vec![vec![(0, 5, MARK_FOUND), pin]]
+    );
+    assert_eq!(
+        marks_for(&engine, 9, view, 1),
+        vec![vec![(6, 10, MARK_FOUND), pin]]
+    );
+    assert_eq!(
+        marks(&engine, view, 1),
+        vec![vec![pin]],
+        "scope 0 has looked for nothing"
+    );
+    assert_eq!(
+        run(&mut engine, "highlight.list", json!({"scope": 9})),
+        json!({"highlights": [
+            {"slot": 0, "pattern": "beta", "regex": false, "case_sensitive": false, "whole_word": false},
+            {"slot": 1, "pattern": "gamma", "regex": false, "case_sensitive": false, "whole_word": false},
+        ]})
+    );
+    // Letting go of one scope's leaves the other's alone.
+    run(
+        &mut engine,
+        "highlight.clear",
+        json!({"slot": 0, "scope": 7}),
+    );
+    assert_eq!(marks_for(&engine, 7, view, 1), vec![vec![pin]]);
+    assert_eq!(
+        marks_for(&engine, 9, view, 1),
+        vec![vec![(6, 10, MARK_FOUND), pin]]
+    );
+    // A pin is everyone's, so it has no scope.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "highlight.set",
+            json!({"slot": 2, "scope": 9, "pattern": "x"})
+        ),
+        "bad_arguments"
+    );
+}
+
+#[test]
+fn a_match_across_lines_is_marked_on_each_of_them_wherever_the_view_starts() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "x one\ntwo y\nno\n");
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "pattern": r"one\ntwo", "regex": true}),
+    );
+    assert_eq!(
+        marks(&engine, view, 3),
+        vec![vec![(2, 5, MARK_FOUND)], vec![(0, 3, MARK_FOUND)], vec![]]
+    );
+    // A view that starts on its second line still shows that part.
+    let viewport = engine.viewport(view, 1, 1).expect("a viewport");
+    let shown: Vec<(u32, u32, u8)> = viewport
+        .marks(&viewport.lines[0])
+        .iter()
+        .map(|mark| (mark.start, mark.end, mark.kind))
+        .collect();
+    assert_eq!(shown, vec![(0, 3, MARK_FOUND)]);
+}
+
 #[test]
 fn the_bracket_by_the_caret_is_still_marked_among_them() {
     let mut engine = Engine::new();
@@ -630,6 +751,153 @@ fn find_counts_in_utf16_units_and_takes_the_same_options() {
     );
     assert_eq!(found["found"], json!(true));
     assert_eq!(selection(&mut engine, view), (11, 19));
+}
+
+#[test]
+fn find_and_replace_run_across_lines_when_the_pattern_says_where_a_line_ends() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "x one\ntwo y\none\nthree\n");
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": r"one\ntwo", "regex": true}),
+    );
+    assert_eq!(found["count"], json!(1));
+    assert_eq!(selection(&mut engine, view), (2, 9));
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": r"(\w+)\n(t\w+)", "regex": true, "replacement": "$2 $1", "all": true}),
+    );
+    assert_eq!(done["replaced"], json!(2));
+    assert_eq!(
+        run(
+            &mut engine,
+            "doc.text",
+            json!({"view": view, "start": 0, "end": 100})
+        ),
+        json!("x two one y\nthree one\n")
+    );
+}
+
+#[test]
+fn a_find_can_be_kept_to_what_was_selected_and_that_follows_the_edits() {
+    let mut engine = Engine::new();
+    let opened = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "one two\none two\none two\n"}),
+    );
+    let (doc, view) = (
+        opened["id"].as_u64().unwrap(),
+        opened["view"].as_u64().unwrap(),
+    );
+    let other = document(&mut engine, "one\n");
+    // Nothing selected is nothing to keep to.
+    assert_eq!(
+        run(
+            &mut engine,
+            "find.within",
+            json!({"view": view, "keep": true})
+        ),
+        json!({"stretches": 0})
+    );
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 0}),
+    );
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 2, "column": 0, "extend": true}),
+    );
+    assert_eq!(
+        run(
+            &mut engine,
+            "find.within",
+            json!({"view": view, "keep": true})
+        ),
+        json!({"stretches": 1})
+    );
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 0}),
+    );
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "within": true}),
+    );
+    assert_eq!(found["count"], json!(1));
+    assert_eq!(selection(&mut engine, view), (8, 11));
+    let again = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "within": true}),
+    );
+    assert_eq!(again["wrapped"], json!(true));
+    assert_eq!(selection(&mut engine, view), (8, 11));
+    // Without it, the whole document.
+    let all = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    assert_eq!(all["count"], json!(3));
+    // Replace All keeps to it too, and what is kept grows and shrinks
+    // with what is replaced in it.
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": "two", "replacement": "2", "all": true, "within": true}),
+    );
+    assert_eq!(done["replaced"], json!(1));
+    assert_eq!(
+        run(
+            &mut engine,
+            "doc.text",
+            json!({"view": view, "start": 0, "end": 100})
+        ),
+        json!("one two\none 2\none two\n")
+    );
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": r"one 2\n", "regex": true, "within": true}),
+    );
+    assert_eq!(
+        found["count"],
+        json!(1),
+        "the kept stretch is the line it was"
+    );
+    // Picked out, it is in that document and in what is kept only.
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "pattern": "one", "within": doc}),
+    );
+    assert_eq!(
+        marks(&engine, view, 3),
+        vec![vec![], vec![(0, 3, MARK_FOUND)], vec![]]
+    );
+    assert_eq!(marks(&engine, other, 1), vec![vec![]]);
+    // Let go of, nothing is kept, and a find kept to it finds nothing.
+    assert_eq!(
+        run(
+            &mut engine,
+            "find.within",
+            json!({"view": view, "keep": false})
+        ),
+        json!({"stretches": 0})
+    );
+    let none = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "within": true}),
+    );
+    assert_eq!(none["count"], json!(0));
 }
 
 #[test]

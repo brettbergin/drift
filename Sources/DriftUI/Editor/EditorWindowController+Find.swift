@@ -6,8 +6,18 @@ import DriftCore
 // engine's; this says which document, and shows what came of it.
 
 extension EditorWindowController {
+    /// Whose search this window's panes draw: this window's own, so
+    /// that what one window looks for is not picked out in another.
+    /// The find bar and the search panel both look as this scope; the
+    /// one used last has it (`restoreHighlight`). It is never 0, which
+    /// is what everything else draws.
+    public var highlightScope: UInt64 {
+        UInt64(UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
+    }
+
     /// Has the bar tell this window what was typed and pressed in it.
     func wireFindBar() {
+        find.scope = highlightScope
         findBar.onChange = { [weak self] in self?.findChanged() }
         findBar.onStep = { [weak self] backward in self?.stepFind(backward: backward) }
         findBar.onReplace = { [weak self] all in self?.replaceFound(all: all) }
@@ -26,7 +36,9 @@ extension EditorWindowController {
     }
 
     private func showFindBar(replacing: Bool) {
-        if let selected = try? editorDocument.selectedText(), find.seed(from: selected) {
+        // Kept to the selection, the selection is where to look, not
+        // what to look for.
+        if !find.inSelection, let selected = try? editorDocument.selectedText(), find.seed(from: selected) {
             findBar.field.stringValue = find.pattern
         }
         findBar.showsReplace = replacing
@@ -50,11 +62,24 @@ extension EditorWindowController {
 
     /// What the bar is looking for changed, or one of its options did.
     private func findChanged() {
+        if findBar.selectionButton.isOn != find.inSelection {
+            // Turned on, it keeps to what is selected now, before a
+            // match is selected in its place; with nothing selected
+            // there is nothing to keep to, and it stays off.
+            if findBar.selectionButton.isOn {
+                findBar.selectionButton.isOn = find.keepToSelection(in: editorDocument)
+            } else {
+                find.letGoOfSelection(in: editorDocument)
+            }
+        }
         find.pattern = findBar.field.stringValue
         find.regex = findBar.regexButton.isOn
         find.caseSensitive = findBar.caseButton.isOn
         find.wholeWord = findBar.wordButton.isOn
         find.update(in: editorDocument)
+        // Nothing to look for in the bar: the search panel's is picked
+        // out again, if it has one.
+        if find.pattern.isEmpty { restoreHighlight() }
         showFound()
     }
 
@@ -74,7 +99,23 @@ extension EditorWindowController {
             return
         }
         find.next(in: editorDocument, backward: backward)
+        // Stepping through the bar's matches is using the bar: what it
+        // looks for is what is picked out, over the search panel's.
+        if !findBar.isHidden, find.problem == nil {
+            find.highlight(in: editorDocument)
+        }
         showFound()
+    }
+
+    /// Find in Selection: keeps the find bar to what is selected, or
+    /// lets go of that, and shows the bar.
+    @objc public func findInSelection(_: Any?) {
+        findBar.selectionButton.isOn = !find.inSelection
+        if findBar.isHidden {
+            showFindBar(replacing: false)
+        } else {
+            findChanged()
+        }
     }
 
     /// Takes what is selected as what to look for, without showing the

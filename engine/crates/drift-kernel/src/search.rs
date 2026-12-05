@@ -10,10 +10,12 @@
 //!   unsaved changes is left alone and named; one that is open and
 //!   unchanged is read again.
 //! - `highlight.set` picks text out in every document, in the lines a
-//!   viewport hands over. Slot 0 is what is being looked for; the slots
-//!   after it are pins, each drawn in a color of its own.
+//!   viewport hands over. Slot 0 is what is being looked for, by one
+//!   scope (a window, say) and drawn only for that scope; the slots
+//!   after it are pins, each drawn in a color of its own for everyone.
 //! - `find.next` and `find.replace` work in one document, through one
-//!   of its views.
+//!   of its views; with `within`, only in what `find.within` kept of
+//!   what was selected, which stays on its text through edits.
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,6 +32,11 @@ use crate::{CommandError, CommandSpec, Engine};
 /// A document larger than this is not searched by `find.next`: its
 /// text would have to be copied out whole for each key.
 const MOST_FIND_BYTES: usize = 64 * 1024 * 1024;
+
+/// The layer of a document's tracked ranges (`Buffer::set_tracked`)
+/// that holds what a find is kept to: what was selected when Find in
+/// Selection was turned on, as edits have since moved it.
+pub(crate) const LAYER_FIND: u32 = 2;
 
 /// What to look for: the part of a search, a highlight, and a find that
 /// is the same.
@@ -64,6 +71,10 @@ fn bad_pattern(why: String) -> CommandError {
 pub(crate) struct Highlight {
     wanted: Wanted,
     pub(crate) pattern: TextPattern,
+    /// The one document it is picked out in, and there only in what a
+    /// find is kept to (`find.within`). Every document, all through,
+    /// when None.
+    pub(crate) within: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -180,14 +191,21 @@ fn progress(found: &Progress) -> Value {
                 .hits
                 .iter()
                 .map(|hit| {
-                    json!({
+                    let mut shown = json!({
                         "line": hit.line,
                         "column": hit.column,
                         "length": hit.length,
                         "text": hit.text,
                         "text_column": hit.text_column,
                         "replaced": hit.replaced,
-                    })
+                    });
+                    // Only a match that runs on past its line says
+                    // where it ends.
+                    if let Some((line, column)) = hit.end {
+                        shown["end_line"] = json!(line);
+                        shown["end_column"] = json!(column);
+                    }
+                    shown
                 })
                 .collect();
             json!({"path": file.path, "hits": hits})
@@ -300,48 +318,89 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
 #[derive(Deserialize)]
 struct SlotArgs {
     slot: u8,
+    #[serde(default)]
+    scope: u64,
 }
 
 #[derive(Deserialize)]
 struct HighlightArgs {
     slot: u8,
+    /// Who is looking, for slot 0: each window has its own.
+    #[serde(default)]
+    scope: u64,
+    /// A document: only in it, in what its find is kept to.
+    within: Option<u64>,
     #[serde(flatten)]
     wanted: Wanted,
 }
 
-fn check(slot: u8) -> Result<(), CommandError> {
+#[derive(Deserialize)]
+struct ListArgs {
+    #[serde(default)]
+    scope: u64,
+}
+
+fn check(slot: u8, scope: u64) -> Result<(), CommandError> {
     if slot > MOST_PINS {
         return Err(CommandError::new(
             "bad_arguments",
             format!("slot: there are slots 0 to {MOST_PINS}; {slot} is not one"),
         ));
     }
+    if slot > 0 && scope != 0 {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "scope: a pin is picked out for everyone, so it has no scope",
+        ));
+    }
     Ok(())
 }
 
 /// Picks text out in every document: slot 0 is what is being looked
-/// for, and the slots after it are pins.
+/// for, by the scope that is looking, and the slots after it are pins,
+/// which every scope draws.
 fn highlight_set(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let HighlightArgs { slot, wanted } = parse(args)?;
-    check(slot)?;
+    let HighlightArgs {
+        slot,
+        scope,
+        within,
+        wanted,
+    } = parse(args)?;
+    check(slot, scope)?;
     let pattern = wanted.compile()?;
-    engine
-        .highlights
-        .insert(slot, Highlight { wanted, pattern });
+    let highlight = Highlight {
+        wanted,
+        pattern,
+        within,
+    };
+    if slot == 0 {
+        engine.looked_for.insert(scope, highlight);
+    } else {
+        engine.highlights.insert(slot, highlight);
+    }
     Ok(Value::Null)
 }
 
 fn highlight_clear(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let SlotArgs { slot } = parse(args)?;
-    check(slot)?;
-    engine.highlights.remove(&slot);
+    let SlotArgs { slot, scope } = parse(args)?;
+    check(slot, scope)?;
+    if slot == 0 {
+        engine.looked_for.remove(&scope);
+    } else {
+        engine.highlights.remove(&slot);
+    }
     Ok(Value::Null)
 }
 
-fn highlight_list(engine: &mut Engine, _args: Value) -> Result<Value, CommandError> {
+/// What a scope draws: what it is looking for, and the pins.
+fn highlight_list(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ListArgs { scope } = parse(args)?;
     let listed: Vec<Value> = engine
-        .highlights
-        .iter()
+        .looked_for
+        .get(&scope)
+        .map(|looked_for| (0, looked_for))
+        .into_iter()
+        .chain(engine.highlights.iter().map(|(slot, pin)| (*slot, pin)))
         .map(|(slot, highlight)| {
             json!({
                 "slot": slot,
@@ -371,6 +430,9 @@ struct FindArgs {
     /// it grows, and not from where it ends.
     #[serde(default)]
     incremental: bool,
+    /// Only in what the find is kept to (`find.within`).
+    #[serde(default)]
+    within: bool,
 }
 
 #[derive(Deserialize)]
@@ -383,6 +445,63 @@ struct FindReplaceArgs {
     /// Every match in the document, in one step to undo.
     #[serde(default)]
     all: bool,
+    /// Only in what the find is kept to (`find.within`).
+    #[serde(default)]
+    within: bool,
+}
+
+#[derive(Deserialize)]
+struct WithinArgs {
+    #[serde(flatten)]
+    target: Target,
+    /// Keep finds to what is selected now; or, false, let go of that.
+    keep: bool,
+}
+
+/// The matches of `pattern` in `text`, a document's: all of them, or
+/// with `within` those wholly inside what the document's find is kept
+/// to, which is none when it is kept to nothing.
+fn matches_in(
+    document: &Document,
+    pattern: &TextPattern,
+    text: &str,
+    within: bool,
+) -> Vec<(usize, usize)> {
+    let matches = pattern.matches(text.as_bytes());
+    if !within {
+        return matches;
+    }
+    let kept = document.buffer.tracked(LAYER_FIND);
+    matches
+        .into_iter()
+        .filter(|(start, end)| {
+            kept.iter()
+                .any(|stretch| stretch.start <= *start && *end <= stretch.end)
+        })
+        .collect()
+}
+
+/// Keeps the finds in a document to what is selected through one of
+/// its views, every selection with something in it, from now on and
+/// through the edits to come; or lets go of that. Answers with how
+/// many stretches it is kept to: none, with nothing selected.
+fn find_within(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let WithinArgs { target, keep } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    let stretches: Vec<_> = if keep {
+        document
+            .selections(view)
+            .items()
+            .iter()
+            .filter(|selection| !selection.is_empty())
+            .map(drift_buffer::Selection::range)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let count = stretches.len();
+    document.buffer.set_tracked(LAYER_FIND, stretches);
+    Ok(json!({"stretches": count}))
 }
 
 /// All of a document's text, to look through.
@@ -445,12 +564,13 @@ fn find_next(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         wanted,
         backward,
         incremental,
+        within,
     } = parse(args)?;
     let pattern = wanted.compile()?;
     let (document, view) = engine.target(&target)?;
     document.buffer.set_current_view(view);
     let text = whole_text(document)?;
-    let matches = pattern.matches(text.as_bytes());
+    let matches = matches_in(document, &pattern, &text, within);
     let selected = document.selections(view).primary();
     let from = if backward || incremental {
         selected.start()
@@ -469,12 +589,13 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         wanted,
         replacement,
         all,
+        within,
     } = parse(args)?;
     let pattern = wanted.compile()?;
     let (document, view) = engine.target(&target)?;
     document.buffer.set_current_view(view);
     let text = whole_text(document)?;
-    let matches = pattern.matches(text.as_bytes());
+    let matches = matches_in(document, &pattern, &text, within);
     let selected = document.selections(view).primary();
     let chosen: Vec<(usize, usize)> = if all {
         matches.clone()
@@ -497,7 +618,7 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     document.buffer.end_undo_group();
     // What is left to find, in the text as it is now.
     let text = whole_text(document)?;
-    let matches = pattern.matches(text.as_bytes());
+    let matches = matches_in(document, &pattern, &text, within);
     let mut answer = if all {
         // Every match is gone, unless what replaced one matches too;
         // the selection is left where the edits carried it.
@@ -528,6 +649,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "find.replace",
         title: "Replace",
         run: find_replace,
+    },
+    CommandSpec {
+        name: "find.within",
+        title: "Find in Selection",
+        run: find_within,
     },
     CommandSpec {
         name: "highlight.clear",

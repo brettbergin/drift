@@ -131,7 +131,7 @@ struct PinsTests {
         // Putting the bar away leaves the pin.
         controller.hideFind(nil)
         #expect(chips(controller) == ["ALPHA"])
-        #expect(try controller.editorDocument.session.highlights()[0] == nil)
+        #expect(try controller.editorDocument.session.highlights(scope: controller.highlightScope)[0] == nil)
     }
 
     @Test("With the keyboard in the text, the selection is pinned even while the find bar is up")

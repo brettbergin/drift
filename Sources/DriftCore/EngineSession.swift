@@ -115,11 +115,15 @@ public final class EngineSession {
     /// A line too long to hand over whole comes marked `is_long`, with
     /// its `length` and no text, carets, or selections: those are asked
     /// for a stretch at a time with `withLineSlice`.
+    ///
+    /// What is being looked for is marked as `scope` looks for it
+    /// (`setHighlight(_:slot:scope:)`); the pins are marked for every
+    /// scope.
     public func withViewport<Result>(
-        view: ViewID, firstLine: UInt64, count: UInt32, _ body: (DriftViewport) -> Result
+        view: ViewID, scope: UInt64 = 0, firstLine: UInt64, count: UInt32, _ body: (DriftViewport) -> Result
     ) -> Result? {
         var viewport = DriftViewport()
-        guard drift_viewport(handle, view, firstLine, count, &viewport) else { return nil }
+        guard drift_viewport_for(handle, scope, view, firstLine, count, &viewport) else { return nil }
         return body(viewport)
     }
 
@@ -219,6 +223,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case editUndo = "edit.undo"
     case findNext = "find.next"
     case findReplace = "find.replace"
+    case findWithin = "find.within"
     case flowCancel = "flow.cancel"
     case flowCatalog = "flow.catalog"
     case flowExport = "flow.export"

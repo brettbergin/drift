@@ -22,6 +22,10 @@ public final class FolderSearchController {
         }
     }
 
+    /// Who is looking: the scope what the list's results are for is
+    /// picked out for. A window gives its search its own.
+    public var scope: UInt64 = 0
+
     /// The search that is running, or has run.
     private var search: FolderSearch?
     private var timer: Timer?
@@ -98,13 +102,13 @@ public final class FolderSearchController {
     public var highlighted: SearchQuery? { query.map(Self.highlight) }
 
     /// Picks out in every document what the list's results are for, or
-    /// nothing if there are none.
+    /// nothing if there are none, for `scope`.
     public func highlight() {
         guard let workspace else { return }
         if let query {
-            try? workspace.session.setHighlight(Self.highlight(query), slot: 0)
+            try? workspace.session.setHighlight(Self.highlight(query), slot: 0, scope: scope)
         } else {
-            try? workspace.session.clearHighlight(slot: 0)
+            try? workspace.session.clearHighlight(slot: 0, scope: scope)
         }
     }
 

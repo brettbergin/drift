@@ -304,6 +304,26 @@ pub unsafe extern "C" fn drift_viewport(
     line_count: u32,
     out: *mut DriftViewport,
 ) -> bool {
+    // SAFETY: what the caller promises is what this one asks.
+    unsafe { drift_viewport_for(engine, 0, view, first_line, line_count, out) }
+}
+
+/// As `drift_viewport`, for whoever is looking as `scope`: what that
+/// scope looks for (`highlight.set` with slot 0 and that scope) is
+/// marked, and no other scope's. `drift_viewport` is scope 0.
+///
+/// # Safety
+///
+/// As for `drift_viewport`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drift_viewport_for(
+    engine: *mut DriftEngine,
+    scope: u64,
+    view: u64,
+    first_line: u64,
+    line_count: u32,
+    out: *mut DriftViewport,
+) -> bool {
     // SAFETY: the caller promises null or a live engine.
     let Some(state) = (unsafe { engine.as_mut() }) else {
         return false;
@@ -314,7 +334,7 @@ pub unsafe extern "C" fn drift_viewport(
     let filled = catch_unwind(AssertUnwindSafe(|| {
         if !state
             .engine
-            .fill_viewport(view, first_line, line_count, &mut state.viewport)
+            .fill_viewport_for(scope, view, first_line, line_count, &mut state.viewport)
         {
             return false;
         }

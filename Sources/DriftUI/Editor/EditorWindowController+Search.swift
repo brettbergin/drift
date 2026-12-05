@@ -8,6 +8,7 @@ import DriftCore
 extension EditorWindowController {
     /// Has the search tell this window what to show and when.
     func wireSearch() {
+        search.scope = highlightScope
         search.onShow = { [weak self] path, hit, takeKeyboard in
             self?.showHit(path, hit, takeKeyboard: takeKeyboard)
         }
@@ -48,7 +49,7 @@ extension EditorWindowController {
         } else {
             // What it found before is still there, and is picked out
             // again.
-            restoreHighlight()
+            restoreHighlight(preferringSearch: true)
         }
     }
 
@@ -65,17 +66,21 @@ extension EditorWindowController {
     /// Whether the search panel is what is down the side just now.
     var showsSearch: Bool { !searchPanel.isHidden }
 
-    /// Picks out in every document's text what is being looked for: by
+    /// Picks out in this window's panes what is being looked for: by
     /// the find bar while that is up, else by the search panel while
-    /// that is, else nothing.
-    func restoreHighlight() {
+    /// that is, else nothing. With `preferringSearch`, the search
+    /// panel's comes first, for when it is what was used last. Other
+    /// windows keep what they pick out.
+    func restoreHighlight(preferringSearch: Bool = false) {
         let session = editorDocument.session
-        if !findBar.isHidden, !find.pattern.isEmpty, find.problem == nil {
-            try? session.setHighlight(find.query, slot: 0)
-        } else if showsSearch, search.query != nil {
+        let findHas = !findBar.isHidden && !find.pattern.isEmpty && find.problem == nil
+        let searchHas = showsSearch && search.query != nil
+        if searchHas, preferringSearch || !findHas {
             search.highlight()
+        } else if findHas {
+            find.highlight(in: editorDocument)
         } else {
-            try? session.clearHighlight(slot: 0)
+            try? session.clearHighlight(slot: 0, scope: highlightScope)
         }
         redrawEditors()
         onHighlightChange?()
@@ -115,9 +120,8 @@ extension EditorWindowController {
                 }
             }
         }
-        let end = TextPosition(line: hit.line, column: hit.column + UInt64(hit.length))
         _ = try? editorDocument.setCursor(TextPosition(line: hit.line, column: hit.column))
-        _ = try? editorDocument.setCursor(end, extend: true)
+        _ = try? editorDocument.setCursor(hit.end, extend: true)
         editor.documentDidChangeElsewhere()
         if takeKeyboard {
             window.makeFirstResponder(editor)

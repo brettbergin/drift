@@ -195,6 +195,20 @@ fn a_replace_with_nothing_to_put_in_or_nothing_to_look_for_is_refused() {
     assert_eq!(read(&tree, "a.txt"), "\n");
 }
 
+#[test]
+fn a_match_across_lines_is_replaced_whole() {
+    let tree = Tree::new(&[("a.txt", "one\ntwo\nthree\n")]);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let query = Query {
+        regex: true,
+        ..replacing(r"(\w+)\n(t\w+)", "$2 $1")
+    };
+    let done = workspace.replace(query, None, &HashSet::new()).unwrap();
+    assert_eq!(read(&tree, "a.txt"), "two one\nthree\n");
+    assert_eq!(done.replacements, 1);
+}
+
 // MARK: A pattern by itself
 
 fn ranges(pattern: &TextPattern, line: &str) -> Vec<(usize, usize)> {
@@ -219,4 +233,19 @@ fn a_pattern_finds_its_matches_in_a_line() {
     );
     assert!(TextPattern::new("(", true, true, false).is_err());
     assert!(TextPattern::new("", false, true, false).is_err());
+}
+
+#[test]
+fn a_pattern_runs_across_lines_only_where_it_says_a_line_ends() {
+    let text = "x one\ntwo y\none  \n  two";
+    let across = TextPattern::new(r"one\ntwo", true, true, false).unwrap();
+    assert_eq!(ranges(&across, text), vec![(2, 9)]);
+    let pasted = TextPattern::new("one\ntwo", false, false, false).unwrap();
+    assert_eq!(ranges(&pasted, text), vec![(2, 9)]);
+    // `\s` could take a line's end too, but does not say so.
+    let spaces = TextPattern::new(r"one\s+", true, true, false).unwrap();
+    assert_eq!(ranges(&spaces, text), vec![(12, 17)]);
+    // A backslash written as itself before an `n` is not a line's end.
+    let written = TextPattern::new(r"a\\n", true, true, false).unwrap();
+    assert_eq!(ranges(&written, "a\\n\nb"), vec![(0, 3)]);
 }
