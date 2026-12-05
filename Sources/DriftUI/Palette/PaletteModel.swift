@@ -179,6 +179,33 @@ public final class PaletteModel {
         return Result(item: item, positions: [])
     }
 
+    /// For a list that asks a source: whether what the source says may
+    /// still change with nothing typed, as a folder's files and what
+    /// they define do while the folder is being read. A list on
+    /// screen fills again and again until this says no.
+    public var stillFilling: (() -> Bool)?
+
+    /// Asks the source again for what is typed, with nothing typed:
+    /// what it says may have changed. The selection stays on the item
+    /// it was on, wherever that is now, or failing that where it was
+    /// in the list. Whether more may still come. A list that is all
+    /// there is left as it is.
+    @discardableResult
+    public func refill() -> Bool {
+        guard let source, !query.hasPrefix(":") else { return false }
+        let was = results.indices.contains(selected) ? results[selected].item : nil
+        let at = selected
+        results = source(query)
+        if results.isEmpty {
+            selected = -1
+        } else if let was, let index = results.firstIndex(where: { $0.item.title == was.title && $0.item.detail == was.detail }) {
+            selected = index
+        } else {
+            selected = min(max(at, 0), results.count - 1)
+        }
+        return stillFilling?() ?? false
+    }
+
     /// Moves the selection up or down, stopping at the ends.
     public func moveSelection(by delta: Int) {
         guard !results.isEmpty else { return }

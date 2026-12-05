@@ -399,6 +399,62 @@ struct LanguageServersTests {
         #expect(try String(contentsOfFile: project.path("b.demo"), encoding: .utf8) == "sum\n")
     }
 
+    @Test("An edit may rename and delete files; deleting is asked about first, and asking changes nothing")
+    func fileOperations() throws {
+        let (project, servers, document) = try served(
+            capabilities: "{\"renameProvider\": true}",
+            replies: """
+            {"textDocument/rename": {"result": {"documentChanges": [
+                {"kind": "rename", "oldUri": "$root/a.demo", "newUri": "$root/c.demo", "options": {"ignoreIfExists": true}},
+                {"textDocument": {"uri": "$root/c.demo"}, "edits": [{"range": \(range(0, 4, 0, 9)), "newText": "sum"}]},
+                {"kind": "delete", "uri": "$root/b.demo"}
+            ]}}}
+            """
+        )
+        let got = try answered(servers) {
+            try servers.rename(in: document, at: TextPosition(line: 0, column: 5), to: "sum", then: $0)
+        }
+        let edit = try got.get()
+        typealias Operation = LanguageServers.FileOperation
+        #expect(edit.operations == [
+            Operation(kind: .rename, path: project.path("a.demo"), to: project.path("c.demo"), ignoreIfExists: true),
+            Operation(kind: .delete, path: project.path("b.demo"), before: 1),
+        ])
+        #expect(edit.files.map(\.path) == [project.path("c.demo")])
+        var seen: [LanguageServers.Event] = []
+        let watching = servers.observe { seen.append(contentsOf: $0) }
+        defer { servers.stopObserving(watching) }
+        let asked = try servers.apply(edit)
+        #expect(asked.asked?.message == "Delete b.demo?")
+        #expect(asked.changed.isEmpty && asked.renamed.isEmpty && asked.deleted.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: project.path("b.demo")))
+        #expect(try document.info().path == project.path("a.demo"))
+        #expect(seen.isEmpty, "nothing was done, so nobody is told")
+        let applied = try servers.apply(edit, confirmed: true)
+        #expect(applied.asked == nil)
+        #expect(applied.failed.isEmpty)
+        #expect(applied.renamed == [
+            LanguageServers.RenamedFile(from: project.path("a.demo"), to: project.path("c.demo"), doc: document.id),
+        ])
+        #expect(applied.deleted == [project.path("b.demo")])
+        #expect(applied.changed == [document.id])
+        #expect(try document.info().path == project.path("c.demo"))
+        #expect(try document.text() == "let sum = 1\nprint(total)\n")
+        #expect(!FileManager.default.fileExists(atPath: project.path("b.demo")))
+        #expect(seen.contains(.files(created: [], renamed: applied.renamed, deleted: applied.deleted)))
+        #expect(seen.contains(.edited(changed: [document.id], written: [])))
+    }
+
+    @Test("An edit that only makes, renames, or deletes files is not one that does nothing")
+    func operationsCount() {
+        typealias Edit = LanguageServers.WorkspaceEdit
+        let made = LanguageServers.FileOperation(kind: .create, path: "/p/new")
+        #expect(Edit(files: []).isEmpty)
+        #expect(!Edit(files: [], operations: [made]).isEmpty)
+        let one = LanguageServers.TextEdit(line: 0, column: 0, endLine: 0, endColumn: 1, text: "x")
+        #expect(!Edit(files: [LanguageServers.FileEdit(path: "/a", edits: [one])]).isEmpty)
+    }
+
     @Test("How far an edit reaches reads as a person would say it")
     func extent() {
         typealias Edit = LanguageServers.TextEdit

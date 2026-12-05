@@ -77,6 +77,8 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
     private let rows = NSStackView()
     private weak var parent: NSWindow?
     private var closing = false
+    /// Asks the model again while it is still filling (`keepFilling`).
+    private var filling: Timer?
     /// Called when the palette has closed, whether or not it ran anything.
     public var onClose: (() -> Void)?
     public var animation = AnimationStyle.springy
@@ -165,15 +167,53 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         // Typing continues after what was passed in, rather than over it.
         field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
         animateIn()
+        keepFilling()
+    }
+
+    /// How often a list that is still filling asks again.
+    private static let fillEvery: TimeInterval = 0.2
+
+    /// While the model says more may come (a folder is still being
+    /// read), asks it again every so often and shows what it has by
+    /// then, so that the list fills with nothing typed.
+    private func keepFilling() {
+        filling?.invalidate()
+        filling = nil
+        guard model.stillFilling?() == true else { return }
+        filling = Timer.scheduledTimer(withTimeInterval: Self.fillEvery, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fill() }
+        }
+    }
+
+    private func fill() {
+        let before = model.results.map { [$0.item.title, $0.item.detail] }
+        let selected = model.selected
+        let more = model.refill()
+        // Rows are made again only for a list that has changed: one
+        // under the pointer is not taken from under it for nothing.
+        if model.selected != selected || model.results.map({ [$0.item.title, $0.item.detail] }) != before {
+            rebuild()
+        }
+        if !more {
+            filling?.invalidate()
+            filling = nil
+        }
     }
 
     public func close() {
         guard !closing else { return }
         closing = true
+        filling?.invalidate()
+        filling = nil
         parent?.removeChildWindow(panel)
         panel.orderOut(nil)
         parent?.makeKey()
         onClose?()
+    }
+
+    /// The titles of the rows on screen, top to bottom.
+    var rowTitles: [String] {
+        rows.arrangedSubviews.compactMap { ($0 as? PaletteRow)?.titleLabel.stringValue }
     }
 
     // MARK: Layout

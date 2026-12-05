@@ -435,12 +435,14 @@ extension EditorWindowController {
             closeTip()
             return true
         }
-        return false
+        // A peek under the line: Return goes there, Escape closes it.
+        return peekKey(name)
     }
 
     /// Puts away everything by the caret: the window is closing, or
     /// showing another document.
     func closeAssist() {
+        closePeek()
         cancelHover()
         closeTip()
         closeCompletions()

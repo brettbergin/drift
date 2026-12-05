@@ -165,6 +165,11 @@ fn it_says_what_it_can_take_so_that_servers_send_no_more() {
     assert_eq!(can["textDocument"]["definition"]["linkSupport"], true);
     assert_eq!(can["workspace"]["applyEdit"], true);
     assert_eq!(can["workspace"]["workspaceEdit"]["documentChanges"], true);
+    assert_eq!(
+        can["workspace"]["workspaceEdit"]["resourceOperations"],
+        json!(["create", "rename", "delete"]),
+        "an edit may make, rename, and delete files"
+    );
     for asked in [
         "synchronization",
         "publishDiagnostics",

@@ -46,7 +46,7 @@ struct NavigationTests {
 
     /// A window on a folder holding `files`, with what they define
     /// gathered. Nothing in it may put up a real alert.
-    private func window(_ files: [String: String]) throws -> EditorWindowController {
+    private func window(_ files: [String: String], namesGathered: Bool = true) throws -> EditorWindowController {
         _ = NSApplication.shared
         let folder = try TestFolder(files)
         kept.folders.append(folder)
@@ -71,7 +71,7 @@ struct NavigationTests {
         }
         let workspace = try Workspace.open(path: folder.path, in: session)
         try workspace.finishIndexing()
-        try workspace.finishIndexingSymbols()
+        if namesGathered { try workspace.finishIndexingSymbols() }
         controller.openFolder(workspace)
         controller.window?.layoutIfNeeded()
         return controller
@@ -212,6 +212,50 @@ struct NavigationTests {
         #expect(try place(controller) == "src/app.py 3:10", "back to where the click put the caret")
     }
 
+    // MARK: A folder still being read
+
+    /// Lets timers run until `done`, or half a minute has gone.
+    private func wait(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(30)
+        while !done(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    @Test("Asked before the folder's names have been gathered, Go to Definition goes once they have")
+    func beforeTheFolderIsRead() throws {
+        let controller = try window(files, namesGathered: false)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        wait { (try? place(controller)) == "web/main.ts 2:6" }
+        #expect(try place(controller) == "web/main.ts 2:6")
+        #expect(!controller.statusText.hasPrefix("No definition"), "\(controller.statusText)")
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 3:10")
+    }
+
+    @Test("A name the folder turns out not to define is said to have no definition, once the folder has been read")
+    func noDefinitionOnceRead() throws {
+        let controller = try window(files, namesGathered: false)
+        open("notes.txt", at: 0, 12, in: controller)
+        controller.goToDefinition(nil)
+        #expect(!controller.statusText.hasPrefix("No definition"), "not said while it cannot be known: \(controller.statusText)")
+        wait { controller.statusText.hasPrefix("No definition of mentioned   ") }
+        #expect(controller.statusText.hasPrefix("No definition of mentioned   "), "\(controller.statusText)")
+        #expect(try place(controller) == "notes.txt 0:12")
+    }
+
+    @Test("Moving on while the folder is read calls the going off")
+    func movedOnWhileReading() throws {
+        let controller = try window(files, namesGathered: false)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        controller.goTo(TextPosition(line: 0, column: 0))
+        try controller.workspace?.finishIndexingSymbols()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        #expect(try place(controller) == "src/app.py 0:0")
+    }
+
     // MARK: Back and Forward
 
     @Test("Back returns to where a jump was made from, and Forward to where it went")
@@ -321,6 +365,133 @@ struct NavigationTests {
         #expect(!controller.validateMenuItem(back) && controller.validateMenuItem(forward))
     }
 
+    // MARK: Places follow edits
+
+    /// Types `text` at `line`, `column` of the document in front.
+    private func type(_ text: String, at line: UInt64, _ column: UInt64, in controller: EditorWindowController) {
+        controller.goTo(TextPosition(line: line, column: column))
+        controller.editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    @Test("Back lands on the text a jump was made from, though lines were added above it since")
+    func backFollowsLinesAdded() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 2, 10, in: controller)
+        controller.goToDefinition(nil)
+        try #require(try place(controller) == "src/app.py 6:4")
+        type("import os\n\n", at: 0, 0, in: controller)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10", "on `helper()`, which is two lines lower now")
+        #expect(try controller.editorDocument.wordAtCaret() == "helper")
+    }
+
+    @Test("And on it though lines above it were taken out")
+    func backFollowsLinesRemoved() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 6, 6, in: controller)
+        controller.jump(toLine: 3)
+        // The first two lines go.
+        try controller.editorDocument.setSelection(TextRange(start: 0, end: 30))
+        controller.editor.insertText("", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(try controller.editorDocument.info().lines == 7)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:6")
+        #expect(try controller.editorDocument.wordAtCaret() == "helper")
+    }
+
+    @Test("Forward follows edits as Back does, and so does a place gone back to before")
+    func forwardFollows() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        try #require(try place(controller) == "web/main.ts 2:6")
+        controller.goBack(nil)
+        try #require(try place(controller) == "src/app.py 3:10")
+        // In the file gone back to, a line goes in at the top.
+        type("# first\n", at: 0, 0, in: controller)
+        controller.goForward(nil)
+        try #require(try place(controller) == "web/main.ts 2:6")
+        // And here, where Forward came, three lines do.
+        type("// one\n// two\n// three\n", at: 0, 0, in: controller)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10")
+        controller.goForward(nil)
+        #expect(try place(controller) == "web/main.ts 5:6")
+    }
+
+    @Test("A place in a file whose tab was closed is where its text was when it closed")
+    func closedFileKeepsWhereItsTextWas() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        try #require(try place(controller) == "web/main.ts 2:6")
+        let left = try #require(controller.tabs.first { $0.title == "app.py" })
+        controller.select(left)
+        type("# first\n# second\n", at: 0, 0, in: controller)
+        #expect(controller.save())
+        #expect(controller.close(left))
+        try #require(controller.tabs.count == 1)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 5:10")
+    }
+
+    @Test("A file opened again follows edits again")
+    func reopenedFileFollowsAgain() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        let left = try #require(controller.tabs.first { $0.title == "app.py" })
+        #expect(controller.close(left))
+        // Opened again, and not by Back: a line goes in at its top.
+        controller.openFile("src/app.py")
+        type("# first\n", at: 0, 0, in: controller)
+        controller.select(try #require(controller.tabs.first { $0.title == "main.ts" }))
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10")
+    }
+
+    @Test("The jump list a session keeps says where each place's text is now")
+    func sessionKeepsWhereTextIs() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        controller.select(try #require(controller.tabs.first { $0.title == "app.py" }))
+        type("# first\n# second\n# third\n", at: 0, 0, in: controller)
+        let kept = try #require(controller.sessionWindow()?.jumps)
+        #expect(kept.places.map(\.caret) == [TextPosition(line: 6, column: 10)])
+    }
+
+    @Test("A jump list kept from another run follows edits once its files are open")
+    func restoredPlacesFollow() throws {
+        let controller = try window(files)
+        let path = try #require(controller.workspace?.path(of: "src/app.py"))
+        controller.jumps = JumpList(
+            places: [JumpPlace(path: path, document: 0, position: TextPosition(line: 3, column: 10))], at: 1
+        )
+        open("src/app.py", at: 0, 0, in: controller)
+        type("# first\n", at: 0, 0, in: controller)
+        controller.openFile("web/main.ts")
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10")
+    }
+
+    @Test("Places that are gone from the list leave no marks behind in their documents")
+    func noMarksLeftBehind() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 0, 0, in: controller)
+        // More jumps than the list keeps, each from another line.
+        controller.jumps = JumpList(limit: 3)
+        for line in [1, 2, 3, 6, 7, 1, 2, 3] as [UInt64] {
+            controller.jump(toLine: line)
+        }
+        let marks = controller.jumps.places.compactMap(\.mark)
+        #expect(marks.count == 3, "each place kept is marked")
+        // Every mark this window ever set in the document, but those.
+        let ever = Array(1...max(1, marks.max() ?? 0))
+        let alive = try controller.editorDocument.places(of: ever)
+        #expect(Set(alive.keys) == Set(marks))
+    }
+
     // MARK: Go to Symbol in Folder
 
     @Test("Go to Symbol in Folder finds what the folder defines by some of a name's letters")
@@ -336,6 +507,43 @@ struct NavigationTests {
         #expect(try place(controller) == "web/main.ts 2:6")
         controller.goBack(nil)
         #expect(try place(controller) == "src/app.py 1:2")
+    }
+
+    @Test("The list of symbols fills as the folder is read, with nothing typed again")
+    func symbolsFillAsTheFolderIsRead() throws {
+        let controller = try window(files)
+        let model = controller.symbolFinder()
+        #expect(model.stillFilling?() == false, "a folder that has been read has no more to say")
+        model.query = "latecomer"
+        #expect(model.results.isEmpty)
+        // A file arrives, and the folder is read again.
+        try #require(kept.folders.last).write("def latecomer():\n    pass\n", to: "src/late.py")
+        controller.reloadFolder()
+        #expect(model.stillFilling?() == true, "the folder is being read")
+        // What a list on screen does, a fifth of a second apart.
+        let deadline = Date().addingTimeInterval(30)
+        while model.refill(), Date() < deadline {
+            usleep(10000)
+        }
+        #expect(model.results.map(\.item.title) == ["latecomer"])
+        #expect(model.results.first?.item.detail == "function   src/late.py:1")
+        #expect(model.query == "latecomer")
+    }
+
+    @Test("Go to File's list fills as the folder is read, too")
+    func filesFillAsTheFolderIsRead() throws {
+        let controller = try window(files)
+        let model = controller.fileFinder()
+        #expect(model.stillFilling?() == false)
+        model.query = "late"
+        #expect(model.results.isEmpty)
+        try #require(kept.folders.last).write("x = 1\n", to: "src/late.py")
+        controller.reloadFolder()
+        let deadline = Date().addingTimeInterval(30)
+        while model.refill(), Date() < deadline {
+            usleep(10000)
+        }
+        #expect(model.results.map(\.item.title) == ["late.py"])
     }
 
     @Test("With nothing typed it lists every name in order")

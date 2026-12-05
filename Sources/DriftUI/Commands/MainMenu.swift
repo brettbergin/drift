@@ -157,6 +157,7 @@ public enum MainMenu {
             ShellCommand("go.symbol", "Go to Symbol...", #selector(EditorWindowController.showGoToSymbol(_:)), "cmd+shift+o"),
             ShellCommand("go.matching_bracket", "Go to Matching Bracket", #selector(EditorView.goToMatchingBracket(_:)), "cmd+shift+\\"),
             ShellCommand("go.definition", "Go to Definition", #selector(EditorWindowController.goToDefinition(_:)), "f12"),
+            ShellCommand("go.peek_definition", "Peek Definition", #selector(EditorWindowController.peekDefinition(_:))),
             ShellCommand("go.references", "Find References", #selector(EditorWindowController.findReferences(_:)), "shift+f12"),
             ShellCommand("go.implementation", "Go to Implementation", #selector(EditorWindowController.goToImplementation(_:)), "cmd+f12"),
             ShellCommand("go.type_definition", "Go to Type Definition", #selector(EditorWindowController.goToTypeDefinition(_:))),

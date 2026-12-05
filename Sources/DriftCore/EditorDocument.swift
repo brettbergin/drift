@@ -252,6 +252,53 @@ public final class EditorDocument {
         try session.run(.docSelectedText, target)
     }
 
+    // MARK: Marks
+
+    /// Sets a mark at `position`: a place that stays on its text
+    /// through every edit, until it is dropped or the file is read
+    /// again. Its number is its own, whatever document it is in.
+    public func setMark(at position: TextPosition) throws(EngineError) -> UInt64 {
+        struct Asked: Encodable {
+            var doc: DocumentID
+            var line: UInt64
+            var column: UInt64
+        }
+        struct Answer: Decodable {
+            var mark: UInt64
+        }
+        return try session.run(.markSet, Asked(doc: id, line: position.line, column: position.column), as: Answer.self).mark
+    }
+
+    /// Where each of `marks` is now. One that is gone, or was never
+    /// this document's, is left out.
+    public func places(of marks: [UInt64]) throws(EngineError) -> [UInt64: TextPosition] {
+        struct Answer: Decodable {
+            struct Place: Decodable {
+                var mark: UInt64
+                var line: UInt64
+                var column: UInt64
+            }
+
+            var places: [Place]
+        }
+        let answer: Answer = try session.run(.markPlaces, Marks(doc: id, marks: marks))
+        var places: [UInt64: TextPosition] = [:]
+        for place in answer.places {
+            places[place.mark] = TextPosition(line: place.line, column: place.column)
+        }
+        return places
+    }
+
+    /// Forgets `marks`.
+    public func dropMarks(_ marks: [UInt64]) throws(EngineError) {
+        let _: Nothing = try session.run(.markDrop, Marks(doc: id, marks: marks))
+    }
+
+    private struct Marks: Encodable {
+        var doc: DocumentID
+        var marks: [UInt64]
+    }
+
     // MARK: Editing
 
     @discardableResult

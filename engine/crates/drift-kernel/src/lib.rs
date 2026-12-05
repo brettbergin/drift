@@ -24,6 +24,7 @@ mod estimate;
 mod flow;
 mod fold;
 mod git;
+mod jump_marks;
 mod lsp;
 mod marks;
 mod search;
@@ -165,6 +166,8 @@ pub struct Engine {
     /// The looks for flows that are under way or over and not let go
     /// of, each with the folder it is a look through.
     flows: BTreeMap<u64, (u64, flow::Look)>,
+    /// The number of the last mark set (`mark.set`).
+    last_mark: u64,
     /// What the last look through each folder found in each of its
     /// files, by the folder's id: a file that has not changed is not
     /// read through again.
@@ -196,6 +199,7 @@ impl Engine {
             lsp: lsp::Lsp::default(),
             git: git::GitWork::default(),
             flows: BTreeMap::new(),
+            last_mark: 0,
             flow_kept: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
@@ -207,6 +211,7 @@ impl Engine {
             .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)
             .chain(lsp::COMMANDS)
+            .chain(jump_marks::COMMANDS)
             .chain(marks::COMMANDS)
             .chain(describe::COMMANDS)
         {

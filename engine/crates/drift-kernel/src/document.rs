@@ -88,6 +88,10 @@ pub struct Document {
     /// stands against it, once the engine has been asked to keep that
     /// (`git.track`).
     pub tracked: Option<crate::git::Tracked>,
+    /// The places marked in the text for something to come back to
+    /// (`mark.set`), one for each of the buffer's tracked ranges of
+    /// that layer, which say where each is now.
+    pub places: Vec<crate::jump_marks::Mark>,
     /// The reading of the document's file, while the document holds
     /// only the file's first lines (see `doc.loading`). None for a
     /// document that holds all of its text, as most always do.
@@ -202,6 +206,7 @@ impl Document {
             tracked: None,
             load: None,
             marks: Vec::new(),
+            places: Vec::new(),
             marks_revision: 0,
             marks_lines: Vec::new(),
             marks_seen_at: None,

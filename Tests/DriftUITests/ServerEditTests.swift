@@ -30,10 +30,10 @@ struct ServerEditTests {
     /// known to be running. What it asks before writing files is
     /// answered with `agree`, and kept.
     private func window(
-        capabilities: String, replies: String, agree: Bool = true
+        capabilities: String, replies: String, after: String = "{}", agree: Bool = true
     ) throws -> (EditorWindowController, ServedFolder) {
         let folder = try ServedFolder(
-            script: "{\"capabilities\": \(capabilities), \"replies\": \(replies)}",
+            script: "{\"capabilities\": \(capabilities), \"replies\": \(replies), \"after\": \(after)}",
             files: ["a.demo": text, "src/b.demo": "total here\n"]
         )
         kept.folders.append(folder)
@@ -223,6 +223,206 @@ struct ServerEditTests {
         try answered(controller)
         #expect(!controller.isShowingPalette)
         #expect(controller.statusText.hasPrefix("fake has nothing to offer here   "), "\(controller.statusText)")
+    }
+
+    // MARK: Files made, renamed, and deleted
+
+    private let canFix = "{\"codeActionProvider\": true, \"executeCommandProvider\": {}}"
+
+    /// A script whose server offers one fix, which is `changes`: the
+    /// list an edit's `documentChanges` is.
+    private func fix(_ changes: String) -> String {
+        """
+        {"textDocument/codeAction": {"result": [{"title": "Tidy", "edit": {"documentChanges": [\(changes)]}}]},
+         "workspace/executeCommand": {"result": null}}
+        """
+    }
+
+    /// Asks for the fixes and takes the only one.
+    private func takeTheFix(_ controller: EditorWindowController) throws {
+        controller.quickFix(nil)
+        try answered(controller)
+        controller.dismissPalette()
+        let items = controller.actionItems(try #require(controller.lastActions))
+        try #require(items.count == 1)
+        items[0].run()
+    }
+
+    private func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
+
+    @Test("A fix that makes a file makes it and writes in it, asking nothing: nothing that was there changes")
+    func makesAFile() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: fix("""
+        {"kind": "create", "uri": "$root/made/new.demo"},
+        {"textDocument": {"uri": "$root/made/new.demo"}, "edits": [{"range": \(range(0, 0, 0, 0)), "newText": "fresh\\n"}]},
+        {"textDocument": {"uri": "$uri"}, "edits": [{"range": \(range(0, 0, 0, 3)), "newText": "const"}]}
+        """))
+        try takeTheFix(controller)
+        #expect(try String(contentsOfFile: folder.path("made/new.demo"), encoding: .utf8) == "fresh\n")
+        #expect(try shown(controller) == "const total = 1\nprint(total)\n")
+        #expect(kept.questions.isEmpty)
+    }
+
+    @Test("A fix that renames the file in front takes its tab with it: its name, its text, and where Back goes")
+    func renamesTheFileInFront() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: fix("""
+        {"kind": "rename", "oldUri": "$uri", "newUri": "$root/src/moved.demo"},
+        {"textDocument": {"uri": "$root/src/moved.demo"}, "edits": [{"range": \(range(1, 0, 1, 3)), "newText": "const"}]}
+        """))
+        // Typed and not saved, and somewhere to go back to.
+        controller.editor.insertText("// mine\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.jump(toLine: 2)
+        controller.openFile("src/b.demo")
+        controller.select(try #require(controller.tabs.first { $0.title == "a.demo" }))
+        let document = controller.editorDocument.id
+        try takeTheFix(controller)
+        #expect(kept.questions.isEmpty, "nothing is lost")
+        #expect(!exists(folder.path("a.demo")))
+        #expect(exists(folder.path("src/moved.demo")))
+        #expect(controller.editorDocument.id == document, "the same document")
+        #expect(controller.currentTab.title == "moved.demo")
+        #expect(controller.currentTab.path == folder.path("src/moved.demo"))
+        #expect(controller.window?.title == "moved.demo")
+        #expect(try shown(controller) == "// mine\nconst total = 1\nprint(total)\n")
+        #expect(controller.tabs.count == 2, "no second tab for the new name")
+        // Back from elsewhere returns to it, under its new name.
+        controller.select(try #require(controller.tabs.first { $0.title == "b.demo" }))
+        controller.jump(toLine: 0)
+        controller.goBack(nil)
+        controller.goBack(nil)
+        #expect(controller.currentTab.title == "moved.demo")
+        #expect(try controller.editorDocument.info().caret.line == 1)
+        #expect(controller.tabs.count == 2)
+        // And saving writes the file it is now.
+        #expect(controller.save())
+        #expect(try String(contentsOfFile: folder.path("src/moved.demo"), encoding: .utf8) == "// mine\nconst total = 1\nprint(total)\n")
+        #expect(!exists(folder.path("a.demo")))
+    }
+
+    private var deleting: String {
+        """
+        {"textDocument": {"uri": "$root/a.demo"}, "edits": [{"range": \(range(0, 0, 0, 3)), "newText": "const"}]},
+        {"kind": "delete", "uri": "$root/src/b.demo"}
+        """
+    }
+
+    @Test("A fix that deletes a file asks first, naming it; agreed to, it is made")
+    func deletesAFile() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: fix(deleting))
+        try takeTheFix(controller)
+        #expect(kept.questions.map(\.message) == ["Delete b.demo?"])
+        let detail = try #require(kept.questions.first?.detail)
+        #expect(detail.contains(folder.path("src/b.demo")), "\(detail)")
+        #expect(detail.hasSuffix("This cannot be undone."), "\(detail)")
+        #expect(!exists(folder.path("src/b.demo")))
+        #expect(try shown(controller) == "const total = 1\nprint(total)\n")
+    }
+
+    @Test("Refused, a fix that deletes a file changes nothing anywhere")
+    func deletionRefused() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: fix(deleting), agree: false)
+        try takeTheFix(controller)
+        #expect(kept.questions.count == 1)
+        #expect(exists(folder.path("src/b.demo")))
+        #expect(try shown(controller) == text)
+    }
+
+    @Test("A fix that puts a file over another asks first")
+    func overwritesAFile() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: fix("""
+        {"kind": "rename", "oldUri": "$uri", "newUri": "$root/src/b.demo", "options": {"overwrite": true}}
+        """), agree: false)
+        try takeTheFix(controller)
+        #expect(kept.questions.map(\.message) == ["Overwrite b.demo?"])
+        #expect(exists(folder.path("a.demo")))
+        #expect(try String(contentsOfFile: folder.path("src/b.demo"), encoding: .utf8) == "total here\n")
+    }
+
+    @Test("What a fix could not do to a file is said")
+    func failureIsSaid() throws {
+        // Renamed onto a file that is there, with no word on what to
+        // do about that.
+        let (controller, folder) = try window(capabilities: canFix, replies: fix("""
+        {"kind": "rename", "oldUri": "$uri", "newUri": "$root/src/b.demo"}
+        """))
+        var told: [(String, String)] = []
+        controller.tell = { message, detail in told.append((message, detail)) }
+        try takeTheFix(controller)
+        #expect(told.map(\.0) == ["drift could not make every change."])
+        #expect(told.first?.1.contains("a.demo") == true, "\(told)")
+        #expect(exists(folder.path("a.demo")))
+    }
+
+    /// A server that, told to run a command, asks for `changes` to be
+    /// made of its own accord.
+    private func asking(_ changes: String) -> String {
+        """
+        {"workspace/executeCommand": [{"request": "workspace/applyEdit",
+            "params": {"label": "Tidy up", "edit": {"documentChanges": [\(changes)]}}}]}
+        """
+    }
+
+    private let commandFix = """
+    {"textDocument/codeAction": {"result": [{"title": "Tidy", "command": "demo.tidy"}]},
+     "workspace/executeCommand": {"result": null}}
+    """
+
+    private func heard(_ controller: EditorWindowController, _ wanted: @escaping (LanguageServers.Event) -> Bool) throws {
+        #expect(try controller.servers.waitForEvents(timeout: 30) { $0.contains(where: wanted) }, "what was waited for never came")
+    }
+
+    @Test("A server that deletes a file of its own accord is asked about too, and it is done if agreed to")
+    func serverDeletesOfItsOwnAccord() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: commandFix, after: asking(deleting))
+        try takeTheFix(controller)
+        try heard(controller) { if case .editAsked = $0 { true } else { false } }
+        #expect(kept.questions.map(\.message) == ["Delete b.demo?"])
+        #expect(!exists(folder.path("src/b.demo")))
+        #expect(try shown(controller) == "const total = 1\nprint(total)\n")
+    }
+
+    @Test("Refused, what a server asked for of its own accord is not done")
+    func serverRefused() throws {
+        let (controller, folder) = try window(
+            capabilities: canFix, replies: commandFix, after: asking(deleting), agree: false
+        )
+        try takeTheFix(controller)
+        try heard(controller) { if case .editAsked = $0 { true } else { false } }
+        #expect(kept.questions.count == 1)
+        #expect(exists(folder.path("src/b.demo")))
+        #expect(try shown(controller) == text)
+    }
+
+    @Test("A server that renames a file of its own accord takes its tab with it")
+    func serverRenamesOfItsOwnAccord() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: commandFix, after: asking("""
+        {"kind": "rename", "oldUri": "$root/a.demo", "newUri": "$root/moved.demo"}
+        """))
+        try takeTheFix(controller)
+        try heard(controller) { if case .files = $0 { true } else { false } }
+        #expect(kept.questions.isEmpty)
+        #expect(controller.currentTab.title == "moved.demo")
+        #expect(controller.currentTab.path == folder.path("moved.demo"))
+        #expect(try shown(controller) == text)
+    }
+
+    @Test("Of two windows that hear a server ask, one asks the person")
+    func oneWindowAsks() throws {
+        let (controller, folder) = try window(capabilities: canFix, replies: commandFix, after: asking(deleting))
+        let other = EditorWindowController(
+            document: try EditorDocument.untitled(in: controller.editorDocument.session), contentSize: NSSize(width: 600, height: 300)
+        )
+        let kept = kept
+        other.confirmEdit = { question in
+            kept.questions.append(question)
+            return true
+        }
+        other.openFolder(try #require(controller.workspace))
+        other.openFile("a.demo")
+        try takeTheFix(controller)
+        try heard(controller) { if case .editAsked = $0 { true } else { false } }
+        #expect(kept.questions.count == 1)
+        #expect(!exists(folder.path("src/b.demo")))
     }
 
     // MARK: Format

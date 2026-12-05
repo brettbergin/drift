@@ -1600,13 +1600,15 @@ Make an Edit Across Files: Makes an edit across files: what a rename answered wi
 
 - Access: `files`
 - Changes: everything
-- Gives: `{changed, written, failed}`: the open documents changed, the files written, and the files that could not be, each with `why`.
+- Gives: `{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `edit` | object | yes | The edit, as the answer to `lsp.rename` or a code action holds it. |
 | `edit.files` | array of object | yes | The files that change, each with its `path` and its `edits`. |
+| `edit.operations` | array of object |  | The files it makes, renames, or deletes, each with its `kind` and its `path`. |
 | `edit.unsupported` | array of string |  | What the server asked for that drift does not do, in words. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
 
 ### `lsp.call_hierarchy`
 
@@ -1974,6 +1976,51 @@ Wait for a Language Server: Does not answer until something has happened, or the
 |---|---|---|---|
 | `request` | number |  | Wait for the answer to this; without it, for anything at all. |
 | `timeout_ms` | number |  | How long to wait at most, in milliseconds. |
+
+## mark
+
+### `mark.drop`
+
+Forget Marks: Forgets places kept with `mark.set`. One that is not this document's is passed over.
+
+- Access: `edit`
+- Changes: nothing
+- Gives: Nothing.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `marks` | array of number | yes | The marks to forget, by their numbers. |
+
+### `mark.places`
+
+Where Marks Are: Where places kept with `mark.set` are now, after whatever was edited since.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{places}`: each a `mark`, and the `line` and `column` it is at now. One that is not this document's, or is gone, is left out.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `marks` | array of number | yes | The marks asked about, by their numbers. |
+
+### `mark.set`
+
+Set a Mark: Keeps a place in a document that stays on its text through every edit, to come back to. Nothing shows it; the jump list keeps one for each place Back can go.
+
+- Access: `edit`
+- Changes: nothing
+- Gives: `{mark}`: the mark's number. No two marks have the same number, whatever documents they are in.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number | yes | The line, from 0. |
+| `column` | number | yes | The column, in UTF-16 units. |
 
 ## marks
 

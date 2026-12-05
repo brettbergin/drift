@@ -85,6 +85,11 @@ extension EditorWindowController {
             case let .edited(documents, written):
                 changed += documents
                 wrote = wrote || !written.isEmpty
+            case let .files(_, renamed, _):
+                documentsWereRenamed(renamed)
+                wrote = true
+            case let .editAsked(asked):
+                answer(asked)
             case let .server(_, name, .failed, message):
                 say("\(name) stopped: \(Self.firstLine(message ?? "it gave no reason"))")
             case let .message(_, level, text) where level == .error || level == .warning:
