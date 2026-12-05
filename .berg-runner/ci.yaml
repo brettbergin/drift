@@ -1,5 +1,5 @@
-# CI on the homelab's berg-runner (github.com/brettbergin/berg-runner), as in ghostgrid.
-# This is the only CI: there are no GitHub Actions workflows in this repository.
+# CI on berg-runner (github.com/brettbergin/berg-runner). This is the only CI: there are no
+# GitHub Actions workflows in this repository.
 #
 #   berg-runner ci validate .berg-runner/ci.yaml
 #   berg-runner ci run                # every job, here, in containers
@@ -10,11 +10,19 @@
 #     small adapters so it builds there unchanged. Same commands as `make lint` and the
 #     cargo half of `make test`. The syntax tests need each language pack's grammar, which
 #     the Grammars step fetches at the commit the pack pins and builds with the image's cc.
-#   - The app (Swift, AppKit) builds only on macOS. That needs a `host: macos` job on a
-#     dedicated Mac CI agent, which the homelab does not have yet; until then `make check`
-#     on a Mac is the app's check.
-#   - The image is pinned by digest and matches the compiler in rust-toolchain.toml. The
-#     official image ships a minimal toolchain, hence the first step.
+#     The Python and TypeScript language servers that tests/lsp_real.rs talks to are
+#     installed by Scripts/ci-lsp-servers.sh, pinned (Node by its SHA-256, the servers by
+#     engine/crates/drift-kernel/tests/lsp-servers/package-lock.json); without them those
+#     tests skip. clangd and sourcekit-lsp are not installed, so theirs skip here.
+#   - The app (Swift, AppKit) builds only on macOS, which needs a `host: macos` job on a Mac
+#     CI agent. There is none, so `make check` on a Mac is the app's check.
+#   - The image is pinned by digest (a multi-arch index: arm64 and x86-64 agents pull the
+#     same toolchain) and matches the compiler in rust-toolchain.toml. The official image
+#     ships a minimal toolchain, hence the first step.
+#   - A job container starts empty, so the build, the crates, the grammars and Node are kept
+#     in cache volumes between runs (they belong to this repository alone): a cold run
+#     compiles everything, a warm one only what changed. CARGO_INCREMENTAL=0 keeps the
+#     cached target directory from growing with every run.
 
 on:
   pull_request: {}
@@ -24,10 +32,17 @@ jobs:
   engine:
     name: Rust engine (fmt, clippy, tests on Linux)
     image: docker.io/library/rust:1.100.0@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
-    timeout: 20m
+    env: {CARGO_TARGET_DIR: /cache/target, CARGO_INCREMENTAL: "0"}
+    cache: [/cache, /usr/local/cargo/registry, /root/.npm]
+    timeout: 60m
     steps:
       - {name: Toolchain, run: rustup component add clippy rustfmt}
       - {name: Format, run: cargo fmt --manifest-path engine/Cargo.toml --all -- --check}
       - {name: Clippy, run: cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings}
-      - {name: Grammars, run: cargo run --manifest-path engine/Cargo.toml --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars}
+      - name: Grammars
+        run: |
+          mkdir -p /cache/grammars build
+          ln -sfn /cache/grammars build/grammars
+          cargo run --manifest-path engine/Cargo.toml --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars
+      - {name: Language servers, run: Scripts/ci-lsp-servers.sh /cache/node}
       - {name: Test, run: cargo test --manifest-path engine/Cargo.toml --workspace}

@@ -157,7 +157,11 @@ fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
     hasher.finish().max(1)
 }
 
-/// How the pattern is looked for.
+/// How the pattern is looked for. One is made per search, so the size
+/// of the larger variant costs nothing; on x86-64 memchr's `Finder`
+/// carries its vector searchers inline and is 288 bytes, which clippy
+/// flags there and not on Apple silicon or arm64 Linux.
+#[allow(clippy::large_enum_variant)]
 enum Matcher {
     /// Plain text, case and all.
     Text(memmem::Finder<'static>),
