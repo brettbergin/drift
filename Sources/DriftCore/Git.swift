@@ -375,6 +375,11 @@ public final class Git {
     public struct Log: Decodable, Equatable, Sendable {
         public var commits: [Commit]
         public var graph: [GraphRow]
+
+        public init(commits: [Commit], graph: [GraphRow]) {
+            self.commits = commits
+            self.graph = graph
+        }
     }
 
     /// A branch, here or on a remote.
@@ -1418,7 +1423,7 @@ public struct ChangesList: Equatable, Sendable {
     }
 
     /// The letter for a change.
-    static func letter(_ change: Git.Change) -> String {
+    public static func letter(_ change: Git.Change) -> String {
         switch change {
         case .none: ""
         case .modified: "M"

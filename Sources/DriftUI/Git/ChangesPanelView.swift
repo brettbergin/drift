@@ -4,8 +4,9 @@ import DriftCore
 /// What has changed in a checkout, drawn: a heading for each part
 /// (conflicts, staged, changes) and a line for each file under it, with
 /// a letter for what happened to it. Clicking a file selects it and a
-/// double click opens it. With the keyboard, the arrows move, Return
-/// opens, Space stages or unstages, and Delete discards.
+/// double click opens it. With the keyboard, the up and down arrows
+/// move, the right arrow shows the file's changes, Return opens, Space
+/// stages or unstages, and Delete discards.
 ///
 /// It is as tall as its lines, and is meant to sit in a scroll view.
 @MainActor
@@ -43,6 +44,8 @@ public final class ChangesListView: NSView {
     var onToggle: ((ChangesList.Row) -> Void)?
     /// Throw its changes away.
     var onDiscard: ((ChangesList.Row) -> Void)?
+    /// Show its changes.
+    var onShowChanges: ((ChangesList.Row) -> Void)?
     /// Give the editor the keyboard.
     var onLeave: (() -> Void)?
 
@@ -158,6 +161,7 @@ public final class ChangesListView: NSView {
         switch event.specialKey {
         case .upArrow: move(by: -1)
         case .downArrow: move(by: 1)
+        case .rightArrow: if let row = changes.selected { onShowChanges?(row) }
         case .carriageReturn, .enter: openSelected()
         case .delete, .backspace, .deleteForward: discardSelected()
         default:
