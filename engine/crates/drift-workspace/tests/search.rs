@@ -147,7 +147,7 @@ fn a_pattern_can_be_a_regular_expression() {
 }
 
 #[test]
-fn a_match_never_runs_from_one_line_into_the_next() {
+fn a_match_does_not_run_into_the_next_line_unless_it_says_where_the_line_ends() {
     let tree = Tree::new(&[("a.txt", "foo  \nbar\nfoo bar\n")]);
     // `\s*` would take the line ending and the spaces of the next line
     // with it if it were allowed to.
@@ -165,6 +165,33 @@ fn a_match_never_runs_from_one_line_into_the_next() {
         ..literal(r"foo\s+bar")
     };
     assert_eq!(places(&found(&tree.open(), query)), vec!["a.txt:3:0:7"]);
+}
+
+#[test]
+fn a_match_that_says_where_a_line_ends_runs_on_into_the_next() {
+    let tree = Tree::new(&[("a.rs", "start one\ntwo end\none\nthree\n")]);
+    let query = Query {
+        regex: true,
+        ..literal(r"one\ntwo")
+    };
+    let hits = found(&tree.open(), query);
+    // A hit is on the line it starts on, as much of it as is there.
+    assert_eq!(places(&hits), vec!["a.rs:1:6:3"]);
+    let hit = &hits[0].hits[0];
+    assert_eq!(hit.text, "start one");
+    assert_eq!(hit.end, Some((1, 3)), "and it says where it ends");
+    // Plain text with a line's end in it, pasted in, does the same,
+    // whatever its case.
+    let pasted = Query {
+        case_sensitive: false,
+        ..literal("ONE\nTWO")
+    };
+    let hits = found(&tree.open(), pasted);
+    assert_eq!(places(&hits), vec!["a.rs:1:6:3"]);
+    assert_eq!(hits[0].hits[0].end, Some((1, 3)));
+    // A hit on one line has no end of its own to say.
+    let hits = found(&tree.open(), literal("three"));
+    assert_eq!(hits[0].hits[0].end, None);
 }
 
 #[test]

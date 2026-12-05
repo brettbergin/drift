@@ -17,6 +17,14 @@ use serde_json::{Value, json};
 
 use crate::lsp::LAYER_TOKENS;
 use crate::search::Highlight;
+
+/// How far before and after the lines on screen a match that may run
+/// across lines is looked for: one that starts further up than this is
+/// not marked.
+const AROUND_BYTES: usize = 64 * 1024;
+/// Lines on screen longer than this together are not looked through
+/// for matches that run across lines.
+const MOST_ACROSS_BYTES: usize = 4 * 1024 * 1024;
 use crate::syntax::DocSyntax;
 use crate::viewport::{
     FOLD_CAN, FOLD_FOLDED, FOLD_NONE, MARK_BRACKET, MARK_ERROR, MARK_FOUND, MARK_HINT, MARK_INFO,
@@ -415,15 +423,21 @@ impl Document {
             marked.push((near..near + 1, MARK_BRACKET));
             marked.push((partner..partner + 1, MARK_BRACKET));
         }
-        if !highlights.is_empty() {
+        let (one_line, across): (Vec<_>, Vec<_>) = highlights
+            .iter()
+            .partition(|(_, highlight)| !highlight.pattern.crosses_lines());
+        if !one_line.is_empty() {
             for line in viewport.lines.iter().filter(|line| !line.long) {
                 let (bytes, text) = (line.bytes(), viewport.text(line).as_bytes());
-                for (slot, highlight) in highlights {
+                for (slot, highlight) in &one_line {
                     for (start, end) in highlight.pattern.matches(text) {
                         marked.push((bytes.start + start..bytes.start + end, MARK_FOUND + slot));
                     }
                 }
             }
+        }
+        if !across.is_empty() {
+            self.mark_across(viewport, &across, &mut marked);
         }
         let shown = viewport.byte_range();
         for (range, found) in self.problems_here() {
@@ -444,6 +458,38 @@ impl Document {
         }
         marked.sort_by_key(|(range, kind)| (range.start, *kind));
         viewport.mark(&marked);
+    }
+
+    /// Adds to `marked` the matches of `highlights`, which may run from
+    /// one line into the next, that touch `viewport`'s lines: looked
+    /// for in each stretch of lines with nothing folded between them,
+    /// and in a little of the text either side, so that a match that
+    /// starts above the first line shown is marked on the lines of it
+    /// that are shown.
+    fn mark_across(
+        &self,
+        viewport: &Viewport,
+        highlights: &[(u8, &Highlight)],
+        marked: &mut Vec<(Range<usize>, u8)>,
+    ) {
+        let text = self.buffer.text();
+        let length = text.len_bytes();
+        for run in viewport.byte_runs() {
+            if run.len() > MOST_ACROSS_BYTES {
+                continue;
+            }
+            let from = text.floor_char_boundary(run.start.saturating_sub(AROUND_BYTES));
+            let to = text.floor_char_boundary((run.end + AROUND_BYTES).min(length));
+            let around = text.slice_to_string(from..to);
+            for (slot, highlight) in highlights {
+                for (start, end) in highlight.pattern.matches(around.as_bytes()) {
+                    let (start, end) = (from + start, from + end);
+                    if start < run.end && run.start < end {
+                        marked.push((start..end, MARK_FOUND + slot));
+                    }
+                }
+            }
+        }
     }
 
     /// The bracket by the caret of view number `view` and its partner.

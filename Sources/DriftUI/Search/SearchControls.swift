@@ -86,7 +86,7 @@ public final class ChipButton: NSButton {
 /// to put in its place, which files.
 @MainActor
 public final class BoxedField: NSView {
-    public let field = NSTextField()
+    public let field: NSTextField = LineField()
     private let placeholder: String
     /// How tall the box is, which its look says.
     private var height: NSLayoutConstraint?
@@ -106,7 +106,9 @@ public final class BoxedField: NSView {
         field.drawsBackground = false
         field.focusRingType = .none
         field.lineBreakMode = .byTruncatingTail
-        field.usesSingleLineMode = true
+        // A line break pasted in, or typed with Option-Return, is kept:
+        // it is something to look for. The field stays one line tall.
+        field.usesSingleLineMode = false
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.translatesAutoresizingMaskIntoConstraints = false
@@ -145,5 +147,18 @@ public final class BoxedField: NSView {
     /// A click anywhere on the box is a click in the field.
     override public func mouseDown(with _: NSEvent) {
         window?.makeFirstResponder(field)
+    }
+}
+
+/// A field one line tall that keeps the line breaks put in it, which
+/// a field in single-line mode turns into spaces: text that runs
+/// across lines is something to look for. The line with the caret is
+/// the one shown.
+@MainActor
+final class LineField: NSTextField {
+    override var intrinsicContentSize: NSSize {
+        guard let cell = cell?.copy() as? NSCell else { return super.intrinsicContentSize }
+        cell.stringValue = "X"
+        return NSSize(width: NSView.noIntrinsicMetric, height: cell.cellSize.height)
     }
 }

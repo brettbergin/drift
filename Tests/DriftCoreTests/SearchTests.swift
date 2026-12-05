@@ -43,6 +43,21 @@ struct SearchTests {
         #expect(try search.poll(after: 1).files.map(\.path) == ["src/b.rs"])
     }
 
+    @Test("A match across lines is listed on the line it starts on, and says where it ends")
+    func acrossLines() throws {
+        let folder = try ScratchFolder(["a.txt": "start one\ntwo end\n"])
+        let workspace = try open(folder)
+        let search = try workspace.search(SearchQuery(pattern: #"one\ntwo"#, regex: true))
+        try search.wait()
+        let hit = try #require(try search.poll().files.first?.hits.first)
+        #expect(hit.line == 0)
+        #expect(hit.column == 6)
+        #expect(hit.length == 3, "as much of it as is on that line")
+        #expect(hit.end == TextPosition(line: 1, column: 3))
+        let one = SearchHit(line: 2, column: 4, length: 5, text: "x", textColumn: 0, replaced: nil)
+        #expect(one.end == TextPosition(line: 2, column: 9), "a match on one line ends where its length says")
+    }
+
     @Test("A search takes its options, its globs, and what each match would become")
     func options() throws {
         let folder = try sample()

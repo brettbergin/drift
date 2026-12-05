@@ -181,14 +181,21 @@ fn progress(found: &Progress) -> Value {
                 .hits
                 .iter()
                 .map(|hit| {
-                    json!({
+                    let mut shown = json!({
                         "line": hit.line,
                         "column": hit.column,
                         "length": hit.length,
                         "text": hit.text,
                         "text_column": hit.text_column,
                         "replaced": hit.replaced,
-                    })
+                    });
+                    // Only a match that runs on past its line says
+                    // where it ends.
+                    if let Some((line, column)) = hit.end {
+                        shown["end_line"] = json!(line);
+                        shown["end_column"] = json!(column);
+                    }
+                    shown
                 })
                 .collect();
             json!({"path": file.path, "hits": hits})

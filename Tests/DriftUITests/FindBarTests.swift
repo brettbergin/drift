@@ -219,6 +219,40 @@ struct FindBarTests {
         #expect(bar.countLabel.stringValue == "Bad pattern")
     }
 
+    @Test("A regular expression that says where a line ends finds across lines, and so does text pasted with a line break")
+    func acrossLines() throws {
+        let controller = try window("x one\ntwo y\nONE\nTWO\n")
+        controller.showFind(nil)
+        let bar = controller.findBar
+        bar.regexButton.performClick(nil)
+        type(#"one\ntwo"#, into: bar.field, of: bar)
+        #expect(bar.countLabel.stringValue == "1 of 2")
+        #expect(try selection(controller) == TextRange(start: 2, end: 9))
+        bar.regexButton.performClick(nil)
+        type("one\ntwo", into: bar.field, of: bar)
+        #expect(bar.countLabel.stringValue == "1 of 2")
+        controller.findNext(nil)
+        #expect(try selection(controller) == TextRange(start: 12, end: 19))
+    }
+
+    @Test("A line break pasted into the field is kept and looked for, and the field stays one line tall")
+    func pastedLineBreak() throws {
+        let controller = try window("x one\ntwo y\n")
+        controller.showFind(nil)
+        let bar = controller.findBar
+        let height = bar.field.intrinsicContentSize.height
+        let editor = try #require(bar.field.currentEditor() as? NSTextView)
+        let board = NSPasteboard(name: .init("drift-find-\(UUID().uuidString)"))
+        board.clearContents()
+        board.setString("one\ntwo", forType: .string)
+        #expect(editor.readSelection(from: board, type: .string))
+        #expect(bar.field.stringValue == "one\ntwo")
+        bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: bar.field))
+        #expect(bar.countLabel.stringValue == "1 of 1")
+        #expect(try selection(controller) == TextRange(start: 2, end: 9))
+        #expect(bar.field.intrinsicContentSize.height == height)
+    }
+
     @Test("Find and Replace shows a second row, and replaces one match or all of them")
     func replacing() throws {
         let controller = try window()

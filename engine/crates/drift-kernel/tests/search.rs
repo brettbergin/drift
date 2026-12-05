@@ -110,6 +110,24 @@ fn a_folder_is_searched_and_what_is_found_comes_back_by_file_and_line() {
 }
 
 #[test]
+fn a_match_across_lines_in_a_folder_says_where_it_ends() {
+    let tree = Tree::new(&[("a.txt", "start one\ntwo end\n")]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let found = search(
+        &mut engine,
+        json!({"workspace": workspace, "pattern": r"one\ntwo", "regex": true}),
+    );
+    assert_eq!(
+        found["files"][0]["hits"],
+        json!([
+            {"line": 0, "column": 6, "length": 3, "text": "start one", "text_column": 6, "replaced": null,
+             "end_line": 1, "end_column": 3},
+        ])
+    );
+}
+
+#[test]
 fn the_options_of_a_search_are_its_arguments() {
     let tree = sample();
     let mut engine = Engine::new();
@@ -514,6 +532,29 @@ fn each_scope_looks_for_its_own_thing_and_the_pins_are_everyones() {
 }
 
 #[test]
+fn a_match_across_lines_is_marked_on_each_of_them_wherever_the_view_starts() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "x one\ntwo y\nno\n");
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "pattern": r"one\ntwo", "regex": true}),
+    );
+    assert_eq!(
+        marks(&engine, view, 3),
+        vec![vec![(2, 5, MARK_FOUND)], vec![(0, 3, MARK_FOUND)], vec![]]
+    );
+    // A view that starts on its second line still shows that part.
+    let viewport = engine.viewport(view, 1, 1).expect("a viewport");
+    let shown: Vec<(u32, u32, u8)> = viewport
+        .marks(&viewport.lines[0])
+        .iter()
+        .map(|mark| (mark.start, mark.end, mark.kind))
+        .collect();
+    assert_eq!(shown, vec![(0, 3, MARK_FOUND)]);
+}
+
+#[test]
 fn the_bracket_by_the_caret_is_still_marked_among_them() {
     let mut engine = Engine::new();
     let view = document(&mut engine, "f(needle)\n");
@@ -710,6 +751,33 @@ fn find_counts_in_utf16_units_and_takes_the_same_options() {
     );
     assert_eq!(found["found"], json!(true));
     assert_eq!(selection(&mut engine, view), (11, 19));
+}
+
+#[test]
+fn find_and_replace_run_across_lines_when_the_pattern_says_where_a_line_ends() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "x one\ntwo y\none\nthree\n");
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": r"one\ntwo", "regex": true}),
+    );
+    assert_eq!(found["count"], json!(1));
+    assert_eq!(selection(&mut engine, view), (2, 9));
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": r"(\w+)\n(t\w+)", "regex": true, "replacement": "$2 $1", "all": true}),
+    );
+    assert_eq!(done["replaced"], json!(2));
+    assert_eq!(
+        run(
+            &mut engine,
+            "doc.text",
+            json!({"view": view, "start": 0, "end": 100})
+        ),
+        json!("x two one y\nthree one\n")
+    );
 }
 
 #[test]

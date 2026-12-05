@@ -303,6 +303,21 @@ struct FindInFilesTests {
         #expect(controller.window?.firstResponder === panel.list)
     }
 
+    @Test("A match across lines is shown selected whole")
+    func acrossLines() throws {
+        let folder = try TestFolder(["m.txt": "start one\ntwo end\n"])
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        controller.showFindInFiles(nil)
+        panel.regexButton.performClick(nil)
+        type(#"one\ntwo"#, into: panel.field, of: controller)
+        controller.search.finish()
+        #expect(panel.summaryLabel.stringValue == "1 result in 1 file")
+        panel.list.move(by: 1)
+        #expect(titles(controller) == ["m.txt"])
+        #expect(try selection(controller) == TextRange(start: 6, end: 13))
+    }
+
     @Test("Return on a match opens its file to stay, with the keyboard in it")
     func opening() throws {
         let folder = try sample()

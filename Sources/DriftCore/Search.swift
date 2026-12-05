@@ -93,13 +93,30 @@ public struct SearchHit: Decodable, Equatable, Sendable {
     /// What the match would become, if a replacement was asked for.
     public var replaced: String?
 
-    public init(line: UInt64, column: UInt64, length: Int, text: String, textColumn: Int, replaced: String?) {
+    /// Where a match that runs on past its line ends; nil for one on
+    /// one line, which ends `length` after `column`.
+    public var endLine: UInt64?
+    public var endColumn: UInt64?
+
+    /// Where the match ends: on a later line for one that runs across
+    /// lines, which `length` says only the first line's part of.
+    public var end: TextPosition {
+        if let endLine, let endColumn { return TextPosition(line: endLine, column: endColumn) }
+        return TextPosition(line: line, column: column + UInt64(length))
+    }
+
+    public init(
+        line: UInt64, column: UInt64, length: Int, text: String, textColumn: Int, replaced: String?,
+        end: TextPosition? = nil
+    ) {
         self.line = line
         self.column = column
         self.length = length
         self.text = text
         self.textColumn = textColumn
         self.replaced = replaced
+        endLine = end?.line
+        endColumn = end?.column
     }
 }
 

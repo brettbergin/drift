@@ -120,9 +120,8 @@ extension EditorWindowController {
                 }
             }
         }
-        let end = TextPosition(line: hit.line, column: hit.column + UInt64(hit.length))
         _ = try? editorDocument.setCursor(TextPosition(line: hit.line, column: hit.column))
-        _ = try? editorDocument.setCursor(end, extend: true)
+        _ = try? editorDocument.setCursor(hit.end, extend: true)
         editor.documentDidChangeElsewhere()
         if takeKeyboard {
             window.makeFirstResponder(editor)
