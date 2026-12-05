@@ -26,7 +26,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public private(set) var tabs: [WindowTab]
     /// For each pane, the view it has on each document it has shown.
     /// One of them is the one it shows now.
-    private var paneViews: [PaneLayout.Pane: [DocumentID: EditorView]] = [:]
+    var paneViews: [PaneLayout.Pane: [DocumentID: EditorView]] = [:]
     /// Called once, when the window has closed and its documents with it.
     public var onClose: ((EditorWindowController) -> Void)?
     /// Called when anything a saved session records has changed: a
@@ -229,6 +229,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var flowShown = false
     /// Asks now and then how the look is getting on.
     var flowTimer: Timer?
+    /// Asks now and then how the files still being read are getting on.
+    var loadTimer: Timer?
     /// The window the graph is drawn in, while it is up.
     var flowGraphPanel: NSPanel?
     /// The graph, while it is up.
@@ -775,6 +777,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         adopt(editor)
         tabs[0].holder = editor
         paneViews[0] = [document.id: editor]
+        watchLoading()
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
         sidebarHandle.onBegin = { [weak self] in
             guard let self else { return }
@@ -964,6 +967,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         attachToServer(tab)
         trackForGit(tab.document)
         control?.documentOpened(tab.id, path: tab.path)
+        watchLoading()
         return tab
     }
 
@@ -2011,6 +2015,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// one names as its own; `open` opens each of its other tabs, and
     /// answers nil for one that cannot be opened, which is left out.
     public func restore(_ saved: Session.Window, opening open: (Session.Tab) -> EditorDocument? = { _ in nil }) {
+        // A large file that comes back is still being read.
+        defer { watchLoading() }
         let frame = NSRect(x: saved.frame.x, y: saved.frame.y, width: saved.frame.width, height: saved.frame.height)
         // Only onto a screen that is still there.
         if saved.frame.isUsable, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
@@ -2261,6 +2267,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         stopHearingServers()
         stopHearingGit()
         stopFlows()
+        stopWatchingLoading()
         if let statusRoomObserver { NotificationCenter.default.removeObserver(statusRoomObserver) }
         statusRoomObserver = nil
         navigationTimer?.invalidate()
