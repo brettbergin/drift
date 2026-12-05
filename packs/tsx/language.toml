@@ -29,7 +29,9 @@ language_id = "typescriptreact"
 [[lsp.servers]]
 name = "typescript-language-server"
 command = ["typescript-language-server", "--stdio"]
-install = "npm install -g typescript-language-server typescript"
+# typescript-language-server drives TypeScript's tsserver.js, which
+# TypeScript 7 no longer has, so the TypeScript it is given is 6.
+install = "npm install -g typescript-language-server typescript@6"
 
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-typescript"

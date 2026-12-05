@@ -21,6 +21,8 @@ extension EditorWindowController {
         window?.setContentSize(Self.quickEditSize)
         window?.center()
         updateSubtitle()
+        // A window that small has no room for the breadcrumbs.
+        refresh()
     }
 
     /// Makes a Quick Edit window a window of the IDE: full size, on the

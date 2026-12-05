@@ -47,6 +47,11 @@ pub struct Symbol {
     pub at: usize,
     /// How many of the things listed before it it is inside.
     pub depth: usize,
+    /// The byte all of it starts at: its first word, which may come
+    /// before its name (`pub fn`, `class`).
+    pub start: usize,
+    /// The byte after the last of it.
+    pub end: usize,
 }
 
 /// How deep languages inside languages are followed: Markdown holding
@@ -816,12 +821,15 @@ impl Syntax {
         found.sort_by(|a, b| a.0.start.cmp(&b.0.start).then(a.1.cmp(&b.1)));
         found.dedup_by(|later, first| later.0.start == first.0.start);
 
-        let mut symbols = Vec::new();
+        let mut symbols: Vec<Symbol> = Vec::new();
         // The things the one being looked at is inside, outermost first:
         // by where they are in the tree, and, for things with levels, by
         // level.
         let mut around: Vec<Range<usize>> = Vec::new();
-        let mut levels: Vec<usize> = Vec::new();
+        // And, for things with levels, each one's level and where it is
+        // in the list: a heading's section goes on until the next
+        // heading as high as it or higher, which is when it is let go.
+        let mut levels: Vec<(usize, usize)> = Vec::new();
         for (name, _, whole, (kind, level)) in found {
             let end = name.end.min(text.len_bytes());
             let shown = text.slice_to_string(name.start.min(end)..end);
@@ -841,10 +849,13 @@ impl Syntax {
             }
             let depth = match level {
                 Some(level) => {
-                    while levels.last().is_some_and(|outer| outer >= level) {
+                    while let Some(&(outer, index)) = levels.last()
+                        && outer >= *level
+                    {
+                        symbols[index].end = whole.start;
                         levels.pop();
                     }
-                    levels.push(*level);
+                    levels.push((*level, symbols.len()));
                     levels.len() - 1
                 }
                 None => {
@@ -853,7 +864,7 @@ impl Syntax {
                     }) {
                         around.pop();
                     }
-                    around.push(whole);
+                    around.push(whole.clone());
                     around.len() - 1
                 }
             };
@@ -862,7 +873,13 @@ impl Syntax {
                 kind: kind.clone(),
                 at,
                 depth,
+                start: whole.start,
+                end: whole.end,
             });
+        }
+        // The sections still open go on to the end of the text.
+        for (_, index) in levels {
+            symbols[index].end = text.len_bytes();
         }
         symbols
     }

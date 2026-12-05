@@ -98,7 +98,7 @@ terminal split an editor.
 | `view.sidebar` | Sidebar: show or hide what is down the left of a window opened on a folder: its tree, or the search panel | `cmd+b` |
 | `view.files` | Show Files: the folder's tree, where the search panel was, with the keyboard in it | `cmd+shift+e` |
 | `view.language` | Set Language...: put the file in a language whatever it is called, or back to Automatic | |
-| `view.increase_font_size` | Increase Font Size: draw the editor's text a point bigger, in every window, up to 72 points, and the side (the tree and the panels in its place), the tabs, and the status line bigger by as much. The size lasts until Reset Font Size or until drift quits; the size that lasts is `font-size` in your Ghostty config | `cmd+=` |
+| `view.increase_font_size` | Increase Font Size: draw the editor's text a point bigger, in every window, up to 72 points, and the side (the tree and the panels in its place), the tabs, the breadcrumbs, and the status line bigger by as much. The size lasts until Reset Font Size or until drift quits; the size that lasts is `font-size` in your Ghostty config | `cmd+=` |
 | `view.decrease_font_size` | Decrease Font Size: a point smaller, down to 6 points | `cmd+-` |
 | `view.reset_font_size` | Reset Font Size: back to the size your Ghostty config gives, which the text then follows again | `cmd+0` |
 | `view.fold` | Fold: put away, under the line it starts on, whatever the caret is in: what is indented under a line, a Markdown section, a TOML table; on what is folded already, what is around it. A click on a line's mark in the margin does the same for what that line starts | `cmd+opt+[` |
@@ -130,7 +130,7 @@ terminal split an editor.
 | `problem.list` | Show Problems...: a list of what language servers have found wrong in every file, the worst first in each; choosing one goes to it | `cmd+shift+m` |
 | `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
-| `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a line for a commit's message above. In the list the arrows move, Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
+| `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a field for a commit's message above, which grows with its lines. In the list the arrows move, Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
 | `git.stage` | Stage: stage the file selected in the list of changes, or with the keyboard in the editor the file in front | |
 | `git.unstage` | Unstage: take that file back out of what is staged, leaving it as it is | |
 | `git.stage_all` | Stage All | |
@@ -140,7 +140,7 @@ terminal split an editor.
 | `git.previous_change` | Previous Change | `shift+f7` |
 | `git.stage_change` | Stage Change: stage the change the caret is in, which is the run of lines marked there and no other. The file has to be saved: git stages what is on disk | |
 | `git.discard_change` | Discard Change...: throw away the change the caret is in, putting its lines back as the index has them. Asks first: it cannot be undone | |
-| `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same | |
+| `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same; Option-Return starts its next line, for a message with a body under its first line | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `git.switch_branch` | Switch Branch...: list the other branches, here and on remotes; choosing one checks it out. A remote's branch is checked out as a branch here that follows it. git refuses if changes would be lost, and its reason is said | |
 | `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out | |
@@ -150,9 +150,9 @@ terminal split an editor.
 | `git.stash_pop` | Pop Stash...: list what is put away; choosing one brings it back and lets it go | |
 | `git.stash_apply` | Apply Stash...: the same, and it stays put away too | |
 | `git.stash_drop` | Drop Stash...: list what is put away; choosing one lets it go without bringing it back. Asks first: it cannot be undone | |
-| `git.fetch` | Fetch: hear what the remote has, changing nothing here | |
-| `git.pull` | Pull: bring in what the branch that is followed has | |
-| `git.push` | Push: send the branch that is checked out to the one it follows, or if it follows none, to one of its name on the remote (`origin`, if there is one of that name), which it then follows. Refused, with git's reason, if the remote has what is not here | |
+| `git.fetch` | Fetch: hear what the remote has, changing nothing here. The status line says "Fetching..." while it runs | |
+| `git.pull` | Pull: bring in what the branch that is followed has. The status line says "Pulling..." while it runs | |
+| `git.push` | Push: send the branch that is checked out to the one it follows, or if it follows none, to one of its name on the remote (`origin`, if there is one of that name), which it then follows. Refused, with git's reason, if the remote has what is not here. The status line says "Pushing" and the branch while it runs | |
 | `git.push_force` | Push, Overwriting...: push over what the remote has, if that is still what was last fetched from it (`--force-with-lease`, never a plain force). Asks first | |
 | `git.log` | Show Log: list the commits of the branch that is checked out, newest first, each with its short name, its author, its day, and the branches at it | |
 | `git.file_history` | Show File History: list the commits that changed the file in front | |

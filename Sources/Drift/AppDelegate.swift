@@ -189,6 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         keepsSession = true
         let store = sessionStore
         let session = store?.load()?.restorable { name in store?.hasDraft(named: name) ?? false }
+        // Before the windows, so each has its chips from the start.
+        if let session, let engine = self.session { session.restorePins(in: engine) }
         for saved in session?.windows ?? [] {
             var controller: EditorWindowController?
             if let path = saved.path {
