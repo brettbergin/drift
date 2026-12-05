@@ -22,7 +22,10 @@ The Flow menu (docs/keys.md has every command):
   it is looked through again by itself when a file under it changes
   or is saved: a second after the last change, once for however much
   changes together, so what is listed is as the folder is. The path
-  that is open stays open.
+  that is open stays open. In a window of several folders it looks
+  through the folder of the file in front, by that folder's rules,
+  and the panel names the folder; what it found stays that folder's,
+  marked only in its files, whichever folder is in front later.
 - **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
   path. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to

@@ -1609,6 +1609,30 @@ Done, each with tests written first unless its commit says otherwise:
   is dropped when it comes back, and top rows come back open.
   `drift --add <folder>` adds through the new shell command
   `app.add_folder`. Not tried by hand.
+- Several folders in a window, phase 3 of `docs/workspaces.md`: git
+  and flows. In a window of several, git is asked how every folder
+  stands, not only the one in front (one asking at a time for each).
+  The changes panel has a section for each repository the folders are
+  in (folders of one repository share it, a folder in none has none),
+  headed by the repository's name and its branch and counts, then
+  its staged and unstaged files. Decided: one message field, which
+  commits to the repository chosen in the panel, by its row or by a
+  click on its heading (at first the folder in front's); the line
+  over the list says "Commits go to ...". Staging, unstaging, and
+  discarding from the list act on the row's repository; from the
+  editor, and every other Git menu command, on the repository of the
+  file in front. The status line's branch is that repository's, shown
+  the moment its file comes in front from what git last said. The
+  tree marks every folder. Find Flows looks in the folder of the file
+  in front, the panel says "In <folder>:" with several, and what it
+  found stays that folder's: its marks are only in that folder's
+  files (a file of another folder at the same path is not marked),
+  its steps open that folder's files, it is looked again in that
+  folder when it changes, and it goes when that folder is taken out.
+  Rules changed in another folder do not make it look again. Not
+  tried by hand. Left: Show File Changes, Take Our or Their Side, and
+  the diff view work on rows of the file in front's repository only;
+  on a row of another they say so (open the file first).
 
 Still owed:
 - **A pack's kind of project is marker files and fixed tasks.** It
