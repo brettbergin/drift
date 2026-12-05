@@ -105,6 +105,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Quick Edit window's file, so that a project keeps one window.
     public var windowOnFolder: ((_ path: String) -> EditorWindowController?)?
 
+    /// What doing things to the folder's files from the tree needs
+    /// from outside: the Trash, and the questions asked first (see
+    /// EditorWindowController+TreeFiles.swift).
+    public var treeFiles = TreeFileActions()
+
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
     /// The tabs across the top, while there is more than one document.
@@ -280,6 +285,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         fileTree.onOpen = { [weak self] entry in self?.openFile(entry.path) }
         fileTree.onExpandedChange = { [weak self] in self?.onStateChange?() }
+        listenToTree()
         folderWatcher = DirectoryWatcher(directories: [URL(fileURLWithPath: workspace.root)], latency: 0.5) { [weak self] in
             MainActor.assumeIsolated { self?.reloadFolder() }
         }
@@ -1263,6 +1269,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Commands that need another pane are off while there is only one.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if let gitView = validateGitView(item) { return gitView }
+        if let tree = validateTreeFiles(item) { return tree }
         switch item.action {
         case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)), #selector(focusPaneUp(_:)),
              #selector(focusPaneDown(_:)), #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),
