@@ -185,12 +185,26 @@ struct UpdateClientTests {
         #expect(offer.archive.headers["Authorization"] == "Bearer secret")
     }
 
-    @Test("A repository with no release yet is not an error to shout about")
+    @Test("A repository with no release yet is not an error to shout about, when GitHub was asked with a token")
     func noRelease() async {
-        let client = UpdateClient(feed: .github(owner: "brettbergin", repository: "drift"), token: nil, transport: FakeTransport())
+        let client = UpdateClient(feed: .github(owner: "brettbergin", repository: "drift"), token: "secret", transport: FakeTransport())
         await #expect(throws: UpdateError.noRelease) {
             try await client.latest()
         }
+    }
+
+    @Test("Without a token, GitHub's not found may be a private repository, and says so")
+    func notFoundWithoutAToken() async {
+        for token in [nil, ""] as [String?] {
+            let client = UpdateClient(feed: .github(owner: "brettbergin", repository: "drift"), token: token, transport: FakeTransport())
+            await #expect(throws: UpdateError.notFoundWithoutToken("brettbergin/drift")) {
+                try await client.latest()
+            }
+        }
+        let message = UpdateError.notFoundWithoutToken("brettbergin/drift").message
+        #expect(message.contains("brettbergin/drift"))
+        #expect(message.contains("private"))
+        #expect(message.contains(UpdateToken.service), "it names the Keychain item to put a token in")
     }
 
     @Test("A GitHub release must carry its manifest and the archive the manifest names")
@@ -345,10 +359,19 @@ struct UpdateModelTests {
     @Test("No release published yet reads as up to date")
     func nothingPublished() async {
         let transport = FakeTransport()
-        let client = UpdateClient(feed: .github(owner: "brettbergin", repository: "drift"), token: nil, transport: transport)
+        let client = UpdateClient(feed: .github(owner: "brettbergin", repository: "drift"), token: "secret", transport: transport)
         let model = UpdateModel(installed: SemanticVersion("0.1.0")!, publicKey: release.publicKey, client: client) { _, _ throws(UpdateError) in }
         await model.check(quietly: false)
         #expect(model.state == .upToDate)
+    }
+
+    @Test("Not found with no token is not 'up to date': the check says a private repository needs a token")
+    func notFoundWithoutATokenIsNotUpToDate() async {
+        let transport = FakeTransport()
+        let client = UpdateClient(feed: .github(owner: "brettbergin", repository: "drift"), token: nil, transport: transport)
+        let model = UpdateModel(installed: SemanticVersion("0.1.0")!, publicKey: release.publicKey, client: client) { _, _ throws(UpdateError) in }
+        await model.check(quietly: false)
+        #expect(model.state == .failed(UpdateError.notFoundWithoutToken("brettbergin/drift").message))
     }
 
     @Test("A quiet check does not take an offer away")

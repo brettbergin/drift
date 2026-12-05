@@ -89,6 +89,9 @@ public enum UpdateError: Error, Equatable, Sendable {
     case status(Int)
     /// The repository has no release yet.
     case noRelease
+    /// GitHub found no release of the repository named, and was asked
+    /// with no token: it says the same of a private repository.
+    case notFoundWithoutToken(String)
     case badFeed(String)
     case badSignature
     case badArchive(String)
@@ -101,6 +104,9 @@ public enum UpdateError: Error, Equatable, Sendable {
         case .unreachable(let why): "The update server could not be reached: \(why)."
         case .status(let status): "The update server answered \(status)."
         case .noRelease: "No release has been published yet."
+        case .notFoundWithoutToken(let repository):
+            "GitHub found no release of \(repository). If the repository is private, drift needs a token that can read it, "
+                + "in the Keychain item \(UpdateToken.service): security add-generic-password -s \(UpdateToken.service) -a github -w"
         case .badFeed(let why): "The update feed was refused: \(why)."
         case .badSignature: "The update was refused: its signature is not valid."
         case .badArchive(let why): "The update was refused: \(why)."
@@ -191,7 +197,10 @@ public struct UpdateClient: Sendable {
         do {
             answer = try await transport.fetch(UpdateRequest(url: latest, headers: githubHeaders(accept: "application/vnd.github+json")))
         } catch .status(404) {
-            throw .noRelease
+            // GitHub says the same of a repository it will not show to
+            // someone with no token as of one with no release.
+            if let token, !token.isEmpty { throw .noRelease }
+            throw .notFoundWithoutToken("\(owner)/\(repository)")
         }
         guard let release = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any],
               let listed = release["assets"] as? [[String: Any]]
