@@ -57,7 +57,7 @@ struct FlowTests {
         #expect(path.hops[0].from == "search")
         #expect(path.hops[0].toFile == "store/db.py")
         #expect(path.hops[0].toAt.start == TextPosition(line: 0, column: 4))
-        #expect(path.hops[0].resolved == Flow.Resolved(how: "name", candidates: 1, sameFile: false))
+        #expect(path.hops[0].resolved == Flow.Resolved(how: "import", candidates: 1, sameFile: nil))
     }
 
     @Test("The top of a file and a function with no name are told apart")
@@ -130,7 +130,7 @@ struct FlowTests {
         try folder.write("disable = [\"Code evaluation\"]\n", to: ".drift/flow.toml")
         let catalog = try open(folder).flowCatalog()
         #expect(catalog.problems == [])
-        #expect(catalog.languages.map(\.pack) == ["javascript", "python", "tsx", "typescript"])
+        #expect(catalog.languages.map(\.pack) == ["bash", "go", "javascript", "python", "rust", "tsx", "typescript"])
         let python = try #require(catalog.languages.first { $0.pack == "python" })
         #expect(python.family == "python")
         #expect(python.sinks.contains(Flow.Rule(name: "SQL execution", kind: "sql", framework: nil)))

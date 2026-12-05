@@ -364,7 +364,10 @@ struct FlowWindowTests {
         let flask = try #require(rules.first { $0.title == "Flask request data" })
         #expect(flask.detail == "python   source   request   flask")
         let sql = rules.filter { $0.title == "SQL execution" }
-        #expect(sql.map(\.detail) == ["javascript   sink   sql", "python   sink   sql", "tsx   sink   sql", "typescript   sink   sql"])
+        #expect(sql.map(\.detail) == [
+            "bash   sink   sql", "go   sink   sql", "javascript   sink   sql", "python   sink   sql",
+            "rust   sink   sql", "tsx   sink   sql", "typescript   sink   sql",
+        ])
     }
 
     // MARK: The graph
