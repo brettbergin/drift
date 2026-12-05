@@ -86,6 +86,9 @@ bench:
 	Scripts/bench.sh
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example find-budget
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-workspace --example search-budget
+	@# A look for flows, over twelve thousand made-up files (written
+	@# once, under build/bench/flow). Needs the grammars: make grammars.
+	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-kernel --example flow-budget
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-buffer --example load-budget
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-git --example log-budget
 
