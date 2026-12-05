@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 
+pub use commands::LOAD_BEHIND_BYTES;
 use commands::Target;
 use document::Document;
 use drift_syntax::{Languages, Packs, Role};
@@ -95,7 +96,7 @@ pub fn roles() -> Vec<&'static str> {
 pub struct CommandError {
     /// A stable word the shell can switch on: `unknown_command`,
     /// `bad_arguments`, `no_such_document`, `no_such_view`, `last_view`,
-    /// `no_path`, `io`, `bad_request`.
+    /// `no_path`, `io`, `bad_request`, `loading`.
     pub code: &'static str,
     /// For a person.
     pub message: String,
@@ -476,6 +477,20 @@ impl Engine {
             for view in document.views {
                 self.views.remove(&view);
             }
+        }
+    }
+
+    /// Calls off the load of the document `id`, if it is loading, as
+    /// though the reading had failed. For tests of what a load that
+    /// fails leaves behind.
+    #[doc(hidden)]
+    pub fn cancel_load_for_test(&mut self, id: u64) {
+        if let Some(document::Load::Running(load)) = self
+            .documents
+            .get(&id)
+            .and_then(|document| document.load.as_ref())
+        {
+            load.cancel();
         }
     }
 

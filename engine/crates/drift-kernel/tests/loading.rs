@@ -67,7 +67,9 @@ fn lines(bytes: usize) -> String {
     let mut text = String::with_capacity(bytes + 64);
     let mut number = 0;
     while text.len() < bytes {
-        text.push_str(&format!("line {number} of a file that is read behind its window\n"));
+        text.push_str(&format!(
+            "line {number} of a file that is read behind its window\n"
+        ));
         number += 1;
     }
     text
@@ -102,7 +104,11 @@ fn a_small_file_opens_whole_and_is_not_loading() {
     let progress = run(&mut engine, "doc.loading", json!({"doc": info["id"]}));
     assert_eq!(progress["loading"], json!(false));
     assert_eq!(progress["done"], json!(false));
-    let typed = run(&mut engine, "edit.insert", json!({"doc": info["id"], "text": "zero\n"}));
+    let typed = run(
+        &mut engine,
+        "edit.insert",
+        json!({"doc": info["id"], "text": "zero\n"}),
+    );
     assert_eq!(typed["changed"], json!(true));
     assert_eq!(text(&mut engine, &info["id"]), "zero\none\ntwo\n");
 }
@@ -113,7 +119,11 @@ fn a_file_past_the_limit_opens_with_its_first_lines_and_says_it_is_loading() {
     let whole = lines(2 * 1024 * 1024);
     let path = scratch.write("big.txt", &whole);
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     assert_eq!(info["loading"]["total"], json!(whole.len()));
     assert!(info["loading"]["read"].is_u64(), "{info}");
     assert_eq!(info["path"], json!(path));
@@ -133,7 +143,11 @@ fn the_whole_text_is_there_once_the_load_is_asked_after_and_over() {
     let whole = lines(2 * 1024 * 1024);
     let path = scratch.write("big.txt", &whole);
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     let doc = &info["id"];
     let progress = finish(&mut engine, doc);
     assert_eq!(progress["done"], json!(true));
@@ -150,10 +164,17 @@ fn the_whole_text_is_there_once_the_load_is_asked_after_and_over() {
     assert_eq!(again["loading"], json!(false));
     assert_eq!(again["done"], json!(false));
     // And now it can be typed in and saved.
-    let typed = run(&mut engine, "edit.insert", json!({"doc": doc, "text": "first\n"}));
+    let typed = run(
+        &mut engine,
+        "edit.insert",
+        json!({"doc": doc, "text": "first\n"}),
+    );
     assert_eq!(typed["changed"], json!(true));
     run(&mut engine, "doc.save", json!({"doc": doc}));
-    assert_eq!(fs::read_to_string(&path).expect("read"), format!("first\n{whole}"));
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        format!("first\n{whole}")
+    );
 }
 
 #[test]
@@ -162,7 +183,11 @@ fn nothing_can_be_typed_or_saved_while_a_file_loads() {
     let whole = lines(2 * 1024 * 1024);
     let path = scratch.write("big.txt", &whole);
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     let doc = &info["id"];
     let shown = text(&mut engine, doc);
     for (name, args) in [
@@ -170,7 +195,10 @@ fn nothing_can_be_typed_or_saved_while_a_file_loads() {
         ("edit.paste", json!({"doc": doc, "text": "x\ny"})),
         ("edit.newline", json!({"doc": doc})),
         ("edit.delete", json!({"doc": doc, "what": "forward"})),
-        ("edit.replace", json!({"doc": doc, "start": 0, "end": 4, "text": "x"})),
+        (
+            "edit.replace",
+            json!({"doc": doc, "start": 0, "end": 4, "text": "x"}),
+        ),
         ("edit.indent", json!({"doc": doc})),
         ("edit.undo", json!({"doc": doc})),
     ] {
@@ -206,10 +234,18 @@ fn cursors_stay_where_they_were_put_while_the_file_loaded() {
     let whole = lines(2 * 1024 * 1024);
     let path = scratch.write("big.txt", &whole);
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     let doc = &info["id"];
     let other = run(&mut engine, "view.open", json!({"doc": doc}));
-    run(&mut engine, "cursor.set", json!({"doc": doc, "line": 40, "column": 7}));
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"doc": doc, "line": 40, "column": 7}),
+    );
     run(
         &mut engine,
         "cursor.set",
@@ -229,8 +265,16 @@ fn opening_a_loading_file_again_gives_the_same_document() {
     let whole = lines(2 * 1024 * 1024);
     let path = scratch.write("big.txt", &whole);
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
-    let again = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
+    let again = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     assert_eq!(again["id"], info["id"]);
     assert_eq!(again["loading"]["total"], json!(whole.len()));
 }
@@ -240,7 +284,11 @@ fn closing_a_loading_document_lets_it_go() {
     let scratch = Scratch::new();
     let path = scratch.write("big.txt", &lines(2 * 1024 * 1024));
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     run(&mut engine, "doc.close", json!({"doc": info["id"]}));
     let gone = engine
         .run("doc.loading", json!({"doc": info["id"]}))
@@ -258,7 +306,11 @@ fn a_file_with_other_line_endings_loads_behind_too() {
     let whole = lines(1024 * 1024);
     let path = scratch.write("dos.txt", &whole.replace('\n', "\r\n"));
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     let doc = &info["id"];
     let shown = text(&mut engine, doc);
     assert!(whole.starts_with(&shown));
@@ -294,7 +346,11 @@ fn a_load_that_fails_says_so_and_leaves_the_first_lines_read_only() {
     let whole = lines(2 * 1024 * 1024);
     let path = scratch.write("big.txt", &whole);
     let mut engine = Engine::new();
-    let info = run(&mut engine, "doc.open", json!({"path": path, "behind_from": 1024}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": path, "behind_from": 1024}),
+    );
     let doc = &info["id"];
     // Closing it calls the load off; here it is called off under the
     // document, as a file that went away would end it.
