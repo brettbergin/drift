@@ -208,6 +208,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// What features' status items say, as the status line last showed
     /// them.
     var featureStatusesShown: [String] = []
+    /// How many times this window has asked the engine to list a
+    /// document's marks: for a test to see that it asks only when it
+    /// has to.
+    var featureMarksListed = 0
 
     /// The look through the folder that is under way, or the last
     /// that was.
@@ -438,6 +442,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         for tab in tabs where reloaded.contains(tab.id) {
             tab.info = (try? tab.document.info()) ?? tab.info
             tab.askedAboutDiskChange = false
+            control?.documentReloaded(tab.id, path: tab.path)
         }
         refresh()
     }
@@ -1343,7 +1348,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
         case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)),
-             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)):
+             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),
+             #selector(markDefinitionAsFlowSource(_:)), #selector(markDefinitionAsFlowSink(_:)):
             // Flows are looked for in a folder, by its rules.
             return workspace != nil
         case #selector(stopLookingForFlows(_:)):
@@ -1401,7 +1407,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         control?.caretMoved(in: editorDocument.id, path: info.path, line: info.caret.line, column: info.caret.column)
         // Whichever file a pane shows now has its own steps marked.
         updateFlowMarks()
-        updateFeatureMarks()
+        updateFeatureMarks(knowing: info)
         // A file that was only being looked at, once typed in, is open
         // to stay.
         if info.dirty { currentTab.isPreview = false }
@@ -2174,6 +2180,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         do {
             try editorDocument.reload()
             currentTab.askedAboutDiskChange = false
+            control?.documentReloaded(editorDocument.id, path: currentTab.path)
             for pane in editors where pane !== editor && pane.document.id == editorDocument.id {
                 pane.documentChangedInAnotherView()
             }

@@ -115,10 +115,32 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     private var ascent: CGFloat = 0
     private var padding: CGPoint { theme.padding }
 
+    /// Where the marks at the margin's outer edge end: the bar that
+    /// says how a line stands against git, the dot of a step of a flow
+    /// path beside it, and a little clear of them.
+    private static let marksEnd: CGFloat = 14
+
+    /// Room at the margin's outer edge that the marks there need and
+    /// the padding and the space before the numbers do not already
+    /// give them. With it the marks have a column of their own however
+    /// many figures the line numbers have: without it, in a file of
+    /// thousands of lines in a window with little padding, a dot was
+    /// drawn over a number's first figure.
+    private var marksRoom: CGFloat {
+        max(0, Self.marksEnd - padding.x - characterWidth).rounded(.up)
+    }
+
     /// Width of the line-number column, for the current number of lines.
     private var gutterWidth: CGFloat {
         let digits = max(3, String(lines).count)
-        return (CGFloat(digits) * characterWidth).rounded(.up) + characterWidth * 2
+        return marksRoom + (CGFloat(digits) * characterWidth).rounded(.up) + characterWidth * 2
+    }
+
+    /// Where the widest line number starts: the last line's, which has
+    /// the most figures.
+    var lineNumberLeft: CGFloat {
+        let digits = max(3, String(lines).count)
+        return textOrigin.x - characterWidth - CGFloat(digits) * characterWidth
     }
 
     /// Where the first character of the first line is drawn when nothing is
@@ -1475,6 +1497,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         didSet { if featureMarks != oldValue { needsDisplay = true } }
     }
 
+    /// The revision of the document's marks that `featureMarks` is, as
+    /// the engine numbers them. Nil when it has not been asked.
+    var featureMarksRevision: UInt64?
+
     /// Draws a feature's mark of a line, where a flow's step is marked:
     /// a line that is a step of the open path shows that and not this.
     private func drawFeatureMark(_ line: UInt64, top lineTop: CGFloat, in context: CGContext) {
@@ -1491,8 +1517,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     }
 
     /// Where a line's flow mark is drawn: a dot in the margin, inside
-    /// the bar that says how the line stands against git, on the
-    /// line's first row.
+    /// the bar that says how the line stands against git and outside
+    /// the line's number, in room that is its own (`marksRoom`), on
+    /// the line's first row.
     func flowMarkFrame(top lineTop: CGFloat) -> CGRect {
         let side = min(6, (lineHeight * 0.42).rounded())
         return CGRect(x: 6, y: lineTop + ((lineHeight - side) / 2).rounded(), width: side, height: side)
