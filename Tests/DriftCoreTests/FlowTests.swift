@@ -130,7 +130,7 @@ struct FlowTests {
         try folder.write("disable = [\"Code evaluation\"]\n", to: ".drift/flow.toml")
         let catalog = try open(folder).flowCatalog()
         #expect(catalog.problems == [])
-        #expect(catalog.languages.map(\.pack) == ["javascript", "python", "tsx", "typescript"])
+        #expect(catalog.languages.map(\.pack) == ["bash", "go", "javascript", "python", "rust", "tsx", "typescript"])
         let python = try #require(catalog.languages.first { $0.pack == "python" })
         #expect(python.family == "python")
         #expect(python.sinks.contains(Flow.Rule(name: "SQL execution", kind: "sql", framework: nil)))
