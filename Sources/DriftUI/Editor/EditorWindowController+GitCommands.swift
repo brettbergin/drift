@@ -90,7 +90,7 @@ extension EditorWindowController {
         guard let workspace else { return }
         // A remote's branch is checked out as a branch here of the
         // same name, which git makes and has follow it.
-        let name = branch.remote ? String(branch.name.drop { $0 != "/" }.dropFirst()) : branch.name
+        let name = branch.nameOnRemote
         doGit("Switched to \(name)") { git, done in try git.switchTo(name, in: workspace, then: done) }
     }
 

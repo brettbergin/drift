@@ -317,6 +317,9 @@ public final class Git {
         /// `main`, or for a remote's `origin/main`.
         public var name: String
         public var remote: Bool
+        /// For a remote's, the remote's own name: `origin`, or
+        /// `team/origin`, which has a `/` in it too.
+        public var remoteName: String?
         /// Whether it is the one checked out.
         public var current: Bool
         public var commit: String
@@ -325,6 +328,13 @@ public final class Git {
         public var behind: UInt32
         public var time: Int64
         public var subject: String
+
+        /// Its name on the remote it is on, without the remote's:
+        /// `main` for `origin/main`. A branch here is named as it is.
+        public var nameOnRemote: String {
+            guard let remoteName, name.hasPrefix(remoteName + "/") else { return name }
+            return String(name.dropFirst(remoteName.count + 1))
+        }
     }
 
     /// Changes put away.

@@ -148,6 +148,24 @@ struct GitCommandsWindowTests {
         #expect(controller.statusText.hasPrefix("Switched to their/idea   "), "\(controller.statusText)")
     }
 
+    @Test("A branch of a remote whose own name has a / in it is checked out by the branch's name alone")
+    func switchingToABranchOfARemoteWithASlashInItsName() throws {
+        let (controller, folder) = try window { folder in
+            let bare = folder.top.appendingPathComponent("team-origin.git").path
+            try folder.git("init", "-q", "--bare", "-b", "main", bare)
+            try folder.git("remote", "add", "team/origin", bare)
+            try folder.git("push", "-q", "team/origin", "main:idea")
+        }
+        let listed = try choices(controller) { $0.switchBranch(nil) }
+        #expect(listed.map(\.title) == ["team/origin/idea"])
+        try #require(listed.count == 1)
+        listed[0].run()
+        try settle(controller)
+        #expect(try current(folder) == "idea", "the remote is team/origin, not team")
+        #expect(controller.gitStatus?.head.upstream == "team/origin/idea")
+        #expect(controller.statusText.hasPrefix("Switched to idea   "), "\(controller.statusText)")
+    }
+
     @Test("New Branch asks for a name, makes the branch where the checkout is, and checks it out")
     func newBranch() throws {
         let (controller, folder) = try window()
