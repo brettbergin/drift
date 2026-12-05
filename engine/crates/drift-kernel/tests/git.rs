@@ -786,6 +786,87 @@ fn branches_are_listed_made_switched_to_and_renamed() {
 }
 
 #[test]
+fn tags_are_listed_and_made_and_deleting_one_asks_first_saying_which_commit() {
+    let fixture = Fixture::new();
+    let first = fixture.head();
+    fixture.write("other.txt", "second\n");
+    let second = fixture.commit("second");
+    let (mut engine, workspace) = fixture.engine();
+    ask(
+        &mut engine,
+        "git.tag_create",
+        json!({"workspace": workspace, "name": "light", "target": "HEAD~1"}),
+    );
+    ask(
+        &mut engine,
+        "git.tag_create",
+        json!({"workspace": workspace, "name": "v1.0", "message": "The first release"}),
+    );
+    assert_eq!(fixture.git(&["cat-file", "-t", "v1.0"]).trim(), "tag");
+    let listed = ask(&mut engine, "git.tags", json!({"workspace": workspace}));
+    let tags = listed["tags"].as_array().expect("tags");
+    assert_eq!(tags.len(), 2, "{listed}");
+    assert_eq!(tags[0]["name"], "light");
+    assert_eq!(tags[0]["commit"], json!(first));
+    assert_eq!(tags[0]["annotated"], false);
+    assert_eq!(tags[0]["message"], Value::Null);
+    assert_eq!(tags[1]["name"], "v1.0");
+    assert_eq!(tags[1]["commit"], json!(second));
+    assert_eq!(tags[1]["annotated"], true);
+    assert_eq!(tags[1]["message"], "The first release");
+    assert!(tags[1]["time"].as_i64().unwrap() > 0);
+
+    // Deleting one asks first, and says which commit it is on.
+    let args = json!({"workspace": workspace, "name": "v1.0"});
+    let (message, detail) = question(&mut engine, "git.tag_delete", args.clone());
+    assert_eq!(message, "Delete the tag v1.0?");
+    assert!(detail.contains(&second[..7]), "{detail}");
+    assert!(
+        fixture.git(&["tag", "--list"]).contains("v1.0"),
+        "asked, it is still there"
+    );
+    let done = ask(&mut engine, "git.tag_delete", confirmed(args));
+    assert!(done["confirm"].is_null(), "{done}");
+    assert_eq!(fixture.git(&["tag", "--list"]), "light\n");
+    assert_eq!(fixture.head(), second, "the commit is where it was");
+    // One that is not there is refused, not asked about.
+    let (refused, _) = asked(
+        &mut engine,
+        "git.tag_delete",
+        json!({"workspace": workspace, "name": "never-made"}),
+    );
+    assert!(refused.is_err(), "{refused:?}");
+}
+
+#[test]
+fn a_tag_is_pushed_to_the_remote() {
+    let fixture = Fixture::new();
+    let origin = fixture.top.join("origin.git");
+    fixture.git(&[
+        "init",
+        "-q",
+        "--bare",
+        "-b",
+        "main",
+        origin.to_str().unwrap(),
+    ]);
+    fixture.git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    fixture.git(&["push", "-q", "-u", "origin", "main"]);
+    fixture.git(&["tag", "-a", "-m", "One", "v1.0"]);
+    let (mut engine, workspace) = fixture.engine();
+    let done = ask(
+        &mut engine,
+        "git.tag_push",
+        json!({"workspace": workspace, "name": "v1.0"}),
+    );
+    assert!(done["confirm"].is_null(), "{done}");
+    assert_eq!(
+        fixture.git_in(&origin, &["rev-parse", "v1.0"]).trim(),
+        fixture.git(&["rev-parse", "v1.0"]).trim()
+    );
+}
+
+#[test]
 fn the_log_comes_with_the_shape_of_its_graph() {
     let fixture = Fixture::new();
     let first = fixture.head();
@@ -1058,6 +1139,9 @@ fn a_command_that_is_missing_what_it_needs_is_refused_at_once() {
             "git.worktree_add",
             json!({"workspace": workspace, "path": "/tmp/x"}),
         ),
+        ("git.tag_create", json!({"workspace": workspace})),
+        ("git.tag_delete", json!({"workspace": workspace})),
+        ("git.tag_push", json!({"workspace": workspace})),
     ] {
         let refused = engine.run(name, args).expect_err(name);
         assert_eq!(refused.code, "bad_arguments", "{name}: {refused:?}");

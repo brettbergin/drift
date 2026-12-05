@@ -12,9 +12,9 @@
 //!
 //! **What cannot be undone is asked about first.** A command that
 //! would lose work that is in no commit (discarding changes, dropping a
-//! stash, deleting a branch whose commits are nowhere else, removing a
-//! worktree with changes in it, overwriting a remote's branch, taking
-//! one side of a conflict whole) does nothing unless it is told
+//! stash, deleting a branch whose commits are nowhere else, deleting a
+//! tag, removing a worktree with changes in it, overwriting a remote's
+//! branch, taking one side of a conflict whole) does nothing unless it is told
 //! `"confirmed": true`. Without that its answer is a question,
 //! `{"confirm": {"message", "detail"}}`, that says what would be lost,
 //! for the shell to put to the person.
@@ -946,6 +946,78 @@ fn git_branch_rename(engine: &mut Engine, args: Value) -> Result<Value, CommandE
     })
 }
 
+fn git_tags(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_read(workspace, |repo| said(&json!({"tags": repo.tags()?})))
+}
+
+#[derive(Deserialize)]
+struct TagArgs {
+    workspace: u64,
+    name: String,
+    /// The commit or branch to put a new tag on.
+    target: Option<String>,
+    /// What a new tag says, which makes it annotated.
+    message: Option<String>,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+fn git_tag_create(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TagArgs {
+        workspace,
+        name,
+        target,
+        message,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.create_tag(&name, target.as_deref(), message.as_deref())
+            .and_then(done)
+    })
+}
+
+/// Deletes a tag, here only. Asks first, saying which commit it is on:
+/// an annotated tag's message is lost with it, and the name is.
+fn git_tag_delete(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TagArgs {
+        workspace,
+        name,
+        confirmed,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        if confirmed {
+            return repo.delete_tag(&name).and_then(done);
+        }
+        let Some(tag) = repo.tags()?.into_iter().find(|tag| tag.name == name) else {
+            return Err(Error::Refused(format!("there is no tag {name}")));
+        };
+        let short: String = tag.commit.chars().take(7).collect();
+        let what = if tag.annotated {
+            "Its message is lost with it; the commit is not."
+        } else {
+            "The commit is not lost."
+        };
+        ask(
+            format!("Delete the tag {name}?"),
+            format!(
+                "It is on commit {short}. {what} A remote that has the tag keeps it. {FOR_GOOD}"
+            ),
+        )
+    })
+}
+
+/// Pushes one tag to the remote the branch follows, or `origin`.
+fn git_tag_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TagArgs {
+        workspace, name, ..
+    } = parse(args)?;
+    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+        repo.push_tag(&name).and_then(done)
+    })
+}
+
 fn git_stashes(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let In { workspace } = parse(args)?;
     engine.git_read(workspace, |repo| said(&json!({"stashes": repo.stashes()?})))
@@ -1503,6 +1575,26 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.switch",
         title: "Switch Branch",
         run: git_switch,
+    },
+    CommandSpec {
+        name: "git.tag_create",
+        title: "New Tag",
+        run: git_tag_create,
+    },
+    CommandSpec {
+        name: "git.tag_delete",
+        title: "Delete Tag",
+        run: git_tag_delete,
+    },
+    CommandSpec {
+        name: "git.tag_push",
+        title: "Push Tag",
+        run: git_tag_push,
+    },
+    CommandSpec {
+        name: "git.tags",
+        title: "List Tags",
+        run: git_tags,
     },
     CommandSpec {
         name: "git.track",
