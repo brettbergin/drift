@@ -1,0 +1,104 @@
+# What flow needs to know of Rust: what a function and a call are,
+# where a stranger's data comes in, and where it must not reach
+# unchecked. docs/flow.md says how a catalog is read.
+#
+# A rule finds its places by a query (each is what the query captures
+# as @source or @sink), by names of things whose calls are its places
+# (`*` is anything), or by both. A name is the callee as written, so a
+# path is said both ways: `fs::write` and `*::fs::write` (which is
+# `std::fs::write`).
+#
+# A call by a path, `db::run(q)`, is not followed to `run` yet: a
+# call is resolved by what follows its last `.`. A call by a name
+# brought in with `use`, or a method, is.
+
+functions = '''
+(function_item name: (identifier) @name) @function
+(closure_expression) @function
+'''
+
+calls = '''
+(call_expression function: (_) @callee) @call
+'''
+
+# Where data comes in.
+
+[[source]]
+name = "Request extractor"
+kind = "request"
+framework = "axum"
+# A handler's parameter that axum or actix-web fills from the request:
+# `Query(params): Query<Params>`, `web::Json<Body>`.
+query = '''
+(parameter
+  type: (generic_type
+    type: [
+      (type_identifier) @part
+      (scoped_type_identifier name: (type_identifier) @part)
+    ]
+    (#any-of? @part "Query" "Json" "Form" "Path" "Multipart" "RawQuery" "TypedHeader"))) @source
+'''
+symbols = ["*.query_string", "*.match_info"]
+
+[[source]]
+name = "Environment"
+kind = "environment"
+symbols = ["env::var", "*::env::var", "env::var_os", "*::env::var_os", "env::vars", "*::env::vars"]
+
+[[source]]
+name = "Command line"
+kind = "argv"
+symbols = ["env::args", "*::env::args", "env::args_os", "*::env::args_os"]
+
+[[source]]
+name = "What is typed"
+kind = "input"
+symbols = ["io::stdin", "*::io::stdin", "stdin"]
+
+[[source]]
+name = "File contents"
+kind = "file"
+symbols = ["fs::read_to_string", "*::fs::read_to_string", "fs::read", "*::fs::read"]
+
+# Where it must not reach unchecked.
+
+[[sink]]
+name = "SQL execution"
+kind = "sql"
+# sqlx's `query!` macros check what they are given when they are
+# built, and are not calls: they are not here.
+symbols = [
+  "sqlx::query", "sqlx::query_as", "sqlx::query_scalar", "sql_query",
+  "diesel::sql_query", "*.execute", "*.execute_batch", "*.prepare",
+  "*.query_row", "*.query_map", "*.batch_execute", "*.simple_query",
+]
+
+[[sink]]
+name = "Command execution"
+kind = "command"
+symbols = ["Command::new", "*::Command::new"]
+
+[[sink]]
+name = "File path"
+kind = "path"
+symbols = [
+  "File::open", "*::File::open", "File::create", "*::File::create",
+  "fs::read_to_string", "*::fs::read_to_string", "fs::read", "*::fs::read",
+  "fs::write", "*::fs::write", "fs::remove_file", "*::fs::remove_file",
+  "fs::remove_dir_all", "*::fs::remove_dir_all", "fs::copy", "*::fs::copy",
+  "fs::rename", "*::fs::rename", "fs::create_dir_all", "*::fs::create_dir_all",
+]
+
+[[sink]]
+name = "Outbound request"
+kind = "outbound"
+symbols = [
+  "reqwest::get", "reqwest::blocking::get", "ureq::get", "ureq::post",
+  "ureq::request",
+]
+
+[[sink]]
+name = "Template rendering"
+kind = "template"
+# HTML a response or a template takes as already made safe.
+symbols = ["Html", "*::Html", "PreEscaped", "*::PreEscaped"]
