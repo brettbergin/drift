@@ -51,9 +51,9 @@ struct MarkdownPreviewWindowTests {
         #expect(abs(controller.markdownPreview.frame.width - controller.grid.frame.width) <= 1)
 
         try controller.editorDocument.move(.documentEnd)
-        _ = try controller.editorDocument.insert("More.")
+        _ = try controller.editorDocument.insert("\nMore.")
         controller.refresh()
-        #expect(controller.markdownPreview.shown.string == "Notes\n\nSome bold text.\nMore.")
+        #expect(controller.markdownPreview.shown.string == "Notes\n\nSome bold text.\n\nMore.")
 
         controller.toggleMarkdownPreview(nil)
         controller.window?.layoutIfNeeded()

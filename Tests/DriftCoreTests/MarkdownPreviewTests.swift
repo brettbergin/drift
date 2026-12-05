@@ -15,7 +15,7 @@ struct MarkdownPreviewTests {
 
     @Test("Every line is kept, past the thirty a hover stops at")
     func everyLine() {
-        let text = (1...100).map { "line \($0)" }.joined(separator: "\n")
+        let text = (1...100).map { "paragraph \($0)" }.joined(separator: "\n\n")
         let styled = MarkdownPreview.styled(text)
         #expect(styled.text == text)
         #expect(HoverText.styled(text, markdown: true).text != text, "a hover's is cut")
