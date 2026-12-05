@@ -32,7 +32,8 @@
 //!   does not know.
 //! - `after` says what to send, each time a kind of message has been
 //!   dealt with: a notification (`notify`) or a request of its own
-//!   (`request`).
+//!   (`request`); or to die there (`exit`, with the status to die
+//!   with), having sent what comes before.
 //! - In an answer or in what it sends, `$uri` stands for the document
 //!   the message it is answering was about, `$root` for the folder it
 //!   was introduced to, and a string that is just `$version` for that
@@ -195,6 +196,9 @@ fn serve_until(
         }
 
         for say in script["after"][method].as_array().into_iter().flatten() {
+            if let Some(status) = say["exit"].as_u64() {
+                return Ok(Stopped::Died(u8::try_from(status).unwrap_or(1)));
+            }
             let params = known.filled(&say["params"]);
             if let Some(notify) = say["notify"].as_str() {
                 write_message(

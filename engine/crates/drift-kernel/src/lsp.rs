@@ -17,6 +17,11 @@
 //! What a server finds wrong with an open document is kept on the text
 //! it was found in, so that it moves as the text does until the server
 //! says again.
+//!
+//! A server that goes without being told to is started again, a little
+//! later each time, and shown again what it had been shown; one that
+//! goes too often in a short while is left gone, and said to have
+//! failed. One that drift lets go of stays gone.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
@@ -84,6 +89,19 @@ const USUAL_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a server is given to go when it is told to.
 const GOODBYE: Duration = Duration::from_millis(300);
 
+/// How long after a server goes without being told to it is started
+/// again: this, doubled for each other time it has gone in the last
+/// `EXITS_KEPT`.
+const START_AGAIN_AFTER: Duration = Duration::from_millis(200);
+
+/// How far back the times a server went without being told to are
+/// counted.
+const EXITS_KEPT: Duration = Duration::from_secs(60);
+
+/// How many times a server is started again after going without being
+/// told to, within `EXITS_KEPT`. The next time, it is left gone.
+const MOST_STARTS_AGAIN: usize = 3;
+
 /// Where in a project a server's program may be, before the search
 /// path: where npm puts programs, and a virtual environment.
 const PROJECT_BINS: &[&str] = &["node_modules/.bin", ".venv/bin", "venv/bin"];
@@ -102,6 +120,8 @@ pub(crate) struct Found {
 /// A document as a server has been shown it.
 struct Shown {
     uri: String,
+    /// What the language servers call its language.
+    language: String,
     /// The number of the last version it was told of.
     version: i64,
     /// Which text it was last told of: which reading of the file, and
@@ -268,6 +288,11 @@ struct Server {
     problems: BTreeMap<String, Vec<Found>>,
     /// What it is in the middle of, by its own token for it.
     progress: BTreeMap<String, String>,
+    /// When it went without being told to, lately.
+    exits: Vec<Instant>,
+    /// When it is to be started again, having gone without being told
+    /// to.
+    again_at: Option<Instant>,
 }
 
 impl Server {
@@ -280,6 +305,8 @@ impl Server {
             State::Starting => ("starting", None),
             State::Running => ("running", None),
             State::Stopped => ("stopped", None),
+            // Gone, and to be started again.
+            State::Failed(why) if self.again_at.is_some() => ("starting", Some(why.clone())),
             State::Failed(why) => ("failed", Some(why.clone())),
         };
         // What it can be asked, once it has said what it can do.
@@ -354,6 +381,7 @@ impl Server {
             document.id,
             Shown {
                 uri,
+                language: language.to_owned(),
                 version: 1,
                 stamp: document.text_stamp(),
                 synced: Synced::new(document.buffer.text().clone()),
@@ -445,6 +473,30 @@ impl Default for Lsp {
     }
 }
 
+/// Starts `program` with `arguments` for the folder `root`, its program
+/// having been looked for in `folders`, and introduces a client to it.
+fn spawn(
+    program: &Path,
+    arguments: &[String],
+    root: &Path,
+    folders: &[PathBuf],
+) -> std::io::Result<Client> {
+    // What it runs with: the folders its own program was looked for
+    // in, so that a script finds the interpreter beside it, and then
+    // whatever this process has.
+    let path = std::env::join_paths(folders.iter().cloned().chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .ok();
+    Client::spawn(
+        program,
+        arguments,
+        root,
+        path.as_deref(),
+        initialize_params(root, "drift", env!("CARGO_PKG_VERSION")),
+    )
+}
+
 /// Whether `path` is a program.
 fn is_program(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
@@ -490,20 +542,7 @@ impl Lsp {
         root: PathBuf,
         folders: &[PathBuf],
     ) -> std::io::Result<usize> {
-        // What it runs with: the folders its own program was looked
-        // for in, so that a script finds the interpreter beside it,
-        // and then whatever this process has.
-        let path = std::env::join_paths(folders.iter().cloned().chain(std::env::split_paths(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        )))
-        .ok();
-        let client = Client::spawn(
-            &program,
-            &arguments,
-            &root,
-            path.as_deref(),
-            initialize_params(&root, "drift", env!("CARGO_PKG_VERSION")),
-        )?;
+        let client = spawn(&program, &arguments, &root, folders)?;
         self.last_server += 1;
         self.servers.push(Server {
             id: self.last_server,
@@ -515,6 +554,8 @@ impl Lsp {
             open: BTreeMap::new(),
             problems: BTreeMap::new(),
             progress: BTreeMap::new(),
+            exits: Vec::new(),
+            again_at: None,
         });
         Ok(self.servers.len() - 1)
     }
@@ -873,7 +914,8 @@ impl Engine {
                 },
             };
             let server = &mut self.lsp.servers[index];
-            if server.is_there()
+            // One that is to be started again is shown it then.
+            if (server.is_there() || server.again_at.is_some())
                 && let Some(document) = self.documents.get(&id)
             {
                 server.show(document, &named.language_id);
@@ -1033,6 +1075,12 @@ impl Engine {
     /// hears what they have said, and gives up on what has taken too
     /// long.
     fn lsp_pump(&mut self) {
+        let now = Instant::now();
+        for index in 0..self.lsp.servers.len() {
+            if self.lsp.servers[index].again_at.is_some_and(|at| at <= now) {
+                self.lsp_start_again(index);
+            }
+        }
         for server in &mut self.lsp.servers {
             if !server.is_there() {
                 continue;
@@ -1119,6 +1167,35 @@ impl Engine {
         }
     }
 
+    /// Starts server number `index` again, having gone without being
+    /// told to, and shows it what it had been shown, as it is now.
+    fn lsp_start_again(&mut self, index: usize) {
+        let folders = self.lsp.folders(&self.lsp.servers[index].root);
+        let server = &mut self.lsp.servers[index];
+        server.again_at = None;
+        match spawn(&server.program, &server.arguments, &server.root, &folders) {
+            Ok(client) => {
+                server.client = client;
+                let shown: Vec<(u64, String)> = std::mem::take(&mut server.open)
+                    .into_iter()
+                    .map(|(id, shown)| (id, shown.language))
+                    .collect();
+                for (id, language) in shown {
+                    if let Some(document) = self.documents.get(&id) {
+                        server.show(document, &language);
+                    }
+                }
+            }
+            Err(error) => {
+                let (id, name) = (server.id, server.name.clone());
+                self.lsp.events.push_back(json!({
+                    "type": "server", "id": id, "name": name, "state": "failed",
+                    "message": format!("it could not be started again: {error}"),
+                }));
+            }
+        }
+    }
+
     /// Takes in one thing from server number `index`.
     fn lsp_took(&mut self, index: usize, event: Event) {
         let (server_id, name) = {
@@ -1130,9 +1207,26 @@ impl Engine {
                 "type": "server", "id": server_id, "name": name, "state": "running",
             })),
             Event::Exited { message } => {
-                self.lsp.servers[index].progress.clear();
+                // Gone without being told to: started again, after a
+                // while that is longer each time, unless it has gone
+                // too often lately.
+                let server = &mut self.lsp.servers[index];
+                server.progress.clear();
+                let now = Instant::now();
+                server
+                    .exits
+                    .retain(|went| now.duration_since(*went) < EXITS_KEPT);
+                server.exits.push(now);
+                let times = server.exits.len();
+                let state = if times <= MOST_STARTS_AGAIN {
+                    let exponent = u32::try_from(times - 1).unwrap_or(u32::MAX);
+                    server.again_at = Some(now + START_AGAIN_AFTER * 2_u32.pow(exponent));
+                    "starting"
+                } else {
+                    "failed"
+                };
                 self.lsp.events.push_back(json!({
-                    "type": "server", "id": server_id, "name": name, "state": "failed",
+                    "type": "server", "id": server_id, "name": name, "state": state,
                     "message": message,
                 }));
             }

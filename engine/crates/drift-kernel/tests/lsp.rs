@@ -1869,34 +1869,49 @@ fn what_a_server_says_to_the_person_and_how_far_it_has_got_are_events() {
 
 // MARK: Ending
 
+/// Every event that arrives in the next `long`.
+fn events_for(engine: &mut Engine, long: Duration) -> Vec<Value> {
+    let deadline = Instant::now() + long;
+    let mut seen = Vec::new();
+    while Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let waited = run(
+            engine,
+            "lsp.wait",
+            json!({"timeout_ms": left.as_millis() as u64}),
+        );
+        seen.extend(waited["events"].as_array().cloned().unwrap_or_default());
+    }
+    seen
+}
+
+fn is_server(event: &Value, state: &str) -> bool {
+    event["type"] == "server" && event["state"] == state
+}
+
 #[test]
-fn a_server_that_dies_is_an_event_and_can_be_started_again() {
+fn a_server_that_dies_is_started_again_and_shown_what_was_open() {
     let project = Project::new(
         json!({
             "capabilities": {"hoverProvider": true},
             "stderr": "demo: cannot go on",
-            "replies": {"textDocument/hover": [{"exit": 7}, {"result": {"contents": "back"}}]},
+            "replies": {"textDocument/hover": {"exit": 7}},
         }),
-        &[("a.demo", A)],
+        &[("a.demo", A), ("b.demo", "b\n")],
     );
     let (mut engine, _) = project.engine();
-    let (_, view) = project.open(&mut engine, "a.demo");
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    project.open(&mut engine, "b.demo");
+    events_until(&mut engine, is_running);
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
     let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
-    let events = events_until(&mut engine, |event| {
-        event["type"] == "server" && event["state"] == "failed"
-    });
-    let failed = events.last().unwrap();
-    assert!(
-        failed["message"].as_str().unwrap().contains("status 7"),
-        "{failed}"
-    );
-    assert!(
-        failed["message"]
-            .as_str()
-            .unwrap()
-            .contains("demo: cannot go on"),
-        "{failed}"
-    );
+    let events = events_until(&mut engine, |event| is_server(event, "starting"));
+    // Why it went is said, and that it is being started again.
+    let going = events.last().unwrap();
+    assert_eq!(going["id"], server);
+    let why = going["message"].as_str().unwrap();
+    assert!(why.contains("status 7"), "{going}");
+    assert!(why.contains("demo: cannot go on"), "{going}");
     // What it had been asked is answered, with that.
     assert!(
         events.iter().any(|event| event["type"] == "answer"
@@ -1905,15 +1920,122 @@ fn a_server_that_dies_is_an_event_and_can_be_started_again() {
         "{events:?}"
     );
     let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(status["servers"][0]["state"], "starting");
+    // Until it is back, it cannot be asked; what is typed meanwhile
+    // is in what it is shown when it is.
+    let refused = engine
+        .run("lsp.hover", json!({"view": view}))
+        .expect_err("it is not back yet");
+    assert_eq!(refused.code, "no_server");
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+
+    let events = events_until(&mut engine, is_running);
+    assert_eq!(
+        events.last().unwrap()["id"],
+        server,
+        "the same server, again"
+    );
+    assert!(
+        !events.iter().any(|event| is_server(event, "failed")),
+        "{events:?}"
+    );
+    let opened = project.sent_of("textDocument/didOpen", 4);
+    let log = project.log();
+    assert_eq!(
+        methods(&log)
+            .iter()
+            .filter(|&&method| method == "initialize")
+            .count(),
+        2
+    );
+    let again: Vec<(&Value, &Value, &Value)> = opened[2..]
+        .iter()
+        .map(|message| {
+            let shown = &message["params"]["textDocument"];
+            (&shown["uri"], &shown["version"], &shown["text"])
+        })
+        .collect();
+    assert_eq!(
+        again,
+        vec![
+            (
+                &json!(project.uri("a.demo")),
+                &json!(1),
+                &json!(format!("x{A}"))
+            ),
+            (&json!(project.uri("b.demo")), &json!(1), &json!("b\n")),
+        ]
+    );
+    // And it is told what is typed from there.
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "y"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    let changes = project.sent_of("textDocument/didChange", 1);
+    assert_eq!(changes[0]["params"]["textDocument"]["version"], 2);
+    assert_eq!(text_of(&mut engine, doc), format!("xy{A}"));
+}
+
+#[test]
+fn a_server_that_keeps_dying_is_given_up_on_and_that_is_said_once() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"hoverProvider": true},
+            "stderr": "demo: cannot go on",
+            "after": {"initialized": [{"exit": 7}]},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let mut events = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !events.iter().any(|event| is_server(event, "failed")) {
+        assert!(
+            Instant::now() < deadline,
+            "it was never given up on: {events:?}"
+        );
+        events.extend(events_for(&mut engine, Duration::from_millis(100)));
+    }
+    // Nothing more comes of it.
+    events.extend(events_for(&mut engine, Duration::from_millis(1500)));
+    let starting = events
+        .iter()
+        .filter(|event| is_server(event, "starting"))
+        .count();
+    let failed: Vec<&Value> = events
+        .iter()
+        .filter(|event| is_server(event, "failed"))
+        .collect();
+    assert_eq!(starting, 3, "started again three times: {events:?}");
+    assert_eq!(failed.len(), 1, "given up on once: {events:?}");
+    assert!(
+        failed[0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("the server exited with status 7"),
+        "{}",
+        failed[0]
+    );
+    let started = methods(&project.log())
+        .iter()
+        .filter(|&&method| method == "initialize")
+        .count();
+    assert_eq!(started, 4);
+    let status = run(&mut engine, "lsp.status", json!({}));
     assert_eq!(status["servers"][0]["state"], "failed");
     let refused = engine
         .run("lsp.hover", json!({"view": view}))
         .expect_err("it is gone");
     assert_eq!(refused.code, "no_server");
 
-    // Started again, it is shown what is open, and answers. (The
-    // script is one that does not die this time: a list of answers
-    // starts again with each start of the program.)
+    // Started again by hand, it is shown what is open, and answers.
     project.write_script(&json!({
         "capabilities": {"hoverProvider": true},
         "replies": {"textDocument/hover": {"result": {"contents": "back"}}},
@@ -1921,10 +2043,52 @@ fn a_server_that_dies_is_an_event_and_can_be_started_again() {
     let server = status["servers"][0]["id"].clone();
     run(&mut engine, "lsp.restart", json!({"server": server}));
     events_until(&mut engine, is_running);
-    assert_eq!(project.sent_of("textDocument/didOpen", 2).len(), 2);
+    // (Each start before died before it could be shown anything.)
+    let opened = project.sent_of("textDocument/didOpen", 1);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(
+        opened[0]["params"]["textDocument"]["uri"],
+        project.uri("a.demo")
+    );
     let asked = run(&mut engine, "lsp.hover", json!({"view": view}));
     let got = answer(&mut engine, &asked);
     assert!(got.get("error").is_none(), "{got}");
+}
+
+#[test]
+fn a_server_drift_lets_go_of_is_not_started_again() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(&mut engine, "lsp.stop", json!({}));
+    let events = events_for(&mut engine, Duration::from_millis(800));
+    assert_eq!(events, Vec::<Value>::new());
+    let started = methods(&project.log())
+        .iter()
+        .filter(|&&method| method == "initialize")
+        .count();
+    assert_eq!(started, 1);
+
+    // Nor one started again by hand: the one let go stays gone.
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    run(&mut engine, "lsp.restart", json!({}));
+    events_until(&mut engine, is_running);
+    let events = events_for(&mut engine, Duration::from_millis(800));
+    assert_eq!(events, Vec::<Value>::new());
+    let started = methods(&project.log())
+        .iter()
+        .filter(|&&method| method == "initialize")
+        .count();
+    assert_eq!(started, 3);
+    assert_eq!(
+        run(&mut engine, "lsp.status", json!({}))["servers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
