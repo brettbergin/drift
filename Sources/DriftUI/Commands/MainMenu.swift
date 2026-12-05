@@ -133,6 +133,8 @@ public enum MainMenu {
             // Xcode's key for Wrap Lines.
             ShellCommand("view.soft_wrap", "Soft Wrap", #selector(EditorWindowController.toggleSoftWrap(_:)), "ctrl+shift+cmd+l"),
             ShellCommand("view.language", "Set Language...", #selector(EditorWindowController.showSetLanguage(_:))),
+            // VS Code's key for a Markdown preview.
+            ShellCommand("view.markdown_preview", "Markdown Preview", #selector(EditorWindowController.toggleMarkdownPreview(_:)), "cmd+shift+v"),
             nil,
             // Ghostty's keys and names. The app delegate's: the size is
             // every window's.

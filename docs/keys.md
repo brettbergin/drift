@@ -106,6 +106,7 @@ terminal split an editor.
 | `view.sidebar` | Sidebar: show or hide what is down the left of a window opened on a folder: its tree, or the search panel | `cmd+b` |
 | `view.files` | Show Files: the folder's tree, where the search panel was, with the keyboard in it | `cmd+shift+e` |
 | `view.language` | Set Language...: put the file in a language whatever it is called, or back to Automatic | |
+| `view.markdown_preview` | Markdown Preview: draw a Markdown file as what it says, beside its text, as it is typed, at the editor's font size; on for the window until turned off, and shown whenever a Markdown file is | `cmd+shift+v` |
 | `view.increase_font_size` | Increase Font Size: draw the editor's text a point bigger, in every window, up to 72 points, and the side (the tree and the panels in its place), the tabs, the breadcrumbs, and the status line bigger by as much. The size lasts until Reset Font Size or until drift quits; the size that lasts is `font-size` in your Ghostty config | `cmd+=` |
 | `view.decrease_font_size` | Decrease Font Size: a point smaller, down to 6 points | `cmd+-` |
 | `view.reset_font_size` | Reset Font Size: back to the size your Ghostty config gives, which the text then follows again | `cmd+0` |

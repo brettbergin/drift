@@ -80,10 +80,17 @@ enum TipStyle {
     /// and slanted where the theme slants a role, where `colors` knows
     /// the language, a link to a web page linked.
     /// Text that is not Markdown is all code.
+    /// `size` is the size its text is drawn at, and a heading is
+    /// `headingScale` times as big: a preview's are bigger than a
+    /// panel's.
     static func attributed(
-        _ styled: StyledText, markdown: Bool = true, theme: EditorTheme,
+        _ styled: StyledText, markdown: Bool = true, theme: EditorTheme, size: CGFloat = TipStyle.size,
+        headingScale: CGFloat = 1,
         colors: (_ language: String?, _ code: String) -> [SyntaxStretch] = { _, _ in [] }
     ) -> NSAttributedString {
+        let prose = NSFont.systemFont(ofSize: size)
+        let code = Rice.mono(size)
+        let slantedCode = EditorTheme.slanted(code as CTFont) as NSFont
         let whole = NSMutableAttributedString(
             string: styled.text, attributes: [.font: markdown ? prose : code, .foregroundColor: theme.text]
         )
@@ -112,6 +119,12 @@ enum TipStyle {
                     if theme.slanted.contains(stretch.role) {
                         whole.addAttribute(.font, value: slantedCode, range: colored)
                     }
+                }
+            case .heading where headingScale != 1:
+                whole.enumerateAttribute(.font, in: range) { value, part, _ in
+                    let was = value as? NSFont ?? prose
+                    let bigger = NSFontManager.shared.convert(was, toSize: was.pointSize * headingScale)
+                    whole.addAttribute(.font, value: font(bigger, adding: .boldFontMask), range: part)
                 }
             case .table:
                 whole.addAttribute(.font, value: code, range: range)

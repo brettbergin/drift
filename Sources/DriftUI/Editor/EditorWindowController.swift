@@ -564,6 +564,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The pins, as chips at the left of the status line (see
     /// EditorWindowController+Pins.swift).
     public let pinBar = PinBarView(theme: .standard)
+    /// A Markdown file drawn beside its text, while it is wanted and
+    /// the file is Markdown (see EditorWindowController+MarkdownPreview.swift).
+    let markdownPreview = MarkdownPreviewView(theme: .standard)
+    /// Whether View > Markdown Preview is on in this window.
+    var wantsMarkdownPreview = false
+    /// What the preview last drew, so that only a change draws it again.
+    var markdownPreviewDrawn: MarkdownPreviewKey?
+    /// The preview's width: none while it is not shown, half the room
+    /// while it is.
+    var markdownPreviewNone: NSLayoutConstraint?
+    var markdownPreviewHalf: NSLayoutConstraint?
 
     /// Draws every pane again: what is picked out in the text changed.
     public func redrawEditors() {
@@ -707,7 +718,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         featurePanel.theme = theme
         featurePanel.isHidden = true
         pinBar.theme = theme
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, breadcrumbBar, grid, findBar, status, updateButton, pinBar] {
+        markdownPreview.theme = theme
+        markdownPreview.isHidden = true
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, breadcrumbBar, grid, markdownPreview, findBar, status, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -778,7 +791,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // Then the breadcrumbs, when there are any.
             grid.topAnchor.constraint(equalTo: breadcrumbBar.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            // A Markdown preview to the right of the panes, when there
+            // is one.
+            grid.trailingAnchor.constraint(equalTo: markdownPreview.leadingAnchor),
+            markdownPreview.topAnchor.constraint(equalTo: grid.topAnchor),
+            markdownPreview.bottomAnchor.constraint(equalTo: grid.bottomAnchor),
+            markdownPreview.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             // Under the panes, the find bar when it is wanted.
             grid.bottomAnchor.constraint(equalTo: findBar.topAnchor),
             findBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
@@ -797,6 +815,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             updateBar.topAnchor.constraint(equalTo: updateButton.bottomAnchor),
             updateBar.heightAnchor.constraint(equalToConstant: UpdateProgressBar.thickness),
         ])
+        let markdownPreviewNone = markdownPreview.widthAnchor.constraint(equalToConstant: 0)
+        markdownPreviewNone.isActive = true
+        self.markdownPreviewNone = markdownPreviewNone
+        markdownPreviewHalf = markdownPreview.widthAnchor.constraint(equalTo: grid.widthAnchor)
 
         super.init(window: window)
         TestWindows.keepOffScreen(window)
@@ -904,6 +926,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             featurePanel.theme = newValue
             flowCanvas?.theme = newValue
             pinBar.theme = newValue
+            markdownPreview.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
             // The side, the tab bar, the breadcrumbs, and the status
@@ -912,6 +935,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             if !tabBar.isHidden { tabBarHeight?.constant = tabBar.barHeight }
             layOutBreadcrumbs()
             layOutStatus()
+            // Drawn again in the new look.
+            markdownPreviewDrawn = nil
+            updateMarkdownPreview()
         }
     }
 
@@ -1453,6 +1479,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return !pinBar.pins.isEmpty
         case #selector(openInFullWindow(_:)):
             return isQuickEdit
+        case #selector(toggleMarkdownPreview(_:)):
+            // Checked while it is on; off for a file that is not
+            // Markdown, unless it is on and can be turned off.
+            item.state = wantsMarkdownPreview ? .on : .off
+            return wantsMarkdownPreview || MarkdownPreview.previews(language: (try? editorDocument.info())?.language)
         case #selector(toggleSoftWrap(_:)):
             // Checked while the window wraps.
             item.state = wrapsLines ? .on : .off
@@ -1495,6 +1526,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         revealCurrent()
         findFollowsDocument()
         updateFindLabel()
+        updateMarkdownPreview()
         onTabsChange?()
     }
 

@@ -102,11 +102,18 @@ extension EditorWindowController {
     /// fenced block colored as its language if a pack is that language
     /// or answers to its name.
     func drawn(_ text: String, markdown: Bool) -> NSAttributedString {
+        TipStyle.attributed(
+            HoverText.styled(text, markdown: markdown), markdown: markdown, theme: theme, colors: fenceColors()
+        )
+    }
+
+    /// What colors a fenced block: its language's pack, if a pack is
+    /// that language or answers to its name. A hover's and a Markdown
+    /// preview's alike.
+    func fenceColors() -> (_ language: String?, _ code: String) -> [SyntaxStretch] {
         let session = editorDocument.session
         let packs = (try? session.languageNames()) ?? []
-        return TipStyle.attributed(
-            HoverText.styled(text, markdown: markdown), markdown: markdown, theme: theme
-        ) { language, code in
+        return { language, code in
             guard let pack = HoverText.pack(forFence: language, among: packs) else { return [] }
             return (try? session.syntaxRoles(of: code, as: pack)) ?? []
         }
