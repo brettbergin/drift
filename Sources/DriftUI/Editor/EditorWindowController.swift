@@ -300,6 +300,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         EditorWindowController.askForFolder(suggested)
     }
 
+    // Open Folder and Close Folder: what is done with these is in
+    // EditorWindowController+Folder.swift.
+
+    /// Asks which folder Open Folder puts this window on, and gives
+    /// back its path, or nil if none was chosen. A test answers for
+    /// the person.
+    public var askForFolderToOpen: () -> String? = { EditorWindowController.askForFolderToOpen() }
+    /// Asks whether the tasks running in this window are to be stopped
+    /// so that its folder can close. A test answers for the person.
+    public var askToStopTasks: () -> Bool = { EditorWindowController.askToStopTasks() }
+    /// The app's editor windows: where Open Folder looks for one that
+    /// is already on the folder chosen.
+    public var windowsOfTheApp: () -> [EditorWindowController] = {
+        NSApp.orderedWindows.compactMap { $0.windowController as? EditorWindowController }
+    }
+    /// Called when Open Folder has put this window on a folder: the
+    /// app remembers it among those opened lately.
+    public var onFolderOpened: ((EditorWindowController) -> Void)?
+
     /// How wide the sidebar is now: nothing while it is hidden.
     private var sidebarWidthNow: NSLayoutConstraint?
     /// Whether the sidebar is wanted. It shows only while there is a
@@ -339,6 +358,44 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What was open before the window had a folder may be a file
         // of it.
         attachToServers()
+    }
+
+    /// Takes this window off its folder, as closing the window lets go
+    /// of it: the watcher, the profile, the search, git, flow, and the
+    /// servers' news go, and the tree and all that takes its place down
+    /// the side with them. The tabs stay, and what is typed in them.
+    /// The window is then as one that never had a folder. Asks nothing:
+    /// see `closeFolder(_:)`.
+    func letGoOfFolder() {
+        guard workspace != nil else { return }
+        let hadKeyboard = keyboardIsInSide
+        folderWatcher = nil
+        profileTimer?.invalidate()
+        profileTimer = nil
+        profile = nil
+        workspace = nil
+        worktreeRoot = nil
+        search.workspace = nil
+        search.panel.field.stringValue = ""
+        search.panel.replaceField.stringValue = ""
+        search.panel.filesField.stringValue = ""
+        forgetGit()
+        forgetFlows()
+        stopHearingServers()
+        fileTree.onOpen = nil
+        fileTree.tree = FileTree { _ in [] }
+        fileTree.marks = TreeMarks()
+        revealed = nil
+        // A feature's panel needs no folder; anything else of the
+        // folder's gives its place back to the tree, which is gone.
+        if sideMode != .feature { sideMode = .files }
+        layOutSidebar()
+        if hadKeyboard { window?.makeFirstResponder(editor) }
+        restoreHighlight()
+        // A window on no folder shows each of its files to a server.
+        attachToServers()
+        updateSubtitle()
+        refresh()
     }
 
     /// Opens the file at `path`, a path from the folder's root, in a
@@ -1397,6 +1454,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return tabs.count > 1 && !isTransient && !isQuickEdit
         case #selector(stopTask(_:)):
             return running[currentTab.id] != nil
+        case #selector(closeFolder(_:)):
+            return workspace != nil
+        case #selector(openFolderInWindow(_:)):
+            // A Quick Edit window is on one file; Open in Full Window
+            // makes it one that can be on a folder.
+            return !isQuickEdit
         case #selector(undoReplaceInFiles(_:)):
             return search.canUndoReplace
         case #selector(toggleSidebar(_:)):
@@ -1853,6 +1916,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Ends the task whose output is showing.
     @objc public func stopTask(_: Any?) {
         stop(running[currentTab.id])
+    }
+
+    /// Ends every task running in this window. Each says it was
+    /// stopped in its tab as it ends.
+    func stopEveryTask() {
+        for entry in running.values { stop(entry) }
     }
 
     /// Opens a list of the project's tasks; choosing one runs it.

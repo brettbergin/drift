@@ -1028,6 +1028,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         controller.windowOnFolder = { [weak self, weak controller] path in
             self?.editors.first { $0 !== controller && !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
         }
+        // Open Folder finds a window already on the folder among these,
+        // and a folder it opens is remembered as Open... remembers one.
+        controller.windowsOfTheApp = { [weak self] in self?.editors ?? [] }
+        controller.onFolderOpened = { [weak self] opened in
+            guard let self, let folder = opened.workspace?.root else { return }
+            keepsSession = true
+            noteRecent(folder, folder: true)
+            scheduleSessionSave()
+        }
         // A tab taken out to a window of its own gets one as any other
         // is made, so the session keeps it.
         controller.newWindow = { [weak self] document in self?.show(document) }

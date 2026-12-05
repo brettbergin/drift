@@ -90,8 +90,10 @@ extension EditorWindowController {
             wantsGitStatusAgain = true
             return
         }
-        isAskingGitStatus = askGit({ git, done in try git.status(of: workspace, then: done) }) { [weak self] answer in
-            self?.gitStatusAnswered(answer)
+        isAskingGitStatus = askGit({ git, done in try git.status(of: workspace, then: done) }) { [weak self, weak workspace] answer in
+            // Not if the window has let go of the folder it asked about.
+            guard let self, let workspace, self.workspace === workspace else { return }
+            gitStatusAnswered(answer)
         }
         if isAskingGitStatus { gitStatusAskings += 1 }
     }
@@ -298,6 +300,15 @@ extension EditorWindowController {
             refreshGit()
             return
         }
+        forgetGit()
+        changesPanel.summaryLabel.stringValue = "git is turned off in the settings"
+        refresh()
+    }
+
+    /// Stops hearing git and forgets what it said: how the repository
+    /// stands, what each file is compared with, and its views. An
+    /// answer still on its way is not taken.
+    func forgetGit() {
         stopHearingGit()
         for tab in tabs { try? git.untrack(tab.document) }
         gitSeenRevision = [:]
@@ -305,10 +316,8 @@ extension EditorWindowController {
         isAskingGitStatus = false
         wantsGitStatusAgain = false
         changesPanel.show(nil)
-        changesPanel.summaryLabel.stringValue = "git is turned off in the settings"
         fileTree.marks = TreeMarks()
         redrawEditors()
-        refresh()
     }
 
     func stopHearingGit() {

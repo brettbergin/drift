@@ -55,6 +55,7 @@ terminal split an editor.
 | `file.new_tab` | New Tab: an empty document in a tab of the window in front | `cmd+t` |
 | `file.open` | Open...: files, each as a tab of the window in front, or a folder, as a window on it | `cmd+o` |
 | `file.open_recent` | Open Recent...: a list of the folders and files opened lately | `ctrl+r` |
+| `file.open_folder` | Open Folder...: put this window on a folder you choose, in place of the one it is on, which closes first as Close Folder closes it. The tabs stay. A folder another window is on brings that window forward instead | |
 | `file.open_in_full_window` | Open in Full Window: make a Quick Edit window (the small one a file opened from Finder or from the space-bar preview gets) a window of the IDE, on the file's project. Escape closes a Quick Edit window | `cmd+return` |
 | `tree.new_file` | New File in Folder: make an empty file beside what is selected in the tree (in the folder itself with nothing selected), and ask its name there. Named, it opens | |
 | `tree.new_folder` | New Folder: the same, for a folder | |
@@ -67,6 +68,7 @@ terminal split an editor.
 | `file.revert` | Revert to Saved | |
 | `file.close` | Close: the pane with the keyboard when the window is split, otherwise the tab that is showing; the last tab goes with the window | `cmd+w` |
 | `file.close_tab` | Close Tab: the tab that is showing, whatever the panes | |
+| `file.close_folder` | Close Folder: the window lets go of its folder and stays open with its tabs, unsaved text and all; the tree and the panels in its place go, and the folder's search, git, flows, and tasks with them (it asks before stopping a task) | |
 | `file.close_window` | Close Window | `cmd+shift+w` |
 | `edit.undo` | Undo | `cmd+z` |
 | `edit.redo` | Redo | `cmd+shift+z` |

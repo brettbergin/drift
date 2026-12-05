@@ -62,6 +62,7 @@ public enum MainMenu {
             ShellCommand("file.new_tab", "New Tab", #selector(EditorWindowController.newTab(_:)), "cmd+t"),
             ShellCommand("file.open", "Open...", #selector(NSDocumentController.openDocument(_:)), "cmd+o"),
             ShellCommand("file.open_recent", "Open Recent...", #selector(EditorWindowController.showOpenRecent(_:)), "ctrl+r"),
+            ShellCommand("file.open_folder", "Open Folder...", #selector(EditorWindowController.openFolderInWindow(_:))),
             ShellCommand("file.open_in_full_window", "Open in Full Window", #selector(EditorWindowController.openInFullWindow(_:)), "cmd+return"),
             nil,
             // The tree's: what is selected there, which is the file
@@ -81,6 +82,7 @@ public enum MainMenu {
             // The pane with the keyboard, or the window when it is the last.
             ShellCommand("file.close", "Close", #selector(EditorWindowController.closePane(_:)), "cmd+w"),
             ShellCommand("file.close_tab", "Close Tab", #selector(EditorWindowController.closeTab(_:))),
+            ShellCommand("file.close_folder", "Close Folder", #selector(EditorWindowController.closeFolder(_:))),
             ShellCommand("file.close_window", "Close Window", #selector(NSWindow.performClose(_:)), "cmd+shift+w"),
         ]),
         ("Edit", [
