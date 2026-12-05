@@ -336,6 +336,41 @@ fn locking_and_unlocking_are_git_worktree_lock_and_unlock() {
 }
 
 #[test]
+fn a_locked_worktree_is_removed_only_when_that_is_meant_with_git_worktree_remove_f_f() {
+    let (ours, gits) = twins(|fixture| {
+        with_a_worktree(fixture);
+        fs::write(fixture.top().join("side/a.txt"), "not committed\n").unwrap();
+        fixture.git(&[
+            "worktree",
+            "lock",
+            "--reason",
+            "on a stick",
+            fixture.top().join("side").to_str().unwrap(),
+        ]);
+    });
+    let refused = ours.repo().remove_worktree(&ours.top().join("side"), true);
+    assert!(matches!(refused, Err(Error::Failed(_))), "{refused:?}");
+    assert!(ours.top().join("side").exists(), "locked, so it is kept");
+    assert_eq!(ours.state(), gits.state());
+    ours.repo()
+        .remove_locked_worktree(&ours.top().join("side"))
+        .unwrap();
+    gits.git(&[
+        "worktree",
+        "remove",
+        "-f",
+        "-f",
+        gits.top().join("side").to_str().unwrap(),
+    ]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(!ours.top().join("side").exists());
+    assert!(
+        ours.state().contains("refs/heads/side"),
+        "its branch is kept"
+    );
+}
+
+#[test]
 fn a_worktree_whose_folder_has_gone_can_be_pruned() {
     let (ours, gits) = twins(|fixture| {
         with_a_worktree(fixture);
