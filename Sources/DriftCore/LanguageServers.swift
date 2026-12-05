@@ -57,6 +57,26 @@ public final class LanguageServers {
         public var progress: String?
         /// What it can be asked. Nil until it has said what it can do.
         public var can: [String]?
+        /// The keys it wants to hear of as they are typed. Nil until it
+        /// has said what it can do.
+        public var triggers: Triggers?
+    }
+
+    /// The keys a server wants to hear of as they are typed, as it
+    /// listed them: none, if it listed none.
+    public struct Triggers: Decodable, Equatable, Sendable {
+        /// Those that ask what could be typed.
+        public var completion: [String]
+        /// Those that ask how the function being called is called.
+        public var signature: [String]
+        /// Those that ask that again while it is being shown.
+        public var signatureAgain: [String]
+
+        public init(completion: [String], signature: [String], signatureAgain: [String]) {
+            self.completion = completion
+            self.signature = signature
+            self.signatureAgain = signatureAgain
+        }
     }
 
     /// A server a pack names whose program was not found.

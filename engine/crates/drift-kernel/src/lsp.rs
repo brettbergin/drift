@@ -298,6 +298,30 @@ impl Server {
             "message": message,
             "progress": self.progress.values().next(),
             "can": can,
+            "triggers": self.triggers(),
+        })
+    }
+
+    /// The keys it wants to hear of as they are typed, once it has said:
+    /// those that ask it what could be typed, those that ask how a
+    /// function is called, and those that ask that again while it is
+    /// being shown.
+    fn triggers(&self) -> Value {
+        if *self.client.state() != State::Running {
+            return Value::Null;
+        }
+        let can = self.client.capabilities();
+        let keys = |said: &Value| -> Vec<String> {
+            said.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|key| key.as_str().map(str::to_owned))
+                .collect()
+        };
+        json!({
+            "completion": keys(&can["completionProvider"]["triggerCharacters"]),
+            "signature": keys(&can["signatureHelpProvider"]["triggerCharacters"]),
+            "signature_again": keys(&can["signatureHelpProvider"]["retriggerCharacters"]),
         })
     }
 

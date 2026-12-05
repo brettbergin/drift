@@ -1404,6 +1404,46 @@ fn a_server_says_what_it_can_be_asked_once_it_has_said_what_it_can_do() {
 }
 
 #[test]
+fn a_server_says_which_keys_it_wants_to_hear_of() {
+    let project = Project::new(
+        json!({"capabilities": {
+            "completionProvider": {"triggerCharacters": [":", ">", 7]},
+            "signatureHelpProvider": {"triggerCharacters": ["<"], "retriggerCharacters": [";"]},
+        }}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(opened["server"]["triggers"], Value::Null, "not known yet");
+    events_until(&mut engine, is_running);
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(
+        status["servers"][0]["triggers"],
+        json!({"completion": [":", ">"], "signature": ["<"], "signature_again": [";"]}),
+        "what is not a string is not a key"
+    );
+
+    // One that names none names none; what to do then is the shell's.
+    let project = Project::new(
+        json!({"capabilities": {"completionProvider": {}}}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(
+        status["servers"][0]["triggers"],
+        json!({"completion": [], "signature": [], "signature_again": []})
+    );
+}
+
+#[test]
 fn a_refusal_from_the_server_is_an_answer_that_says_why() {
     let project = Project::new(
         json!({

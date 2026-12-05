@@ -4,6 +4,53 @@ import Foundation
 // hover's text, a call's signature, what is wrong there, and a list of
 // completions that narrows as more is typed.
 
+/// Which keys, typed, ask a server something: what could be typed
+/// next, or how the function being called is called. A server says
+/// which it wants to hear of; for each thing it names none for, the
+/// keys drift has always used.
+public struct AssistKeys: Equatable, Sendable {
+    /// Those that ask what could be typed.
+    public var completion: Set<String>
+    /// Those that ask how the function being called is called.
+    public var signature: Set<String>
+    /// Those that ask that again, while it is being shown.
+    public var signatureAgain: Set<String>
+
+    /// What drift asks with when a server names none: a full stop for
+    /// what could be typed, and an opening bracket or a comma for how a
+    /// function is called.
+    public static let usual = AssistKeys(completion: ["."], signature: ["(", ","], signatureAgain: [])
+
+    public init(completion: Set<String>, signature: Set<String>, signatureAgain: Set<String>) {
+        self.completion = completion
+        self.signature = signature
+        self.signatureAgain = signatureAgain
+    }
+
+    /// The keys for a server that listed `triggers`, or that has not
+    /// yet said.
+    public init(_ triggers: LanguageServers.Triggers?) {
+        self = .usual
+        guard let triggers else { return }
+        if !triggers.completion.isEmpty { completion = Set(triggers.completion) }
+        if !triggers.signature.isEmpty || !triggers.signatureAgain.isEmpty {
+            signature = Set(triggers.signature)
+            signatureAgain = Set(triggers.signatureAgain)
+        }
+    }
+
+    /// Whether `key` asks what could be typed after it.
+    public func asksCompletion(_ key: String) -> Bool {
+        completion.contains(key)
+    }
+
+    /// Whether `key` asks how the function being called is called;
+    /// `showing` is whether that is being shown already.
+    public func asksSignature(_ key: String, showing: Bool) -> Bool {
+        signature.contains(key) || showing && signatureAgain.contains(key)
+    }
+}
+
 /// A hover and a signature, as text for a small panel by the caret.
 public enum HoverText {
     /// A line of Markdown that is not code, as the text it stands for:
