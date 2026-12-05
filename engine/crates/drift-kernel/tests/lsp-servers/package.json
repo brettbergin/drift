@@ -1,0 +1,10 @@
+{
+  "name": "drift-lsp-servers",
+  "private": true,
+  "description": "The Python and TypeScript language servers tests/lsp_real.rs runs, pinned for CI and for a Mac that wants them: npm ci, then put node_modules/.bin on PATH.",
+  "dependencies": {
+    "pyright": "1.1.414",
+    "typescript": "6.0.3",
+    "typescript-language-server": "6.1.0"
+  }
+}

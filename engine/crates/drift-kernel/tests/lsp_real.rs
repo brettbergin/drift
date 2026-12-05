@@ -15,6 +15,11 @@
 //! PATH=~/lsp-servers/node_modules/.bin:$PATH cargo test -p drift-kernel --test lsp_real
 //! ```
 //!
+//! CI installs the versions pinned in `tests/lsp-servers` (its
+//! package-lock.json) with `Scripts/ci-lsp-servers.sh`; `npm ci
+//! --prefix engine/crates/drift-kernel/tests/lsp-servers` gets the same
+//! ones here.
+//!
 //! These need the packs' grammars built: `make grammars`.
 
 use std::fs;

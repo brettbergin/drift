@@ -2925,15 +2925,21 @@ Still owed:
 - **CI:** berg-runner, as ghostgrid does. The engine has no macOS-only
   code outside small adapters (file watching), so it builds and tests in
   a Linux container. The app is checked by `make check` on a Mac until
-  there is a Mac agent. berg-runner has not run the job yet: no runner
-  is connected to the repository, and `ci.yaml` has not been through
-  `berg-runner ci validate`. Its steps were run by hand on 2026-12-01,
+  there is a Mac agent. berg-runner has not run the job on an agent
+  yet; `ci.yaml` passes `berg-runner ci validate`. Its steps were run by hand on 2026-12-01,
   in the image it pins (Docker on this Mac, linux/aarch64, as root), on
   `main` at 148e6d0: format, clippy, the packs' grammars, and 1020
   tests passed, with none failed or ignored. The Mac runs one test
   more, which is the Mac's alone by `cfg` (writing to a server that has
-  gone, `drift-lsp/tests/broken_pipe.rs`). An x86-64 runner has not
-  been tried.
+  gone, `drift-lsp/tests/broken_pipe.rs`). On 2026-12-05 the job ran
+  on x86-64 too, under a CI agent's limits (2 CPUs, 2 GB, no
+  capabilities), with the cache volumes and the pinned Python and
+  TypeScript language servers the job now has: 1394 tests passed, the
+  real-server tests for both included; memory peaked at 1.3 GB and a
+  cold run took about 6 minutes. Clippy flagged `Matcher` there
+  (`large_enum_variant`: memchr's `Finder` is bigger on x86-64), now
+  allowed with the reason. The homelab's CI agents are arm64; enrolling
+  the repository in the runner's server config is what connects it.
 
 ## 11. Risks
 
