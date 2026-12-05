@@ -11,7 +11,7 @@ use crate::conflict::{self, Conflicts, MARKER_SIZE, Take};
 use crate::diff::{Direction, FileDiff};
 use crate::log::{self, Commit};
 use crate::run::{Error, Git};
-use crate::status::{Change, Status};
+use crate::status::{Change, Status, SubmoduleChanges};
 
 /// Which changes of a file are meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +118,41 @@ pub struct Worktree {
     pub subject: String,
     /// When its last commit was made, in seconds since 1970.
     pub time: i64,
+}
+
+/// How a submodule stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubmoduleState {
+    /// It is recorded and not checked out: its folder is empty.
+    #[default]
+    NotInitialized,
+    /// The commit recorded is checked out, and nothing in it has
+    /// changed.
+    UpToDate,
+    /// Another commit is checked out in it.
+    Moved,
+    /// It has changes of its own, or files git does not know.
+    Changed,
+}
+
+/// A repository checked out inside this one, at a commit this one
+/// records.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Submodule {
+    /// Its name in `.gitmodules`, which is often its path.
+    pub name: String,
+    /// Where it is, from the repository's top folder.
+    pub path: String,
+    /// Where it is cloned from, as `.gitmodules` says: it may be
+    /// relative to this repository's remote.
+    pub url: Option<String>,
+    /// The commit this repository's index records for it.
+    pub recorded: String,
+    /// The commit checked out in it, if it is checked out.
+    pub checked_out: Option<String>,
+    /// How it stands.
+    pub state: SubmoduleState,
 }
 
 /// What a new worktree is to have checked out.
@@ -1172,6 +1207,134 @@ impl Repo {
     pub fn unlock_worktree(&self, path: &Path) -> Done {
         self.run(&["worktree", "unlock", path.to_string_lossy().as_ref()])
             .map(drop)
+    }
+
+    // Submodules.
+
+    /// Every submodule this repository's index records, in order of
+    /// path, with where each is and how it stands.
+    pub fn submodules(&self) -> Done<Vec<Submodule>> {
+        // What the index records: a submodule is an entry of mode
+        // 160000. In a conflict there are several of one path; the
+        // first is kept, which is the merged one if there is one.
+        let staged = self.run(&["ls-files", "-s", "-z"])?;
+        let mut submodules: Vec<Submodule> = Vec::new();
+        for record in staged.split(|byte| *byte == 0).filter(|r| !r.is_empty()) {
+            let record = text(record);
+            // <mode> <object> <stage>\t<path>
+            let Some((about, path)) = record.split_once('\t') else {
+                return Err(Error::Unreadable(format!("a line of ls-files: {record:?}")));
+            };
+            let mut about = about.split(' ');
+            if about.next() != Some("160000") {
+                continue;
+            }
+            let Some(object) = about.next() else {
+                return Err(Error::Unreadable(format!("a line of ls-files: {record:?}")));
+            };
+            if submodules.last().is_some_and(|last| last.path == path) {
+                continue;
+            }
+            submodules.push(Submodule {
+                name: path.to_string(),
+                path: path.to_string(),
+                recorded: object.to_string(),
+                ..Submodule::default()
+            });
+        }
+        if submodules.is_empty() {
+            return Ok(submodules);
+        }
+
+        // Each one's name and URL, from `.gitmodules`, by its path.
+        let mut names: HashMap<String, String> = HashMap::new();
+        let mut urls: HashMap<String, String> = HashMap::new();
+        if self.root.join(".gitmodules").is_file() {
+            let listed = self.run(&[
+                "config",
+                "-f",
+                ".gitmodules",
+                "-z",
+                "--get-regexp",
+                r"^submodule\..*\.(path|url)$",
+            ]);
+            // git exits 1 when nothing matches.
+            let listed = match listed {
+                Ok(listed) => listed,
+                Err(Error::Failed(failure)) if failure.status == Some(1) => Vec::new(),
+                Err(other) => return Err(other),
+            };
+            for pair in listed.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
+                let pair = text(pair);
+                let (key, value) = pair.split_once('\n').unwrap_or((pair.as_str(), ""));
+                let Some(key) = key.strip_prefix("submodule.") else {
+                    continue;
+                };
+                if let Some(name) = key.strip_suffix(".path") {
+                    names.insert(value.to_string(), name.to_string());
+                } else if let Some(name) = key.strip_suffix(".url") {
+                    urls.insert(name.to_string(), value.to_string());
+                }
+            }
+        }
+
+        // What has changed in each, as git sees it whatever a
+        // person's settings say it is to show.
+        let printed = self.run(&[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=no",
+            "--ignore-submodules=none",
+        ])?;
+        let changes: HashMap<String, SubmoduleChanges> = Status::parse(&printed)?
+            .entries
+            .into_iter()
+            .filter_map(|entry| Some((entry.path, entry.submodule?)))
+            .collect();
+
+        for submodule in &mut submodules {
+            if let Some(name) = names.get(&submodule.path) {
+                submodule.name.clone_from(name);
+            }
+            submodule.url = urls.get(&submodule.name).cloned();
+            // Not checked out, its folder has no repository of its
+            // own, and git there would answer for this one.
+            let folder = self.root.join(&submodule.path);
+            if folder.join(".git").exists() {
+                submodule.checked_out = self
+                    .git
+                    .run(&folder, &["rev-parse", "-q", "--verify", "HEAD"])
+                    .ok()
+                    .map(|head| text(&head).trim_end().to_string());
+            }
+            let changed = changes.get(&submodule.path).copied().unwrap_or_default();
+            submodule.state = match &submodule.checked_out {
+                None => SubmoduleState::NotInitialized,
+                Some(_) if changed.modified || changed.untracked => SubmoduleState::Changed,
+                Some(head) if *head != submodule.recorded => SubmoduleState::Moved,
+                Some(_) => SubmoduleState::UpToDate,
+            };
+        }
+        submodules.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(submodules)
+    }
+
+    /// Checks out in each submodule at `paths` (every one, if there
+    /// are none) the commit recorded for it, as a person's settings
+    /// say to (`git submodule update`). With `init`, those not yet
+    /// checked out are cloned first; without, they are left. This may
+    /// go to the network.
+    ///
+    /// A submodule moved to another commit is left at the recorded one,
+    /// and commits made there on no branch are then on no branch at
+    /// all. git refuses to check out over changes in files it knows.
+    pub fn update_submodules(&self, init: bool, paths: &[&str]) -> Done {
+        let mut args = vec!["submodule", "update", "-q"];
+        if init {
+            args.push("--init");
+        }
+        self.run_on(&args, paths).map(drop)
     }
 
     // Conflicts.
