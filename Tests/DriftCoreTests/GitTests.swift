@@ -715,6 +715,16 @@ struct ChangesTests {
         )
     }
 
+    @Test("What a stash holds is said as how many files and which, the first first")
+    func stashHolds() {
+        func stash(_ files: [String]) -> Git.Stash {
+            Git.Stash(index: 0, name: "stash@{0}", message: "On main: x", commit: "c", time: 0, files: files)
+        }
+        #expect(stash(["a.txt"]).holds == "1 file: a.txt")
+        #expect(stash(["a.txt", "src/b.txt", "z.txt"]).holds == "3 files: a.txt, src/b.txt, z.txt")
+        #expect(stash([]).holds == "no files")
+    }
+
     @Test("How a worktree stands reads as a person would say it")
     func worktreeSummary() {
         #expect(worktree().summary == "main")

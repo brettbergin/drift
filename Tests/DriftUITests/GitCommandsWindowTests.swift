@@ -229,25 +229,60 @@ struct GitCommandsWindowTests {
 
     // MARK: Stashes
 
-    @Test("Stash Changes puts what has changed away, and says so; with nothing changed it says that")
+    /// Runs a command that asks for some words, and gives back what
+    /// it would do with `typed`, having put the question away.
+    private func asked(
+        _ controller: EditorWindowController, _ typed: String, _ command: (EditorWindowController) -> Void
+    ) throws -> [PaletteItem] {
+        controller.gitNaming = nil
+        command(controller)
+        try settle(controller)
+        kept.showedAList = controller.isShowingPalette
+        if controller.isShowingPalette { controller.dismissPalette() }
+        let model = try #require(controller.gitNaming, "no question was put")
+        model.query = typed
+        return model.results.map(\.item)
+    }
+
+    @Test("Stash Changes asks what to call what it puts away, and says so; with nothing changed it says that")
     func stashing() throws {
         let (controller, folder) = try window { folder in
             try folder.write("a.txt", "a, changed\n")
             try folder.write("new.txt", "new\n")
         }
-        controller.stashChanges(nil)
+        let named = try asked(controller, " half an idea ") { $0.stashChanges(nil) }
+        #expect(kept.showedAList, "the question is put")
+        #expect(named.map(\.title) == ["Stash what has changed, as \"half an idea\""])
+        named.first?.run()
         try settle(controller)
         #expect(try folder.read("a.txt") == "a\n")
         #expect(FileManager.default.fileExists(atPath: folder.path("new.txt")), "a file git does not know is left")
+        #expect(try folder.git("stash", "list", "--format=%gs") == "On main: half an idea\n")
         #expect(controller.statusText.hasPrefix("Stashed what had changed   "), "\(controller.statusText)")
-        controller.stashChanges(nil)
+        // With nothing typed, git's own words are used.
+        try folder.write("b.txt", "b, changed\n")
+        let unnamed = try asked(controller, "") { $0.stashChanges(nil) }
+        #expect(unnamed.map(\.title) == ["Stash what has changed"])
+        #expect(unnamed.map(\.detail) == ["in git's own words: WIP on main"])
+        unnamed.first?.run()
+        try settle(controller)
+        #expect(try folder.git("stash", "list", "--format=%gs").hasPrefix("WIP on main: "))
+        let nothing = try asked(controller, "") { $0.stashChanges(nil) }
+        nothing.first?.run()
         try settle(controller)
         #expect(controller.statusText.hasPrefix("There is nothing to stash   "), "\(controller.statusText)")
         // New files too, when asked.
-        controller.stashEverything(nil)
+        let everything = try asked(controller, "the new file") { $0.stashEverything(nil) }
+        #expect(everything.map(\.title) == ["Stash what has changed and the new files, as \"the new file\""])
+        everything.first?.run()
         try settle(controller)
         #expect(!FileManager.default.fileExists(atPath: folder.path("new.txt")))
-        #expect(try folder.git("stash", "list").split(separator: "\n").count == 2)
+        #expect(try folder.git("stash", "list").split(separator: "\n").count == 3)
+        let listed = try choices(controller) { $0.applyStash(nil) }
+        // git's own words name the commit the checkout was at.
+        let commit = try folder.head().prefix(7)
+        #expect(listed.map(\.title) == ["On main: the new file", "WIP on main: \(commit) first", "On main: half an idea"])
+        #expect(listed.first?.detail == "stash@{0}   1 file: new.txt", "a file git did not know is one it holds")
     }
 
     @Test("Pop Stash and Apply Stash list what is put away; choosing brings it back")
@@ -260,7 +295,7 @@ struct GitCommandsWindowTests {
         }
         let listed = try choices(controller) { $0.applyStash(nil) }
         #expect(listed.map(\.title) == ["On main: newer", "On main: older"])
-        #expect(listed.map(\.detail) == ["stash@{0}", "stash@{1}"])
+        #expect(listed.map(\.detail) == ["stash@{0}   1 file: b.txt", "stash@{1}   1 file: a.txt"], "each says what it holds")
         listed[1].run()
         try settle(controller)
         #expect(try folder.read("a.txt") == "the older idea\n")

@@ -416,6 +416,10 @@ public final class Git {
         public var message: String
         public var commit: String
         public var time: Int64
+        /// The files it holds, by path from the repository's top, in
+        /// order: those git knew that it changed, and those git did
+        /// not know, if it took them.
+        public var files: [String] = []
     }
 
     /// One of a repository's worktrees.
@@ -1288,6 +1292,17 @@ extension Git {
             return String(repeating: "0", count: max(0, width - text.count)) + text
         }
         return "\(digits(day.year, 4))-\(digits(day.month, 2))-\(digits(day.day, 2))"
+    }
+}
+
+extension Git.Stash {
+    /// What it holds, for a list: how many files, then which.
+    public var holds: String {
+        switch files.count {
+        case 0: "no files"
+        case 1: "1 file: \(files[0])"
+        default: "\(files.count) files: \(files.joined(separator: ", "))"
+        }
     }
 }
 

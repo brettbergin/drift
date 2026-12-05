@@ -81,6 +81,18 @@ extension EditorWindowController {
         if !asked { ended() }
     }
 
+    /// Puts up a question answered by typing, whose `model` shows what
+    /// would be done with what is typed. The model is kept for a test
+    /// to type into.
+    func askForWords(_ model: PaletteModel, placeholder: String) {
+        guard let window, palette == nil else { return }
+        gitNaming = model
+        let controller = PaletteController(model: model, theme: theme, placeholder: placeholder)
+        controller.onClose = { [weak self] in self?.palette = nil }
+        palette = controller
+        controller.show(over: window)
+    }
+
     // MARK: Branches
 
     /// Lists the branches other than the one checked out, here and on
@@ -162,19 +174,41 @@ extension EditorWindowController {
 
     // MARK: Stashes
 
-    /// Puts away what has changed in the files git knows.
+    /// Asks what to call what is put away, and puts away what has
+    /// changed in the files git knows.
     @objc public func stashChanges(_: Any?) {
-        stash(untracked: false)
+        askForStash(untracked: false)
     }
 
-    /// Puts away what has changed, and the files git does not know.
+    /// Asks what to call it, and puts away what has changed and the
+    /// files git does not know.
     @objc public func stashEverything(_: Any?) {
-        stash(untracked: true)
+        askForStash(untracked: true)
     }
 
-    private func stash(untracked: Bool) {
+    /// Puts the question the stash commands ask: one row, saying what
+    /// would be put away and as what. With nothing typed, git's own
+    /// words are used.
+    private func askForStash(untracked: Bool) {
+        guard workspace != nil, let status = gitStatus else { return }
+        let what = untracked ? "Stash what has changed and the new files" : "Stash what has changed"
+        let branch = status.head.branch ?? "(no branch)"
+        let model = PaletteModel { [weak self] typed in
+            let message = typed.trimmingCharacters(in: .whitespaces)
+            let item = PaletteItem(
+                title: message.isEmpty ? what : "\(what), as \"\(message)\"",
+                detail: message.isEmpty ? "in git's own words: WIP on \(branch)" : ""
+            ) {
+                self?.stash(untracked: untracked, message: message.isEmpty ? nil : message)
+            }
+            return [PaletteModel.Result(item: item, positions: [])]
+        }
+        askForWords(model, placeholder: "Say what is being put away, or leave it to git")
+    }
+
+    private func stash(untracked: Bool, message: String?) {
         guard let workspace else { return }
-        askGit({ git, done in try git.stash(message: nil, untracked: untracked, in: workspace, then: done) }) { [weak self] answer in
+        askGit({ git, done in try git.stash(message: message, untracked: untracked, in: workspace, then: done) }) { [weak self] answer in
             switch answer {
             case .success(true): self?.say("Stashed what had changed")
             case .success(false): self?.say("There is nothing to stash")
@@ -192,7 +226,7 @@ extension EditorWindowController {
                 self?.say(why.said)
             case let .success(stashes):
                 let items = stashes.map { stash in
-                    PaletteItem(title: stash.message, detail: stash.name) { act(stash, workspace) }
+                    PaletteItem(title: stash.message, detail: "\(stash.name)   \(stash.holds)") { act(stash, workspace) }
                 }
                 self?.choose(items, placeholder: placeholder, none: "Nothing is stashed")
             }
