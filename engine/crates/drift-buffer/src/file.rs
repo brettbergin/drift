@@ -258,11 +258,40 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     // Stamp first: if the file changes while it is being read, the stamp
     // is the older one and the change is still noticed.
     let stamp = FileStamp::of(&fs::metadata(path)?);
-    let decoded = decode_owned(fs::read(path)?);
+    let bytes = fs::read(path)?;
+    if let Some(loaded) = load_plain_utf8(&bytes, stamp) {
+        return Ok(loaded);
+    }
+    let decoded = decode_owned(bytes);
     Ok(Loaded {
         text: Rope::from(decoded.text.as_str()),
         format: decoded.format,
         is_binary: decoded.is_binary,
+        stamp,
+    })
+}
+
+/// The quick way through [`load`] for what most files are: UTF-8 with no
+/// byte order mark and no carriage returns, which [`decode_owned`] would
+/// leave as it is. The bytes are checked as they are built into the rope,
+/// on several threads, instead of checked into a `String` first and then
+/// built; for a large file that is most of the time it takes to open.
+/// None for anything else, which takes the usual way.
+fn load_plain_utf8(bytes: &[u8], stamp: FileStamp) -> Option<Loaded> {
+    let marked = [UTF8_BOM, UTF16_LE_BOM, UTF16_BE_BOM]
+        .iter()
+        .any(|mark| bytes.starts_with(mark));
+    if marked || memchr::memchr(b'\r', bytes).is_some() {
+        return None;
+    }
+    let text = Rope::from_utf8(bytes)?;
+    Some(Loaded {
+        text,
+        format: FileFormat {
+            encoding: Encoding::Utf8,
+            line_ending: LineEnding::Lf,
+        },
+        is_binary: bytes.iter().take(8192).any(|&byte| byte == 0),
         stamp,
     })
 }
