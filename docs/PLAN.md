@@ -716,6 +716,17 @@ As built so far, the engine's half:
   of the text as it was a moment ago: `git.lines` says whether that is
   the text as it is now. Comparing starts when events are asked for
   (`git.poll`), which also says whether any is still going on.
+- **A changed line says what changed inside it.** In each run of a
+  hunk's changes, the lines gone and the lines come are paired in
+  order, and `within` marks the words of each pair that differ, in
+  bytes of the line's text (`within` on each line `git.diff` gives).
+  A line left over has no partner and nothing marked, nor has a pair
+  with nothing in common: the whole line is the change.
+- **A commit is shown** (`git.show`): itself, its whole message, and
+  the files it changed against its first parent, by path; and
+  `git.diff` with a commit gives what it did to one file, a rename
+  followed when the old name is given. A name git would read as an
+  option is refused before git is asked.
 - **The graph** gives each commit a column. A line goes straight down
   to a commit's first parent, another parent takes the line already
   waiting for it or a free column, and lines waiting for the same
@@ -771,8 +782,27 @@ As built so far, in the editor:
   none is pushed to one of its name on the remote and follows that. A
   branch that follows one of another name is git's to refuse, and it
   does. Push, Overwriting is a command of its own, and asks first.
-- **Blame is of the text in the window**, saved or not, and of one
-  line: the line the caret is on, said in the status line.
+- **Blame is of the text in the window**, saved or not: of one line,
+  the line the caret is on, said in the status line; or of the whole
+  file, in a window of its own (Blame File), each line beside who last
+  changed it. The lines one commit last changed that are next to each
+  other are a run, named at its top with the commit, who made it, and
+  the day, and its first line under that (`BlameSheet`).
+- **A file's changes are shown in a window beside the editor's**
+  (Show File Changes, or the right arrow in the list of changes): what
+  is staged, then what is not, a hunk at a time, each line with its
+  numbers on both sides and what changed inside it drawn stronger
+  (`DiffSheet`). A hunk is staged, unstaged, or discarded from there,
+  by its buttons or the keyboard; a file git does not know is staged
+  or discarded whole. What it shows is read again whenever the
+  repository changes, and the selection stays near where it was.
+- **The log is drawn** (Show History): every branch, a row to a
+  commit, with the graph's lines beside it, one color to a column
+  (`GraphRow.strokes`). Choosing a commit shows its whole message and
+  its files under the log, and a file opens in the diff view as what
+  the commit did. Choosing a commit from Show Log or Show File History
+  shows it there too; a file's history is shown without the graph,
+  whose lines would wait for commits that are left out.
 - **When a commit was made is said as a day**, `2026-01-02`, where the
   person is (`Git.day`).
 - **A side of a conflict can be taken only while a file is in
@@ -1713,9 +1743,32 @@ running app:
   else said there, until it is done or refused. Typing does not take
   it away.
 
+Done since, each with tests written first: a view of a file's
+changes, the log drawn as a graph with a chosen commit's message and
+files, Blame File, and in the engine the changes inside a line and a
+commit shown (section 7.8). Show File Changes, Show History, and
+Blame File are in the Git menu with no key of their own.
+
+Looked at in the running app, on a scratch repository of six commits
+on three branches, one merged, with a file both staged and changed:
+the diff view put Staged above Changes, each hunk with its buttons
+(Unstage; Stage and Discard), and marked "Hello" against "Hi there"
+and "1" against "40" inside their lines. Show History drew two
+columns, the merged branch leaving the merge and meeting the first
+commit, with the branch names beside the subjects, and under them the
+newest commit's message and its one file. Blame File named each run
+at its top and said "Not committed yet" by the two lines that were
+not. Looking found one fault: in Blame File the selection and the
+lines between runs stopped short of the window's edge, the view
+having kept the width it had before its window was laid out. It now
+follows its window, and was looked at again, mended. Staging from the
+view was not done there; tests do it.
+
 Still owed by the editor's use of git:
-- **There is no view of a file's changes**, and what is staged cannot
-  be unstaged a change at a time: both are in the engine.
+- **The diff view has no syntax color**, and is a window beside the
+  editor's, not a tab. What is staged is unstaged a hunk at a time
+  from it, not a run of lines within a hunk, and nothing there takes
+  some lines of a hunk.
 - **A file with unsaved text cannot have a change staged or discarded
   from it** until it is saved: git works on the file on disk.
 - **A new worktree's branch starts where the window's checkout is**,
@@ -1723,11 +1776,11 @@ Still owed by the editor's use of git:
   a window, though the engine takes both.
 - **A worktree is locked with no reason given**, and a window on a
   worktree that is removed is left on a folder that is gone.
-- **The log is a list.** Its graph is worked out by the engine and
-  drawn by nothing, and choosing a commit says its line again and
-  shows nothing of what it changed.
-- **Blame is one line at a time**: nothing shows a file's lines with
-  who changed each.
+- **The drawn log is its first 200 commits**, and reads no more as it
+  is scrolled; nothing is found in it by typing.
+- **Blame is a window of its own**, not a gutter in the editor, and is
+  of the text as it was when it was asked for: it is not read again
+  as the text changes.
 - **A branch is made where the checkout is**, and cannot be renamed
   from a window, though the engine can do both.
 - **A stash is made with git's own words for it**, and a list of
@@ -1738,8 +1791,10 @@ Still owed by the editor's use of git:
   watches does not hold the repository's own files.
 
 Still owed by the engine's half:
-- **The changes inside a line are not given with a diff.** `within` is
-  built; `git.diff` does not use it.
+- **The lines of a changed run are paired by order**, the first gone
+  with the first come, not by how alike they are: where lines were
+  moved as well as changed, a pair may have little in common and be
+  marked all over.
 - **What the index holds of a file is fetched again for every open
   file** each time a window asks how the repository stands, changed
   or not.
