@@ -21,8 +21,83 @@ extension EditorWindowController {
 
     /// A jump is about to be made from where the caret is.
     func recordJump() {
+        followEdits()
         if let here = currentPlace() {
             jumps.record(leaving: here)
+        }
+        followEdits()
+    }
+
+    /// The tab a place is in, if its document is open here.
+    private func tab(holding place: JumpPlace) -> WindowTab? {
+        if let path = place.path {
+            return tabs.first { ($0.info?.path ?? (try? $0.document.info())?.path) == path }
+        }
+        return tabs.first { $0.id == place.document }
+    }
+
+    /// Brings the jump list up to date with the text: each place in a
+    /// document that is open is moved to where its text is now, and
+    /// marked, if it was not, so that it stays on that text from here
+    /// on. A place whose document is not open keeps where it last was.
+    /// Marks of places the list no longer holds are dropped.
+    ///
+    /// Done before the list is asked anything and after it changes,
+    /// and when a document opens here.
+    func followEdits() {
+        // Where each marked place is now, a document at a time.
+        var open: [DocumentID: WindowTab] = [:]
+        var wanted: [DocumentID: [UInt64]] = [:]
+        for place in jumps.places {
+            guard let tab = tab(holding: place) else { continue }
+            open[tab.id] = tab
+            if let mark = place.mark, place.document == tab.id { wanted[tab.id, default: []].append(mark) }
+        }
+        var found: [UInt64: TextPosition] = [:]
+        for (id, marks) in wanted {
+            guard let places = try? open[id]?.document.places(of: marks) else { continue }
+            found.merge(places) { first, _ in first }
+        }
+        var kept: [DocumentID: Set<UInt64>] = [:]
+        jumps.update { place in
+            var place = place
+            guard let tab = tab(holding: place) else {
+                place.mark = nil
+                return place
+            }
+            if let mark = place.mark, place.document == tab.id, let position = found[mark] {
+                place.position = position
+            } else {
+                // Not marked yet, or its mark went with the text it
+                // was in (a file read again): marked where it last was.
+                place.mark = try? tab.document.setMark(at: place.position)
+            }
+            place.document = tab.id
+            if let mark = place.mark { kept[tab.id, default: []].insert(mark) }
+            return place
+        }
+        for (id, marks) in jumpMarks {
+            let gone = marks.subtracting(kept[id] ?? [])
+            guard !gone.isEmpty, let tab = tabs.first(where: { $0.id == id }) else { continue }
+            try? tab.document.dropMarks(Array(gone))
+        }
+        jumpMarks = kept
+    }
+
+    /// `tab`'s document is leaving this window: its places are left
+    /// where their text is now, and their marks dropped. A peek that
+    /// shows it is put away first.
+    func settlePlaces(in tab: WindowTab) {
+        closePeek(showing: tab)
+        followEdits()
+        if let marks = jumpMarks.removeValue(forKey: tab.id) {
+            try? tab.document.dropMarks(Array(marks))
+        }
+        jumps.update { place in
+            guard place.document == tab.id, place.mark != nil else { return place }
+            var place = place
+            place.mark = nil
+            return place
         }
     }
 
@@ -64,17 +139,21 @@ extension EditorWindowController {
 
     /// Goes back to where the last jump was made from.
     @objc public func goBack(_: Any?) {
+        followEdits()
         guard let here = currentPlace() else { return }
         while let place = jumps.back(from: here) {
-            if show(place) { return }
+            if show(place) { break }
         }
+        followEdits()
     }
 
     /// Goes forward again, to where Back was pressed.
     @objc public func goForward(_: Any?) {
+        followEdits()
         while let place = jumps.forward() {
-            if show(place) { return }
+            if show(place) { break }
         }
+        followEdits()
     }
 
     // MARK: Go to Definition
@@ -136,7 +215,13 @@ extension EditorWindowController {
     func goToDefinition(byIndex asked: (name: String, choice: DefinitionChoice)) {
         switch asked.choice {
         case .none:
-            say("No definition of \(asked.name)")
+            // Not among the names gathered so far: asked again once
+            // the folder has been read.
+            let again = { @MainActor [weak self] in
+                guard let self, let asked = definitionChoice() else { return }
+                goToDefinition(byIndex: asked)
+            }
+            if !afterFolderIsRead(again) { say("No definition of \(asked.name)") }
         case .here:
             say("\(asked.name) is defined here")
         case let .go(symbol):
@@ -144,6 +229,50 @@ extension EditorWindowController {
         case let .choose(symbols):
             showList(definitionItems(symbols), placeholder: "Definitions of \(asked.name)", emptyMessage: nil)
         }
+    }
+
+    // MARK: A folder still being read
+
+    /// How often a window that is waiting for the folder's names asks
+    /// whether they have been gathered, in seconds.
+    static let readingPoll: TimeInterval = 0.1
+
+    /// Whether the folder's files are still being asked what they
+    /// define, so that a name not found may yet be.
+    var isReadingFolder: Bool { (try? workspace?.symbolStatus())?.indexing ?? false }
+
+    /// If the folder's names are still being gathered, says so, and
+    /// has `again` called once they have been, unless the caret has
+    /// moved by then: a name asked for a moment after a window opens
+    /// is found, a moment late, and not said to be defined nowhere.
+    /// False, with nothing done, if the folder has been read.
+    func afterFolderIsRead(_ again: @escaping @MainActor () -> Void) -> Bool {
+        readingWait?.timer.invalidate()
+        readingWait = nil
+        guard isReadingFolder, let here = currentPlace() else { return false }
+        say("Reading the folder...")
+        // A timer, not a task: it is the run loop that a window waits in.
+        let timer = Timer.scheduledTimer(
+            timeInterval: Self.readingPoll, target: self, selector: #selector(askWhetherFolderIsRead(_:)), userInfo: nil,
+            repeats: true
+        )
+        readingWait = (timer, here, again)
+        return true
+    }
+
+    /// Calls what is waiting for the folder's names, if they have been
+    /// gathered; and stops waiting if the caret has moved since.
+    @objc func askWhetherFolderIsRead(_ timer: Timer) {
+        guard let waiting = readingWait, waiting.timer === timer, currentPlace() == waiting.from else {
+            // Moved on, or asked again since: nobody is waiting for this.
+            timer.invalidate()
+            if readingWait?.timer === timer { readingWait = nil }
+            return
+        }
+        guard !isReadingFolder else { return }
+        timer.invalidate()
+        readingWait = nil
+        waiting.again()
     }
 
     // MARK: Go to Symbol in Folder
@@ -169,12 +298,15 @@ extension EditorWindowController {
     }
 
     /// What Go to Symbol in Folder shows: a list that asks the folder
-    /// what it defines as you type.
+    /// what it defines as you type, and again by itself while the
+    /// folder is still being read.
     func symbolFinder() -> PaletteModel {
         guard workspace != nil else {
             return PaletteModel(items: [], emptyMessage: "Open a folder to find what it defines")
         }
         let model = PaletteModel { [weak self] query in self?.folderSymbolResults(query) ?? [] }
+        // While the folder is being read, the list fills as it is.
+        model.stillFilling = { [weak self] in (try? self?.workspace?.symbolStatus())?.indexing ?? false }
         model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         return model
     }

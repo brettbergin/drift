@@ -9,11 +9,17 @@ public struct JumpPlace: Equatable, Sendable {
     /// by its path.
     public var document: DocumentID
     public var position: TextPosition
+    /// The mark that keeps the place on its text while its document is
+    /// open (`EditorDocument.setMark`); nil while it is not, when
+    /// `position` is where the text last was. No part of which spot
+    /// the place is.
+    public var mark: UInt64?
 
-    public init(path: String?, document: DocumentID, position: TextPosition) {
+    public init(path: String?, document: DocumentID, position: TextPosition, mark: UInt64? = nil) {
         self.path = path
         self.document = document
         self.position = position
+        self.mark = mark
     }
 
     /// Whether `other` is the same line of the same file, or of the
@@ -105,6 +111,12 @@ public struct JumpList: Sendable {
         guard canGoForward else { return nil }
         index += 1
         return places[index]
+    }
+
+    /// Makes each place what `change` says it is now, the list staying
+    /// at the one it was at: for places whose text has moved.
+    public mutating func update(_ change: (JumpPlace) -> JumpPlace) {
+        places = places.map(change)
     }
 
     /// Drops every place `gone` says can no longer be gone to.

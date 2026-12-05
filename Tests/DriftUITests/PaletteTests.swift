@@ -157,4 +157,128 @@ struct PaletteTests {
         main.addItem(holder)
         #expect(PaletteItem.items(from: main, skipping: [#selector(Receiver.rename(_:))]).map(\.title) == ["Save"])
     }
+
+    // MARK: A list that is still filling
+
+    /// What a list that asks shows: `titles` as they are when it asks.
+    private final class Source {
+        var titles: [String] = []
+        var filling = true
+        var asked: [String] = []
+    }
+
+    private func model(asking source: Source, log: Log) -> PaletteModel {
+        let model = PaletteModel { query in
+            source.asked.append(query)
+            return source.titles.filter { query.isEmpty || $0.contains(query) }.map { title in
+                PaletteModel.Result(item: PaletteItem(title: title, detail: "") { log.ran.append(title) }, positions: [])
+            }
+        }
+        model.stillFilling = { source.filling }
+        return model
+    }
+
+    @Test("A list that asks can be filled again, for what is typed, with nothing typed again")
+    func refill() {
+        let source = Source()
+        let model = model(asking: source, log: Log())
+        model.query = "a"
+        #expect(model.results.isEmpty)
+        source.titles = ["alpha", "beta", "gamma", "delta"]
+        #expect(model.refill(), "more may come")
+        #expect(model.results.map(\.item.title) == ["alpha", "beta", "gamma", "delta"])
+        #expect(source.asked.last == "a", "asked for what is typed")
+        #expect(model.query == "a")
+        source.filling = false
+        #expect(!model.refill(), "that is all")
+    }
+
+    @Test("Filling again leaves the selection on what was selected, wherever that now is")
+    func refillKeepsTheSelection() {
+        let source = Source()
+        source.titles = ["m", "n", "o"]
+        let log = Log()
+        let model = model(asking: source, log: log)
+        model.moveSelection(by: 1)
+        #expect(model.selected == 1)
+        source.titles = ["a", "b", "m", "n", "o"]
+        model.refill()
+        #expect(model.selected == 3, "still on n")
+        model.activate()
+        #expect(log.ran == ["n"])
+        // What was selected is gone: the selection stays where it was
+        // in the list, or on the last row.
+        source.titles = ["a", "b", "c", "d", "e"]
+        model.refill()
+        #expect(model.selected == 3)
+        source.titles = ["a"]
+        model.refill()
+        #expect(model.selected == 0)
+        source.titles = []
+        model.refill()
+        #expect(model.selected == -1)
+    }
+
+    @Test("With nothing listed, what comes first when it fills is selected")
+    func refillFromNothing() {
+        let source = Source()
+        let model = model(asking: source, log: Log())
+        #expect(model.selected == -1)
+        source.titles = ["x", "y"]
+        model.refill()
+        #expect(model.selected == 0)
+    }
+
+    @Test("A list that is all there has nothing more to fill with")
+    func nothingToRefill() {
+        let model = model(commands, log: Log())
+        model.query = "sa"
+        model.moveSelection(by: 1)
+        #expect(!model.refill())
+        #expect(model.results.map(\.item.title) == ["Save", "Save As...", "Select All"])
+        #expect(model.selected == 1)
+    }
+
+    /// Lets timers run until `done`, or half a minute has gone.
+    private func wait(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(30)
+        while !done(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    @Test("A list on screen fills by itself while more is coming, and stops asking when that is all")
+    func fillsOnScreen() {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        let source = Source()
+        let controller = PaletteController(model: model(asking: source, log: Log()), theme: .standard, placeholder: "")
+        controller.animation = .off
+        controller.show(over: window, query: "a")
+        #expect(controller.rowTitles.isEmpty)
+        source.titles = ["alpha", "beta"]
+        wait { controller.rowTitles == ["alpha", "beta"] }
+        #expect(controller.rowTitles == ["alpha", "beta"])
+        source.filling = false
+        let asked = source.asked.count
+        wait { source.asked.count > asked }
+        // Told that was all, it asks no more.
+        let settled = source.asked.count
+        source.titles = ["alpha", "beta", "gamma"]
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        #expect(source.asked.count == settled)
+        #expect(controller.rowTitles == ["alpha", "beta"])
+        controller.close()
+        // And a list that is put away stops asking.
+        let again = Source()
+        let closed = PaletteController(model: model(asking: again, log: Log()), theme: .standard, placeholder: "")
+        closed.animation = .off
+        closed.show(over: window)
+        closed.close()
+        let before = again.asked.count
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        #expect(again.asked.count == before)
+    }
 }

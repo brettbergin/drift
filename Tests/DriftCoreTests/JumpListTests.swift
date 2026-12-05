@@ -139,4 +139,34 @@ struct JumpListTests {
         #expect(jumps.back(from: b) == a)
         #expect(jumps.back(from: a) == nil)
     }
+
+    // MARK: Places that move
+
+    @Test("A place's mark is no part of which spot it is")
+    func marksAndSpots() {
+        var marked = a
+        marked.mark = 7
+        #expect(marked.isSameSpot(as: a))
+        #expect(a.mark == nil)
+    }
+
+    @Test("Places can be moved where they stand, and the list is at the same one")
+    func moved() {
+        var jumps = JumpList()
+        jumps.record(leaving: a)
+        jumps.record(leaving: b)
+        jumps.record(leaving: c)
+        #expect(jumps.back(from: d) == c)
+        jumps.update { place in
+            var moved = place
+            moved.position.line += 5
+            moved.mark = 3
+            return moved
+        }
+        #expect(jumps.places.map(\.position.line) == [15, 25, 35, 45])
+        #expect(jumps.places.map(\.mark) == [3, 3, 3, 3])
+        #expect(jumps.at == 2)
+        #expect(jumps.back(from: d)?.position.line == 25)
+        #expect(jumps.forward()?.position.line == 35)
+    }
 }

@@ -131,7 +131,11 @@ pub fn initialize_params(root: &Path, name: &str, version: &str) -> Value {
             "window": {"workDoneProgress": true},
             "workspace": {
                 "applyEdit": true,
-                "workspaceEdit": {"documentChanges": true},
+                "workspaceEdit": {
+                    "documentChanges": true,
+                    // An edit may make, rename, and delete files.
+                    "resourceOperations": ["create", "rename", "delete"],
+                },
                 "configuration": true,
                 "workspaceFolders": true,
             },

@@ -321,6 +321,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         token_roles: Vec::new(),
         tracked: None,
         marks: Vec::new(),
+        places: Vec::new(),
         marks_revision: 0,
         marks_lines: Vec::new(),
         marks_seen_at: None,

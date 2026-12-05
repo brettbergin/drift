@@ -5,6 +5,8 @@
 //! each and names files by path, with positions as the editor counts
 //! them: a line from 0 and a column in UTF-16 units.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -149,13 +151,61 @@ pub struct FileEdit {
     pub edits: Vec<TextEdit>,
 }
 
+/// What can be done to a file itself, as part of an edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    /// Make a file, empty.
+    Create,
+    /// Give a file or a folder another name, or another place.
+    Rename,
+    /// Delete a file or a folder.
+    Delete,
+}
+
+/// Something an edit does to a file itself: makes it, renames it, or
+/// deletes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileOperation {
+    /// Which of the three.
+    pub kind: OperationKind,
+    /// The file made or deleted, or the name a renamed one has now.
+    pub path: String,
+    /// The name a renamed file is to have.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Making or renaming: a file already there is replaced.
+    #[serde(default)]
+    pub overwrite: bool,
+    /// Making or renaming: a file already there is left, and nothing
+    /// is done. `overwrite` wins over it.
+    #[serde(default)]
+    pub ignore_if_exists: bool,
+    /// Deleting: a folder goes with all that is in it.
+    #[serde(default)]
+    pub recursive: bool,
+    /// Deleting: it is no failure for there to be nothing there.
+    #[serde(default)]
+    pub ignore_if_not_exists: bool,
+    /// How many of the edit's `files` are changed before this is done:
+    /// its place in the order the server gave.
+    #[serde(default)]
+    pub before: usize,
+}
+
 /// Changes across files: a rename, a fix.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceEdit {
-    /// The files that change.
+    /// The files whose text changes, in the order to change them. A
+    /// file is here twice if something is done to a file of its name
+    /// between two lots of changes.
     pub files: Vec<FileEdit>,
+    /// What is done to files themselves, in order, each saying where
+    /// among `files` it comes.
+    #[serde(default)]
+    pub operations: Vec<FileOperation>,
     /// What the server asked for that drift does not do, in words:
-    /// making, renaming, and deleting files.
+    /// anything to an address that is not a file's.
     #[serde(default)]
     pub unsupported: Vec<String>,
 }
@@ -443,41 +493,94 @@ fn named(uri: &Value) -> String {
     path_of(uri).unwrap_or_else(|| uri.as_str().unwrap_or("?").to_owned())
 }
 
+/// What a change says is to be done to a file itself, if it is one of
+/// the three things that can be and every address in it is a file's.
+/// Otherwise what was asked, in words.
+fn file_operation(change: &Value, kind: &str, before: usize) -> Result<FileOperation, String> {
+    let options = &change["options"];
+    let flag = |name: &str| options[name].as_bool().unwrap_or(false);
+    let (kind, from, to) = match kind {
+        "create" => (OperationKind::Create, &change["uri"], None),
+        "delete" => (OperationKind::Delete, &change["uri"], None),
+        _ => (
+            OperationKind::Rename,
+            &change["oldUri"],
+            Some(&change["newUri"]),
+        ),
+    };
+    let said = || match to {
+        Some(to) => format!("rename {} to {}", named(from), named(to)),
+        None if kind == OperationKind::Create => format!("create {}", named(from)),
+        None => format!("delete {}", named(from)),
+    };
+    let path = path_of(from).ok_or_else(said)?;
+    let to = match to {
+        Some(to) => Some(path_of(to).ok_or_else(said)?),
+        None => None,
+    };
+    Ok(FileOperation {
+        kind,
+        path,
+        to,
+        overwrite: flag("overwrite"),
+        ignore_if_exists: flag("ignoreIfExists"),
+        recursive: flag("recursive"),
+        ignore_if_not_exists: flag("ignoreIfNotExists"),
+        before,
+    })
+}
+
 /// Changes across files, in either of the shapes they come in.
 #[must_use]
 pub fn workspace_edit(answer: &Value) -> WorkspaceEdit {
     let mut edit = WorkspaceEdit::default();
-    let add = |edit: &mut WorkspaceEdit, uri: &Value, edits: &Value| {
-        let Some(path) = path_of(uri) else {
-            edit.unsupported.push(format!("edit {}", named(uri)));
-            return;
+    // For each path something has been done to the file of, the first
+    // of `files` that is changes to the file as it is after that.
+    let mut since: HashMap<String, usize> = HashMap::new();
+    let add =
+        |edit: &mut WorkspaceEdit, since: &HashMap<String, usize>, uri: &Value, edits: &Value| {
+            let Some(path) = path_of(uri) else {
+                edit.unsupported.push(format!("edit {}", named(uri)));
+                return;
+            };
+            let edits = text_edits(edits);
+            let from = since.get(&path).copied().unwrap_or(0);
+            match edit
+                .files
+                .iter_mut()
+                .skip(from)
+                .find(|file| file.path == path)
+            {
+                Some(file) => file.edits.extend(edits),
+                None => edit.files.push(FileEdit { path, edits }),
+            }
         };
-        let edits = text_edits(edits);
-        match edit.files.iter_mut().find(|file| file.path == path) {
-            Some(file) => file.edits.extend(edits),
-            None => edit.files.push(FileEdit { path, edits }),
-        }
-    };
     if let Some(changes) = answer["documentChanges"].as_array() {
         for change in changes {
             match change["kind"].as_str() {
-                Some("create") => edit
-                    .unsupported
-                    .push(format!("create {}", named(&change["uri"]))),
-                Some("delete") => edit
-                    .unsupported
-                    .push(format!("delete {}", named(&change["uri"]))),
-                Some("rename") => edit.unsupported.push(format!(
-                    "rename {} to {}",
-                    named(&change["oldUri"]),
-                    named(&change["newUri"])
-                )),
-                _ => add(&mut edit, &change["textDocument"]["uri"], &change["edits"]),
+                Some(kind @ ("create" | "rename" | "delete")) => {
+                    match file_operation(change, kind, edit.files.len()) {
+                        Ok(operation) => {
+                            since.insert(operation.path.clone(), edit.files.len());
+                            if let Some(to) = &operation.to {
+                                since.insert(to.clone(), edit.files.len());
+                            }
+                            edit.operations.push(operation);
+                        }
+                        Err(asked) => edit.unsupported.push(asked),
+                    }
+                }
+                _ => add(
+                    &mut edit,
+                    &since,
+                    &change["textDocument"]["uri"],
+                    &change["edits"],
+                ),
             }
         }
     } else if let Some(changes) = answer["changes"].as_object() {
         for (uri, edits) in changes {
-            add(&mut edit, &Value::String(uri.clone()), edits);
+            add(&mut edit, &since, &Value::String(uri.clone()), edits);
         }
         // A table has no order worth keeping.
         edit.files.sort_by(|a, b| a.path.cmp(&b.path));

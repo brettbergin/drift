@@ -3,8 +3,8 @@
 //! path.
 
 use drift_lsp::read::{
-    self, CallItem, CodeAction, CompletionItem, Diagnostic, FileEdit, Hover, Location, Severity,
-    Signature, Span, TextEdit, Token,
+    self, CallItem, CodeAction, CompletionItem, Diagnostic, FileEdit, FileOperation, Hover,
+    Location, OperationKind, Severity, Signature, Span, TextEdit, Token,
 };
 use serde_json::{Value, json};
 
@@ -281,24 +281,147 @@ fn two_lots_of_edits_to_one_file_are_one_lot() {
 
 #[test]
 fn what_an_edit_asks_that_drift_does_not_do_is_said_and_not_done() {
+    // An address that is no file's: nothing here can be edited, made,
+    // renamed, or deleted.
     let edit = read::workspace_edit(&json!({"documentChanges": [
-        {"kind": "create", "uri": "file:///p/new.py"},
-        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "file:///p/b.py"},
-        {"kind": "delete", "uri": "file:///p/old.py"},
         {"textDocument": {"uri": "untitled:x"}, "edits": []},
+        {"kind": "create", "uri": "untitled:y"},
+        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "untitled:z"},
+        {"kind": "delete", "uri": "https://example.com/old.py"},
         {"textDocument": {"uri": "file:///p/a.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
     ]}));
     assert_eq!(edit.files.len(), 1);
+    assert!(edit.operations.is_empty());
     assert_eq!(
         edit.unsupported,
         vec![
-            "create /p/new.py",
-            "rename /p/a.py to /p/b.py",
-            "delete /p/old.py",
             "edit untitled:x",
+            "create untitled:y",
+            "rename /p/a.py to untitled:z",
+            "delete https://example.com/old.py",
         ]
     );
     assert_eq!(read::workspace_edit(&Value::Null).files, vec![]);
+}
+
+#[test]
+fn an_edit_may_make_rename_and_delete_files() {
+    let edit = read::workspace_edit(&json!({"documentChanges": [
+        {"kind": "create", "uri": "file:///p/new.py"},
+        {"kind": "create", "uri": "file:///p/over.py", "options": {"overwrite": true, "ignoreIfExists": true}},
+        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "file:///p/b.py",
+         "options": {"ignoreIfExists": true}},
+        {"kind": "delete", "uri": "file:///p/old", "options": {"recursive": true, "ignoreIfNotExists": true}},
+        {"kind": "delete", "uri": "file:///p/old.py"},
+    ]}));
+    assert!(edit.unsupported.is_empty());
+    assert!(edit.files.is_empty());
+    let plain = FileOperation {
+        kind: OperationKind::Create,
+        path: "/p/new.py".to_owned(),
+        to: None,
+        overwrite: false,
+        ignore_if_exists: false,
+        recursive: false,
+        ignore_if_not_exists: false,
+        before: 0,
+    };
+    assert_eq!(
+        edit.operations,
+        vec![
+            plain.clone(),
+            FileOperation {
+                path: "/p/over.py".to_owned(),
+                overwrite: true,
+                ignore_if_exists: true,
+                ..plain.clone()
+            },
+            FileOperation {
+                kind: OperationKind::Rename,
+                path: "/p/a.py".to_owned(),
+                to: Some("/p/b.py".to_owned()),
+                ignore_if_exists: true,
+                ..plain.clone()
+            },
+            FileOperation {
+                kind: OperationKind::Delete,
+                path: "/p/old".to_owned(),
+                recursive: true,
+                ignore_if_not_exists: true,
+                ..plain.clone()
+            },
+            FileOperation {
+                kind: OperationKind::Delete,
+                path: "/p/old.py".to_owned(),
+                ..plain
+            },
+        ]
+    );
+}
+
+#[test]
+fn what_is_done_to_files_keeps_its_place_among_the_changes_to_text() {
+    // Changed, then renamed, then what it is now called changed, and
+    // a file of the old name made and written in: each lot of changes
+    // is to the file that has the name when its turn comes.
+    let change = |uri: &str, text: &str| json!({"textDocument": {"uri": uri}, "edits": [{"range": range(0, 0, 0, 0), "newText": text}]});
+    let edit = read::workspace_edit(&json!({"documentChanges": [
+        change("file:///p/a.py", "one"),
+        change("file:///p/c.py", "two"),
+        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "file:///p/b.py"},
+        change("file:///p/b.py", "three"),
+        change("file:///p/c.py", "four"),
+        {"kind": "create", "uri": "file:///p/a.py"},
+        change("file:///p/a.py", "five"),
+        change("file:///p/b.py", "six"),
+    ]}));
+    let files: Vec<(&str, Vec<&str>)> = edit
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.edits.iter().map(|edit| edit.text.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        vec![
+            ("/p/a.py", vec!["one"]),
+            ("/p/c.py", vec!["two", "four"]),
+            ("/p/b.py", vec!["three", "six"]),
+            ("/p/a.py", vec!["five"]),
+        ]
+    );
+    let places: Vec<(OperationKind, usize)> = edit
+        .operations
+        .iter()
+        .map(|operation| (operation.kind, operation.before))
+        .collect();
+    assert_eq!(
+        places,
+        vec![(OperationKind::Rename, 2), (OperationKind::Create, 3)],
+        "each is done once that many of the files have been changed"
+    );
+}
+
+#[test]
+fn an_edit_goes_back_to_the_engine_as_it_came() {
+    let edit = read::workspace_edit(&json!({"documentChanges": [
+        {"kind": "rename", "oldUri": "file:///p/a.py", "newUri": "file:///p/b.py", "options": {"overwrite": true}},
+        {"textDocument": {"uri": "file:///p/b.py"}, "edits": [{"range": range(0, 0, 0, 1), "newText": "x"}]},
+        {"kind": "delete", "uri": "file:///p/old.py"},
+    ]}));
+    let written = serde_json::to_value(&edit).unwrap();
+    assert_eq!(written["operations"][0]["kind"], "rename");
+    assert_eq!(written["operations"][1]["before"], 1);
+    let read: drift_lsp::read::WorkspaceEdit = serde_json::from_value(written).unwrap();
+    assert_eq!(read, edit);
+    // And one written before files could be made, with no operations,
+    // is still read.
+    let old: drift_lsp::read::WorkspaceEdit = serde_json::from_value(json!({"files": []})).unwrap();
+    assert!(old.operations.is_empty());
 }
 
 // MARK: Completion

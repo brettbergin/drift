@@ -471,8 +471,19 @@ As built so far, the half that needs no server:
   finds the name in a comment as readily as in a call. The plan said
   tag queries would give references; they give calls only, which is
   less than the search finds and no more exact.
-- Back and Forward (`JumpList`) work as a browser's do. A place is a
-  line of a file; it does not follow edits made above it.
+- Back and Forward (`JumpList`) work as a browser's do. A place is
+  where the caret was, and stays on its text: while its document is
+  open it is a mark in the engine (`mark.*`), one of the buffer's
+  tracked ranges, carried through typing, undoing, and edits made from
+  outside. A place in a file that is not open is the line and column
+  its text was last at.
+- Peek Definition (`PeekView`) shows where the name at the caret is
+  defined, found as Go to Definition finds it, in up to twelve lines
+  laid over the lines under the caret's line. What it shows is a view
+  of its own on a document the window has open, so what is typed there
+  shows, or a copy of a file it has not, which opens no tab. The
+  keyboard stays in the file: Return goes to what is shown, as a jump,
+  and Escape, or leaving the line, puts it away.
 - The breadcrumbs (`Breadcrumbs`) are a bar between the tabs and the
   panes: the folders down to the file in front, the file, and the
   things in it the caret is inside, from the outline, which says
@@ -516,6 +527,15 @@ As built, the engine's half of the client:
 - **What a server says each name is** (semantic tokens) is kept the
   same way and painted over the grammar's colors. It is asked for
   again after each change, one asking at a time.
+- **An edit may make, rename, and delete files**, and servers are
+  told so (`resourceOperations`). Each is done in its place among the
+  changes to text, as the server ordered them. What would be lost for
+  good, a file deleted or one put over another, is asked about first,
+  in the engine: `lsp.apply` does nothing without `"confirmed": true`
+  and answers with the question. A document open on a file that is
+  renamed, or in a folder that is, goes with it, text and unsaved
+  changes and all, and its server is told one document closed and
+  another opened.
 - **A dead server's pipe cannot kill drift.** Writing to a pipe with no
   reader raises SIGPIPE, which ends a program that has not said
   otherwise; the app is Swift and had not. It is said of each server's
@@ -1080,6 +1100,17 @@ of 16,000 files and 1.05 GB that the first run writes under
 and all of it is searched in about 90 ms, against a second. That is
 with the files in the system's cache, which after the first search of
 a folder they are; a cold disk is not measured.
+
+And the index of what a folder defines to four limits, over a made-up
+checkout of 20,000 source files in six languages, 85 MB and 960,000
+definitions, that the first run writes under `build/bench/symbols`:
+the whole folder is read, from nothing, in 1.1 to 1.4 s, against 6;
+read again with nothing changed in about 240 ms, against 1.5 s; a
+name's definitions are found in 4 to 6 ms, against 100; and a key in
+Go to Symbol in Folder takes 170 to 190 ms at the median, against 750.
+That last is slow: every name is put in order again at each key. With
+the machine busy (a load of 44) the median key took 295 ms and the
+worst 635.
 
 And the space-bar preview to its limit, on the first megabyte of the
 same source file: read, its view made, and its first frame drawn. In
@@ -1893,6 +1924,44 @@ says otherwise:
   language needs that is missing, with how to get it. Choosing a
   server starts that one again.
 
+Done since, each with tests written first (the marks' tests and
+their code were written together, and a change that breaks them was
+then seen to fail them):
+- **Peek Definition** (Go menu, `go.peek_definition`, no key of its
+  own): section 7.6 says what it is.
+- **A place Back goes to follows edits.** Lines added or taken out
+  above it move it with its text; so do edits made while another tab
+  is in front. The jump list a session keeps holds where each place's
+  text was when it was saved.
+- **An edit that makes, renames, or deletes a file is made.** Rename
+  Symbol and Quick Fix ask before one that deletes a file or puts one
+  over another, in the engine's words, and before nothing else that
+  they did not ask about already. A tab whose file is renamed keeps
+  its document, under the new name, and Back goes there. Of several
+  windows that hear a server ask for such an edit, one asks.
+- **Go to Symbol in Folder and Go to File fill by themselves** while
+  the folder is being read: the list asks again every fifth of a
+  second, for what is typed, and keeps the selection on its row.
+- **`make bench` holds the symbol index to limits** (section 8).
+- **A definition asked for before the folder has been read is waited
+  for.** Go to Definition and Peek Definition say "Reading the
+  folder..." and go, or show, once the names have been gathered,
+  unless the caret has moved by then; only then is a name said to
+  have no definition. Before, the first asking in a new window said
+  "No definition" of a name the folder does define.
+
+Peek was looked at in the running app, on a folder of its own, asked
+for by `drift ctl`: under the line with `Widget(total)`, a bar saying
+`Widget   src/widget.py:4` and "Return goes there   Esc closes", and
+under it `widget.py` from `class Widget:` on, colored, numbered, the
+name selected, between two rules. The first look found four faults,
+each since held by a test: the bar's words were cut short with room
+to spare; a strip of the line before the definition showed at the
+top, and of a line at the bottom; what had been said before ("No
+definition of Widget") stayed in the status line; and that first
+asking found nothing, as above. Return and Escape were pressed only
+in tests, not by hand.
+
 Looked at in the running app, with pyright and clangd: a Python file
 opened on its own was served by pyright rooted at its project's
 folder; its hover showed the signature as colored Python, prose in
@@ -1930,8 +1999,14 @@ Still owed by the client:
   server gives is read as UTF-16. Offering UTF-8, which some servers
   prefer, needs every position in every answer read in what was
   agreed; what is sent on a change already can be.
-- **An edit that makes, renames, or deletes a file is refused**, and
-  says so.
+- **A server that asks of its own accord for an edit that deletes or
+  overwrites is told no**, since nothing waits on a server and a
+  person has to be asked. The window then asks, and makes the edit if
+  the answer is yes; the server never hears that it was made. A
+  document open on a file an edit deletes stays open, on a file that
+  is gone. Renaming a folder over one that is there fails, whatever
+  the edit says, unless the one there is empty. No real server has
+  been seen to send any of this; the scripted one does.
 - **Text with no grammar gets no semantic colors**, only text a pack's
   grammar already colors.
 - **A server's settings are its pack's** (`settings` under a server
@@ -1956,22 +2031,33 @@ Still owed by the editor's use of servers:
   and a completion's documentation.
 
 Still owed by the half that needs no server:
-- **Peek is not built.**
+- **Peek lies over the lines under its line; it does not move them
+  down.** They are out of sight while it is up. Of several definitions
+  it shows the first, and says how many there are, with no way to the
+  others but Go to Definition. A file that is not open is shown as it
+  is on disk, as a copy: what a server found wrong in it, and a
+  server's colors, are not on it. A file over 2 MB that is not open is
+  not shown. It has no key of its own; the plan names none.
 - **The breadcrumbs know only what the outline knows.** A Rust `impl`
   block is in it now, as an `implementation` named for its type (the
   window has no title or picture for that kind yet); a thing's crumb
   goes to it and does not list what is beside it, as a folder's does;
   and the mark that stands for crumbs that gave way cannot be clicked.
   The bar cannot be put away.
-- **A place does not follow edits.** Back goes to the line a jump was
-  made from by its number; lines added above it since move what is
-  there. The jump list is in the session, so the same is true of a
-  file changed between runs. Only places in files are kept: a place in
-  a document that was never saved is not.
-- **The list of symbols does not refill while the folder is still
-  being read.** It asks again when you type, as the file finder does.
-- **The index is never measured.** `make bench` does not hold it to a
-  limit, and nothing says how long a large folder takes.
+- **A place follows edits only while its document is open.** A file
+  changed while it is closed, by another program or between runs, is
+  gone back to by the line and column its text was last at. A file
+  read again from disk under its place leaves the place where it was.
+  Only places in files are kept in the session: a place in a document
+  that was never saved is not.
+- **The lists fill when a pass over the folder ends, not file by
+  file.** The index answers from the last pass that finished, so a
+  list that is up while a large folder is first read stays empty until
+  the folder has been read, and then fills.
+- **A key in Go to Symbol in Folder is slow over a very large
+  folder**: 170 ms at the median over a million definitions (section
+  8), since every name is put in order again at each key. `make bench`
+  holds it to 750 ms, which is no limit to be pleased with.
 - **A file over 16 MB defines nothing**, as far as the index knows.
   One over 2 MB is asked after the rest, so that it does not hold
   them up: what the smaller files define can be found while it is
