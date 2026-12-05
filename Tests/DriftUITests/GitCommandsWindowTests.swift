@@ -322,6 +322,41 @@ struct GitCommandsWindowTests {
         #expect(controller.statusText.hasPrefix("Pushed main   "), "\(controller.statusText)")
     }
 
+    @Test("While a fetch, a pull, or a push runs the status line says so, through typing, until it is done or refused")
+    func remoteRunning() throws {
+        let (controller, folder) = try window { folder in
+            try origin(folder)
+            try someoneElsePushes(folder, "theirs.txt", "theirs\n")
+        }
+        controller.openFile("a.txt")
+        try settle(controller)
+        controller.fetch(nil)
+        #expect(controller.statusText.hasPrefix("Fetching...   "), "\(controller.statusText)")
+        // Typing takes away what was said, not what is running.
+        controller.editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(controller.statusText.hasPrefix("Fetching...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(controller.statusText.hasPrefix("Fetched   "), "\(controller.statusText)")
+        #expect(!controller.statusText.contains("Fetching"), "\(controller.statusText)")
+        controller.pull(nil)
+        #expect(controller.statusText.hasPrefix("Pulling...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(controller.statusText.hasPrefix("Pulled   "), "\(controller.statusText)")
+        try folder.write("b.txt", "b, mine\n")
+        try folder.commit("mine")
+        controller.push(nil)
+        #expect(controller.statusText.hasPrefix("Pushing main...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(controller.statusText.hasPrefix("Pushed main   "), "\(controller.statusText)")
+        // Refused: what git said is said, and nothing runs.
+        try folder.git("remote", "remove", "origin")
+        controller.pull(nil)
+        #expect(controller.statusText.hasPrefix("Pulling...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(!controller.statusText.contains("Pulling..."), "\(controller.statusText)")
+        #expect(!controller.statusText.hasPrefix("Pulled"), "\(controller.statusText)")
+    }
+
     @Test("A branch that follows nothing is pushed to one of its name, which it then follows")
     func pushingANewBranch() throws {
         let (controller, folder) = try window { folder in

@@ -22,11 +22,14 @@ extension EditorWindowController {
     /// Does something to the repository that says nothing back, and
     /// says `done` when it has been done, and goes on to `then`; or
     /// says git's reason if it was not.
+    /// With `running`, says that in the status line until it ends.
     func doGit(
-        _ done: String, then: (() -> Void)? = nil,
+        _ done: String, running: String? = nil, then: (() -> Void)? = nil,
         _ ask: (Git, @escaping (Result<Void, Git.Failure>) -> Void) throws -> Git.RequestID
     ) {
-        askGit(ask) { [weak self] (answer: Result<Void, Git.Failure>) in
+        let ended = startRunning(running)
+        let asked = askGit(ask) { [weak self] (answer: Result<Void, Git.Failure>) in
+            ended()
             switch answer {
             case .success:
                 self?.say(done)
@@ -35,16 +38,36 @@ extension EditorWindowController {
                 self?.say(why.said)
             }
         }
+        if !asked { ended() }
+    }
+
+    /// Says `running` in the status line, if there is something to
+    /// say, and gives back what stops saying it, once.
+    private func startRunning(_ running: String?) -> () -> Void {
+        guard let running else { return {} }
+        underWay.append(running)
+        refresh()
+        var ended = false
+        return { [weak self] in
+            guard !ended, let self else { return }
+            ended = true
+            if let at = underWay.firstIndex(of: running) { underWay.remove(at: at) }
+            refresh()
+        }
     }
 
     /// Does something that may have to be asked about first: puts the
     /// engine's question to the person, and does it if they agree.
-    /// `ask` is given whether it has been agreed to.
+    /// `ask` is given whether it has been agreed to. With `running`,
+    /// says that in the status line until it ends.
     func doGitAsking(
-        _ done: String, _ ask: @escaping (Git, Bool, @escaping (Result<Git.Asked, Git.Failure>) -> Void) throws -> Git.RequestID,
+        _ done: String, running: String? = nil,
+        _ ask: @escaping (Git, Bool, @escaping (Result<Git.Asked, Git.Failure>) -> Void) throws -> Git.RequestID,
         agreed: Bool = false
     ) {
-        askGit({ git, then in try ask(git, agreed, then) }) { [weak self] (answer: Result<Git.Asked, Git.Failure>) in
+        let ended = startRunning(running)
+        let asked = askGit({ git, then in try ask(git, agreed, then) }) { [weak self] (answer: Result<Git.Asked, Git.Failure>) in
+            ended()
             guard let self else { return }
             switch answer {
             case let .failure(why):
@@ -52,9 +75,10 @@ extension EditorWindowController {
             case .success(.done):
                 say(done)
             case let .success(.ask(question)):
-                if confirmGit(question) { doGitAsking(done, ask, agreed: true) }
+                if confirmGit(question) { doGitAsking(done, running: running, ask, agreed: true) }
             }
         }
+        if !asked { ended() }
     }
 
     // MARK: Branches
@@ -207,12 +231,12 @@ extension EditorWindowController {
 
     @objc public func fetch(_: Any?) {
         guard let workspace else { return }
-        doGit("Fetched") { git, done in try git.fetch(in: workspace, then: done) }
+        doGit("Fetched", running: "Fetching...") { git, done in try git.fetch(in: workspace, then: done) }
     }
 
     @objc public func pull(_: Any?) {
         guard let workspace else { return }
-        doGit("Pulled") { git, done in try git.pull(in: workspace, then: done) }
+        doGit("Pulled", running: "Pulling...") { git, done in try git.pull(in: workspace, then: done) }
     }
 
     /// Pushes the branch that is checked out: to the branch it
@@ -221,7 +245,8 @@ extension EditorWindowController {
     @objc public func push(_: Any?) {
         guard let workspace, let status = gitStatus else { return }
         let follows = status.head.upstream != nil
-        doGitAsking("Pushed \(status.head.branch ?? "it")") { git, _, done in
+        let branch = status.head.branch ?? "it"
+        doGitAsking("Pushed \(branch)", running: "Pushing \(branch)...") { git, _, done in
             try git.push(in: workspace, setUpstream: !follows, then: done)
         }
     }
@@ -230,7 +255,8 @@ extension EditorWindowController {
     /// fetched from it, once that has been agreed to.
     @objc public func pushOverwriting(_: Any?) {
         guard let workspace, let status = gitStatus else { return }
-        doGitAsking("Pushed \(status.head.branch ?? "it"), overwriting what was there") { git, agreed, done in
+        let branch = status.head.branch ?? "it"
+        doGitAsking("Pushed \(branch), overwriting what was there", running: "Pushing \(branch)...") { git, agreed, done in
             try git.push(in: workspace, force: true, confirmed: agreed, then: done)
         }
     }

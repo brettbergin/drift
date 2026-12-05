@@ -1227,7 +1227,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
-        let said = [notice, wrong].compactMap(\.self).joined(separator: StatusLine.between)
+        let said = (underWay + [notice, wrong].compactMap(\.self)).joined(separator: StatusLine.between)
         statusSaid = said.isEmpty ? nil : said
         statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
         fitStatus()
@@ -1318,6 +1318,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Something to say at the start of the status line until the
     /// caret next moves: that a name has no definition, say.
     private(set) var notice: String?
+
+    /// What is under way that takes a while, a fetch say, as the
+    /// status line says it, before what was said, until it ends:
+    /// "Fetching...". Moving the caret does not take it away.
+    var underWay: [String] = []
 
     /// Says `notice` in the status line until the caret next moves.
     public func say(_ notice: String) {

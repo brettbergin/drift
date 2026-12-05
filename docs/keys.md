@@ -150,9 +150,9 @@ terminal split an editor.
 | `git.stash_pop` | Pop Stash...: list what is put away; choosing one brings it back and lets it go | |
 | `git.stash_apply` | Apply Stash...: the same, and it stays put away too | |
 | `git.stash_drop` | Drop Stash...: list what is put away; choosing one lets it go without bringing it back. Asks first: it cannot be undone | |
-| `git.fetch` | Fetch: hear what the remote has, changing nothing here | |
-| `git.pull` | Pull: bring in what the branch that is followed has | |
-| `git.push` | Push: send the branch that is checked out to the one it follows, or if it follows none, to one of its name on the remote (`origin`, if there is one of that name), which it then follows. Refused, with git's reason, if the remote has what is not here | |
+| `git.fetch` | Fetch: hear what the remote has, changing nothing here. The status line says "Fetching..." while it runs | |
+| `git.pull` | Pull: bring in what the branch that is followed has. The status line says "Pulling..." while it runs | |
+| `git.push` | Push: send the branch that is checked out to the one it follows, or if it follows none, to one of its name on the remote (`origin`, if there is one of that name), which it then follows. Refused, with git's reason, if the remote has what is not here. The status line says "Pushing" and the branch while it runs | |
 | `git.push_force` | Push, Overwriting...: push over what the remote has, if that is still what was last fetched from it (`--force-with-lease`, never a plain force). Asks first | |
 | `git.log` | Show Log: list the commits of the branch that is checked out, newest first, each with its short name, its author, its day, and the branches at it | |
 | `git.file_history` | Show File History: list the commits that changed the file in front | |
