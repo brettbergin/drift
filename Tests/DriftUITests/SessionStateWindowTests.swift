@@ -204,6 +204,83 @@ struct SessionStateWindowTests {
         #expect(back.sideMode == mode)
     }
 
+    @Test("What the search panel was asking for is saved, comes back, and is looked for again")
+    func searchQuery() throws {
+        let files = try Files(["a.py", "b.py"])
+        let session = try EngineSession()
+        let window = controller(on: try EditorDocument.open(path: files.path("a.py"), in: session))
+        window.openFolder(try Workspace.open(path: files.root.path, in: session))
+        #expect(try #require(window.sessionWindow()).search == nil)
+        window.showSide(.search)
+        let panel = window.searchPanel
+        panel.field.stringValue = "line_1\\d\\b"
+        panel.replaceField.stringValue = "row"
+        panel.filesField.stringValue = "a.*"
+        panel.regexButton.isOn = true
+        panel.caseButton.isOn = true
+        let saved = try #require(window.sessionWindow())
+        #expect(saved.search == Session.Search(
+            pattern: "line_1\\d\\b", regex: true, caseSensitive: true, replacement: "row", files: "a.*"
+        ))
+
+        let again = try EngineSession()
+        let back = controller(on: try EditorDocument.open(path: files.path("a.py"), in: again))
+        let workspace = try Workspace.open(path: files.root.path, in: again)
+        try workspace.finishIndexing()
+        back.openFolder(workspace)
+        back.restore(saved)
+        let restored = back.searchPanel
+        #expect(restored.field.stringValue == "line_1\\d\\b")
+        #expect(restored.replaceField.stringValue == "row")
+        #expect(restored.filesField.stringValue == "a.*")
+        #expect(restored.regexButton.isOn && restored.caseButton.isOn && !restored.wordButton.isOn)
+        back.search.finish()
+        #expect(restored.summaryLabel.stringValue == "10 results in 1 file")
+        #expect(back.search.results.rows.count == 11)
+    }
+
+    @Test("A search panel that was not showing comes back with what it asked, and looks for it when it is shown")
+    func searchQueryAway() throws {
+        let files = try Files(["a.py"])
+        let session = try EngineSession()
+        let window = controller(on: try EditorDocument.open(path: files.path("a.py"), in: session))
+        window.openFolder(try Workspace.open(path: files.root.path, in: session))
+        window.searchPanel.field.stringValue = "return"
+        let saved = try #require(window.sessionWindow())
+        #expect(saved.side == nil)
+
+        let again = try EngineSession()
+        let back = controller(on: try EditorDocument.open(path: files.path("a.py"), in: again))
+        let workspace = try Workspace.open(path: files.root.path, in: again)
+        try workspace.finishIndexing()
+        back.openFolder(workspace)
+        back.restore(saved)
+        #expect(back.searchPanel.field.stringValue == "return")
+        #expect(back.search.results.rows.isEmpty)
+        back.showFindInFiles(nil)
+        back.search.finish()
+        #expect(back.searchPanel.summaryLabel.stringValue == "1 result in 1 file")
+    }
+
+    @Test("A search that comes back while the folder's files are still being gathered is looked for again when they are")
+    func searchQueryWhileGathering() throws {
+        let files = try Files((0..<300).map { "f\($0).py" })
+        var saved = Session.Window(folder: files.root.path, frame: Session.Frame(x: 0, y: 0, width: 900, height: 600))
+        saved.side = .search
+        saved.search = Session.Search(pattern: "return x")
+        let session = try EngineSession()
+        let back = controller(on: try EditorDocument.untitled(in: session))
+        // Not waited for: it may or may not be done by now.
+        back.openFolder(try Workspace.open(path: files.root.path, in: session))
+        back.restore(saved)
+        // Up to 30 s, and no longer than it takes.
+        let deadline = Date().addingTimeInterval(30)
+        while back.searchPanel.summaryLabel.stringValue != "300 results in 300 files", Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        #expect(back.searchPanel.summaryLabel.stringValue == "300 results in 300 files")
+    }
+
     @Test("A side that was put away stays away, whichever panel it had")
     func sideAway() throws {
         let files = try Files(["a.py"])

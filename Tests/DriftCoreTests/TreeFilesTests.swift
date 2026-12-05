@@ -366,6 +366,76 @@ struct TreeFilesTests {
         #expect(scratch.read("a.txt") == "a\n" && scratch.read("b.txt") == "b\n")
     }
 
+    // MARK: Several at once
+
+    @Test("Of several paths, the ones that are in none of the others")
+    func outermost() {
+        #expect(TreeFiles.outermost(["src/core/a.rs", "src", "docs/plan.md", "srcs/b.rs", "src/main.rs"]) == ["src", "docs/plan.md", "srcs/b.rs"])
+        #expect(TreeFiles.outermost(["a", "a"]) == ["a"], "and each once")
+        #expect(TreeFiles.outermost([]) == [])
+    }
+
+    // MARK: Duplicating
+
+    @Test("A copy is named for what it is a copy of, before the extension, and numbered from the second")
+    func copyNames() {
+        var taken: Set<String> = []
+        func name(_ name: String, folder: Bool = false) -> String {
+            TreeFiles.copyName(of: name, isFolder: folder) { taken.contains($0) }
+        }
+        #expect(name("notes.txt") == "notes copy.txt")
+        taken = ["notes copy.txt"]
+        #expect(name("notes.txt") == "notes copy 2.txt")
+        taken = ["notes copy.txt", "notes copy 2.txt"]
+        #expect(name("notes.txt") == "notes copy 3.txt")
+        #expect(name("Makefile") == "Makefile copy")
+        #expect(name("archive.tar.gz") == "archive.tar copy.gz")
+        #expect(name(".env") == ".env copy", "a name that is all extension has none")
+        #expect(name("v1.2", folder: true) == "v1.2 copy", "a folder has no extension")
+        taken = ["v1.2 copy"]
+        #expect(name("v1.2", folder: true) == "v1.2 copy 2")
+    }
+
+    @Test("Duplicate copies a file beside itself, and the next copy has a number")
+    func duplicate() throws {
+        let scratch = try Scratch(["docs/plan.md": "plan\n", "notes.txt": "notes\n"])
+        let files = scratch.files
+        #expect(try files.duplicate("docs/plan.md") == "docs/plan copy.md")
+        #expect(scratch.read("docs/plan copy.md") == "plan\n")
+        #expect(scratch.read("docs/plan.md") == "plan\n", "what was copied stays")
+        try scratch.write("changed\n", to: "docs/plan.md")
+        #expect(try files.duplicate("docs/plan.md") == "docs/plan copy 2.md")
+        #expect(scratch.read("docs/plan copy 2.md") == "changed\n")
+        #expect(scratch.read("docs/plan copy.md") == "plan\n", "the first copy is not written over")
+        #expect(try files.duplicate("notes.txt") == "notes copy.txt")
+        #expect(scratch.trashed.isEmpty)
+    }
+
+    @Test("Duplicate copies a folder with everything in it")
+    func duplicateFolder() throws {
+        let scratch = try Scratch(["src/core/a.rs": "a\n", "src/main.rs": "main\n"])
+        let files = scratch.files
+        #expect(try files.duplicate("src") == "src copy")
+        #expect(scratch.isFolder("src copy"))
+        #expect(scratch.read("src copy/core/a.rs") == "a\n")
+        #expect(scratch.read("src copy/main.rs") == "main\n")
+        #expect(scratch.read("src/core/a.rs") == "a\n")
+        #expect(try files.duplicate("src") == "src copy 2")
+        #expect(try files.duplicate("src/core") == "src/core copy")
+        #expect(scratch.read("src/core copy/a.rs") == "a\n")
+    }
+
+    @Test("Nothing is duplicated that is not there, or is not in the folder")
+    func duplicateNothing() throws {
+        let scratch = try Scratch(["notes.txt": "notes\n"])
+        let files = scratch.files
+        #expect(problem { _ = try files.duplicate("gone.txt") } == .missing("gone.txt"))
+        #expect(problem { _ = try files.duplicate("") } == .outside)
+        #expect(problem { _ = try files.duplicate("../outside") } == .outside)
+        #expect(problem { _ = try files.duplicate(scratch.root + "/notes.txt") } == .outside)
+        #expect(!scratch.exists("notes copy.txt"))
+    }
+
     // MARK: Files from somewhere else
 
     @Test("A file from outside is copied in, and what it was copied from stays")

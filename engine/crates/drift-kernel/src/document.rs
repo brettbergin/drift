@@ -30,7 +30,7 @@ const MOST_ACROSS_BYTES: usize = 4 * 1024 * 1024;
 use crate::syntax::DocSyntax;
 use crate::viewport::{
     FOLD_CAN, FOLD_FOLDED, FOLD_NONE, MARK_BRACKET, MARK_ERROR, MARK_FOUND, MARK_HINT, MARK_INFO,
-    MARK_WARNING, Viewport,
+    MARK_KEPT, MARK_WARNING, Viewport,
 };
 
 /// The file a document is saved to.
@@ -464,8 +464,9 @@ impl Document {
 
     /// Marks `viewport`'s lines: the bracket by the caret of view
     /// number `view` and its partner, whatever `highlights` picks out,
-    /// each slot in a kind of its own, and what a language server found
-    /// wrong, by how bad it is.
+    /// each slot in a kind of its own, what this document's find is
+    /// kept to, and what a language server found wrong, by how bad it
+    /// is.
     pub fn mark(&self, viewport: &mut Viewport, view: usize, highlights: &[(u8, &Highlight)]) {
         let mut marked: Vec<(Range<usize>, u8)> = Vec::new();
         if let Some((near, partner)) = self.caret_brackets(view) {
@@ -494,6 +495,13 @@ impl Document {
             self.mark_across(viewport, &across, &mut marked);
         }
         let shown = viewport.byte_range();
+        // What this document's find is kept to, shaded for as long as
+        // it is kept.
+        for stretch in self.buffer.tracked(LAYER_FIND) {
+            if stretch.start < shown.end && shown.start < stretch.end {
+                marked.push((stretch.clone(), MARK_KEPT));
+            }
+        }
         for (range, found) in self.problems_here() {
             let kind = match found.diagnostic.severity {
                 Severity::Error => MARK_ERROR,

@@ -22,6 +22,46 @@ extension EditorWindowController {
         findBar.onStep = { [weak self] backward in self?.stepFind(backward: backward) }
         findBar.onReplace = { [weak self] all in self?.replaceFound(all: all) }
         findBar.onClose = { [weak self] in self?.hideFind(nil) }
+        findBar.onHistory = { [weak self] older in self?.stepFindHistory(older: older) ?? false }
+    }
+
+    /// The up arrow in the find field, or with false the down arrow:
+    /// puts what was looked for before, or after, in the field and
+    /// looks for it. False with nothing to put there.
+    private func stepFindHistory(older: Bool) -> Bool {
+        let shown = findBar.field.stringValue
+        guard let text = older ? histories.find.older(than: shown) : histories.find.newer(than: shown) else {
+            return false
+        }
+        findBar.field.stringValue = text
+        findChanged()
+        return true
+    }
+
+    /// Lets go of what Find in Selection kept to, in the document it
+    /// was turned on in, and turns its switch off.
+    private func letGoOfFindSelection() {
+        guard find.inSelection else { return }
+        // In the document it was kept in, if that is still open here.
+        let kept = tabs.first { $0.id == findKeptIn }?.document ?? editorDocument
+        find.letGoOfSelection(in: kept)
+        findKeptIn = nil
+        findBar.selectionButton.isOn = false
+    }
+
+    /// Find in Selection is about one document: when another is what
+    /// the pane with the keyboard shows, it is turned off, and what it
+    /// kept to is let go of and no longer shaded. The bar then looks
+    /// through all of whatever is showing.
+    func findFollowsDocument() {
+        guard find.inSelection, let keptIn = findKeptIn, keptIn != editorDocument.id else { return }
+        letGoOfFindSelection()
+        // What the bar looks for is picked out everywhere again.
+        if !findBar.isHidden, !find.pattern.isEmpty, find.problem == nil {
+            find.highlight(in: editorDocument)
+            redrawEditors()
+            onHighlightChange?()
+        }
     }
 
     /// Shows the find bar, with the keyboard in it. What is selected on
@@ -52,6 +92,10 @@ extension EditorWindowController {
     /// was found stays selected; nothing is picked out any more.
     @objc public func hideFind(_: Any?) {
         guard !findBar.isHidden else { return }
+        histories.foundInDocument(find.pattern)
+        // The shade goes with the bar: Find Next, with the bar away,
+        // looks through all of the document.
+        letGoOfFindSelection()
         findBar.isHidden = true
         findBarHeight?.constant = 0
         window?.makeFirstResponder(editor)
@@ -68,8 +112,9 @@ extension EditorWindowController {
             // there is nothing to keep to, and it stays off.
             if findBar.selectionButton.isOn {
                 findBar.selectionButton.isOn = find.keepToSelection(in: editorDocument)
+                findKeptIn = find.inSelection ? editorDocument.id : nil
             } else {
-                find.letGoOfSelection(in: editorDocument)
+                letGoOfFindSelection()
             }
         }
         find.pattern = findBar.field.stringValue
@@ -99,6 +144,7 @@ extension EditorWindowController {
             return
         }
         find.next(in: editorDocument, backward: backward)
+        histories.foundInDocument(find.pattern)
         // Stepping through the bar's matches is using the bar: what it
         // looks for is what is picked out, over the search panel's.
         if !findBar.isHidden, find.problem == nil {
@@ -128,6 +174,7 @@ extension EditorWindowController {
 
     private func replaceFound(all: Bool) {
         find.replacement = findBar.replaceField.stringValue
+        histories.foundInDocument(find.pattern)
         if all {
             find.replaceAll(in: editorDocument)
         } else {

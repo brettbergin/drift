@@ -144,7 +144,9 @@ struct TreeFilesWindowTests {
     func menuOnARow() throws {
         let fixture = try sample()
         let menu = fixture.tree.contextMenu(at: try fixture.point(of: "README.md"))
-        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["New File", "New Folder", "-", "Rename...", "Move to Trash"])
+        #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == [
+            "New File", "New Folder", "-", "Rename...", "Duplicate", "Move to Trash", "-", "Reveal in Finder",
+        ])
         #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.isEnabled })
         #expect(fixture.tree.tree.selected?.path == "README.md")
         #expect(fixture.controller.tabs.count == 1 && fixture.controller.currentTab.path == nil, "and opens nothing")

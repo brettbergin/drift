@@ -1305,10 +1305,14 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                     selectedRects.append(rect)
                 }
 
-                for mark in UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count)) {
-                    let start = offset(of: UInt64(mark.start), on: shapedLine)
-                    let end = offset(of: UInt64(mark.end), on: shapedLine)
-                    draw(mark, in: CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight), context)
+                // What a find is kept to first: it lies under the rest.
+                let marks = UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count))
+                for kept in [true, false] {
+                    for mark in marks where (Int32(mark.kind) == DRIFT_MARK_KEPT) == kept {
+                        let start = offset(of: UInt64(mark.start), on: shapedLine)
+                        let end = offset(of: UInt64(mark.end), on: shapedLine)
+                        draw(mark, in: CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight), context)
+                    }
                 }
 
                 context.textPosition = CGPoint(x: lineX, y: baseline)
@@ -1436,7 +1440,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                         selectedRects.append(rect)
                     }
 
-                    for mark in marks {
+                    // What a find is kept to first, under the rest.
+                    let layered = marks.filter { Int32($0.kind) == DRIFT_MARK_KEPT }
+                        + marks.filter { Int32($0.kind) != DRIFT_MARK_KEPT }
+                    for mark in layered {
                         // The part of the mark on this row.
                         let from = max(Int(mark.start), columns.lowerBound)
                         let to = min(Int(mark.end), columns.upperBound)
@@ -1725,6 +1732,13 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         let kind = Int32(mark.kind)
         if kind == DRIFT_MARK_BRACKET {
             drawBracketMark(cells, in: context)
+            return
+        }
+        if kind == DRIFT_MARK_KEPT {
+            // What a find is kept to: shaded the whole height of its
+            // line, so that lines of it one under another are one block.
+            context.setFillColor(theme.keptMark.cgColor)
+            context.fill(cells)
             return
         }
         if kind >= DRIFT_MARK_ERROR {
