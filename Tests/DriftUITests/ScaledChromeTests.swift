@@ -6,8 +6,8 @@ import Testing
 /// View > Increase and Decrease Font Size make the side of a window, its
 /// tabs, and its status line bigger and smaller with the editor's text,
 /// by as much: the tree and every panel that takes its place, the tab
-/// bar, and the status line's words, update button, and pins. The find
-/// bar keeps its size.
+/// bar, the breadcrumbs, and the status line's words, update button,
+/// and pins. The find bar keeps its size.
 @MainActor
 @Suite("The side, the tabs, and the status line grow with the text")
 struct ScaledChromeTests {
@@ -130,6 +130,50 @@ struct ScaledChromeTests {
         #expect(controller.grid.frame.maxY == top - 28)
         #expect(bar.tabFrames().allSatisfy { $0.width == 180 })
         #expect(bar.titleFont(for: bar.items[0]).pointSize == 11.5)
+    }
+
+    @Test("The breadcrumbs grow: taller, their words bigger, and a click finds the crumb drawn there")
+    func breadcrumbs() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let folder = try TestFolder(["src/greet.py": "class Greeter:\n    def greet(self):\n        pass\n"])
+        let (controller, session) = try controller()
+        try session.configureSyntax(
+            packs: root.appendingPathComponent("packs"), grammars: root.appendingPathComponent("build/grammars")
+        )
+        let workspace = try Workspace.open(path: folder.path, in: session)
+        try workspace.finishIndexing()
+        controller.openFolder(workspace)
+        controller.openFile("src/greet.py")
+        try controller.editorDocument.finishParsing()
+        controller.goTo(TextPosition(line: 2, column: 8))
+        let window = try #require(controller.window)
+        window.layoutIfNeeded()
+        let bar = controller.breadcrumbBar
+        #expect(bar.crumbs.map(\.title) == ["src", "greet.py", "Greeter", "greet"])
+        let top = controller.grid.frame.maxY + bar.frame.height
+        #expect(bar.frame.height == 22)
+        #expect(bar.titleFont.pointSize == 11)
+        let before = bar.crumbFrames()
+
+        controller.theme = big
+        window.layoutIfNeeded()
+        #expect(bar.barHeight == 33)
+        #expect(bar.frame.height == 33)
+        #expect(controller.grid.frame.maxY == top - 33, "the panes give it the room")
+        #expect(bar.titleFont.pointSize == 16.5)
+        let frames = bar.crumbFrames()
+        try #require(frames.count == 4)
+        #expect(frames[0].minX == before[0].minX * 1.5, "\(frames[0]) \(before[0])")
+        #expect(frames[2].width > before[2].width * 1.4, "wider with its words: \(frames[2]) \(before[2])")
+        // Where Greeter is drawn now.
+        bar.click(at: middle(frames[2]))
+        #expect(try controller.editorDocument.info().caret == TextPosition(line: 0, column: 6))
+
+        controller.theme = plain
+        window.layoutIfNeeded()
+        #expect(bar.frame.height == 22)
+        #expect(bar.titleFont.pointSize == 11)
     }
 
     @Test("The search panel grows: wider, its fields, buttons, words, and rows")

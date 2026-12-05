@@ -19,3 +19,11 @@ abstract class Shape implements Named {
 }
 
 const limit = 10 as const;
+
+const MAX_SIZE = 42;
+
+function scale(value: number, MAX_SIZE: number): number {
+  return value * MAX_SIZE;
+}
+
+console.log(MAX_SIZE);

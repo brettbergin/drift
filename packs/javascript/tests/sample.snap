@@ -109,3 +109,29 @@ const view = <div className="app">{text}</div>;
                                        ^^^ punctuation
                                           ^^^ tag
                                              ^^ punctuation
+
+function scale(value, MAX_SIZE) {
+^^^^^^^^ keyword
+         ^^^^^ function
+              ^ punctuation
+               ^^^^^ variable
+                    ^ punctuation
+                      ^^^^^^^^ variable
+                              ^ punctuation
+                                ^ punctuation
+  return value * MAX_SIZE;
+  ^^^^^^ keyword
+         ^^^^^ variable
+               ^ operator
+                 ^^^^^^^^ variable
+                         ^ punctuation
+}
+^ punctuation
+
+console.log(MAX_SIZE);
+^^^^^^^ variable
+       ^ punctuation
+        ^^^ function
+           ^ punctuation
+            ^^^^^^^^ constant
+                    ^^ punctuation

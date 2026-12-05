@@ -49,19 +49,35 @@ fn lines_meant(document: &Document, view: usize, line: Option<u64>) -> Vec<usize
     }
 }
 
-/// Folds what a line starts, or the innermost thing it is in. A cursor
-/// in what is put away goes to the end of the line it is folded under.
+/// Folds what a line starts, or the innermost thing it is in; or, if
+/// that is folded already, the innermost thing around it that is not,
+/// so that folding again and again folds further and further out. A
+/// cursor in what is put away goes to the end of the line it is folded
+/// under.
 fn fold_at(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let FoldArgs { target, line } = parse(args)?;
     let (document, view) = engine.target(&target)?;
     document.buffer.set_current_view(view);
     for line in lines_meant(document, view, line) {
-        if let Some(fold) = document.fold_around(line) {
+        let mut fold = document.fold_around(line);
+        while let Some(folded) = fold.filter(|fold| is_folded_under(document, view, fold.line)) {
+            fold = document.fold_outside(folded.line);
+        }
+        if let Some(fold) = fold {
             document.buffer.fold(fold.line, fold.last);
         }
     }
     document.buffer.cursors_out_of_hidden();
     Ok(document.change(view, false))
+}
+
+/// Whether view number `view` has something folded under `line`.
+fn is_folded_under(document: &Document, view: usize, line: usize) -> bool {
+    document
+        .buffer
+        .folds_of(view)
+        .iter()
+        .any(|&(start, _)| start == line)
 }
 
 /// Shows what is folded under a line; or, for a line that is itself

@@ -498,6 +498,23 @@ struct GitTests {
         #expect(try fixture.git("branch", "--list").contains("later"))
     }
 
+    @Test("A remote's branch says which remote it is on, and its name there, when the remote's own name has a / in it")
+    func branchOfARemoteWithASlashInItsName() throws {
+        let (fixture, git, workspace) = try opened()
+        let bare = fixture.top.appendingPathComponent("team-origin.git").path
+        try fixture.git("init", "-q", "--bare", "-b", "main", bare)
+        try fixture.git("remote", "add", "team/origin", bare)
+        try fixture.git("push", "-q", "team/origin", "main:their/idea")
+        let listed = try answered(git) { try git.branches(in: workspace, then: $0) }.get()
+        let theirs = try #require(listed.first { $0.remote })
+        #expect(theirs.name == "team/origin/their/idea")
+        #expect(theirs.remoteName == "team/origin")
+        #expect(theirs.nameOnRemote == "their/idea")
+        let here = try #require(listed.first { !$0.remote })
+        #expect(here.remoteName == nil)
+        #expect(here.nameOnRemote == "main", "a branch here is named as it is")
+    }
+
     @Test("The log comes with the shape of its graph; blame and the reflog come as lines")
     func history() throws {
         let (fixture, git, workspace) = try opened()

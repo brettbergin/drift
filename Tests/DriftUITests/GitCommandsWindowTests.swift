@@ -148,6 +148,24 @@ struct GitCommandsWindowTests {
         #expect(controller.statusText.hasPrefix("Switched to their/idea   "), "\(controller.statusText)")
     }
 
+    @Test("A branch of a remote whose own name has a / in it is checked out by the branch's name alone")
+    func switchingToABranchOfARemoteWithASlashInItsName() throws {
+        let (controller, folder) = try window { folder in
+            let bare = folder.top.appendingPathComponent("team-origin.git").path
+            try folder.git("init", "-q", "--bare", "-b", "main", bare)
+            try folder.git("remote", "add", "team/origin", bare)
+            try folder.git("push", "-q", "team/origin", "main:idea")
+        }
+        let listed = try choices(controller) { $0.switchBranch(nil) }
+        #expect(listed.map(\.title) == ["team/origin/idea"])
+        try #require(listed.count == 1)
+        listed[0].run()
+        try settle(controller)
+        #expect(try current(folder) == "idea", "the remote is team/origin, not team")
+        #expect(controller.gitStatus?.head.upstream == "team/origin/idea")
+        #expect(controller.statusText.hasPrefix("Switched to idea   "), "\(controller.statusText)")
+    }
+
     @Test("New Branch asks for a name, makes the branch where the checkout is, and checks it out")
     func newBranch() throws {
         let (controller, folder) = try window()
@@ -302,6 +320,41 @@ struct GitCommandsWindowTests {
         try settle(controller)
         #expect(try remoteMain(folder) == (try folder.head()))
         #expect(controller.statusText.hasPrefix("Pushed main   "), "\(controller.statusText)")
+    }
+
+    @Test("While a fetch, a pull, or a push runs the status line says so, through typing, until it is done or refused")
+    func remoteRunning() throws {
+        let (controller, folder) = try window { folder in
+            try origin(folder)
+            try someoneElsePushes(folder, "theirs.txt", "theirs\n")
+        }
+        controller.openFile("a.txt")
+        try settle(controller)
+        controller.fetch(nil)
+        #expect(controller.statusText.hasPrefix("Fetching...   "), "\(controller.statusText)")
+        // Typing takes away what was said, not what is running.
+        controller.editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(controller.statusText.hasPrefix("Fetching...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(controller.statusText.hasPrefix("Fetched   "), "\(controller.statusText)")
+        #expect(!controller.statusText.contains("Fetching"), "\(controller.statusText)")
+        controller.pull(nil)
+        #expect(controller.statusText.hasPrefix("Pulling...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(controller.statusText.hasPrefix("Pulled   "), "\(controller.statusText)")
+        try folder.write("b.txt", "b, mine\n")
+        try folder.commit("mine")
+        controller.push(nil)
+        #expect(controller.statusText.hasPrefix("Pushing main...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(controller.statusText.hasPrefix("Pushed main   "), "\(controller.statusText)")
+        // Refused: what git said is said, and nothing runs.
+        try folder.git("remote", "remove", "origin")
+        controller.pull(nil)
+        #expect(controller.statusText.hasPrefix("Pulling...   "), "\(controller.statusText)")
+        try settle(controller)
+        #expect(!controller.statusText.contains("Pulling..."), "\(controller.statusText)")
+        #expect(!controller.statusText.hasPrefix("Pulled"), "\(controller.statusText)")
     }
 
     @Test("A branch that follows nothing is pushed to one of its name, which it then follows")

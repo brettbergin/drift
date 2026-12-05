@@ -142,6 +142,7 @@ fn what_a_pack_leaves_out_has_a_sensible_value() {
     assert_eq!(c.queries.highlights, vec!["highlights.scm".to_string()]);
     assert_eq!(c.queries.injections, vec!["injections.scm".to_string()]);
     assert_eq!(c.queries.tags, vec!["tags.scm".to_string()]);
+    assert_eq!(c.queries.locals, vec!["locals.scm".to_string()]);
     let tsx = packs.pack("tsx").unwrap();
     assert_eq!(
         tsx.queries.highlights,

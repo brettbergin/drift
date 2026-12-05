@@ -12,6 +12,7 @@ packs/python/
     injections.scm     where another language starts (optional)
     tags.scm           what a file defines (optional)
     folds.scm          what folds where indentation does not say (optional)
+    locals.scm         where names are declared and used (optional)
   flow.toml            its sources and sinks, for flow (optional; flow.md)
   tests/
     sample.py          a sample, named as such a file would be
@@ -165,6 +166,31 @@ tree does not nest the way the outline should, say the level with a
 number on the end: Markdown's headings are `@definition.heading.1` to
 `.6`. What two patterns both find is what the first says it is, so put
 a method before any function.
+
+## Where names are declared
+
+`locals.scm` lets a use of a name be colored as what it names: a use of
+a parameter as the parameter, whatever the name looks like, while the
+same name outside its function is what its spelling makes it. It is
+tree-sitter's usual locals query. `@local.scope` is a stretch that what
+is declared in it does not leave, `@local.definition` declares a name
+(`@local.definition.function` and the like are the same to drift), and
+`@local.reference` is a use:
+
+```
+[(function_definition) (lambda)] @local.scope
+(parameters (identifier) @local.definition)
+(identifier) @local.reference
+```
+
+A use of a name declared before it, in a scope it is in, takes the
+color the highlights query gives the declaration; a use of anything
+else keeps its own. A highlights pattern with `(#is-not? local)` (a
+builtin's name) is left out for a name that is local. What is declared
+outside every scope is not looked at, and nor is a declaration more
+than 16 KB above what is being colored: colors are found for what is
+on screen, and that is how far up drift looks for what a name there
+was declared as.
 
 ## What folds
 

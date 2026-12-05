@@ -1,7 +1,8 @@
-; From tree-sitter-python (MIT), with one change: the pattern for an
-; attribute is ahead of the patterns for calls. Where two patterns take
+; From tree-sitter-python (MIT), with two changes. The pattern for an
+; attribute is ahead of the patterns for calls: where two patterns take
 ; the same node the later one wins, and a method that is called is a
-; function before it is a property.
+; function before it is a property. And patterns for parameters are
+; added at the end.
 
 ; Identifier naming conventions
 
@@ -141,3 +142,18 @@
   "match"
   "case"
 ] @keyword
+
+; Parameters (drift's). Last, so that a parameter is one whatever its
+; name looks like.
+
+(parameters (identifier) @variable.parameter)
+(lambda_parameters (identifier) @variable.parameter)
+(typed_parameter (identifier) @variable.parameter)
+(default_parameter name: (identifier) @variable.parameter)
+(typed_default_parameter name: (identifier) @variable.parameter)
+(parameters (list_splat_pattern (identifier) @variable.parameter))
+(parameters (dictionary_splat_pattern (identifier) @variable.parameter))
+(lambda_parameters (list_splat_pattern (identifier) @variable.parameter))
+(lambda_parameters (dictionary_splat_pattern (identifier) @variable.parameter))
+(typed_parameter (list_splat_pattern (identifier) @variable.parameter))
+(typed_parameter (dictionary_splat_pattern (identifier) @variable.parameter))
