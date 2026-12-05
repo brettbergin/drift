@@ -157,8 +157,9 @@ added goes.
 **Any command the engine has can be sent**: the ones the menus, the
 keys, and the tests use. `drift ctl commands.list` lists them. They
 are named `doc.*`, `edit.*`, `cursor.*`, `find.*`, `fold.*`,
-`workspace.*`, `search.*`, `symbols.*`, `syntax.*`, `lsp.*`, `git.*`,
-`flow.*`, and take and give what they take and give inside drift.
+`mark.*`, `workspace.*`, `search.*`, `symbols.*`, `syntax.*`, `lsp.*`,
+`git.*`, `flow.*`, and take and give what they take and give inside
+drift.
 
 - A command names what it acts on by number: a document (`doc`), a
   folder (`workspace`), a look. `app.windows` gives the numbers of
@@ -171,7 +172,8 @@ are named `doc.*`, `edit.*`, `cursor.*`, `find.*`, `fold.*`,
   which is for tests and holds every window up while it waits.
 - A command that would lose work that is in no commit does nothing
   and answers with the question to ask, saying what would be lost.
-  Sent again with `"confirmed": true`, it is done.
+  Sent again with `"confirmed": true`, it is done. So does `lsp.apply`
+  with an edit that deletes a file or puts one over another.
 - A document made with `doc.new` or `doc.open` here is in the engine
   and in no window. `app.open` is what puts a file in a window.
 
