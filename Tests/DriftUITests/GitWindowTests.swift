@@ -294,6 +294,45 @@ struct GitWindowTests {
         try folder.write("src/c.txt", "c, changed\n")
     }
 
+    @Test("The tree marks each file that has changed and each folder holding one, in the look's change colours, and follows the repository")
+    func treeMarks() throws {
+        let (controller, folder) = try window { folder in
+            try severalChanges(folder)
+            try folder.write("fresh/one.txt", "one\n")
+        }
+        let tree = controller.fileTree
+        tree.tree.expand(["src", "fresh"])
+        func marks() -> [String: String] {
+            Dictionary(uniqueKeysWithValues: tree.tree.rows.indices.map { index in
+                (tree.tree.rows[index].entry.path, tree.mark(ofRow: index).map { "\($0)" } ?? "-")
+            })
+        }
+        #expect(marks() == [
+            "a.txt": "modified", "b.txt": "modified", "new.txt": "added",
+            "src": "modified", "src/c.txt": "modified",
+            "fresh": "added", "fresh/one.txt": "added",
+        ])
+        #expect(tree.markColor(ofRow: try #require(tree.tree.rows.firstIndex { $0.entry.path == "new.txt" })) == tree.theme.changeMarks[0])
+        #expect(tree.markColor(ofRow: try #require(tree.tree.rows.firstIndex { $0.entry.path == "a.txt" })) == tree.theme.changeMarks[1])
+        // Committed: nothing has changed.
+        try folder.git("add", "-A")
+        try folder.commit("everything")
+        controller.reloadFolder()
+        try settle(controller)
+        #expect(Set(marks().values) == ["-"], "\(marks())")
+        // A file that is gone has no row: its folder says so.
+        try FileManager.default.removeItem(atPath: folder.path("src/c.txt"))
+        try folder.write("src/d.txt", "d\n")
+        try folder.git("add", "-A")
+        try folder.commit("d for c")
+        try FileManager.default.removeItem(atPath: folder.path("src/d.txt"))
+        controller.reloadFolder()
+        try settle(controller)
+        #expect(marks()["src"] == "deleted", "\(marks())")
+        #expect(tree.markColor(ofRow: try #require(tree.tree.rows.firstIndex { $0.entry.path == "src" })) == tree.theme.changeMarks[2])
+        #expect(marks()["a.txt"] == "-")
+    }
+
     @Test("Show Changes puts what has changed down the side: what is staged, then what is not")
     func showingChanges() throws {
         let (controller, _) = try window(severalChanges)
