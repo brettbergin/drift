@@ -34,7 +34,9 @@ public struct FeatureMark: Equatable, Sendable {
     public static func byLine(_ listed: JSONValue) -> [UInt64: FeatureMark] {
         var marks: [UInt64: FeatureMark] = [:]
         for mark in listed["marks"]?.array ?? [] {
-            guard let number = mark["line"]?.number, let line = UInt64(exactly: number) else { continue }
+            // Flow's marks of its path are drawn as flow's.
+            guard mark["owner"]?.string != FlowMarks.owner, let number = mark["line"]?.number, let line = UInt64(exactly: number)
+            else { continue }
             let note = mark["note"]?.string ?? ""
             if var there = marks[line] {
                 if !note.isEmpty { there.note = there.note.isEmpty ? note : there.note + "\n" + note }
