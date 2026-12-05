@@ -133,7 +133,9 @@ fn a_place_asked_about_before_the_server_has_said_how_it_counts_is_still_counted
         "name": "f", "kind": 12, "uri": project.uri("b.demo"),
         "range": range(1, 6, 1, 9), "selectionRange": range(1, 6, 1, 9),
     });
-    let calls = run(
+    // Its answer may come with the hover's; that it was sent, and how,
+    // is looked for below.
+    run(
         &mut engine,
         "lsp.incoming_calls",
         json!({"server": 1, "item": item}),
@@ -147,7 +149,6 @@ fn a_place_asked_about_before_the_server_has_said_how_it_counts_is_still_counted
         (&json!(10), &json!(13)),
         "{got}"
     );
-    answer(&mut engine, &calls);
     let sent = project.sent_of(&mut engine, "textDocument/hover", 1);
     assert_eq!(
         sent[0]["params"]["position"],

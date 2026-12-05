@@ -461,17 +461,10 @@ impl Languages {
         loaded
     }
 
-    /// The language something inside a file calls `name`: a pack's name,
-    /// or what a modeline would call it, or an extension of its files.
-    /// A code block marked `py` is Python.
+    /// The language something inside a file calls `name`: any name
+    /// [`Packs::named`] knows it by. A code block marked `py` is Python.
     pub fn named(&mut self, name: &str) -> Option<Arc<Language>> {
-        let name = name.trim().to_lowercase();
-        let pack = self.packs.pack(&name).or_else(|| {
-            self.packs.all().iter().find(|pack| {
-                pack.detect.modes.contains(&name) || pack.detect.extensions.contains(&name)
-            })
-        })?;
-        let name = pack.name.clone();
+        let name = self.packs.named(name)?.name.clone();
         self.get(&name)
     }
 

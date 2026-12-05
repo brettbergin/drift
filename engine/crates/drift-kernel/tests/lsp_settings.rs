@@ -214,6 +214,35 @@ fn a_folders_own_settings_are_laid_over_yours() {
 }
 
 #[test]
+fn what_a_pack_keeps_for_its_server_is_under_yours_and_yours_under_the_folders() {
+    let project = Project::new(&asking(json!([{"section": "demo"}])), &[("a.demo", A)]);
+    // The pack's own settings for the server it names.
+    let pack = project.top.join("packs/demo/language.toml");
+    let mut said = fs::read_to_string(&pack).unwrap();
+    said.push_str(
+        "\n[lsp.servers.settings.demo]\nstrict = false\nfrom_pack = 1\n\n[lsp.servers.settings.demo.lint]\nlevel = 1\nkeep = true\n",
+    );
+    fs::write(&pack, said).unwrap();
+    write_folders(&project, "[servers.fake.settings.demo.lint]\nlevel = 9\n");
+    let mut engine = project.engine();
+    configure(&project, &mut engine, MINE);
+    project.open(&mut engine, "a.demo");
+    let whole = json!({"demo": {
+        "strict": true,
+        "from_pack": 1,
+        "lint": {"level": 9, "keep": true, "select": ["a", "b"]},
+    }});
+    let answers = project.answers(&mut engine, 1);
+    assert_eq!(answers[0]["result"], json!([whole["demo"]]));
+    // And all of it is the server's options when it starts, and what
+    // it is told.
+    let started = project.sent_of(&mut engine, "initialize", 1);
+    assert_eq!(started[0]["params"]["initializationOptions"], whole);
+    let told = project.sent_of(&mut engine, "workspace/didChangeConfiguration", 1);
+    assert_eq!(told[0]["params"]["settings"], whole);
+}
+
+#[test]
 fn a_folders_settings_apply_with_no_settings_file_of_your_own() {
     let project = Project::new(
         &asking(json!([{"section": "demo.lint.level"}])),

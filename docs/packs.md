@@ -33,6 +33,7 @@ prefixes = ["Dockerfile."]            # how a name can begin
 interpreters = ["python", "python3"]  # what a #! line can run
 modes = ["python"]                    # what a vim or emacs modeline says
 first_line = ["<?xml"]                # how the text can begin
+aliases = ["py3"]                     # what else a fence can call it
 
 [comment]
 line = "#"
@@ -52,7 +53,11 @@ symbol = "tree_sitter_python"         # this is the default
 ```
 
 Only `name` is needed. A file is known by its whole name, then how its
-name begins, then its extension, then how its text begins. A pack with
+name begins, then its extension, then how its text begins. Where a
+folder is gone through without opening its files (counting its
+languages, its symbols, a flow look), only a name with no extension
+(`bin/deploy`) is read for how it begins: its `#!` line, a modeline,
+or `first_line`. A pack with
 no grammar still names its files and comments; its text gets the colors
 any text has. `hidden = true` is for a pack no file is by itself, which
 another pack brings in.
@@ -111,7 +116,16 @@ install = "npm install -g pyright"
 name = "pylsp"
 command = ["pylsp"]
 install = "pip install python-lsp-server"
+
+[lsp.servers.settings.pylsp.plugins.pycodestyle]   # optional: settings
+enabled = false                                    # for the server above
 ```
+
+A server's `settings` are given to it as its options when it starts
+(`initializationOptions`), and when it asks for its configuration it is
+answered from them by section: `pylsp.plugins` is the table under
+`pylsp` and then `plugins`, no section is all of them, and a section
+that is not there is answered with nothing.
 
 The program is looked for in the project (`node_modules/.bin`,
 `.venv/bin`, `venv/bin`) and then on your shell's search path. Given
@@ -119,6 +133,40 @@ with a folder (`"tools/bin/server"`), it is that file, from the
 project's root. Two packs that name the same command share one running
 server, which is how TypeScript, TSX, and JavaScript are one. A pack
 no file is in by itself names none.
+
+A code block in Markdown, or any language named inside another, is
+found by any name the pack answers to, in any case: its own, then an
+alias, a modeline's name, an extension, a `#!` program. So `py`,
+`python3`, and `golang` need no alias, and the C pack's `cpp` colors
+C++ as C. `syntax.languages` lists each pack's `names`.
+
+## Kinds of project
+
+A pack can declare kinds of project, which a folder's profile then
+finds as it finds the kinds read in code (Python, Node, Rust, Go,
+Swift, Make, Docker):
+
+```toml
+[[project]]
+kind = "cmake"
+markers = ["CMakeLists.txt"]          # any of these makes a folder one
+runtime = [".cmake-version"]          # first line of the first there
+environment = ["build"]               # first folder there
+tasks = [
+  { name = "build", command = "cmake -B build && cmake --build build" },
+  { name = "test", command = "ctest --test-dir build", when = ["CTestTestfile.cmake"] },
+]
+```
+
+Only `kind` and `markers` are needed; `manager` names what manages its
+packages. A task with `when` is offered
+only if one of those files is in the project's folder. Every name is a
+file's or folder's name in the project's folder, never a path. A
+folder under the root with a marker is a project of its own, and a
+file's language server starts in the nearest folder above it that is a
+project of any kind. Where the code already found a kind in a folder,
+a pack's detector of the same kind adds nothing there: the code is for
+the kinds whose files need reading.
 
 ## Queries
 

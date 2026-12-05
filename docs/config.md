@@ -62,6 +62,10 @@ typeCheckingMode = "strict"
   it by name (`workspace/configuration`, a section such as
   `python.analysis`) it is answered with that part. A server with no
   settings is told there are none.
+- A language's pack may keep settings for its server too
+  ([packs.md](packs.md)). Yours are laid over those, a setting at a
+  time, and all of it is also given to the server as its options when
+  it starts.
 - A folder can have settings of its own, in `.drift/servers.toml`,
   written the same way (`[servers.<name>.settings]`). They are laid
   over yours a setting at a time for the servers of that folder, and

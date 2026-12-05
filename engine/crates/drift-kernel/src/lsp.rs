@@ -18,8 +18,10 @@
 //! it was found in, so that it moves as the text does until the server
 //! says again.
 //!
-//! A server has settings: yours, from drift's settings file, and over
-//! them a folder's own, from its `.drift/servers.toml`. It is told all
+//! A server has settings: what its pack keeps for it, yours over
+//! those, from drift's settings file, and over them a folder's own,
+//! from its `.drift/servers.toml`. It is given them as its options when
+//! it starts. It is told all
 //! of them when it starts and when they change, and answered from them
 //! when it asks. Yours can also say how it is started, instead of how
 //! its pack says; a folder's cannot, so that opening a folder does not
@@ -403,7 +405,11 @@ struct Server {
     /// How your settings said to start it, if it was started that way
     /// and not as its pack says.
     overridden: Option<Vec<String>>,
-    /// Its settings, as it was last told them. Null for none.
+    /// What its pack keeps as its settings; null for none. Yours and
+    /// the folder's are laid over these.
+    pack: Value,
+    /// Its settings, as it was last told them: its pack's, yours over
+    /// those, and the folder's over yours. Null for none.
     settings: Value,
     client: Client,
     /// The documents it has been shown.
@@ -638,6 +644,7 @@ fn spawn(
     arguments: &[String],
     root: &Path,
     folders: &[PathBuf],
+    settings: &Value,
 ) -> std::io::Result<Client> {
     // What it runs with: the folders its own program was looked for
     // in, so that a script finds the interpreter beside it, and then
@@ -646,13 +653,11 @@ fn spawn(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .ok();
-    Client::spawn(
-        program,
-        arguments,
-        root,
-        path.as_deref(),
-        initialize_params(root, "drift", env!("CARGO_PKG_VERSION")),
-    )
+    let mut initialize = initialize_params(root, "drift", env!("CARGO_PKG_VERSION"));
+    if !settings.is_null() {
+        initialize["initializationOptions"] = settings.clone();
+    }
+    Client::spawn(program, arguments, root, path.as_deref(), initialize)
 }
 
 /// Whether `path` is a program.
@@ -704,8 +709,9 @@ impl Lsp {
     }
 
     /// The settings of the server called `name` that serves `root`:
-    /// yours, with the folder's own laid over them. Null for none.
-    fn settings_for(&mut self, name: &str, root: &Path) -> Value {
+    /// what its pack keeps for it (`pack`), yours laid over that, and
+    /// the folder's own laid over yours. Null for none.
+    fn settings_for(&mut self, name: &str, root: &Path, pack: &Value) -> Value {
         let file = root.join(FOLDER_SETTINGS);
         let (mut theirs, mut wrong) = read_settings(&file);
         let theirs = theirs.remove(name).unwrap_or_default();
@@ -720,10 +726,12 @@ impl Lsp {
             .mine
             .get(name)
             .map_or(&Value::Null, |mine| &mine.settings);
-        laid_over(mine, &theirs.settings)
+        laid_over(&laid_over(pack, mine), &theirs.settings)
     }
 
-    /// Starts a server, and says which of `servers` it is.
+    /// Starts a server, and says which of `servers` it is. With it
+    /// come how your settings said to start it, if they did, and what
+    /// its pack keeps as its settings.
     fn start(
         &mut self,
         name: &str,
@@ -731,11 +739,12 @@ impl Lsp {
         arguments: Vec<String>,
         root: PathBuf,
         folders: &[PathBuf],
-        overridden: Option<Vec<String>>,
+        (overridden, pack): (Option<Vec<String>>, Value),
     ) -> std::io::Result<usize> {
-        let mut client = spawn(&program, &arguments, &root, folders)?;
-        // It is told its settings before it is shown anything.
-        let settings = self.settings_for(name, &root);
+        // Its settings are given as its options when it starts, and
+        // told to it before it is shown anything.
+        let settings = self.settings_for(name, &root, &pack);
+        let mut client = spawn(&program, &arguments, &root, folders, &settings)?;
         if !settings.is_null() {
             client.notify(
                 "workspace/didChangeConfiguration",
@@ -750,6 +759,7 @@ impl Lsp {
             arguments,
             root,
             overridden,
+            pack,
             settings,
             client,
             open: BTreeMap::new(),
@@ -1058,7 +1068,8 @@ impl Engine {
             return open.to_path_buf();
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        drift_workspace::project_root(path, home.as_deref())
+        let detectors = crate::workspace::detectors(self.languages.borrow().packs());
+        drift_workspace::project_root_with(path, home.as_deref(), &detectors)
             .or_else(|| path.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from("/"))
     }
@@ -1125,7 +1136,7 @@ impl Engine {
                     arguments,
                     root.clone(),
                     &folders,
-                    overridden,
+                    (overridden, spec.settings.clone()),
                 ) {
                     Ok(index) => index,
                     Err(error) => {
@@ -1270,11 +1281,15 @@ impl Engine {
             if !self.lsp.servers[index].is_there() {
                 continue;
             }
-            let (name, root) = {
+            let (name, root, pack) = {
                 let server = &self.lsp.servers[index];
-                (server.name.clone(), server.root.clone())
+                (
+                    server.name.clone(),
+                    server.root.clone(),
+                    server.pack.clone(),
+                )
             };
-            let settings = self.lsp.settings_for(&name, &root);
+            let settings = self.lsp.settings_for(&name, &root, &pack);
             let server = &mut self.lsp.servers[index];
             if settings != server.settings {
                 server.settings = settings;
@@ -1467,7 +1482,13 @@ impl Engine {
         let folders = self.lsp.folders(&self.lsp.servers[index].root);
         let server = &mut self.lsp.servers[index];
         server.again_at = None;
-        match spawn(&server.program, &server.arguments, &server.root, &folders) {
+        match spawn(
+            &server.program,
+            &server.arguments,
+            &server.root,
+            &folders,
+            &server.settings,
+        ) {
             Ok(client) => {
                 server.client = client;
                 if !server.settings.is_null() {
