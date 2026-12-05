@@ -1235,6 +1235,27 @@ Done, each with tests written first unless its commit says otherwise:
 - Open Recent (Control+R), and the session: a window comes back on
   its folder with its tabs, the tab each pane showed, and every
   document that was never saved.
+- Dragging tabs. A tab dragged along its bar goes in the gap it is
+  let go at (`TabOrder` does the counting). Let go of over another
+  drift window's tab bar, where its bar would be while it has one tab,
+  or its title bar, it moves there: the same document, with its
+  unsaved text, its cursors and scroll, and a task still running in
+  it. A window left with no tab closes, as Close Tab on the last one
+  does, asking nothing.
+- Typing to a task. While a task runs, what is typed in its tab shows
+  at the end, after what it printed, and Return sends the line to its
+  input; Control-C interrupts it and Control-D ends its input
+  (docs/keys.md). Its colors are shown: the SGR escapes it prints
+  (the sixteen colors, the 256, true color, bold, underline) are read
+  by `TerminalText` and drawn in the theme's own palette, and a task
+  is told a terminal that has colors (`TERM=xterm-256color`,
+  `CLICOLOR_FORCE`, `FORCE_COLOR`) rather than `NO_COLOR`.
+- Tasks start at once. The login shell's environment is asked for
+  once, when Run Task is first shown, and kept (`ShellEnvironment`);
+  a task then runs in it through your shell as a plain `-c`. From
+  start to first output of `echo hi` through zsh, median of 15: 25 ms
+  through a login shell and 3 ms now with this machine's own startup
+  files; 513 ms and 3 ms with a `.zprofile` that takes half a second.
 
 Still owed:
 - **Detectors declared by packs.** Each kind of project is a detector
@@ -1242,11 +1263,15 @@ Still owed:
 - **The tree only opens files.** No new file, rename, move, or delete
   from it, and nothing can be dragged. Which folders were open in it
   is not in the session, and its width is fixed.
-- **Tabs cannot be dragged** to reorder them or to another window, and
-  a tab that is not showing in any pane comes back at its top.
-- **A task cannot be typed to** (its input is nothing), its colors are
-  taken out rather than shown, and it starts as slowly as your shell
-  logs in.
+- **A tab cannot be dragged out to a window of its own**, onto the
+  desktop; only to a window that is there. A tab that is not showing
+  in any pane comes back at its top.
+- **A task is not a terminal.** It is typed to a line at a time, with
+  no terminal of its own (a program that asks whether it has one is
+  told no, and one that draws a screen cannot); a background color is
+  read but not drawn; and the login shell's environment is the one it
+  had when first asked, until drift starts again, so a change to your
+  startup files reaches tasks only then.
 - **Language servers and flow catalogs** for the detected project are
   M7 and M9. The profile names frameworks and tools; nothing starts
   from it yet.
