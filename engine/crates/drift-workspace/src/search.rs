@@ -183,6 +183,44 @@ fn says_line_end(pattern: &str, regex: bool) -> bool {
     false
 }
 
+/// A line's end as a file may have it: Windows's `\r\n` or `\n`.
+const ANY_LINE_END: &str = r"(?:\r?\n)";
+
+/// `pattern`, a regular expression, with each line end it says (`\n`,
+/// or a line break in it) taking a `\r` before it too, so that it
+/// matches in a file with Windows line endings. In a class, `\n` is
+/// joined by `\r`.
+fn either_line_end(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() + 16);
+    let mut in_class = false;
+    let mut characters = pattern.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\\' => match characters.next() {
+                Some('n') if in_class => out.push_str(r"\r\n"),
+                Some('n') => out.push_str(ANY_LINE_END),
+                Some(escaped) => {
+                    out.push('\\');
+                    out.push(escaped);
+                }
+                None => out.push('\\'),
+            },
+            '\n' if in_class => out.push_str(r"\r\n"),
+            '\n' => out.push_str(ANY_LINE_END),
+            '[' => {
+                in_class = true;
+                out.push('[');
+            }
+            ']' => {
+                in_class = false;
+                out.push(']');
+            }
+            _ => out.push(character),
+        }
+    }
+    out
+}
+
 /// How many UTF-16 units `bytes` is as text; what is not UTF-8 counts
 /// as the mark that stands in for it.
 fn units(bytes: &[u8]) -> usize {
@@ -205,13 +243,19 @@ impl TextPattern {
         if pattern.is_empty() {
             return Err("there is nothing to look for".to_string());
         }
-        let matcher = if !regex && case_sensitive {
+        let crosses_lines = says_line_end(pattern, regex);
+        let matcher = if !regex && case_sensitive && !crosses_lines {
             Matcher::Text(memmem::Finder::new(pattern.as_bytes()).into_owned())
         } else {
-            let pattern = if regex {
-                pattern.to_string()
-            } else {
-                regex::escape(pattern)
+            let pattern = match (regex, crosses_lines) {
+                (true, false) => pattern.to_string(),
+                (true, true) => either_line_end(pattern),
+                (false, false) => regex::escape(pattern),
+                (false, true) => pattern
+                    .split('\n')
+                    .map(regex::escape)
+                    .collect::<Vec<_>>()
+                    .join(ANY_LINE_END),
             };
             let built = RegexBuilder::new(&pattern)
                 .case_insensitive(!case_sensitive)
@@ -224,7 +268,7 @@ impl TextPattern {
         Ok(Self {
             matcher,
             whole_word,
-            crosses_lines: says_line_end(pattern, regex),
+            crosses_lines,
         })
     }
 

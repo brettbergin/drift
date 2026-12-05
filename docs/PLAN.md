@@ -1551,9 +1551,9 @@ Still owed:
   finds nothing until it is turned off and on again.
 - **A match across lines has edges.** On screen it is marked only if
   it starts less than 64 KB above what is shown. A folder's files are
-  searched as they are on disk, so in a file with Windows line endings
-  `\n` does not match (`\r\n` does); a document is searched with them
-  as `\n`.
+  searched as they are on disk, but a line's end in the pattern (`\n`,
+  or a line break pasted in) matches `\r\n` too; a replacement with a
+  line break in it puts in `\n` whatever the file has.
 - **Results go stale, and the panel does not say so.** The engine
   names the result files that have changed (`search.stale`), but the
   panel does not ask it or offer to search again. A file the search
@@ -1564,9 +1564,12 @@ Still owed:
   4 MB each, on up to eight threads, without copying the text out
   whole (a 1.1 GB log: 110 to 150 ms a find on a 4-core Linux machine
   in the cloud, not yet timed on this Mac). A pattern that may run
-  across lines (it has `\n` in it), or a regular expression with `\A`
-  or `\z`, still copies the text out whole, so over 64 MB it is still
-  refused as too large, and the find bar says so.
+  across lines (it has `\n` in it) is looked for past 4 MB in
+  overlapping windows of 8 MB, one after another on one thread (0.6
+  to 0.9 s a find in that log, there); a match of it longer than 4 MB
+  may be found shorter than it is. Only a regular expression with
+  `\A` or `\z` still copies the text out whole, so over 64 MB it is
+  still refused as too large, and the find bar says so.
 - **Not tried:** a real checkout of a gigabyte in the app (the search
   is measured on a made-up one, by itself), a cold disk, and a list
   of twenty thousand results, which is where a search stops.

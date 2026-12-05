@@ -1282,14 +1282,87 @@ fn replace_all_in_a_large_document_replaces_every_match() {
 }
 
 #[test]
-fn a_pattern_across_lines_in_a_document_over_64_mb_is_still_too_large() {
+fn a_pattern_across_lines_is_found_in_a_document_over_64_mb() {
+    let mut engine = Engine::new();
+    let mut text = "plain line\n".repeat(7 << 20);
+    text.push_str("the needle\nis here\n");
+    let view = document(&mut engine, &text);
+    for pattern in [
+        json!({"pattern": "needle\nis", "case_sensitive": true}),
+        json!({"pattern": r"needle\n\w+", "regex": true}),
+    ] {
+        let answer = found(&mut engine, view, pattern.clone());
+        assert_eq!(answer["count"], json!(1), "{pattern}");
+        let at = text.find("needle").unwrap() as u64;
+        assert_eq!(selection(&mut engine, view).0, at, "{pattern}");
+    }
+}
+
+#[test]
+fn a_pattern_across_lines_counts_in_a_large_document_as_in_the_text_itself() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let joined = text.matches(" needle\nNeedle").count();
+    let line_starts = text.matches("x\nx").count();
+    for (pattern, count) in [
+        (
+            json!({"pattern": " needle\nNeedle", "case_sensitive": true}),
+            joined,
+        ),
+        (json!({"pattern": " NEEDLE\nneedle"}), joined),
+        (
+            json!({"pattern": r"needle$\n^Needle", "regex": true, "case_sensitive": true}),
+            joined,
+        ),
+        (
+            json!({"pattern": "x\nx", "case_sensitive": true}),
+            line_starts,
+        ),
+        (
+            json!({"pattern": r"x\nx", "regex": true, "whole_word": true}),
+            0,
+        ),
+    ] {
+        let answer = found(&mut engine, view, pattern.clone());
+        assert_eq!(answer["count"], json!(count), "{pattern}");
+    }
+}
+
+#[test]
+fn replace_all_across_lines_in_a_large_document_replaces_every_match() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": r"(needle)\n(Needle)", "regex": true, "case_sensitive": true, "replacement": "$2+$1", "all": true}),
+    );
+    assert_eq!(
+        done["replaced"],
+        json!(text.matches("needle\nNeedle").count())
+    );
+    let now = run(
+        &mut engine,
+        "doc.text",
+        json!({"view": view, "start": 0, "end": text.len() + 10}),
+    );
+    assert!(
+        now.as_str() == Some(text.replace("needle\nNeedle", "Needle+needle").as_str()),
+        "the text differs"
+    );
+}
+
+#[test]
+fn the_start_or_end_of_everything_in_a_document_over_64_mb_is_still_too_large() {
     let mut engine = Engine::new();
     let view = document(&mut engine, &"plain line\n".repeat(7 << 20));
     assert_eq!(
         refused(
             &mut engine,
             "find.next",
-            json!({"view": view, "pattern": r"line\nplain", "regex": true})
+            json!({"view": view, "pattern": r"line\n\z", "regex": true})
         ),
         "too_large"
     );
