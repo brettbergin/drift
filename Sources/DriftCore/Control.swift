@@ -836,6 +836,34 @@ public final class ControlServer {
         return .success(result)
     }
 
+    /// A window has read document `doc` again from its file. The
+    /// engine has put each mark back on its text where that still is,
+    /// and dropped those whose line has gone: every feature that had
+    /// marks there is told which of its own it has now, so that it can
+    /// set again what went.
+    public func documentReloaded(_ doc: DocumentID, path: String?) {
+        let features = marked.filter { $0.value.contains(doc) }.keys.sorted()
+        guard !features.isEmpty else { return }
+        let listed: JSONValue
+        do {
+            listed = try session.run(.marksList, JSONValue.object(["doc": .number(Double(doc))]))
+        } catch {
+            return
+        }
+        for feature in features {
+            guard let owner = self.features.owner(ofFeature: feature) else { continue }
+            let its = (listed["marks"]?.array ?? []).filter { $0["owner"]?.string == feature }.map { mark -> JSONValue in
+                .object([
+                    "line": mark["line"] ?? .number(0), "note": mark["note"] ?? .string(""), "color": mark["color"] ?? .string("blue"),
+                ])
+            }
+            var about = Self.about(doc, path)
+            about["feature"] = .string(feature)
+            about["marks"] = .array(its)
+            send(Control.event("marks.changed", about), to: owner)
+        }
+    }
+
     /// Takes away the marks of every feature that has gone. A document
     /// that has closed since has none to take.
     private func unmarkTheGone() {
