@@ -417,6 +417,24 @@ public final class EditorDocument {
         try change(.foldNone, target)
     }
 
+    /// The lines this view has something folded under, first to last:
+    /// what a session keeps of its folds.
+    public func foldedLines() throws(EngineError) -> [UInt64] {
+        // A fold is under the line before its first hidden one.
+        try refresh().folds.hidden.compactMap { $0.lowerBound > 0 ? $0.lowerBound - 1 : nil }
+    }
+
+    /// Folds again what each of `lines` starts, as a session kept them.
+    /// The file may have changed since: a line past its end, or with
+    /// nothing under it to fold, or already folded away, is passed over.
+    public func refold(_ lines: [UInt64]) throws(EngineError) {
+        for line in lines.sorted() {
+            let state = try refresh()
+            guard line + 1 < state.lines, !state.folds.isHidden(line), !state.folds.isHidden(line + 1) else { continue }
+            try toggleFold(at: line)
+        }
+    }
+
     /// Puts every cursor that is by a bracket just before that
     /// bracket's partner.
     @discardableResult
