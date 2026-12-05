@@ -947,8 +947,9 @@ fn syntax_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 
 /// What a document defines, in the order of its text: each thing's
 /// name, its kind in its language pack's word for it, where its name
-/// starts, and how many of the things before it it is inside. Nothing
-/// for a document in no language, or in one whose pack names nothing.
+/// starts, where all of it starts and ends, and how many of the things
+/// before it it is inside. Nothing for a document in no language, or in
+/// one whose pack names nothing.
 fn syntax_outline(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     let (document, _) = engine.target(&target)?;
@@ -966,6 +967,8 @@ fn syntax_outline(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
             listed["name"] = json!(symbol.name);
             listed["kind"] = json!(symbol.kind);
             listed["depth"] = json!(symbol.depth);
+            listed["start"] = document.position(symbol.start);
+            listed["end"] = document.position(symbol.end);
             listed
         })
         .collect();
