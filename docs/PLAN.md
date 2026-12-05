@@ -1805,8 +1805,11 @@ Still owed by the editor's use of servers:
 - **Markdown is read a line at a time.** A paragraph's lines are not
   joined, a list is as it was written, there are no tables, and HTML
   is shown as it is but for a few entities.
-- **A fence whose language no pack is, is drawn plain**: clangd's
-  `cpp` among them, though the C pack would color most of it.
+- **A hover's fence goes by the shell's own list of short names**,
+  so clangd's `cpp` is still drawn plain there. The engine now knows
+  every name a pack answers to (`aliases` in a pack; `cpp` is C) and
+  says them in `syntax.languages` as `names`; `Markdown.pack(forFence:)`
+  has yet to use them in place of its list.
 - **The list of servers is as it was when it was opened**: it does
   not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,
