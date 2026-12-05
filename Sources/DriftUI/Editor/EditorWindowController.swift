@@ -1295,7 +1295,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(amendCommit(_:)), #selector(stageChange(_:)), #selector(discardChange(_:)):
             // Only a repository has anything to stage or commit.
             return gitStatus != nil
-        case #selector(switchBranch(_:)), #selector(newBranch(_:)), #selector(deleteBranch(_:)),
+        case #selector(switchBranch(_:)), #selector(newBranch(_:)), #selector(deleteBranch(_:)), #selector(renameBranch(_:)),
              #selector(stashChanges(_:)), #selector(stashEverything(_:)), #selector(popStash(_:)),
              #selector(applyStash(_:)), #selector(dropStash(_:)), #selector(fetch(_:)), #selector(pull(_:)),
              #selector(push(_:)), #selector(pushOverwriting(_:)), #selector(showLog(_:)),

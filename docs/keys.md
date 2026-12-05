@@ -146,7 +146,8 @@ terminal split an editor.
 | `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same; Option-Return starts its next line, for a message with a body under its first line | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `git.switch_branch` | Switch Branch...: list the other branches, here and on remotes; choosing one checks it out. A remote's branch is checked out as a branch here that follows it. git refuses if changes would be lost, and its reason is said | |
-| `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out | |
+| `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out. Its second row starts the branch elsewhere: it lists every other branch, here and on remotes, to start from | |
+| `git.rename_branch` | Rename Branch...: list the branches here, the one checked out too; choosing one asks for its new name. git refuses a name there is already | |
 | `git.delete_branch` | Delete Branch...: list the branches here that are not checked out; choosing one deletes it. Asks first if it has commits that are on no other branch | |
 | `git.stash` | Stash Changes: put away what has changed in the files git knows, leaving them as the last commit has them | |
 | `git.stash_all` | Stash Changes and New Files: the same, and the files git does not know | |

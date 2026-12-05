@@ -191,6 +191,7 @@ public enum MainMenu {
             nil,
             ShellCommand("git.switch_branch", "Switch Branch...", #selector(EditorWindowController.switchBranch(_:))),
             ShellCommand("git.new_branch", "New Branch...", #selector(EditorWindowController.newBranch(_:))),
+            ShellCommand("git.rename_branch", "Rename Branch...", #selector(EditorWindowController.renameBranch(_:))),
             ShellCommand("git.delete_branch", "Delete Branch...", #selector(EditorWindowController.deleteBranch(_:))),
             nil,
             ShellCommand("git.stash", "Stash Changes", #selector(EditorWindowController.stashChanges(_:))),

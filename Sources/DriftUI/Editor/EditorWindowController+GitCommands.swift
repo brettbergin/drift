@@ -144,18 +144,65 @@ extension EditorWindowController {
                     try git.createBranch(name, from: nil, switching: true, in: workspace, then: done)
                 }
             }
-            return [PaletteModel.Result(item: item, positions: [])]
+            let elsewhere = PaletteItem(title: "Create the branch \(name) from another start", detail: "choose where it starts") {
+                self?.chooseStart("Start \(name) from a branch") { start in
+                    self?.doGit("On a new branch, \(name), from \(start)") { git, done in
+                        try git.createBranch(name, from: start, switching: true, in: workspace, then: done)
+                    }
+                }
+            }
+            return [item, elsewhere].map { PaletteModel.Result(item: $0, positions: []) }
         }
     }
 
-    /// Asks for a name, makes a branch of it where the checkout is,
-    /// and checks it out.
+    /// Lists where something new could start: every branch, here and
+    /// on remotes, but the one checked out, which is where it starts
+    /// otherwise. Choosing one has `act` called with its name.
+    func chooseStart(_ placeholder: String, then act: @escaping (String) -> Void) {
+        guard let workspace else { return }
+        askGit({ git, done in try git.branches(in: workspace, then: done) }) { [weak self] answer in
+            self?.branchesAnswered(answer, placeholder: placeholder, remotes: true) { branch in act(branch.name) }
+        }
+    }
+
+    /// Lists the branches here, the one checked out too; choosing one
+    /// asks for its new name, and renames it.
+    @objc public func renameBranch(_: Any?) {
+        guard let workspace else { return }
+        askGit({ git, done in try git.branches(in: workspace, then: done) }) { [weak self] answer in
+            switch answer {
+            case let .failure(why):
+                self?.say(why.said)
+            case let .success(branches):
+                let items = branches.filter { !$0.remote }.map { branch in
+                    PaletteItem(title: branch.name, detail: branch.current ? "here   \(branch.subject)" : branch.subject) {
+                        self?.askForNewName(of: branch.name, in: workspace)
+                    }
+                }
+                self?.choose(items, placeholder: "Rename a branch", none: "There are no branches")
+            }
+        }
+    }
+
+    private func askForNewName(of old: String, in workspace: Workspace) {
+        let model = PaletteModel { [weak self] typed in
+            let name = typed.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return [] }
+            let item = PaletteItem(title: "Rename \(old) to \(name)", detail: "") {
+                self?.doGit("Renamed \(old) to \(name)") { git, done in
+                    try git.renameBranch(old, to: name, in: workspace, then: done)
+                }
+            }
+            return [PaletteModel.Result(item: item, positions: [])]
+        }
+        askForWords(model, placeholder: "Name \(old) anew")
+    }
+
+    /// Asks for a name, makes a branch of it where the checkout is or
+    /// where it is told to start, and checks it out.
     @objc public func newBranch(_: Any?) {
-        guard let window, palette == nil, let model = newBranchModel() else { return }
-        let controller = PaletteController(model: model, theme: theme, placeholder: "Name the new branch")
-        controller.onClose = { [weak self] in self?.palette = nil }
-        palette = controller
-        controller.show(over: window)
+        guard let model = newBranchModel() else { return }
+        askForWords(model, placeholder: "Name the new branch")
     }
 
     /// Lists the branches here that are not checked out; choosing one

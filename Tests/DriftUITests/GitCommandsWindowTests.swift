@@ -174,7 +174,9 @@ struct GitCommandsWindowTests {
         model.query = "  "
         #expect(model.results.isEmpty)
         model.query = "fix/the-thing"
-        #expect(model.results.map(\.item.title) == ["Create the branch fix/the-thing"])
+        #expect(model.results.map(\.item.title) == [
+            "Create the branch fix/the-thing", "Create the branch fix/the-thing from another start",
+        ])
         #expect(model.results.first?.item.detail == "from main")
         model.results.first?.item.run()
         try settle(controller)
@@ -198,6 +200,72 @@ struct GitCommandsWindowTests {
         let detached = try #require(controller.newBranchModel())
         detached.query = "from-here"
         #expect(detached.results.first?.item.detail == "from \(try folder.head().prefix(7))")
+    }
+
+    @Test("New Branch can start the branch somewhere other than the checkout: a branch here or on a remote")
+    func newBranchFromAnotherStart() throws {
+        let (controller, folder) = try window { folder in
+            try folder.git("branch", "older")
+            try folder.write("a.txt", "a, newer\n")
+            try folder.commit("newer")
+            try origin(folder)
+            try someoneElsePushes(folder, "theirs.txt", "theirs\n", on: "idea")
+            try folder.git("fetch", "-q")
+        }
+        let model = try #require(controller.newBranchModel())
+        model.query = "from-older"
+        let other = try #require(model.results.last?.item)
+        #expect(other.detail == "choose where it starts")
+        let starts = try choices(controller) { _ in other.run() }
+        #expect(kept.showedAList)
+        #expect(starts.map(\.title) == ["older", "origin/idea", "origin/main"], "every branch but the one checked out")
+        try #require(starts.count == 3)
+        starts[0].run()
+        try settle(controller)
+        #expect(try current(folder) == "from-older")
+        #expect(try folder.git("rev-parse", "from-older") == (try folder.git("rev-parse", "older")))
+        #expect(controller.statusText.hasPrefix("On a new branch, from-older, from older   "), "\(controller.statusText)")
+        // From a remote's branch.
+        let again = try #require(controller.newBranchModel())
+        again.query = "their-idea"
+        let theirs = try choices(controller) { _ in again.results.last?.item.run() }
+        theirs.first { $0.title == "origin/idea" }?.run()
+        try settle(controller)
+        #expect(try current(folder) == "their-idea")
+        #expect(try folder.read("theirs.txt") == "theirs\n")
+    }
+
+    @Test("Rename Branch lists the branches here; choosing one asks for its new name")
+    func renamingABranch() throws {
+        let (controller, folder) = try window { folder in
+            try folder.git("branch", "older")
+        }
+        #expect(controller.validateMenuItem(NSMenuItem(title: "", action: #selector(EditorWindowController.renameBranch(_:)), keyEquivalent: "")))
+        let listed = try choices(controller) { $0.renameBranch(nil) }
+        #expect(kept.showedAList)
+        #expect(listed.map(\.title) == ["main", "older"], "the one checked out too")
+        try #require(listed.count == 2)
+        let renamed = try asked(controller, " newer ") { _ in listed[1].run() }
+        #expect(kept.showedAList, "the question is put")
+        #expect(renamed.map(\.title) == ["Rename older to newer"])
+        renamed.first?.run()
+        try settle(controller)
+        let branches = try folder.git("branch", "--list", "--format=%(refname:short)")
+        #expect(branches == "main\nnewer\n")
+        #expect(controller.statusText.hasPrefix("Renamed older to newer   "), "\(controller.statusText)")
+        // Nothing typed, nothing to do.
+        #expect(try asked(controller, "  ") { _ in listed[0].run() }.isEmpty)
+        // The branch checked out, renamed, is still checked out.
+        try asked(controller, "trunk") { _ in listed[0].run() }.first?.run()
+        try settle(controller)
+        #expect(try current(folder) == "trunk")
+        #expect(controller.statusText.hasSuffix("   trunk"), "\(controller.statusText)")
+        // A name there is already is git's to refuse.
+        let now = try choices(controller) { $0.renameBranch(nil) }
+        #expect(now.map(\.title) == ["newer", "trunk"])
+        try asked(controller, "newer") { _ in now.last?.run() }.first?.run()
+        try settle(controller)
+        #expect(controller.statusText.contains("already exists"), "\(controller.statusText)")
     }
 
     @Test("Delete Branch lists the branches that are not checked out, and asks first if commits would be lost")
@@ -656,6 +724,7 @@ struct GitCommandsWindowTests {
             #selector(EditorWindowController.showLog(_:)), #selector(EditorWindowController.showFileHistory(_:)),
             #selector(EditorWindowController.blameLine(_:)), #selector(EditorWindowController.showReflog(_:)),
             #selector(EditorWindowController.takeOurSide(_:)), #selector(EditorWindowController.takeTheirSide(_:)),
+            #selector(EditorWindowController.renameBranch(_:)),
         ] {
             #expect(!controller.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")), "\(action)")
         }
