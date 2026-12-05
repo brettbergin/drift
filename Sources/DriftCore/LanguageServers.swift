@@ -292,19 +292,89 @@ public final class LanguageServers {
         }
     }
 
+    /// Something an edit does to a file itself: makes it, renames it,
+    /// or deletes it.
+    public struct FileOperation: Codable, Equatable, Sendable {
+        public enum Kind: String, Codable, Sendable {
+            case create
+            case rename
+            case delete
+        }
+
+        public var kind: Kind
+        /// The file made or deleted, or the name a renamed one has now.
+        public var path: String
+        /// The name a renamed file is to have.
+        public var to: String?
+        /// Making or renaming: a file already there is replaced.
+        public var overwrite: Bool
+        /// Making or renaming: a file already there is left, and
+        /// nothing is done.
+        public var ignoreIfExists: Bool
+        /// Deleting: a folder goes with all that is in it.
+        public var recursive: Bool
+        /// Deleting: it is no failure for there to be nothing there.
+        public var ignoreIfNotExists: Bool
+        /// How many of the edit's `files` are changed before this is
+        /// done.
+        public var before: Int
+
+        public init(
+            kind: Kind, path: String, to: String? = nil, overwrite: Bool = false, ignoreIfExists: Bool = false,
+            recursive: Bool = false, ignoreIfNotExists: Bool = false, before: Int = 0
+        ) {
+            self.kind = kind
+            self.path = path
+            self.to = to
+            self.overwrite = overwrite
+            self.ignoreIfExists = ignoreIfExists
+            self.recursive = recursive
+            self.ignoreIfNotExists = ignoreIfNotExists
+            self.before = before
+        }
+    }
+
     /// Changes across files: a rename, a fix.
     public struct WorkspaceEdit: Codable, Equatable, Sendable {
+        /// The files whose text changes, in the order to change them.
         public var files: [FileEdit]
+        /// What is done to files themselves, in order.
+        public var operations: [FileOperation]
         /// What the server asked for that drift does not do, in words.
         public var unsupported: [String]
 
-        public init(files: [FileEdit], unsupported: [String] = []) {
+        public init(files: [FileEdit], operations: [FileOperation] = [], unsupported: [String] = []) {
             self.files = files
+            self.operations = operations
             self.unsupported = unsupported
         }
 
-        /// How many changes there are, in all the files together.
+        private enum CodingKeys: String, CodingKey {
+            case files
+            case operations
+            case unsupported
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            files = try container.decode([FileEdit].self, forKey: .files)
+            operations = try container.decodeIfPresent([FileOperation].self, forKey: .operations) ?? []
+            unsupported = try container.decodeIfPresent([String].self, forKey: .unsupported) ?? []
+        }
+
+        /// How many changes to text there are, in all the files
+        /// together.
         public var editCount: Int { files.reduce(0) { $0 + $1.edits.count } }
+
+        /// Whether there is nothing in it to do: no text to change and
+        /// no file to make, rename, or delete.
+        public var isEmpty: Bool { editCount == 0 && operations.isEmpty }
+
+        /// The files it makes: what it writes in them was not there to
+        /// lose.
+        public var created: Set<String> {
+            Set(operations.filter { $0.kind == .create }.map(\.path))
+        }
 
         /// How far it reaches, as a sentence ends: "in 3 places in 2
         /// files", or with one file "in 2 places".
@@ -312,6 +382,56 @@ public final class LanguageServers {
             let places = editCount == 1 ? "in 1 place" : "in \(editCount) places"
             return files.count > 1 ? "\(places) in \(files.count) files" : places
         }
+    }
+
+    /// A file that was renamed, and the open document that went with
+    /// it, if one did.
+    public struct RenamedFile: Codable, Equatable, Sendable {
+        public var from: String
+        public var to: String
+        public var doc: DocumentID?
+
+        public init(from: String, to: String, doc: DocumentID?) {
+            self.from = from
+            self.to = to
+            self.doc = doc
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case from
+            case to
+            case doc
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            from = try container.decode(String.self, forKey: .from)
+            to = try container.decode(String.self, forKey: .to)
+            doc = try container.decodeIfPresent(DocumentID.self, forKey: .doc)
+        }
+    }
+
+    /// What to ask before an edit that would lose something for good.
+    public struct Question: Codable, Equatable, Sendable {
+        public var message: String
+        public var detail: String
+
+        public init(message: String, detail: String) {
+            self.message = message
+            self.detail = detail
+        }
+    }
+
+    /// An edit a server asked for of its own accord that would lose
+    /// something for good, and so was not made: it waits on an answer
+    /// to `question` (see `claim` and `apply`).
+    public struct AskedEdit: Equatable, Sendable {
+        /// Which asking this is, of all there have been.
+        public var number: UInt64
+        /// What the server calls the edit, if it said.
+        public var label: String?
+        public var edit: WorkspaceEdit
+        public var question: Question
     }
 
     /// What was done with an edit across files.
@@ -326,6 +446,41 @@ public final class LanguageServers {
         /// The files that were written.
         public var written: [String]
         public var failed: [Failed]
+        /// The files that were made.
+        public var created: [String]
+        /// What was renamed, and the open documents that went along.
+        public var renamed: [RenamedFile]
+        /// The files and folders that were deleted.
+        public var deleted: [String]
+        /// What to ask before the edit is made, it having not been:
+        /// it would lose something for good.
+        public var asked: Question?
+
+        private enum CodingKeys: String, CodingKey {
+            case changed
+            case written
+            case failed
+            case created
+            case renamed
+            case deleted
+            case asked
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            changed = try container.decode([DocumentID].self, forKey: .changed)
+            written = try container.decode([String].self, forKey: .written)
+            failed = try container.decode([Failed].self, forKey: .failed)
+            created = try container.decodeIfPresent([String].self, forKey: .created) ?? []
+            renamed = try container.decodeIfPresent([RenamedFile].self, forKey: .renamed) ?? []
+            deleted = try container.decodeIfPresent([String].self, forKey: .deleted) ?? []
+            asked = try container.decodeIfPresent(Question.self, forKey: .asked)
+        }
+
+        /// Whether anything was done.
+        public var didSomething: Bool {
+            !(changed.isEmpty && written.isEmpty && created.isEmpty && renamed.isEmpty && deleted.isEmpty)
+        }
     }
 
     /// One thing a completion offers.
@@ -517,6 +672,13 @@ public final class LanguageServers {
         /// A server changed files of its own accord (a command it was
         /// asked to run does this).
         case edited(changed: [DocumentID], written: [String])
+        /// Files were made, renamed, or deleted by an edit: by a
+        /// server of its own accord, or by one made here.
+        case files(created: [String], renamed: [RenamedFile], deleted: [String])
+        /// A server asked of its own accord for an edit that would
+        /// lose something for good. It was not made; whoever claims it
+        /// (`claim`) asks the person, and makes it if they agree.
+        case editAsked(AskedEdit)
         /// A server said what the names in a document are: its colors
         /// have changed.
         case tokens(document: DocumentID)
@@ -524,6 +686,11 @@ public final class LanguageServers {
 
     public typealias RequestID = UInt64
     public typealias ObserverID = UUID
+
+    /// How many edits servers have asked for that had to be asked
+    /// about, and which of them nobody has yet claimed.
+    private var lastAsked: UInt64 = 0
+    private var unclaimed: Set<UInt64> = []
 
     // MARK: What is kept here
 
@@ -791,10 +958,25 @@ public final class LanguageServers {
                     message: event["message"]?.string, percent: event["percent"]?.unsigned.map(Int.init)
                 ))
             case "edited":
-                events.append(.edited(
-                    changed: event["changed"]?.array?.compactMap(\.unsigned) ?? [],
-                    written: event["written"]?.array?.compactMap(\.string) ?? []
-                ))
+                let changed = event["changed"]?.array?.compactMap(\.unsigned) ?? []
+                let written = event["written"]?.array?.compactMap(\.string) ?? []
+                let created = event["created"]?.array?.compactMap(\.string) ?? []
+                let renamed = (try? event["renamed"]?.read(as: [RenamedFile].self)) ?? []
+                let deleted = event["deleted"]?.array?.compactMap(\.string) ?? []
+                if !(created.isEmpty && renamed.isEmpty && deleted.isEmpty) {
+                    events.append(.files(created: created, renamed: renamed, deleted: deleted))
+                }
+                if !(changed.isEmpty && written.isEmpty) || created.isEmpty && renamed.isEmpty && deleted.isEmpty {
+                    events.append(.edited(changed: changed, written: written))
+                }
+            case "edit_asked":
+                guard let edit = try? event["edit"]?.read(as: WorkspaceEdit.self) else { continue }
+                lastAsked += 1
+                unclaimed.insert(lastAsked)
+                events.append(.editAsked(AskedEdit(
+                    number: lastAsked, label: event["label"]?.string, edit: edit,
+                    question: Question(message: event["message"]?.string ?? "", detail: event["detail"]?.string ?? "")
+                )))
             case "tokens":
                 if let document = event["doc"]?.unsigned { events.append(.tokens(document: document)) }
             default:
@@ -1059,14 +1241,31 @@ public final class LanguageServers {
     // MARK: Changes and what is wrong
 
     /// Makes an edit across files: to what is open, in place and as one
-    /// step to undo; to what is not, on disk.
-    public func apply(_ edit: WorkspaceEdit) throws(EngineError) -> Applied {
+    /// step to undo; to what is not, on disk; and what it does to
+    /// files themselves. One that would lose something for good, by
+    /// deleting a file or putting one over another, does nothing
+    /// unless `confirmed` says the person was asked: what comes back
+    /// then is the question (`asked`).
+    public func apply(_ edit: WorkspaceEdit, confirmed: Bool = false) throws(EngineError) -> Applied {
         struct Apply: Encodable {
             var edit: WorkspaceEdit
+            var confirmed: Bool
         }
-        let applied: Applied = try session.run(.lspApply, Apply(edit: edit))
+        let applied: Applied = try session.run(.lspApply, Apply(edit: edit, confirmed: confirmed))
+        // The files first: a document that has another name is known
+        // by it before it is said to have changed.
+        if !(applied.created.isEmpty && applied.renamed.isEmpty && applied.deleted.isEmpty) {
+            tell(.files(created: applied.created, renamed: applied.renamed, deleted: applied.deleted))
+        }
         tell(.edited(changed: applied.changed, written: applied.written))
         return applied
+    }
+
+    /// Whether the caller is the one to ask about `asked`: true the
+    /// first time it is said of an asking and false after, so that of
+    /// all the windows that hear of one, one asks.
+    public func claim(_ asked: AskedEdit) -> Bool {
+        unclaimed.remove(asked.number) != nil
     }
 
     /// Tells the observers of something that was done here and not by

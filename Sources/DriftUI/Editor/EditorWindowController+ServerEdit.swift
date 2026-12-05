@@ -7,7 +7,10 @@ import DriftCore
 // A change to a file that is open is made to its text, as one step to
 // undo, and is not saved. A change to a file that is not open is
 // written to disk, where there is no undoing it from here; so a change
-// that reaches such a file is asked about first.
+// that reaches such a file is asked about first. A change may also
+// make, rename, or delete files: one that deletes a file, or puts one
+// over another, is asked about, in the engine's words; a file renamed
+// under an open document takes the document with it.
 
 extension EditorWindowController {
     /// What is asked before a change that writes files that are not
@@ -38,11 +41,21 @@ extension EditorWindowController {
 
     /// Makes `edit`, which is to `doing` (as a sentence starts:
     /// "Rename total to sum"), asking first if it would write files
-    /// that are not open. Whether it was made.
+    /// that are not open, and again, as the engine words it, if it
+    /// would delete a file or put one over another. Whether it was
+    /// made.
     @discardableResult
     private func make(_ edit: LanguageServers.WorkspaceEdit, _ doing: String) -> Bool {
-        let open = Set(tabs.compactMap { $0.info?.path ?? (try? $0.document.info())?.path })
-        let unopened = edit.files.map(\.path).filter { !open.contains($0) }.map { workspace?.relativePath(of: $0) ?? $0 }
+        var open = Set(tabs.compactMap { $0.info?.path ?? (try? $0.document.info())?.path })
+        // An open file the edit renames is open under its new name by
+        // the time that is written in.
+        for operation in edit.operations where operation.kind == .rename && open.contains(operation.path) {
+            if let to = operation.to { open.insert(to) }
+        }
+        // A file the edit makes is not one whose text could be lost.
+        let made = edit.created
+        let unopened = edit.files.map(\.path).filter { !open.contains($0) && !made.contains($0) }
+            .map { workspace?.relativePath(of: $0) ?? $0 }
         if !unopened.isEmpty {
             let count = unopened.count == 1 ? "1 file that is not open" : "\(unopened.count) files that are not open"
             let question = EditQuestion(
@@ -52,18 +65,62 @@ extension EditorWindowController {
             guard confirmEdit(question) else { return false }
         }
         do {
-            let applied = try servers.apply(edit)
+            var applied = try servers.apply(edit)
+            if let asked = applied.asked {
+                // Nothing has been done: it would lose something.
+                guard confirmEdit(EditQuestion(message: asked.message, detail: asked.detail)) else { return false }
+                applied = try servers.apply(edit, confirmed: true)
+            }
             if !applied.failed.isEmpty {
                 tell(
                     "drift could not make every change.",
                     applied.failed.map { "\(workspace?.relativePath(of: $0.path) ?? $0.path): \($0.why)" }.joined(separator: "\n")
                 )
             }
-            return !(applied.changed.isEmpty && applied.written.isEmpty)
+            return applied.didSomething
         } catch {
             show(error, doing: "change")
             return false
         }
+    }
+
+    /// A server asked of its own accord for a change that would lose
+    /// something for good, and it was not made. If this window is the
+    /// one to ask (one of those that hear of it is), it asks, and makes
+    /// the change if the person agrees.
+    func answer(_ asked: LanguageServers.AskedEdit) {
+        guard servers.claim(asked) else { return }
+        guard confirmEdit(EditQuestion(message: asked.question.message, detail: asked.question.detail)) else { return }
+        do {
+            let applied = try servers.apply(asked.edit, confirmed: true)
+            if !applied.failed.isEmpty {
+                tell(
+                    "drift could not make every change.",
+                    applied.failed.map { "\(workspace?.relativePath(of: $0.path) ?? $0.path): \($0.why)" }.joined(separator: "\n")
+                )
+            }
+        } catch {
+            show(error, doing: "change")
+        }
+    }
+
+    /// Files were renamed under open documents: each tab of one has
+    /// its new name, and Back goes to the file where it is now.
+    func documentsWereRenamed(_ renamed: [LanguageServers.RenamedFile]) {
+        let moved = renamed.filter { $0.doc != nil }
+        guard !moved.isEmpty else { return }
+        for tab in tabs where moved.contains(where: { $0.doc == tab.id }) {
+            tab.info = (try? tab.document.info()) ?? tab.info
+            control?.documentClosed(tab.id, path: moved.first { $0.doc == tab.id }?.from)
+            control?.documentOpened(tab.id, path: tab.path)
+        }
+        jumps.update { place in
+            guard let now = moved.first(where: { $0.from == place.path }) else { return place }
+            var place = place
+            place.path = now.to
+            return place
+        }
+        refresh()
     }
 
     // MARK: Rename
@@ -113,7 +170,7 @@ extension EditorWindowController {
         switch answer {
         case let .failure(why):
             say(why.message)
-        case let .success(edit) where edit.editCount == 0:
+        case let .success(edit) where edit.isEmpty:
             say("Nothing to rename")
         case let .success(edit):
             if make(edit, "Rename \(old) to \(name)") {
@@ -140,7 +197,7 @@ extension EditorWindowController {
     /// server run its command.
     private func take(_ action: LanguageServers.CodeAction) {
         guard action.disabled == nil else { return }
-        if let edit = action.edit, edit.editCount > 0, !make(edit, action.title) { return }
+        if let edit = action.edit, !edit.isEmpty, !make(edit, action.title) { return }
         guard action.command != nil else { return }
         pendingEdit = try? servers.run(action) { [weak self] answer in
             MainActor.assumeIsolated {
