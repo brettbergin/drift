@@ -178,4 +178,53 @@ struct FileTreeTests {
         let tree = disk.tree()
         #expect(tree.rows.map(\.entry.ignored) == [true, false])
     }
+
+    @Test("Where something new goes: into a folder's row, beside a file's, and in the root with no row")
+    func folderForARow() {
+        let disk = sample()
+        var tree = disk.tree()
+        tree.toggle(1)
+        // > docs, v src, > core, main.rs, Makefile, README.md
+        #expect(tree.folder(forRow: 0) == "docs")
+        #expect(tree.folder(forRow: 1) == "src")
+        #expect(tree.folder(forRow: 2) == "src/core")
+        #expect(tree.folder(forRow: 3) == "src", "beside the file")
+        #expect(tree.folder(forRow: 4) == "", "a file of the root")
+        #expect(tree.folder(forRow: nil) == "")
+        #expect(tree.folder(forRow: 99) == "")
+    }
+
+    @Test("A folder that was renamed or moved stays open, and the selection goes with what moved")
+    func moved() {
+        let disk = sample()
+        var tree = disk.tree()
+        tree.toggle(1)
+        tree.toggle(2)
+        tree.reveal("src/core/rope.rs")
+        // On disk, src becomes source.
+        disk.folders = [
+            "": [Self.folder("docs"), Self.folder("source"), Self.file("Makefile"), Self.file("README.md")],
+            "docs": [Self.file("docs/plan.md")],
+            "source": [Self.folder("source/core"), Self.file("source/main.rs")],
+            "source/core": [Self.file("source/core/lib.rs"), Self.file("source/core/rope.rs")],
+        ]
+        tree.moved(from: "src", to: "source")
+        #expect(shown(tree) == [
+            "> docs", "v source", "  v core", "      lib.rs", "      rope.rs", "    main.rs", "  Makefile", "  README.md",
+        ])
+        #expect(tree.selected?.path == "source/core/rope.rs")
+        #expect(tree.expandedPaths == ["source", "source/core"])
+    }
+
+    @Test("A file that moved is still the one selected, where it went")
+    func movedFile() {
+        let disk = sample()
+        var tree = disk.tree()
+        tree.reveal("README.md")
+        disk.folders[""] = [Self.folder("docs"), Self.folder("src"), Self.file("Makefile")]
+        disk.folders["docs"] = [Self.file("docs/README.md"), Self.file("docs/plan.md")]
+        tree.moved(from: "README.md", to: "docs/README.md")
+        #expect(tree.selected?.path == "docs/README.md", "and its new folder is opened to show it")
+        #expect(shown(tree) == ["v docs", "    README.md", "    plan.md", "> src", "  Makefile"])
+    }
 }
