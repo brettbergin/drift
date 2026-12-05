@@ -49,10 +49,7 @@ struct TasksTests {
     /// Waits for `done`, for as long as two minutes: a busy machine can take
     /// seconds to start a shell, and a quiet one returns at once.
     private func wait(until done: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(120)
-        while !done(), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitOnMain(seconds: 120, until: done)
     }
 
     @Test("Run Task lists the project's tasks: the command to run, with its name and where it runs")
