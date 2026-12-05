@@ -51,6 +51,57 @@ extension Session {
         case changes
     }
 
+    /// How wide each panel that takes the tree's place was dragged to,
+    /// in points at the usual size of the side; nil for one at its
+    /// usual width. The tree's own is `Window.sidebarWidth`.
+    public struct PanelWidths: Codable, Equatable, Sendable {
+        public var search: Double?
+        public var changes: Double?
+        public var flows: Double?
+        public var feature: Double?
+
+        public init(search: Double? = nil, changes: Double? = nil, flows: Double? = nil, feature: Double? = nil) {
+            self.search = search
+            self.changes = changes
+            self.flows = flows
+            self.feature = feature
+        }
+
+        /// Whether no panel was dragged.
+        public var isEmpty: Bool {
+            search == nil && changes == nil && flows == nil && feature == nil
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case search
+            case changes
+            case flows
+            case feature
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            // Nonsense for one panel costs that panel, not the others.
+            func width(_ key: CodingKeys) -> Double? {
+                (try? container.decodeIfPresent(Double.self, forKey: key)) ?? nil
+            }
+            search = width(.search)
+            changes = width(.changes)
+            flows = width(.flows)
+            feature = width(.feature)
+        }
+
+        /// Each width brought within `bounds`, and one that is not a
+        /// number dropped; nil if none is left.
+        func within(_ bounds: ClosedRange<Double>) -> PanelWidths? {
+            func kept(_ width: Double?) -> Double? {
+                width.flatMap { $0.isFinite ? min(max($0, bounds.lowerBound), bounds.upperBound) : nil }
+            }
+            let widths = PanelWidths(search: kept(search), changes: kept(changes), flows: kept(flows), feature: kept(feature))
+            return widths.isEmpty ? nil : widths
+        }
+    }
+
     /// A window's jump list: the places jumps were made from, oldest
     /// first, and where among them the window was (see `JumpList`).
     /// Only places in files are kept; a document with no file is not

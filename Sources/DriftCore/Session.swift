@@ -174,6 +174,9 @@ public struct Session: Codable, Equatable, Sendable {
         /// How wide its sidebar was dragged to, in points at the usual
         /// size of the side; nil for the usual width.
         public var sidebarWidth: Double?
+        /// How wide each panel that takes the tree's place was dragged
+        /// to; nil for all at their usual widths.
+        public var panelWidths: PanelWidths?
         /// Every folder of a window that had more than one, in the
         /// order of the tree's top rows; nil for a window of one folder
         /// or none. The first is `folder` too, and its open folders are
@@ -255,6 +258,7 @@ public struct Session: Codable, Equatable, Sendable {
             case jumps
             case treeOpen
             case sidebarWidth
+            case panelWidths
             case search
             case folders
         }
@@ -320,6 +324,7 @@ public struct Session: Codable, Equatable, Sendable {
             treeOpen = ((try? container.decodeIfPresent([String].self, forKey: .treeOpen)) ?? nil)?
                 .filter(Self.isInsideFolder)
             sidebarWidth = ((try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? nil)
+            panelWidths = ((try? container.decodeIfPresent(PanelWidths.self, forKey: .panelWidths)) ?? nil)
             // Only a window on a folder has a search panel to ask.
             search = folder == nil ? nil : (try? container.decodeIfPresent(Search.self, forKey: .search)) ?? nil
             folders = Self.decodeFolders(from: container, first: folder)
@@ -449,6 +454,9 @@ public struct Session: Codable, Equatable, Sendable {
                 window.folders = kept.count > 1 ? kept : nil
             }
             if let folder = window.folder, !isFolder(folder) { window.folder = nil }
+            // A feature's panel needs no folder, so the panels' widths
+            // stay whether or not there is one, if they can be used.
+            window.panelWidths = window.panelWidths?.within(Window.sidebarWidths)
             if window.folder == nil {
                 window.side = nil
                 window.search = nil
