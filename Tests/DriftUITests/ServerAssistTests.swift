@@ -144,6 +144,46 @@ struct ServerAssistTests {
         #expect(shown.attribute(.link, at: at("Returns"), effectiveRange: nil) == nil)
     }
 
+    /// Whether the font at `index` leans: an italic, or a face leaned over.
+    private func slants(_ text: NSAttributedString, at index: Int) -> Bool {
+        guard let font = text.attribute(.font, at: index, effectiveRange: nil) as? NSFont else { return false }
+        return font.fontDescriptor.symbolicTraits.contains(.italic) || CTFontGetMatrix(font as CTFont).c > 0
+    }
+
+    @Test("A parameter in a hover's code is slanted, as it is in the editor; the rest of the code is not")
+    func hoverParameterSlanted() throws {
+        let (controller, _) = try window(
+            capabilities: "{\"hoverProvider\": true}", replies: markdownHover, languages: ["python"]
+        )
+        controller.goTo(TextPosition(line: 1, column: 8))
+        controller.showHover(nil)
+        try answered(controller)
+        let shown = try #require(controller.tip.attributedText)
+        #expect(shown.string.hasPrefix("def f(x): pass\n"))
+        #expect(color(shown, at: 6) == controller.theme.syntax[SyntaxRole.parameter.number], "x is a parameter")
+        #expect(slants(shown, at: 6))
+        #expect(!slants(shown, at: 0), "def")
+        #expect(!slants(shown, at: 4), "f")
+        #expect(!slants(shown, at: 10), "pass")
+    }
+
+    @Test("A parameter in the code of a completion's notes is slanted too")
+    func completionNotesParameterSlanted() throws {
+        let items = """
+        {"label": "print", "kind": 3, "documentation": {"kind": "markdown", "value": "```python\\ndef f(x): pass\\n```\\nPrints."}}
+        """
+        let (controller, _) = try window(
+            capabilities: "{\"completionProvider\": {}}", replies: completing(items), languages: ["python"]
+        )
+        type("p", in: controller)
+        try answered(controller)
+        let drawn = try #require(controller.completionDoc.attributedText)
+        #expect(drawn.string == "def f(x): pass\nPrints.")
+        #expect(slants(drawn, at: 6))
+        #expect(!slants(drawn, at: 0))
+        #expect(!slants(drawn, at: 15), "prose")
+    }
+
     @Test("A fence in a language no pack is, is the editor's font in the text's own color")
     func hoverPlainBlock() throws {
         let (controller, _) = try window(
