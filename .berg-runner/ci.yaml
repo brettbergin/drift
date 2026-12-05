@@ -1,5 +1,5 @@
-# CI on berg-runner (github.com/brettbergin/berg-runner). This is the only CI: there are no
-# GitHub Actions workflows in this repository.
+# CI, run by berg-runner from this file. This is the only CI: there are no GitHub Actions
+# workflows in this repository.
 #
 #   berg-runner ci validate .berg-runner/ci.yaml
 #   berg-runner ci run                # every job, here, in containers
@@ -14,15 +14,14 @@
 #     installed by Scripts/ci-lsp-servers.sh, pinned (Node by its SHA-256, the servers by
 #     engine/crates/drift-kernel/tests/lsp-servers/package-lock.json); without them those
 #     tests skip. clangd and sourcekit-lsp are not installed, so theirs skip here.
-#   - The app (Swift, AppKit) builds only on macOS, which needs a `host: macos` job on a Mac
-#     CI agent. There is none, so `make check` on a Mac is the app's check.
-#   - The image is pinned by digest (a multi-arch index: arm64 and x86-64 agents pull the
-#     same toolchain) and matches the compiler in rust-toolchain.toml. The official image
-#     ships a minimal toolchain, hence the first step.
+#   - The app (Swift, AppKit) builds only on macOS. `make check` on a Mac is its check.
+#   - The image is pinned by digest (a multi-arch index: arm64 and x86-64 pull the same
+#     toolchain) and matches the compiler in rust-toolchain.toml. The official image ships
+#     a minimal toolchain, hence the first step.
 #   - A job container starts empty, so the build, the crates, the grammars and Node are kept
-#     in cache volumes between runs (they belong to this repository alone): a cold run
-#     compiles everything, a warm one only what changed. CARGO_INCREMENTAL=0 keeps the
-#     cached target directory from growing with every run.
+#     in cache directories between runs: a cold run compiles everything, a warm one only
+#     what changed. CARGO_INCREMENTAL=0 keeps the cached target directory from growing with
+#     every run.
 
 on:
   pull_request: {}
