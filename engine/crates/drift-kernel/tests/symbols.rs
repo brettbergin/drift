@@ -517,3 +517,20 @@ fn a_script_with_no_extension_is_read_by_its_shebang_line() {
         vec![place("bin/deploy", 2, 4)]
     );
 }
+
+#[test]
+fn a_rust_impl_block_defines_nothing_in_the_folder_s_index() {
+    let tree = Tree::new(&[(
+        "src/point.rs",
+        "struct Point;\n\nimpl Point {\n    fn norm(&self) {}\n}\n",
+    )]);
+    let (mut engine, workspace) = tree.open();
+    assert_eq!(
+        definitions(&mut engine, workspace, "Point"),
+        vec![place("src/point.rs", 0, 7)]
+    );
+    assert_eq!(
+        definitions(&mut engine, workspace, "norm"),
+        vec![place("src/point.rs", 3, 7)]
+    );
+}

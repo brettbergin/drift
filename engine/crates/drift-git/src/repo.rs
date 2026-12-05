@@ -1030,6 +1030,19 @@ impl Repo {
     /// `untracked`, the files git does not know too. Whether there was
     /// anything to put away.
     pub fn stash(&self, message: Option<&str>, untracked: bool) -> Done<bool> {
+        self.stash_some(message, untracked, &[])
+    }
+
+    /// As `stash`, but puts away only what has changed in `paths`
+    /// (all of it if there are none), leaving the rest as it is:
+    /// `git stash push -- paths`. Whether there was anything in them
+    /// to put away.
+    pub fn stash_some(
+        &self,
+        message: Option<&str>,
+        untracked: bool,
+        paths: &[String],
+    ) -> Done<bool> {
         let before = self.newest_stash();
         let mut args = vec!["stash", "push", "-q"];
         if untracked {
@@ -1037,6 +1050,12 @@ impl Repo {
         }
         if let Some(message) = message {
             args.extend(["-m", message]);
+        }
+        if !paths.is_empty() {
+            // A path that matches nothing is an error to git; one
+            // with nothing changed in it is not, and stashes nothing.
+            args.push("--");
+            args.extend(paths.iter().map(String::as_str));
         }
         self.run(&args)?;
         Ok(self.newest_stash() != before)
@@ -1223,6 +1242,15 @@ impl Repo {
         }
         args.push(path.as_ref());
         self.run(&args).map(drop)
+    }
+
+    /// Removes the worktree at `path` even though it is locked, and
+    /// whatever changes it holds: `git worktree remove -f -f`. Its
+    /// branch is kept.
+    pub fn remove_locked_worktree(&self, path: &Path) -> Done {
+        let path = path.to_string_lossy();
+        self.run(&["worktree", "remove", "-f", "-f", path.as_ref()])
+            .map(drop)
     }
 
     /// Forgets the worktrees whose folders are gone.

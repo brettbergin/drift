@@ -13,7 +13,8 @@
 //!   each only if it is still what the replace wrote. The last few
 //!   replaces of each folder can be undone, each once.
 //! - `search.stale` says which files a search found matches in are not
-//!   as they were when it searched them.
+//!   as they were when it searched them, and, apart, which files it
+//!   found nothing in have changed since.
 //! - `highlight.set` picks text out in every document, in the lines a
 //!   viewport hands over. Slot 0 is what is being looked for, by one
 //!   scope (a window, say) and drawn only for that scope; the slots
@@ -420,7 +421,10 @@ fn search_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 }
 
 /// Which files a search found matches in are not as they were when it
-/// searched them: changed on disk or in the editor, or gone.
+/// searched them: changed on disk or in the editor, or gone. Apart from
+/// them, as `unmatched_changed`, the files it searched and found nothing
+/// in that have changed since (by length and time written on disk, or
+/// text in the editor), any of which may match now.
 fn search_stale(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SearchArgs { search, .. } = parse(args)?;
     let (workspace, _) = engine
@@ -429,7 +433,10 @@ fn search_stale(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         .ok_or_else(|| no_such_search(search))?;
     let unsaved = engine.unsaved_under(*workspace)?;
     let (_, running) = &engine.searches[&search];
-    Ok(json!({"files": running.stale(&unsaved)}))
+    Ok(json!({
+        "files": running.stale(&unsaved),
+        "unmatched_changed": running.unmatched_changed(&unsaved),
+    }))
 }
 
 // MARK: Highlights

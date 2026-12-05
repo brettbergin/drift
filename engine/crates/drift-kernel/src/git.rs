@@ -1279,17 +1279,23 @@ struct StashArgs {
     /// Put away the files git does not know too.
     #[serde(default)]
     untracked: bool,
+    /// Put away only what has changed in these files, relative to the
+    /// repository's top; none, or left out, is everything.
+    #[serde(default)]
+    paths: Vec<String>,
 }
 
-/// Puts away what has changed. Says whether there was anything.
+/// Puts away what has changed, or what has in some files. Says
+/// whether there was anything.
 fn git_stash(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let StashArgs {
         workspace,
         message,
         untracked,
+        paths,
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
-        said(&json!({"stashed": repo.stash(message.as_deref(), untracked)?}))
+        said(&json!({"stashed": repo.stash_some(message.as_deref(), untracked, &paths)?}))
     })
 }
 
@@ -1581,11 +1587,30 @@ fn git_worktree_remove(engine: &mut Engine, args: Value) -> Result<Value, Comman
         ..
     } = parse(args)?;
     engine.git_do(workspace, move |repo| {
-        let changes = repo
+        let (changes, locked) = repo
             .worktrees()?
-            .iter()
+            .into_iter()
             .find(|worktree| worktree.path == path)
-            .map_or(0, |worktree| worktree.changes);
+            .map_or((0, None), |worktree| (worktree.changes, worktree.locked));
+        if let Some(reason) = &locked
+            && !confirmed
+        {
+            let why = if reason.is_empty() {
+                "It is locked.".to_string()
+            } else {
+                format!("It is locked: {reason}.")
+            };
+            let lost = if changes > 0 {
+                let files = counted(changes, "file in it has", "files in it have");
+                format!(" {files} changes that are in no commit, and would be lost. {FOR_GOOD}")
+            } else {
+                String::new()
+            };
+            return ask(
+                format!("Remove the worktree at {path}?"),
+                format!("{why}{lost}"),
+            );
+        }
         if changes > 0 && !confirmed {
             let files = counted(changes, "file in it has", "files in it have");
             return ask(
@@ -1593,8 +1618,12 @@ fn git_worktree_remove(engine: &mut Engine, args: Value) -> Result<Value, Comman
                 format!("{files} changes that are in no commit, and would be lost. {FOR_GOOD}"),
             );
         }
-        repo.remove_worktree(Path::new(&path), changes > 0)
-            .and_then(done)
+        if locked.is_some() {
+            repo.remove_locked_worktree(Path::new(&path)).and_then(done)
+        } else {
+            repo.remove_worktree(Path::new(&path), changes > 0)
+                .and_then(done)
+        }
     })
 }
 

@@ -14,6 +14,13 @@
 (type_item
     name: (type_identifier) @name) @definition.class
 
+; drift's own: an impl block is in the outline, named for its type, so
+; that a method is under it and its crumbs do not skip it. It is no
+; definition of the type: the folder's index of symbols leaves it out.
+
+(impl_item
+    type: (_) @name) @definition.implementation
+
 ; method definitions
 
 (declaration_list

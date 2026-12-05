@@ -1346,7 +1346,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
         case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)),
-             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)):
+             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),
+             #selector(markDefinitionAsFlowSource(_:)), #selector(markDefinitionAsFlowSink(_:)):
             // Flows are looked for in a folder, by its rules.
             return workspace != nil
         case #selector(stopLookingForFlows(_:)):
