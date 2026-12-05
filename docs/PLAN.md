@@ -1804,8 +1804,13 @@ Still owed by the client:
   says so.
 - **Text with no grammar gets no semantic colors**, only text a pack's
   grammar already colors.
-- **drift keeps no settings for servers.** One that asks for its
-  configuration is told there is none.
+- **A server's settings are its pack's** (`settings` under a server
+  in `language.toml`, `docs/packs.md`): given as its options when it
+  starts, also when it is started again after dying, and by section
+  when it asks for its configuration. There is no setting of them per
+  project or in drift's own settings, a server is not told when they
+  change (`workspace/didChangeConfiguration`), and no pack that ships
+  keeps any yet.
 
 Still owed by the editor's use of servers:
 - **A file a window on a folder opens from outside it gets no
