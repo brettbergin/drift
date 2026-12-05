@@ -18,25 +18,25 @@ use crate::status::Status;
 
 const SEEDS: [u64; 5] = [1, 2, 3, 0xDEAD_BEEF, 0x1234_5678_9ABC];
 
-struct Random(u64);
+pub(crate) struct Random(pub(crate) u64);
 
 impl Random {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
-    fn below(&mut self, bound: usize) -> usize {
+    pub(crate) fn below(&mut self, bound: usize) -> usize {
         (self.next() % bound.max(1) as u64) as usize
     }
 
-    fn one_in(&mut self, chances: usize) -> bool {
+    pub(crate) fn one_in(&mut self, chances: usize) -> bool {
         self.below(chances) == 0
     }
 
-    fn pick<'a, T: ?Sized>(&mut self, from: &[&'a T]) -> &'a T {
+    pub(crate) fn pick<'a, T: ?Sized>(&mut self, from: &[&'a T]) -> &'a T {
         from[self.below(from.len())]
     }
 }
@@ -230,7 +230,7 @@ summary Version of a.txt from a.txt\n\
 /// Reads `bytes` as each thing git prints, and writes every patch
 /// that can be written from what was read. Whatever `bytes` is, this
 /// returns.
-fn read_as_everything(random: &mut Random, bytes: &[u8]) {
+pub(crate) fn read_as_everything(random: &mut Random, bytes: &[u8]) {
     let _ = Status::parse(bytes);
     for file in FileDiff::parse(bytes) {
         // One past the last hunk too: there is none there to patch.
@@ -410,7 +410,7 @@ fn a_log_that_makes_no_sense_is_laid_out_all_the_same() {
 }
 
 /// A line of a file, made at random: any bytes but a line feed.
-fn raw_line(random: &mut Random) -> Vec<u8> {
+pub(crate) fn raw_line(random: &mut Random) -> Vec<u8> {
     const WORDS: &[&[u8]] = &[
         b"",
         b"a",
@@ -439,7 +439,7 @@ fn raw_line(random: &mut Random) -> Vec<u8> {
 }
 
 /// A hunk made at random, with the counts its lines come to.
-fn hunk(random: &mut Random) -> Hunk {
+pub(crate) fn hunk(random: &mut Random) -> Hunk {
     let lines: Vec<Line> = (0..=random.below(8))
         .map(|_| {
             let raw = raw_line(random);
@@ -492,7 +492,7 @@ fn range(start: u32, count: u32) -> String {
 
 /// `file` as git would print it. Written here, apart from the code
 /// that writes patches, so that one checks the other.
-fn printed(file: &FileDiff) -> Vec<u8> {
+pub(crate) fn printed(file: &FileDiff) -> Vec<u8> {
     let mut patch = file.header.clone().into_bytes();
     for hunk in &file.hunks {
         let section = if hunk.section.is_empty() {
@@ -669,9 +669,16 @@ fn a_patch_written_for_some_lines_changes_those_lines_and_adds_up() {
                         .iter()
                         .map(|line| (hunk.lines[*line].kind, hunk.lines[*line].raw.as_slice()))
                         .collect();
-                    assert_eq!(
-                        made,
-                        wanted,
+                    // Beside those, only a line that has no line
+                    // ending and is given one because lines now come
+                    // after it: gone and come, the same text.
+                    let unended = |raw: &[u8]| {
+                        hunk.lines
+                            .iter()
+                            .any(|line| line.no_newline && line.raw == raw)
+                    };
+                    assert!(
+                        is_chosen_and_endings(&made, &wanted, &unended),
                         "{direction:?}: {}",
                         String::from_utf8_lossy(&patch)
                     );
@@ -679,4 +686,24 @@ fn a_patch_written_for_some_lines_changes_those_lines_and_adds_up() {
             }
         }
     }
+}
+
+/// Whether the changes `made` are those `wanted`, in order, and beside
+/// them only lines `unended` is true of, each gone and come again
+/// with the same text.
+fn is_chosen_and_endings(
+    made: &[(LineKind, &[u8])],
+    wanted: &[(LineKind, &[u8])],
+    unended: &dyn Fn(&[u8]) -> bool,
+) -> bool {
+    let Some(first) = made.first() else {
+        return wanted.is_empty();
+    };
+    if wanted.first() == Some(first) && is_chosen_and_endings(&made[1..], &wanted[1..], unended) {
+        return true;
+    }
+    first.0 == LineKind::Removed
+        && made.get(1) == Some(&(LineKind::Added, first.1))
+        && unended(first.1)
+        && is_chosen_and_endings(&made[2..], wanted, unended)
 }

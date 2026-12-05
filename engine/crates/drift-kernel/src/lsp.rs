@@ -287,6 +287,8 @@ struct Server {
     arguments: Vec<String>,
     /// The folder it serves.
     root: PathBuf,
+    /// What its pack keeps as its settings; null for none.
+    settings: Value,
     client: Client,
     /// The documents it has been shown.
     open: BTreeMap<u64, Shown>,
@@ -501,6 +503,7 @@ fn spawn(
     arguments: &[String],
     root: &Path,
     folders: &[PathBuf],
+    settings: &Value,
 ) -> std::io::Result<Client> {
     // What it runs with: the folders its own program was looked for
     // in, so that a script finds the interpreter beside it, and then
@@ -509,13 +512,11 @@ fn spawn(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .ok();
-    Client::spawn(
-        program,
-        arguments,
-        root,
-        path.as_deref(),
-        initialize_params(root, "drift", env!("CARGO_PKG_VERSION")),
-    )
+    let mut initialize = initialize_params(root, "drift", env!("CARGO_PKG_VERSION"));
+    if !settings.is_null() {
+        initialize["initializationOptions"] = settings.clone();
+    }
+    Client::spawn(program, arguments, root, path.as_deref(), initialize)
 }
 
 /// Whether `path` is a program.
@@ -562,8 +563,9 @@ impl Lsp {
         arguments: Vec<String>,
         root: PathBuf,
         folders: &[PathBuf],
+        settings: Value,
     ) -> std::io::Result<usize> {
-        let client = spawn(&program, &arguments, &root, folders)?;
+        let client = spawn(&program, &arguments, &root, folders, &settings)?;
         self.last_server += 1;
         self.servers.push(Server {
             id: self.last_server,
@@ -571,6 +573,7 @@ impl Lsp {
             program,
             arguments,
             root,
+            settings,
             client,
             open: BTreeMap::new(),
             problems: BTreeMap::new(),
@@ -875,7 +878,8 @@ impl Engine {
             return open.to_path_buf();
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        drift_workspace::project_root(path, home.as_deref())
+        let detectors = crate::workspace::detectors(self.languages.borrow().packs());
+        drift_workspace::project_root_with(path, home.as_deref(), &detectors)
             .or_else(|| path.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from("/"))
     }
@@ -929,10 +933,14 @@ impl Engine {
             });
             let index = match running {
                 Some(index) => index,
-                None => match self
-                    .lsp
-                    .start(&spec.name, program, arguments, root.clone(), &folders)
-                {
+                None => match self.lsp.start(
+                    &spec.name,
+                    program,
+                    arguments,
+                    root.clone(),
+                    &folders,
+                    spec.settings.clone(),
+                ) {
                     Ok(index) => index,
                     Err(error) => {
                         return Ok(json!({
@@ -1202,7 +1210,13 @@ impl Engine {
         let folders = self.lsp.folders(&self.lsp.servers[index].root);
         let server = &mut self.lsp.servers[index];
         server.again_at = None;
-        match spawn(&server.program, &server.arguments, &server.root, &folders) {
+        match spawn(
+            &server.program,
+            &server.arguments,
+            &server.root,
+            &folders,
+            &server.settings,
+        ) {
             Ok(client) => {
                 server.client = client;
                 let shown: Vec<(u64, String)> = std::mem::take(&mut server.open)
@@ -1539,14 +1553,26 @@ impl Engine {
     /// not be left waiting.
     fn lsp_asked(&mut self, index: usize, method: &str, params: &Value) -> Result<Value, RpcError> {
         match method {
-            // drift keeps no settings for servers: none, for each one
-            // asked for.
-            "workspace/configuration" => Ok(Value::Array(vec![
-                Value::Null;
-                params["items"]
-                    .as_array()
-                    .map_or(0, Vec::len)
-            ])),
+            // What the server's pack keeps for it, for each section
+            // asked for: a section is a path of names with dots between,
+            // and no section is all of it. Null for what is not there.
+            "workspace/configuration" => {
+                let settings = &self.lsp.servers[index].settings;
+                let answers = params["items"].as_array().map_or_else(Vec::new, |items| {
+                    items
+                        .iter()
+                        .map(|item| match item["section"].as_str() {
+                            None | Some("") => settings.clone(),
+                            Some(section) => section
+                                .split('.')
+                                .try_fold(settings, |inside, name| inside.get(name))
+                                .cloned()
+                                .unwrap_or(Value::Null),
+                        })
+                        .collect()
+                });
+                Ok(Value::Array(answers))
+            }
             "client/registerCapability"
             | "client/unregisterCapability"
             | "window/workDoneProgress/create" => Ok(Value::Null),

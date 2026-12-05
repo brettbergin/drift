@@ -321,5 +321,3 @@ functions the server named).
 - It does not read imports: a name is matched wherever it is defined.
 - It does not follow data through a variable at the top of a file, a
   field of an object, or a callback handed to another function.
-- A script with no extension is not read, whatever its first line
-  says.
