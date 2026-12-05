@@ -159,6 +159,10 @@ pub struct Queries {
     /// What folds where indentation does not say. `folds.scm` unless
     /// listed.
     pub folds: Vec<String>,
+    /// Where names are declared and used, so that a use is colored as
+    /// what it names: a parameter's uses as a parameter. `locals.scm`
+    /// unless listed.
+    pub locals: Vec<String>,
 }
 
 /// How to tell a file is in a language.
@@ -187,6 +191,7 @@ struct QueriesFile {
     injections: Option<Vec<String>>,
     tags: Option<Vec<String>>,
     folds: Option<Vec<String>>,
+    locals: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -440,6 +445,10 @@ impl Pack {
                     .queries
                     .folds
                     .unwrap_or_else(|| vec!["folds.scm".to_string()]),
+                locals: file
+                    .queries
+                    .locals
+                    .unwrap_or_else(|| vec!["locals.scm".to_string()]),
             },
             detect: Detect {
                 extensions,
