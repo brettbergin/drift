@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::conflict::{self, Conflicts, MARKER_SIZE, Take};
 use crate::diff::{Direction, FileDiff};
 use crate::log::{self, Commit};
-use crate::run::{Error, Git};
-use crate::status::{Change, Status};
+use crate::run::{Error, Git, Watch};
+use crate::status::{Change, Status, SubmoduleChanges};
 
 /// Which changes of a file are meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +47,24 @@ pub struct Branch {
     pub time: i64,
     /// The first line of its last commit's message.
     pub subject: String,
+}
+
+/// A tag: a name kept on one commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Tag {
+    /// Its name: `v1.0`.
+    pub name: String,
+    /// The commit it is on. For an annotated tag, the commit its tag
+    /// object points at, not the object.
+    pub commit: String,
+    /// Whether it is an object of its own, with a message and who made
+    /// it, rather than a name and nothing more.
+    pub annotated: bool,
+    /// For an annotated tag, the first line of its message.
+    pub message: Option<String>,
+    /// When it was made, for an annotated tag; for one that is not,
+    /// when its commit was. In seconds since 1970.
+    pub time: i64,
 }
 
 /// Changes put away.
@@ -99,6 +118,41 @@ pub struct Worktree {
     pub subject: String,
     /// When its last commit was made, in seconds since 1970.
     pub time: i64,
+}
+
+/// How a submodule stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubmoduleState {
+    /// It is recorded and not checked out: its folder is empty.
+    #[default]
+    NotInitialized,
+    /// The commit recorded is checked out, and nothing in it has
+    /// changed.
+    UpToDate,
+    /// Another commit is checked out in it.
+    Moved,
+    /// It has changes of its own, or files git does not know.
+    Changed,
+}
+
+/// A repository checked out inside this one, at a commit this one
+/// records.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Submodule {
+    /// Its name in `.gitmodules`, which is often its path.
+    pub name: String,
+    /// Where it is, from the repository's top folder.
+    pub path: String,
+    /// Where it is cloned from, as `.gitmodules` says: it may be
+    /// relative to this repository's remote.
+    pub url: Option<String>,
+    /// The commit this repository's index records for it.
+    pub recorded: String,
+    /// The commit checked out in it, if it is checked out.
+    pub checked_out: Option<String>,
+    /// How it stands.
+    pub state: SubmoduleState,
 }
 
 /// What a new worktree is to have checked out.
@@ -212,6 +266,15 @@ fn text(printed: &[u8]) -> String {
 
 fn refused<T>(why: &str) -> Done<T> {
     Err(Error::Refused(why.to_string()))
+}
+
+/// Refuses a tag name git would read as an option, before git is
+/// asked.
+fn tag_name(name: &str) -> Done {
+    if name.is_empty() || name.starts_with('-') {
+        return refused(&format!("{name:?} is not the name of a tag"));
+    }
+    Ok(())
 }
 
 /// What git is told so that a diff is written the one way drift reads,
@@ -772,6 +835,102 @@ impl Repo {
             .map_err(|_| Error::Unreadable("a count of commits".to_string()))
     }
 
+    // Tags.
+
+    /// Every tag, in order of name.
+    pub fn tags(&self) -> Done<Vec<Tag>> {
+        let printed = self.run(&[
+            "for-each-ref",
+            "--format=%(refname)%1f%(objecttype)%1f%(objectname)%1f%(*objectname)%1f%(taggerdate:unix)%1f%(committerdate:unix)%1f%(*committerdate:unix)%1f%(contents:subject)",
+            "refs/tags",
+        ])?;
+        Ok(text(&printed)
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split(log::PART);
+                let name = parts.next()?.strip_prefix("refs/tags/")?.to_string();
+                let annotated = parts.next()? == "tag";
+                let (object, peeled) = (parts.next()?, parts.next()?);
+                let (tagged, committed, peeled_committed) =
+                    (parts.next()?, parts.next()?, parts.next()?);
+                let subject = parts.next().unwrap_or("");
+                let when = |time: &str| time.parse().unwrap_or(0);
+                Some(if annotated {
+                    Tag {
+                        name,
+                        commit: peeled.to_string(),
+                        annotated,
+                        message: Some(subject.to_string()),
+                        time: when(if tagged.is_empty() {
+                            peeled_committed
+                        } else {
+                            tagged
+                        }),
+                    }
+                } else {
+                    Tag {
+                        name,
+                        commit: object.to_string(),
+                        annotated,
+                        message: None,
+                        time: when(committed),
+                    }
+                })
+            })
+            .collect())
+    }
+
+    /// Makes the tag `name` on `target`, or where the checkout is:
+    /// annotated, saying `message`, if there is one, and otherwise a
+    /// name and nothing more. git refuses a name that is taken.
+    pub fn create_tag(&self, name: &str, target: Option<&str>, message: Option<&str>) -> Done {
+        tag_name(name)?;
+        if let Some(target) = target
+            && (target.is_empty() || target.starts_with('-'))
+        {
+            return refused(&format!("{target} is not the name of a commit"));
+        }
+        let mut args = vec!["tag"];
+        if let Some(message) = message {
+            args.extend(["-a", "-m", message]);
+        }
+        args.push(name);
+        args.extend(target);
+        self.run(&args).map(drop)
+    }
+
+    /// Deletes the tag `name`, here only. An annotated tag's object,
+    /// and its message, are gone for good; the commit it was on is not.
+    pub fn delete_tag(&self, name: &str) -> Done {
+        tag_name(name)?;
+        self.run(&["tag", "-d", name]).map(drop)
+    }
+
+    /// Pushes the tag `name` to the remote the checked-out branch
+    /// follows, or if it follows none, to `origin`, or to the only
+    /// remote there is.
+    pub fn push_tag(&self, name: &str) -> Done {
+        tag_name(name)?;
+        let remotes = text(&self.run(&["remote"])?);
+        let followed = match self.status()?.head.branch {
+            Some(branch) => self
+                .run(&["config", "--get", &format!("branch.{branch}.remote")])
+                .map(|printed| text(&printed).trim().to_string())
+                .ok(),
+            None => None,
+        };
+        let Some(remote) = followed
+            .as_deref()
+            .and_then(|followed| remotes.lines().find(|remote| *remote == followed))
+            .or_else(|| remotes.lines().find(|remote| *remote == "origin"))
+            .or_else(|| remotes.lines().next())
+        else {
+            return refused("this repository has no remote to push to");
+        };
+        self.run(&["push", "-q", remote, &format!("refs/tags/{name}")])
+            .map(drop)
+    }
+
     // Stashes.
 
     /// What has been put away, newest first, each with the files it
@@ -897,20 +1056,39 @@ impl Repo {
 
     /// Fetches what the remote has.
     pub fn fetch(&self) -> Done {
-        self.run(&["fetch", "-q"]).map(drop)
+        self.fetch_with(&Watch::new())
+    }
+
+    /// Fetches, as [`fetch`](Self::fetch) does, telling `watch` how
+    /// far it has got; called off, it stops. See [`Watch`].
+    pub fn fetch_with(&self, watch: &Watch) -> Done {
+        self.run_remote(&["fetch", "-q"], watch)
     }
 
     /// Fetches, and brings what was fetched into the branch, as a
     /// person's settings say to.
     pub fn pull(&self) -> Done {
-        self.run(&["pull", "-q"]).map(drop)
+        self.pull_with(&Watch::new())
+    }
+
+    /// Pulls, as [`pull`](Self::pull) does, telling `watch` how far it
+    /// has got; called off, it stops, and what was half brought in is
+    /// as git leaves it when stopped.
+    pub fn pull_with(&self, watch: &Watch) -> Done {
+        self.run_remote(&["pull", "-q"], watch)
     }
 
     /// Pushes the branch that is checked out. See [`Push`].
     pub fn push(&self, how: Push) -> Done {
+        self.push_with(how, &Watch::new())
+    }
+
+    /// Pushes, as [`push`](Self::push) does, telling `watch` how far it
+    /// has got; called off, it stops.
+    pub fn push_with(&self, how: Push, watch: &Watch) -> Done {
         match how {
-            Push::Plain => self.run(&["push", "-q"]).map(drop),
-            Push::ForceWithLease => self.run(&["push", "-q", "--force-with-lease"]).map(drop),
+            Push::Plain => self.run_remote(&["push", "-q"], watch),
+            Push::ForceWithLease => self.run_remote(&["push", "-q", "--force-with-lease"], watch),
             Push::SetUpstream => {
                 let Some(branch) = self.status()?.head.branch else {
                     return refused("no branch is checked out to push");
@@ -923,9 +1101,19 @@ impl Repo {
                 else {
                     return refused("this repository has no remote to push to");
                 };
-                self.run(&["push", "-q", "-u", remote, &branch]).map(drop)
+                self.run_remote(&["push", "-q", "-u", remote, &branch], watch)
             }
         }
+    }
+
+    /// Runs one of the commands that talk to a remote, watched: asked
+    /// to say how far it has got if anything hears.
+    fn run_remote(&self, args: &[&str], watch: &Watch) -> Done {
+        let mut args = args.to_vec();
+        if watch.hears() {
+            args.insert(2, "--progress");
+        }
+        self.git.run_watched(&self.root, &args, watch).map(drop)
     }
 
     // Worktrees.
@@ -1050,6 +1238,134 @@ impl Repo {
             .map(drop)
     }
 
+    // Submodules.
+
+    /// Every submodule this repository's index records, in order of
+    /// path, with where each is and how it stands.
+    pub fn submodules(&self) -> Done<Vec<Submodule>> {
+        // What the index records: a submodule is an entry of mode
+        // 160000. In a conflict there are several of one path; the
+        // first is kept, which is the merged one if there is one.
+        let staged = self.run(&["ls-files", "-s", "-z"])?;
+        let mut submodules: Vec<Submodule> = Vec::new();
+        for record in staged.split(|byte| *byte == 0).filter(|r| !r.is_empty()) {
+            let record = text(record);
+            // <mode> <object> <stage>\t<path>
+            let Some((about, path)) = record.split_once('\t') else {
+                return Err(Error::Unreadable(format!("a line of ls-files: {record:?}")));
+            };
+            let mut about = about.split(' ');
+            if about.next() != Some("160000") {
+                continue;
+            }
+            let Some(object) = about.next() else {
+                return Err(Error::Unreadable(format!("a line of ls-files: {record:?}")));
+            };
+            if submodules.last().is_some_and(|last| last.path == path) {
+                continue;
+            }
+            submodules.push(Submodule {
+                name: path.to_string(),
+                path: path.to_string(),
+                recorded: object.to_string(),
+                ..Submodule::default()
+            });
+        }
+        if submodules.is_empty() {
+            return Ok(submodules);
+        }
+
+        // Each one's name and URL, from `.gitmodules`, by its path.
+        let mut names: HashMap<String, String> = HashMap::new();
+        let mut urls: HashMap<String, String> = HashMap::new();
+        if self.root.join(".gitmodules").is_file() {
+            let listed = self.run(&[
+                "config",
+                "-f",
+                ".gitmodules",
+                "-z",
+                "--get-regexp",
+                r"^submodule\..*\.(path|url)$",
+            ]);
+            // git exits 1 when nothing matches.
+            let listed = match listed {
+                Ok(listed) => listed,
+                Err(Error::Failed(failure)) if failure.status == Some(1) => Vec::new(),
+                Err(other) => return Err(other),
+            };
+            for pair in listed.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
+                let pair = text(pair);
+                let (key, value) = pair.split_once('\n').unwrap_or((pair.as_str(), ""));
+                let Some(key) = key.strip_prefix("submodule.") else {
+                    continue;
+                };
+                if let Some(name) = key.strip_suffix(".path") {
+                    names.insert(value.to_string(), name.to_string());
+                } else if let Some(name) = key.strip_suffix(".url") {
+                    urls.insert(name.to_string(), value.to_string());
+                }
+            }
+        }
+
+        // What has changed in each, as git sees it whatever a
+        // person's settings say it is to show.
+        let printed = self.run(&[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=no",
+            "--ignore-submodules=none",
+        ])?;
+        let changes: HashMap<String, SubmoduleChanges> = Status::parse(&printed)?
+            .entries
+            .into_iter()
+            .filter_map(|entry| Some((entry.path, entry.submodule?)))
+            .collect();
+
+        for submodule in &mut submodules {
+            if let Some(name) = names.get(&submodule.path) {
+                submodule.name.clone_from(name);
+            }
+            submodule.url = urls.get(&submodule.name).cloned();
+            // Not checked out, its folder has no repository of its
+            // own, and git there would answer for this one.
+            let folder = self.root.join(&submodule.path);
+            if folder.join(".git").exists() {
+                submodule.checked_out = self
+                    .git
+                    .run(&folder, &["rev-parse", "-q", "--verify", "HEAD"])
+                    .ok()
+                    .map(|head| text(&head).trim_end().to_string());
+            }
+            let changed = changes.get(&submodule.path).copied().unwrap_or_default();
+            submodule.state = match &submodule.checked_out {
+                None => SubmoduleState::NotInitialized,
+                Some(_) if changed.modified || changed.untracked => SubmoduleState::Changed,
+                Some(head) if *head != submodule.recorded => SubmoduleState::Moved,
+                Some(_) => SubmoduleState::UpToDate,
+            };
+        }
+        submodules.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(submodules)
+    }
+
+    /// Checks out in each submodule at `paths` (every one, if there
+    /// are none) the commit recorded for it, as a person's settings
+    /// say to (`git submodule update`). With `init`, those not yet
+    /// checked out are cloned first; without, they are left. This may
+    /// go to the network.
+    ///
+    /// A submodule moved to another commit is left at the recorded one,
+    /// and commits made there on no branch are then on no branch at
+    /// all. git refuses to check out over changes in files it knows.
+    pub fn update_submodules(&self, init: bool, paths: &[&str]) -> Done {
+        let mut args = vec!["submodule", "update", "-q"];
+        if init {
+            args.push("--init");
+        }
+        self.run_on(&args, paths).map(drop)
+    }
+
     // Conflicts.
 
     /// Settles the conflict in `path` by taking one side whole, and
@@ -1061,6 +1377,79 @@ impl Repo {
         };
         self.run_on(&["checkout", side], &[path])?;
         self.run_on(&["add"], &[path]).map(drop)
+    }
+
+    /// How long the conflict markers git writes into `path` are: its
+    /// `conflict-marker-size` attribute, or seven.
+    fn marker_size(&self, path: &str) -> Done<usize> {
+        // With -z: the path, the attribute, and its value, each ended
+        // with a nul.
+        let printed = self.run_on(&["check-attr", "-z", "conflict-marker-size"], &[path])?;
+        Ok(printed
+            .split(|byte| *byte == 0)
+            .nth(2)
+            .and_then(|value| std::str::from_utf8(value).ok()?.parse().ok())
+            .filter(|size| *size > 0)
+            .unwrap_or(MARKER_SIZE))
+    }
+
+    fn working_file(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    /// The conflicts git marked in the file at `path`, as the file is
+    /// now. A file with none, or whose markers are not as git writes
+    /// them, has none.
+    pub fn conflicts(&self, path: &str) -> Done<Conflicts> {
+        let size = self.marker_size(path)?;
+        let text = std::fs::read(self.working_file(path))
+            .map_err(|error| Error::Refused(format!("{path} cannot be read: {error}")))?;
+        Ok(conflict::parse(&text, size))
+    }
+
+    /// Settles conflict `index` of `path` (from 0, as [`Repo::conflicts`]
+    /// lists them now) with the lines `take` says, and leaves every
+    /// other byte of the file as it is. When that was the last
+    /// conflict in a file git has as unmerged, the file is staged, as
+    /// [`Repo::resolve`] does. So the conflicts that are left are
+    /// numbered again: ask for them again after each.
+    ///
+    /// With `key`, the block numbered `index` must still have the key
+    /// [`Repo::conflicts`] gave it ([`crate::Region::key`]); if the file
+    /// has changed since, so that it does not, nothing is done and the
+    /// answer is [`Error::Refused`].
+    ///
+    /// What is not taken is gone from the file, and is in no commit if
+    /// it was typed since the merge stopped.
+    pub fn resolve_region(&self, path: &str, index: usize, key: Option<&str>, take: Take) -> Done {
+        let size = self.marker_size(path)?;
+        let file = self.working_file(path);
+        let text = std::fs::read(&file)
+            .map_err(|error| Error::Refused(format!("{path} cannot be read: {error}")))?;
+        let regions = conflict::parse(&text, size).regions;
+        let count = regions.len();
+        if index >= count {
+            return refused(&format!(
+                "{path} has {count} conflicts now, and none numbered {index}"
+            ));
+        }
+        if key.is_some_and(|key| regions[index].key != key) {
+            return refused(&format!(
+                "{path} has changed since its conflicts were read: read them again"
+            ));
+        }
+        let Some(settled) = conflict::settle(&text, size, index, take) else {
+            return refused(&format!(
+                "Conflict {index} of {path} does not show the lines both sides started from"
+            ));
+        };
+        std::fs::write(&file, &settled)
+            .map_err(|error| Error::Refused(format!("{path} cannot be written: {error}")))?;
+        let unmerged = !self.run_on(&["ls-files", "-u"], &[path])?.is_empty();
+        if unmerged && conflict::parse(&settled, size).regions.is_empty() {
+            self.run_on(&["add"], &[path])?;
+        }
+        Ok(())
     }
 }
 
