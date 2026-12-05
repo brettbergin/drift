@@ -986,7 +986,7 @@ fn syntax_languages(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
         .packs()
         .offered()
         .iter()
-        .map(|pack| json!({"name": pack.name, "title": pack.title}))
+        .map(|pack| json!({"name": pack.name, "title": pack.title, "names": pack.names()}))
         .collect();
     Ok(json!({"languages": listed}))
 }

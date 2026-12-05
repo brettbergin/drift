@@ -269,6 +269,9 @@ pub struct Detect {
     pub modes: Vec<String>,
     /// Ways the first line of such a file can begin.
     pub first_line: Vec<String>,
+    /// Other names text can call the language by, in lower case: what
+    /// a Markdown fence or an injection names it (`cpp` for C).
+    pub aliases: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -369,6 +372,8 @@ struct DetectFile {
     modes: Option<Vec<String>>,
     #[serde(default)]
     first_line: Vec<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -396,6 +401,27 @@ struct GrammarFile {
 }
 
 impl Pack {
+    /// Every name text can call the language by, each once: its own,
+    /// then its aliases, its modes, its extensions, and the programs a
+    /// `#!` line can run it with.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        let detect = &self.detect;
+        let mut names: Vec<String> = Vec::new();
+        let all = std::iter::once(&self.name)
+            .chain(&detect.aliases)
+            .chain(&detect.modes)
+            .chain(&detect.extensions)
+            .chain(&detect.interpreters);
+        for name in all {
+            let name = name.to_lowercase();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// The pack `text` (a `language.toml`) describes, in `root`.
     fn parse(text: &str, root: &Path) -> Result<Self, String> {
         let file: PackFile = toml::from_str(text).map_err(|error| {
@@ -549,6 +575,7 @@ impl Pack {
                 interpreters: file.detect.interpreters,
                 modes: lower(file.detect.modes.unwrap_or_else(|| vec![file.name.clone()])),
                 first_line: file.detect.first_line,
+                aliases: lower(file.detect.aliases),
             },
             comment: Comment {
                 line: file.comment.line,
@@ -693,6 +720,24 @@ impl Packs {
             "so"
         };
         self.grammars.join(format!("{}.{extension}", pack.name))
+    }
+
+    /// The pack text calls `name` (a Markdown fence, an injection), in
+    /// any case: one of that name, then one that has it as an alias, a
+    /// modeline's name, an extension, and last a program a `#!` line
+    /// runs. A code block marked `py` is Python; one marked `cpp`, C.
+    #[must_use]
+    pub fn named(&self, name: &str) -> Option<&Pack> {
+        let name = name.trim().to_lowercase();
+        if name.is_empty() {
+            return None;
+        }
+        let has = |list: &[String]| list.iter().any(|known| known.to_lowercase() == name);
+        self.pack(&name)
+            .or_else(|| self.find(|detect| has(&detect.aliases)))
+            .or_else(|| self.find(|detect| has(&detect.modes)))
+            .or_else(|| self.find(|detect| has(&detect.extensions)))
+            .or_else(|| self.find(|detect| has(&detect.interpreters)))
     }
 
     /// The language of a file at `path` that begins with `start`.

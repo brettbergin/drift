@@ -33,6 +33,7 @@ prefixes = ["Dockerfile."]            # how a name can begin
 interpreters = ["python", "python3"]  # what a #! line can run
 modes = ["python"]                    # what a vim or emacs modeline says
 first_line = ["<?xml"]                # how the text can begin
+aliases = ["py3"]                     # what else a fence can call it
 
 [comment]
 line = "#"
@@ -123,6 +124,12 @@ with a folder (`"tools/bin/server"`), it is that file, from the
 project's root. Two packs that name the same command share one running
 server, which is how TypeScript, TSX, and JavaScript are one. A pack
 no file is in by itself names none.
+
+A code block in Markdown, or any language named inside another, is
+found by any name the pack answers to, in any case: its own, then an
+alias, a modeline's name, an extension, a `#!` program. So `py`,
+`python3`, and `golang` need no alias, and the C pack's `cpp` colors
+C++ as C. `syntax.languages` lists each pack's `names`.
 
 ## Kinds of project
 
