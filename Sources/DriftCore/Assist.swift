@@ -53,48 +53,10 @@ public struct AssistKeys: Equatable, Sendable {
 
 /// A hover and a signature, as text for a small panel by the caret.
 public enum HoverText {
-    /// A line of Markdown that is not code, as the text it stands for:
-    /// a heading without its hashes, a rule as an empty line, a name
-    /// without the ticks round it, and what was escaped as itself.
-    /// (Emphasis is left as it is: a star or an underscore is as likely
-    /// to be the text.)
-    private static func unmarked(_ line: String) -> String {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.count >= 3, let mark = trimmed.first, "-*_".contains(mark), trimmed.allSatisfy({ $0 == mark }) {
-            return ""
-        }
-        var text = line
-        if trimmed.hasPrefix("#") {
-            text = String(trimmed.drop { $0 == "#" }).trimmingCharacters(in: .whitespaces)
-        }
-        text = text.replacingOccurrences(of: "`", with: "")
-        return text.replacingOccurrences(of: "\\\\([\\\\`*_{}\\[\\]()#+.!<>-])", with: "$1", options: .regularExpression)
-    }
-
-    /// What a hover says, as text to show as it is: Markdown's code
-    /// fences taken off (what was in them stays, untouched) and its
-    /// other marks with them, the space around it gone, a run of empty
-    /// lines made one, and no more than `lines` lines of it.
+    /// What a hover says, as text to show as it is: what
+    /// `styled(_:lines:)` makes of it, without its styles.
     public static func shown(_ hover: LanguageServers.Hover, lines: Int = 30) -> String {
-        var kept: [String] = []
-        var inCode = false
-        for line in hover.text.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if hover.markdown, trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                inCode.toggle()
-                continue
-            }
-            let said = hover.markdown && !inCode ? unmarked(line) : line
-            let ended = said.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-            if ended.isEmpty, kept.last?.isEmpty ?? true { continue }
-            kept.append(ended)
-        }
-        while kept.last?.isEmpty == true { kept.removeLast() }
-        if let first = kept.first { kept[0] = first.trimmingCharacters(in: .whitespaces) }
-        if kept.count > lines {
-            kept = Array(kept.prefix(lines)) + ["..."]
-        }
-        return kept.joined(separator: "\n")
+        styled(hover, lines: lines).text
     }
 
     /// A call as it would be written, and where in it the parameter

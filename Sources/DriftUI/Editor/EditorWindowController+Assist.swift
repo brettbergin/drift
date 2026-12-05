@@ -78,6 +78,26 @@ extension EditorWindowController {
         assist.tipLine = position.line
     }
 
+    private func showTip(_ styled: NSAttributedString, as kind: AssistState.Tip, at position: TextPosition) {
+        guard let window else { return }
+        tip.show(styled, by: anchor(at: position), above: kind == .signature, over: window)
+        assist.tip = kind
+        assist.tipLine = position.line
+    }
+
+    /// What a server wrote, Markdown or not, as a panel draws it: a
+    /// fenced block colored as its language if a pack is that language.
+    func drawn(_ text: String, markdown: Bool) -> NSAttributedString {
+        let session = editorDocument.session
+        let packs = ((try? session.languages()) ?? []).map(\.name)
+        return TipStyle.attributed(
+            HoverText.styled(text, markdown: markdown), markdown: markdown, theme: theme
+        ) { language, code in
+            guard let pack = HoverText.pack(forFence: language, among: packs) else { return [] }
+            return (try? session.syntaxRoles(of: code, as: pack)) ?? []
+        }
+    }
+
     private func closeTip() {
         tip.close()
         assist.tip = nil
@@ -111,7 +131,7 @@ extension EditorWindowController {
         cancelHover()
         closeTip()
         assist.tipByPointer = quietly
-        if !wrong.isEmpty { showTip(wrong, as: .hover, at: position) }
+        if !wrong.isEmpty { showTip(TipStyle.prose(wrong, theme: theme), as: .hover, at: position) }
         guard canAskServer(.hover), let server = servers.server(for: editorDocument)?.name else {
             if wrong.isEmpty, !quietly { say("Nothing to say here") }
             return
@@ -137,13 +157,20 @@ extension EditorWindowController {
     ) {
         guard token == assist.hoverToken else { return }
         assist.pendingHover = nil
-        let said = ((try? answer.get()) ?? nil).map { HoverText.shown($0) } ?? ""
-        let all = [wrong, said].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        if all.isEmpty {
+        let said = ((try? answer.get()) ?? nil).map { drawn($0.text, markdown: $0.markdown) }
+        var parts: [NSAttributedString] = []
+        if !wrong.isEmpty { parts.append(TipStyle.prose(wrong, theme: theme)) }
+        if let said, said.length > 0 { parts.append(said) }
+        guard !parts.isEmpty else {
             if !quietly { say("\(server) has nothing to say here") }
-        } else {
-            showTip(all, as: .hover, at: position)
+            return
         }
+        let all = NSMutableAttributedString()
+        for (number, part) in parts.enumerated() {
+            if number > 0 { all.append(TipStyle.prose("\n\n", theme: theme)) }
+            all.append(part)
+        }
+        showTip(all, as: .hover, at: position)
     }
 
     // MARK: Signatures

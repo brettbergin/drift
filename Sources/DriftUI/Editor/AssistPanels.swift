@@ -57,16 +57,139 @@ private func place(_ size: NSSize, by anchor: NSRect, above: Bool, on screen: NS
     return origin
 }
 
+/// What a panel by the caret says, as it is drawn: Markdown a server
+/// wrote, made from what each stretch of it is.
+@MainActor
+enum TipStyle {
+    static let size: CGFloat = 12
+
+    /// The font prose is in: not the editor's, so that code stands out.
+    static var prose: NSFont { .systemFont(ofSize: size) }
+    /// The font code is in: the editor's.
+    static var code: NSFont { Rice.mono(size) }
+
+    private static func font(_ font: NSFont, adding trait: NSFontTraitMask) -> NSFont {
+        NSFontManager.shared.convert(font, toHaveTrait: trait)
+    }
+
+    /// `styled` as it is drawn in `theme`: prose in the system's font,
+    /// code in the editor's, a fenced block colored as its language
+    /// where `colors` knows the language, a link to a web page linked.
+    /// Text that is not Markdown is all code.
+    static func attributed(
+        _ styled: StyledText, markdown: Bool = true, theme: EditorTheme,
+        colors: (_ language: String?, _ code: String) -> [SyntaxStretch] = { _, _ in [] }
+    ) -> NSAttributedString {
+        let whole = NSMutableAttributedString(
+            string: styled.text, attributes: [.font: markdown ? prose : code, .foregroundColor: theme.text]
+        )
+        let length = whole.length
+        // Code first, which other styles are made bold or italic in.
+        let ordered = styled.runs.sorted { one, _ in
+            switch one.style {
+            case .code, .block: true
+            default: false
+            }
+        }
+        for run in ordered {
+            let range = NSRange(location: run.range.lowerBound, length: min(run.range.upperBound, length) - run.range.lowerBound)
+            guard range.length > 0, NSMaxRange(range) <= length else { continue }
+            switch run.style {
+            case .code:
+                whole.addAttribute(.font, value: code, range: range)
+            case let .block(language):
+                whole.addAttribute(.font, value: code, range: range)
+                let text = (styled.text as NSString).substring(with: range)
+                for stretch in colors(language, text) where theme.syntax.indices.contains(stretch.role.number) {
+                    let colored = NSRange(location: range.location + stretch.range.lowerBound, length: stretch.range.count)
+                    guard NSMaxRange(colored) <= NSMaxRange(range) else { continue }
+                    whole.addAttribute(.foregroundColor, value: theme.syntax[stretch.role.number], range: colored)
+                }
+            case .strong, .heading:
+                restyle(whole, in: range, adding: .boldFontMask)
+            case .emphasis:
+                restyle(whole, in: range, adding: .italicFontMask)
+            case let .link(url):
+                whole.addAttributes([.link: url, .underlineStyle: NSUnderlineStyle.single.rawValue], range: range)
+                if theme.syntax.indices.contains(SyntaxRole.link.number) {
+                    whole.addAttribute(.foregroundColor, value: theme.syntax[SyntaxRole.link.number], range: range)
+                }
+            }
+        }
+        return whole
+    }
+
+    /// Makes the fonts in `range` bold or italic, whatever each is.
+    private static func restyle(_ text: NSMutableAttributedString, in range: NSRange, adding trait: NSFontTraitMask) {
+        text.enumerateAttribute(.font, in: range) { value, part, _ in
+            let was = value as? NSFont ?? prose
+            text.addAttribute(.font, value: font(was, adding: trait), range: part)
+        }
+    }
+
+    /// `text` in the editor's font, `emphasis` picked out: a signature.
+    static func code(_ text: String, emphasis: NSRange?, theme: EditorTheme) -> NSAttributedString {
+        let styled = NSMutableAttributedString(string: text, attributes: [.font: code, .foregroundColor: theme.text])
+        if let emphasis, emphasis.location >= 0, NSMaxRange(emphasis) <= styled.length {
+            styled.addAttributes(
+                [.font: font(code, adding: .boldFontMask), .underlineStyle: NSUnderlineStyle.single.rawValue],
+                range: emphasis
+            )
+        }
+        return styled
+    }
+
+    /// `text` in the system's font: what is said that no server wrote.
+    static func prose(_ text: String, theme: EditorTheme) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: prose, .foregroundColor: theme.text])
+    }
+}
+
+/// The text of a panel by the caret: drawn, not edited or selected,
+/// and a link in it opens when it is clicked.
+private final class TipTextView: NSTextView {
+    var onLink: ((URL) -> Void)?
+
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    /// The link at `point`, in this view's coordinates, if there is one.
+    func link(at point: NSPoint) -> URL? {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(point)
+        else { return nil }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < storage.length else { return nil }
+        return storage.attribute(.link, at: index, effectiveRange: nil) as? URL
+    }
+
+    /// Where the character at `index` is, in the window's coordinates.
+    func point(ofCharacter index: Int) -> NSPoint? {
+        guard let layoutManager, let textContainer else { return nil }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+        let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        return convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let url = link(at: convert(event.locationInWindow, from: nil)) { onLink?(url) }
+    }
+}
+
 /// A panel that says something by the caret.
 @MainActor
 final class TipController {
     private let panel = floatingPanel()
-    private let label = NSTextField(wrappingLabelWithString: "")
+    private let label = TipTextView(frame: .zero)
     private weak var parent: NSWindow?
     /// What it says, while it is up.
     private(set) var text: String?
+    /// What it says as it is drawn, while it is up.
+    private(set) var attributedText: NSAttributedString?
     /// The part of what it says that is picked out, in UTF-16 units.
     private(set) var emphasis: NSRange?
+    /// What clicking a link does: opens it in the browser.
+    var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     private static let padding: CGFloat = 9
     private static let widest: CGFloat = 560
@@ -75,8 +198,17 @@ final class TipController {
     init() {
         let back = glass()
         panel.contentView = back
+        label.isEditable = false
         label.isSelectable = false
-        label.translatesAutoresizingMaskIntoConstraints = true
+        label.drawsBackground = false
+        label.textContainerInset = .zero
+        label.textContainer?.lineFragmentPadding = 0
+        label.textContainer?.widthTracksTextView = false
+        label.isVerticallyResizable = false
+        label.isHorizontallyResizable = false
+        // A link is drawn as it is styled, not in AppKit's own blue.
+        label.linkTextAttributes = [.cursor: NSCursor.pointingHand]
+        label.onLink = { [weak self] url in self?.openLink(url) }
         back.addSubview(label)
     }
 
@@ -86,40 +218,67 @@ final class TipController {
     /// front, as AppKit has been told.
     var staysWhenAppIsLeft: Bool { !panel.hidesOnDeactivate }
 
+    /// Whether its panel takes clicks: only while it has a link in it.
+    var takesClicks: Bool { !panel.ignoresMouseEvents }
+
     /// Shows `text` by `anchor` (in `window`'s coordinates), with
     /// `emphasis` picked out; over it if `above`.
     func show(
         _ text: String, emphasis: NSRange?, by anchor: NSRect, above: Bool, over window: NSWindow, theme: EditorTheme
     ) {
-        let styled = NSMutableAttributedString(
-            string: text, attributes: [.font: Rice.mono(12), .foregroundColor: theme.text]
-        )
-        if let emphasis, emphasis.location >= 0, NSMaxRange(emphasis) <= styled.length {
-            styled.addAttributes(
-                [.font: NSFontManager.shared.convert(Rice.mono(12), toHaveTrait: .boldFontMask), .underlineStyle: NSUnderlineStyle.single.rawValue],
-                range: emphasis
-            )
+        show(TipStyle.code(text, emphasis: emphasis, theme: theme), by: anchor, above: above, over: window)
+        self.emphasis = emphasis
+    }
+
+    /// Shows `styled` by `anchor` (in `window`'s coordinates); over it
+    /// if `above`.
+    func show(_ styled: NSAttributedString, by anchor: NSRect, above: Bool, over window: NSWindow) {
+        let room = Self.widest - 2 * Self.padding
+        label.textStorage?.setAttributedString(styled)
+        label.textContainer?.size = NSSize(width: room, height: .greatestFiniteMagnitude)
+        var used = NSSize(width: 0, height: 0)
+        if let layoutManager = label.layoutManager, let container = label.textContainer {
+            layoutManager.ensureLayout(for: container)
+            used = layoutManager.usedRect(for: container).size
         }
-        label.attributedStringValue = styled
-        label.preferredMaxLayoutWidth = Self.widest - 2 * Self.padding
-        let fitting = label.sizeThatFits(NSSize(width: Self.widest - 2 * Self.padding, height: .greatestFiniteMagnitude))
         let size = NSSize(
-            width: min(Self.widest, ceil(fitting.width) + 2 * Self.padding),
-            height: min(Self.tallest, ceil(fitting.height) + 2 * Self.padding)
+            width: min(Self.widest, ceil(used.width) + 2 * Self.padding),
+            height: min(Self.tallest, ceil(used.height) + 2 * Self.padding)
         )
         label.frame = NSRect(
             x: Self.padding, y: Self.padding, width: size.width - 2 * Self.padding, height: size.height - 2 * Self.padding
         )
         let onScreen = window.convertToScreen(anchor)
         panel.setFrame(NSRect(origin: place(size, by: onScreen, above: above, on: window.screen?.visibleFrame), size: size), display: true)
+        var hasLink = false
+        styled.enumerateAttribute(.link, in: NSRange(location: 0, length: styled.length)) { value, _, stop in
+            if value != nil {
+                hasLink = true
+                stop.pointee = true
+            }
+        }
+        panel.ignoresMouseEvents = !hasLink
         if parent !== window {
             parent?.removeChildWindow(panel)
             window.addChildWindow(panel, ordered: .above)
             parent = window
         }
         panel.orderFront(nil)
-        self.text = text
-        self.emphasis = emphasis
+        text = styled.string
+        attributedText = styled
+        emphasis = nil
+    }
+
+    /// Clicks the character at `index` of what it says, as a person
+    /// would with the pointer.
+    func click(atCharacter index: Int) {
+        guard let point = label.point(ofCharacter: index),
+              let event = NSEvent.mouseEvent(
+                  with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                  windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+              )
+        else { return }
+        label.mouseDown(with: event)
     }
 
     func close() {
@@ -128,6 +287,7 @@ final class TipController {
         parent = nil
         panel.orderOut(nil)
         text = nil
+        attributedText = nil
         emphasis = nil
     }
 }

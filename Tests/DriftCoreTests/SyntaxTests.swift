@@ -211,4 +211,16 @@ struct ThemeOverridesTests {
         let location = DriftConfigLocation.locate(environment: ["DRIFT_CONFIG_DIR": "/tmp/drift-config"], homeDirectory: URL(fileURLWithPath: "/Users/x"))
         #expect(location.theme.path == "/tmp/drift-config/theme.toml")
     }
+
+    @Test("Text of no document is colored as a pack's language, line by line, by where it is in the whole")
+    func colorsOfText() throws {
+        let session = try Packs.session()
+        let stretches = try session.syntaxRoles(of: "def f(x):\n    return \"s\"\n", as: "python")
+        #expect(stretches.contains(SyntaxStretch(range: 0..<3, role: .keyword)), "\(stretches)")
+        // On the second line, counted from the start of the first.
+        #expect(stretches.contains(SyntaxStretch(range: 14..<20, role: .keyword)), "\(stretches)")
+        #expect(stretches.contains(SyntaxStretch(range: 21..<24, role: .string)), "\(stretches)")
+        // A language no pack is: nothing is colored.
+        #expect(try session.syntaxRoles(of: "int x;", as: "no-such-pack").isEmpty)
+    }
 }

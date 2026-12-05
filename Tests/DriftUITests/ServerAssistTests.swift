@@ -28,11 +28,11 @@ struct ServerAssistTests {
     /// behaves as the rest of the script says, with `a.demo` open, the
     /// caret at the end of the file, and the server known to be running.
     private func window(
-        capabilities: String, replies: String = "{}", after: String = "{}"
+        capabilities: String, replies: String = "{}", after: String = "{}", languages: [String] = []
     ) throws -> (EditorWindowController, ServedFolder) {
         let folder = try ServedFolder(
             script: "{\"capabilities\": \(capabilities), \"replies\": \(replies), \"after\": \(after)}",
-            files: ["a.demo": text]
+            files: ["a.demo": text], languages: languages
         )
         kept.folders.append(folder)
         let controller = try folder.window()
@@ -100,6 +100,85 @@ struct ServerAssistTests {
         #expect(controller.tipText == "let total: Int\n\nThe sum so far.")
         let sent = asked("textDocument/hover", of: folder)
         #expect((sent.last?["params"] as? [String: Any])?["position"] as? [String: Int] == ["line": 1, "character": 8])
+    }
+
+    /// The traits of the font at `index` of `text`.
+    private func traits(_ text: NSAttributedString, at index: Int) -> NSFontDescriptor.SymbolicTraits {
+        (text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+    }
+
+    private func color(_ text: NSAttributedString, at index: Int) -> NSColor? {
+        text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
+    }
+
+    private var markdownHover: String {
+        hovering(
+            "{\"contents\": {\"kind\": \"markdown\", \"value\": \"```python\\ndef f(x): pass\\n```\\nReturns **the sum**, *maybe*; see `f` and [the docs](https://example.com/f).\"}}"
+        )
+    }
+
+    @Test("A hover's Markdown is drawn as what it marks: bold, italics, code in the editor's font colored as its language, links")
+    func hoverMarkdown() throws {
+        let (controller, _) = try window(
+            capabilities: "{\"hoverProvider\": true}", replies: markdownHover, languages: ["python"]
+        )
+        controller.goTo(TextPosition(line: 1, column: 8))
+        controller.showHover(nil)
+        try answered(controller)
+        let shown = try #require(controller.tip.attributedText)
+        let text = "def f(x): pass\nReturns the sum, maybe; see f and the docs."
+        #expect(shown.string == text)
+        func at(_ part: String) -> Int { (text as NSString).range(of: part).location }
+        // The block: the editor's font, colored as Python.
+        #expect(traits(shown, at: 0).contains(.monoSpace))
+        #expect(color(shown, at: 0) == controller.theme.syntax[SyntaxRole.keyword.number], "def is a keyword")
+        #expect(color(shown, at: at("pass")) == controller.theme.syntax[SyntaxRole.keyword.number])
+        // Prose is not the editor's font; what it marks is bold, or
+        // italic, or code.
+        #expect(!traits(shown, at: at("Returns")).contains(.monoSpace))
+        #expect(traits(shown, at: at("the sum")).contains(.bold))
+        #expect(!traits(shown, at: at("Returns")).contains(.bold))
+        #expect(traits(shown, at: at("maybe")).contains(.italic))
+        #expect(traits(shown, at: at(" f ") + 1).contains(.monoSpace))
+        #expect(shown.attribute(.link, at: at("the docs"), effectiveRange: nil) as? URL == URL(string: "https://example.com/f"))
+        #expect(shown.attribute(.link, at: at("Returns"), effectiveRange: nil) == nil)
+    }
+
+    @Test("A fence in a language no pack is, is the editor's font in the text's own color")
+    func hoverPlainBlock() throws {
+        let (controller, _) = try window(
+            capabilities: "{\"hoverProvider\": true}",
+            replies: hovering("{\"contents\": {\"kind\": \"markdown\", \"value\": \"```cobol\\ndef x\\n```\"}}"),
+            languages: ["python"]
+        )
+        controller.showHover(nil)
+        try answered(controller)
+        let shown = try #require(controller.tip.attributedText)
+        #expect(shown.string == "def x")
+        #expect(traits(shown, at: 0).contains(.monoSpace))
+        #expect(color(shown, at: 0) == controller.theme.text)
+    }
+
+    @Test("A link in a hover opens in the browser when it is clicked; a panel with no link takes no clicks")
+    func hoverLink() throws {
+        let (controller, _) = try window(capabilities: "{\"hoverProvider\": true}", replies: markdownHover)
+        var opened: [URL] = []
+        controller.tip.openLink = { opened.append($0) }
+        controller.showHover(nil)
+        try answered(controller)
+        #expect(controller.tip.takesClicks)
+        let text = controller.tip.attributedText?.string ?? ""
+        let docs = (text as NSString).range(of: "the docs").location + 2
+        controller.tip.click(atCharacter: (text as NSString).range(of: "Returns").location)
+        #expect(opened.isEmpty, "not on a link")
+        controller.tip.click(atCharacter: docs)
+        #expect(opened == [URL(string: "https://example.com/f")])
+
+        let (plain, _) = try window(capabilities: "{\"hoverProvider\": true}", replies: hovering("{\"contents\": \"a thing\"}"))
+        plain.showHover(nil)
+        try answered(plain)
+        #expect(plain.isShowingTip)
+        #expect(!plain.tip.takesClicks)
     }
 
     @Test("A panel by the caret is its window's: it is not put away when another app comes forward")

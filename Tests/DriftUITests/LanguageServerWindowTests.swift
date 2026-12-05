@@ -13,10 +13,20 @@ final class ServedFolder {
 
     let top: URL
 
+    /// The grammars `make grammars` built, which a test that wants a
+    /// real language's colors uses.
+    static let grammars = repository.appendingPathComponent("build/grammars")
+
+    /// Whether the session knows real languages besides the scripted
+    /// one: their grammars are the built ones.
+    private let hasLanguages: Bool
+
     /// A folder of `files`, served as `script` (JSON) says. `command`,
     /// if given, is what the pack says starts the server, in place of
-    /// the scripted one.
-    init(script: String, files: [String: String], command: [String]? = nil) throws {
+    /// the scripted one. `languages` are the repository's packs the
+    /// session is to know as well, with their built grammars.
+    init(script: String, files: [String: String], command: [String]? = nil, languages: [String] = []) throws {
+        hasLanguages = !languages.isEmpty
         let made = FileManager.default.temporaryDirectory.appendingPathComponent("drift-ui-served-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made.appendingPathComponent("proj"), withIntermediateDirectories: true)
         guard let real = realpath(made.path, nil) else { throw CocoaError(.fileNoSuchFile) }
@@ -48,7 +58,16 @@ final class ServedFolder {
 
         """
         try Data(toml.utf8).write(to: pack.appendingPathComponent("language.toml"))
+        for language in languages {
+            try FileManager.default.copyItem(
+                at: Self.repository.appendingPathComponent("packs/\(language)"),
+                to: top.appendingPathComponent("packs/\(language)")
+            )
+        }
     }
+
+    /// Where the session is told the grammars are.
+    var grammars: URL { hasLanguages ? Self.grammars : top.appendingPathComponent("grammars") }
 
     var root: String { top.appendingPathComponent("proj").path }
 
@@ -76,9 +95,7 @@ final class ServedFolder {
     func window() throws -> EditorWindowController {
         _ = NSApplication.shared
         let session = try EngineSession()
-        _ = try session.configureSyntax(
-            packs: top.appendingPathComponent("packs"), grammars: top.appendingPathComponent("grammars")
-        )
+        _ = try session.configureSyntax(packs: top.appendingPathComponent("packs"), grammars: grammars)
         let controller = EditorWindowController(
             document: try EditorDocument.untitled(in: session), contentSize: NSSize(width: 1000, height: 500)
         )
