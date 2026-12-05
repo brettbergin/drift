@@ -1581,6 +1581,35 @@ Done since, each with tests written first:
   death was before. A server drift lets go of (`lsp.stop`, closing its
   folder, Restart Language Servers) is not started again.
 
+Done since as well, each with tests written first unless its commit
+says otherwise:
+- **A file opened on its own, and a Quick Edit window's, has a
+  server.** The engine roots it at the nearest folder above the file
+  that is a project of a kind the profile reads, or holds a
+  repository, short of the home folder; or at the file's own folder.
+- **A hover's Markdown is drawn**, and so is a completion's: bold,
+  italics, a heading, code in a line and fenced blocks in the
+  editor's font, a block colored as its fence's language where a pack
+  is that language, and links to web pages, which open in the browser
+  when clicked.
+- **The selected completion's documentation is shown beside the
+  list.** Where the list left it out and the server can say more, it
+  is asked (`lsp.resolve_completion`, `completionItem/resolve`) when
+  that one is selected, once.
+- **Show Language Servers...** (Project menu) lists every server that
+  has been started, with how it is doing (starting, running, stopped,
+  or crashed and why) and the folder it serves, and every one a
+  language needs that is missing, with how to get it. Choosing a
+  server starts that one again.
+
+Looked at in the running app, with pyright and clangd: a Python file
+opened on its own was served by pyright rooted at its project's
+folder; its hover showed the signature as colored Python, prose in
+the system's font, `0` as code, and a link underlined; completing
+`os.pa` showed `pardir: str` beside the list, which pyright gave only
+when asked; and Show Language Servers listed pyright and clangd
+running, each at its project.
+
 Still owed by the client:
 - **Python and TypeScript run only where their servers are
   installed.** They ran on 2026-12-04, on this Mac, against pyright
@@ -1618,16 +1647,19 @@ Still owed by the client:
   configuration is told there is none.
 
 Still owed by the editor's use of servers:
-- **A file opened on its own gets no server**, and neither does a
-  Quick Edit window. Only the files of a window's folder do.
-- **A completion shows its name, its kind, and what the server puts
-  beside it, not its documentation.**
-- **A hover is plain text.** Markdown's marks are taken off, not
-  rendered: no bold, no links.
-- **Only clangd has been looked at in the running app**, and of what
-  it does only the errors, hover, definition, and completion.
-- **Nothing lists the servers and how each is doing.** One that is
-  missing or has stopped is said once in the status line.
+- **A file a window on a folder opens from outside it gets no
+  server**: a system header a definition led to would start one of its
+  own over a folder that is no project.
+- **Markdown is read a line at a time.** A paragraph's lines are not
+  joined, a list is as it was written, there are no tables, and HTML
+  is shown as it is but for a few entities.
+- **A fence whose language no pack is, is drawn plain**: clangd's
+  `cpp` among them, though the C pack would color most of it.
+- **The list of servers is as it was when it was opened**: it does
+  not change while it is up.
+- **Only clangd and pyright have been looked at in the running app**,
+  and of what they do only the errors, hover, definition, completion,
+  and a completion's documentation.
 
 Still owed by the half that needs no server:
 - **Peek is not built.**
