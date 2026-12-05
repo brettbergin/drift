@@ -92,6 +92,17 @@ public final class TaskRun: @unchecked Sendable {
         process.standardError = pipe
         let inputPipe = Pipe()
         process.standardInput = inputPipe
+        // Every end of both pipes is closed in any other process this
+        // one starts. The command is given its own ends whatever this
+        // says; but the engine starts language servers and git with a
+        // plain spawn, which hands a child every descriptor not marked,
+        // and a child holding the input's writing end means the command
+        // never sees its input end, and one holding the output's means
+        // drift never sees the command finish.
+        for handle in [pipe.fileHandleForReading, pipe.fileHandleForWriting,
+                       inputPipe.fileHandleForReading, inputPipe.fileHandleForWriting] {
+            _ = fcntl(handle.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        }
         // A command that has stopped reading is no reason for drift to
         // be sent SIGPIPE: the write fails, and that is all.
         _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
