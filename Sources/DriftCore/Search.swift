@@ -164,6 +164,68 @@ public struct ReplaceOutcome: Decodable, Equatable, Sendable {
     public var failed: [Failure]
     /// The open documents that were read again from their files.
     public var reloaded: [DocumentID]
+    /// What to hand `Workspace.undoReplace` to put the files back as
+    /// they were. Nil when nothing was written.
+    public var undo: UInt64?
+}
+
+/// What undoing a replace across files did.
+public struct UndoOutcome: Decodable, Equatable, Sendable {
+    /// The files that were put back, by their paths from the root.
+    public var files: [String]
+    /// Files left alone: they are open with unsaved changes.
+    public var skipped: [String]
+    /// Files left alone: they have changed since the replace, or gone.
+    public var changed: [String]
+    /// Files that could not be written.
+    public var failed: [ReplaceOutcome.Failure]
+    /// The open documents that were read again from their files.
+    public var reloaded: [DocumentID]
+}
+
+/// Where a match a search found is: its file, by its path from the
+/// folder's root, its line counted from 0, and where on the line it
+/// starts in UTF-16 units.
+public struct SearchPlace: Hashable, Sendable {
+    public var path: String
+    public var line: UInt64
+    public var column: UInt64
+
+    public init(path: String, line: UInt64, column: UInt64) {
+        self.path = path
+        self.line = line
+        self.column = column
+    }
+
+    public init(path: String, hit: SearchHit) {
+        self.init(path: path, line: hit.line, column: hit.column)
+    }
+}
+
+/// What a replace across files is to leave as it is in one file: all
+/// of it, or some of its matches.
+public struct SearchLeftOut: Encodable, Equatable, Sendable {
+    /// Where a match starts.
+    public struct Hit: Encodable, Equatable, Sendable {
+        public var line: UInt64
+        public var column: UInt64
+
+        public init(line: UInt64, column: UInt64) {
+            self.line = line
+            self.column = column
+        }
+    }
+
+    /// The file, by its path from the folder's root.
+    public var path: String
+    /// The matches to leave, by where a search said each starts. Nil
+    /// for the whole file.
+    public var hits: [Hit]?
+
+    public init(path: String, hits: [Hit]? = nil) {
+        self.path = path
+        self.hits = hits
+    }
 }
 
 /// A search of a folder that is running, or has run.
@@ -193,6 +255,18 @@ public final class FolderSearch {
         let _: Nothing = try session.run(.searchWait, Asked(search: id, after: 0))
     }
 
+    private struct Stale: Decodable {
+        var files: [String]
+    }
+
+    /// The files this search found matches in that are no longer as
+    /// they were when it searched them: changed on disk or in the
+    /// editor, or gone. By their paths from the folder's root.
+    public func stale() throws(EngineError) -> [String] {
+        let stale: Stale = try session.run(.searchStale, Asked(search: id, after: 0))
+        return stale.files
+    }
+
     /// Calls the search off. One that is already gone stays gone.
     public func cancel() throws(EngineError) {
         do {
@@ -216,17 +290,24 @@ extension Workspace {
         var replacement: String?
         var limit: Int
         var files: [String]?
+        var leaveOut: [SearchLeftOut]?
+    }
+
+    private struct Undo: Encodable {
+        var undo: UInt64
     }
 
     private struct Started: Decodable {
         var search: UInt64
     }
 
-    private func arguments(_ query: SearchQuery, limit: Int = 0, files: [String]? = nil) -> Start {
+    private func arguments(
+        _ query: SearchQuery, limit: Int = 0, files: [String]? = nil, leaving: [SearchLeftOut] = []
+    ) -> Start {
         Start(
             workspace: id, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
             wholeWord: query.wholeWord, include: query.include, exclude: query.exclude, replacement: query.replacement,
-            limit: limit, files: files
+            limit: limit, files: files, leaveOut: leaving.isEmpty ? nil : leaving
         )
     }
 
@@ -239,9 +320,19 @@ extension Workspace {
     }
 
     /// Replaces every match of `query` with its replacement, in the
-    /// files themselves; in `files` only, if any are named.
-    public func replace(_ query: SearchQuery, files: [String]? = nil) throws(EngineError) -> ReplaceOutcome {
-        try session.run(.searchReplace, arguments(query, files: files))
+    /// files themselves; in `files` only, if any are named, and but
+    /// for what `leaving` says to leave as it is.
+    public func replace(
+        _ query: SearchQuery, files: [String]? = nil, leaving: [SearchLeftOut] = []
+    ) throws(EngineError) -> ReplaceOutcome {
+        try session.run(.searchReplace, arguments(query, files: files, leaving: leaving))
+    }
+
+    /// Puts back the files a replace wrote, as they were before it:
+    /// `undo` is what that replace's outcome gave. Once; and a file
+    /// that has changed since is left alone and named.
+    public func undoReplace(_ undo: UInt64) throws(EngineError) -> UndoOutcome {
+        try session.run(.searchUndo, Undo(undo: undo))
     }
 }
 

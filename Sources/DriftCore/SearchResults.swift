@@ -22,6 +22,12 @@ public struct SearchResults {
     public private(set) var selection: Int?
     /// Whether the search is over.
     public private(set) var isDone = false
+    /// The matches a replace is to leave as they are, by where each
+    /// is (`toggleLeftOut`).
+    public internal(set) var leftOut: Set<SearchPlace> = []
+    /// The files that are no longer as they were when they were
+    /// searched, by their paths (`markStale`).
+    public internal(set) var stale: Set<String> = []
     private var collapsed: Set<String> = []
     private var matches = 0
     private var matchedFiles = 0
@@ -171,7 +177,10 @@ public struct SearchResults {
         if matches == 0 { return isDone ? "No results" : "Looking..." }
         let results = "\(matches) result\(matches == 1 ? "" : "s")"
         let inFiles = "\(matchedFiles) file\(matchedFiles == 1 ? "" : "s")"
-        if truncated { return "The first \(results), in \(inFiles); there are more" }
-        return "\(results) in \(inFiles)" + (isDone ? "" : ", still looking")
+        // What a replace would leave, when it would leave any.
+        let left = leftOutCount
+        let leaving = left == 0 ? "" : ", \(left) left out"
+        if truncated { return "The first \(results), in \(inFiles); there are more\(leaving)" }
+        return "\(results) in \(inFiles)" + leaving + (isDone ? "" : ", still looking")
     }
 }
