@@ -152,3 +152,69 @@ extension EditorWindowController {
         }
     }
 }
+
+// A stash of some files: picked from a list of what has changed.
+
+extension EditorWindowController {
+    /// Lists the files that have changed to pick from. Choosing one
+    /// picks it, or takes it back out, and puts the list up again with
+    /// what would be put away at its top; choosing that asks what to
+    /// call it, and puts those files away and no others.
+    @objc public func stashSelectedFiles(_: Any?) {
+        pickFilesToStash([])
+    }
+
+    private func pickFilesToStash(_ picked: Set<String>) {
+        guard workspace != nil, let status = gitStatus else { return }
+        let entries = status.entries.sorted { $0.path < $1.path }
+        // What was picked and has since stopped being changed is not.
+        let chosen = entries.filter { picked.contains($0.path) }
+        var items: [PaletteItem] = []
+        if !chosen.isEmpty {
+            let paths = chosen.map(\.path)
+            let untracked = chosen.contains { $0.worktree == .untracked }
+            items.append(PaletteItem(
+                title: "Stash \(paths.count == 1 ? "1 file" : "\(paths.count) files"): \(paths.joined(separator: ", "))",
+                detail: "and say what to call it"
+            ) { [weak self] in
+                self?.askForStash(of: paths, untracked: untracked)
+            })
+        }
+        items += entries.map { entry in
+            let detail = picked.contains(entry.path) ? "picked" : entry.worktree == .untracked ? "new" : "changed"
+            return PaletteItem(title: entry.path, detail: detail) { [weak self] in
+                self?.pickFilesToStash(picked.symmetricDifference([entry.path]))
+            }
+        }
+        choose(items, placeholder: "Pick the files to stash", none: "There is nothing to stash")
+    }
+
+    /// Puts the question Stash Selected Files asks once files are
+    /// picked: one row, saying what would be put away and as what.
+    /// With nothing typed, git's own words are used.
+    private func askForStash(of paths: [String], untracked: Bool) {
+        guard let workspace else { return }
+        let what = "Stash \(paths.joined(separator: ", "))"
+        let done = paths.count == 1 ? "Stashed \(paths[0])" : "Stashed \(paths.count) files"
+        let model = PaletteModel { [weak self] typed in
+            let message = typed.trimmingCharacters(in: .whitespaces)
+            let item = PaletteItem(
+                title: message.isEmpty ? what : "\(what), as \"\(message)\"", detail: message.isEmpty ? "in git's own words" : ""
+            ) {
+                self?.askGit({ git, then in
+                    try git.stash(
+                        message: message.isEmpty ? nil : message, untracked: untracked, paths: paths, in: workspace, then: then
+                    )
+                }) { answer in
+                    switch answer {
+                    case .success(true): self?.say(done)
+                    case .success(false): self?.say("There is nothing to stash")
+                    case let .failure(why): self?.say(why.said)
+                    }
+                }
+            }
+            return [PaletteModel.Result(item: item, positions: [])]
+        }
+        askForWords(model, placeholder: "Say what is being put away, or leave it to git")
+    }
+}

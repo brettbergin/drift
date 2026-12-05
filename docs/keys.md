@@ -155,6 +155,7 @@ terminal split an editor.
 | `git.delete_branch` | Delete Branch...: list the branches here that are not checked out; choosing one deletes it. Asks first if it has commits that are on no other branch | |
 | `git.stash` | Stash Changes...: ask what to call it (nothing typed leaves that to git), and put away what has changed in the files git knows, leaving them as the last commit has them | |
 | `git.stash_all` | Stash Changes and New Files...: the same, and the files git does not know | |
+| `git.stash_files` | Stash Selected Files...: list the files that have changed to pick from. Choosing one picks it (choosing it again takes it back out), and the list comes back with what would be put away at its top; choosing that asks what to call it, and puts those files away and no others, a new file among them too | |
 | `git.stash_pop` | Pop Stash...: list what is put away, each with how many files it holds and which; choosing one brings it back and lets it go | |
 | `git.stash_apply` | Apply Stash...: the same, and it stays put away too | |
 | `git.stash_drop` | Drop Stash...: list what is put away; choosing one lets it go without bringing it back. Asks first: it cannot be undone | |

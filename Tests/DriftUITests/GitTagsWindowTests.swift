@@ -55,14 +55,16 @@ struct GitTagsWindowTests {
 
     /// Runs something that asks for some words, and gives back what
     /// it would do with `typed`, having put the question away.
-    private func asked(_ controller: EditorWindowController, _ typed: String, _ command: () -> Void) throws -> [PaletteItem] {
+    private func asked(
+        _ controller: EditorWindowController, _ typed: String, untyped: Int = 0, _ command: () -> Void
+    ) throws -> [PaletteItem] {
         controller.gitNaming = nil
         command()
         try settle(controller)
         kept.showedAList = controller.isShowingPalette
         if controller.isShowingPalette { controller.dismissPalette() }
         let model = try #require(controller.gitNaming, "no question was put")
-        #expect(model.results.isEmpty, "nothing typed, nothing to make")
+        #expect(model.results.count == untyped, "with nothing typed")
         model.query = typed
         return model.results.map(\.item)
     }
@@ -111,7 +113,7 @@ struct GitTagsWindowTests {
         #selector(EditorWindowController.showTags(_:)), #selector(EditorWindowController.newTag(_:)),
         #selector(EditorWindowController.deleteTag(_:)), #selector(EditorWindowController.checkOutTag(_:)),
         #selector(EditorWindowController.pushTag(_:)), #selector(EditorWindowController.showSubmodules(_:)),
-        #selector(EditorWindowController.updateSubmodules(_:)),
+        #selector(EditorWindowController.updateSubmodules(_:)), #selector(EditorWindowController.stashSelectedFiles(_:)),
     ]
 
     // MARK: Tags
@@ -337,6 +339,68 @@ struct GitTagsWindowTests {
         #expect(controller.statusText.hasPrefix("Update called off   "), "\(controller.statusText)")
         #expect(!controller.statusText.contains("Updating"))
         #expect(!controller.validateMenuItem(stop))
+    }
+
+    // MARK: A stash of some files
+
+    @Test("Stash Selected Files lists what has changed to pick from, asks what to call it, and puts away the files picked and no others")
+    func stashingSomeFiles() throws {
+        let (controller, folder) = try window { folder in
+            try folder.write("a.txt", "a, changed\n")
+            try folder.write("b.txt", "b, changed\n")
+            try folder.write("new.txt", "new\n")
+        }
+        var listed = try choices(controller) { $0.stashSelectedFiles(nil) }
+        #expect(kept.showedAList)
+        #expect(listed.map(\.title) == ["a.txt", "b.txt", "new.txt"])
+        #expect(listed.map(\.detail) == ["changed", "changed", "new"])
+        try #require(listed.count == 3)
+        // Choosing a file picks it, and the list is put up again with
+        // what would be stashed at its top.
+        listed = try choices(controller) { _ in listed[2].run() }
+        #expect(kept.showedAList)
+        #expect(listed.map(\.title) == ["Stash 1 file: new.txt", "a.txt", "b.txt", "new.txt"])
+        #expect(listed.map(\.detail).last == "picked")
+        try #require(listed.count == 4)
+        listed = try choices(controller) { _ in listed[1].run() }
+        #expect(listed.map(\.title) == ["Stash 2 files: a.txt, new.txt", "a.txt", "b.txt", "new.txt"], "in the list's order")
+        try #require(listed.count == 4)
+        listed = try choices(controller) { _ in listed[2].run() }
+        #expect(listed.first?.title == "Stash 3 files: a.txt, b.txt, new.txt")
+        // Choosing one that is picked takes it back out.
+        try #require(listed.count == 4)
+        listed = try choices(controller) { _ in listed[2].run() }
+        #expect(listed.map(\.title) == ["Stash 2 files: a.txt, new.txt", "a.txt", "b.txt", "new.txt"])
+        #expect(listed.map(\.detail).dropFirst() == ["picked", "changed", "picked"])
+
+        try #require(listed.count == 4)
+        let named = try asked(controller, " two of three ", untyped: 1) { listed[0].run() }
+        #expect(named.map(\.title) == ["Stash a.txt, new.txt, as \"two of three\""])
+        named.first?.run()
+        try settle(controller)
+        #expect(try folder.read("a.txt") == "a\n")
+        #expect(try folder.read("b.txt") == "b, changed\n", "not picked: left as it was")
+        #expect(!FileManager.default.fileExists(atPath: folder.path("new.txt")), "a new file that was picked is put away")
+        #expect(try folder.git("stash", "list", "--format=%gs") == "On main: two of three\n")
+        #expect(controller.statusText.hasPrefix("Stashed 2 files   "), "\(controller.statusText)")
+
+        // One file, and nothing typed: git's own words.
+        listed = try choices(controller) { $0.stashSelectedFiles(nil) }
+        #expect(listed.map(\.title) == ["b.txt"])
+        try #require(listed.count == 1)
+        listed = try choices(controller) { _ in listed[0].run() }
+        try #require(listed.count == 2)
+        let unnamed = try asked(controller, "", untyped: 1) { listed[0].run() }
+        #expect(unnamed.map(\.title) == ["Stash b.txt"])
+        unnamed.first?.run()
+        try settle(controller)
+        #expect(try folder.short().isEmpty)
+        #expect(controller.statusText.hasPrefix("Stashed b.txt   "), "\(controller.statusText)")
+
+        // With nothing changed there is nothing to pick from.
+        #expect(try choices(controller) { $0.stashSelectedFiles(nil) }.isEmpty)
+        #expect(!kept.showedAList)
+        #expect(controller.statusText.hasPrefix("There is nothing to stash   "), "\(controller.statusText)")
     }
 
     // MARK: Nothing to choose from

@@ -920,6 +920,12 @@ impl Repo {
     /// follows, or if it follows none, to `origin`, or to the only
     /// remote there is.
     pub fn push_tag(&self, name: &str) -> Done {
+        self.push_tag_with(name, &Watch::new())
+    }
+
+    /// Pushes a tag, as [`push_tag`](Self::push_tag) does, telling
+    /// `watch` how far it has got; called off, it stops.
+    pub fn push_tag_with(&self, name: &str, watch: &Watch) -> Done {
         tag_name(name)?;
         let remotes = text(&self.run(&["remote"])?);
         let followed = match self.status()?.head.branch {
@@ -937,8 +943,7 @@ impl Repo {
         else {
             return refused("this repository has no remote to push to");
         };
-        self.run(&["push", "-q", remote, &format!("refs/tags/{name}")])
-            .map(drop)
+        self.run_remote(&["push", "-q", remote, &format!("refs/tags/{name}")], watch)
     }
 
     // Stashes.
@@ -1397,11 +1402,21 @@ impl Repo {
     /// and commits made there on no branch are then on no branch at
     /// all. git refuses to check out over changes in files it knows.
     pub fn update_submodules(&self, init: bool, paths: &[&str]) -> Done {
+        self.update_submodules_with(init, paths, &Watch::new())
+    }
+
+    /// Updates submodules, as
+    /// [`update_submodules`](Self::update_submodules) does, telling
+    /// `watch` how far it has got; called off, it stops, and a
+    /// submodule half cloned is as git leaves it when stopped.
+    pub fn update_submodules_with(&self, init: bool, paths: &[&str], watch: &Watch) -> Done {
         let mut args = vec!["submodule", "update", "-q"];
         if init {
             args.push("--init");
         }
-        self.run_on(&args, paths).map(drop)
+        args.push("--");
+        args.extend_from_slice(paths);
+        self.run_remote(&args, watch)
     }
 
     // Conflicts.

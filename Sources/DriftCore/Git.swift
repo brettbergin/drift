@@ -1131,21 +1131,25 @@ public final class Git {
     }
 
     /// Puts away what has changed; with `untracked`, what git does not
-    /// know too. Whether there was anything to put away.
+    /// know too. With `paths`, only what has changed in those files,
+    /// by path from the repository's top, leaving the rest as it is.
+    /// Whether there was anything to put away.
     @discardableResult
     public func stash(
-        message: String?, untracked: Bool, in workspace: Workspace, then: @escaping (Result<Bool, Failure>) -> Void
+        message: String?, untracked: Bool, paths: [String] = [], in workspace: Workspace,
+        then: @escaping (Result<Bool, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         struct Arguments: Encodable {
             var workspace: UInt64
             var message: String?
             var untracked: Bool
+            var paths: [String]
         }
         struct Stashed: Decodable {
             var stashed: Bool
         }
         return try ask(
-            .gitStash, Arguments(workspace: workspace.id, message: message, untracked: untracked),
+            .gitStash, Arguments(workspace: workspace.id, message: message, untracked: untracked, paths: paths),
             read: { try $0.read(as: Stashed.self).stashed }, then: then
         )
     }

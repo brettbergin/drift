@@ -155,6 +155,25 @@ struct GitTagsTests {
         #expect(silent.summary(in: zone) == "fedcba9   2026-01-02")
     }
 
+    // MARK: A stash of some files
+
+    @Test("A stash of some files puts away what has changed in those, and leaves the rest as it is")
+    func stashingSomeFiles() throws {
+        let (fixture, git, workspace) = try opened()
+        try fixture.write("f.txt", "changed\n")
+        try fixture.write("other.txt", "changed too\n")
+        try fixture.write("new.txt", "new\n")
+        #expect(
+            try answered(git) {
+                try git.stash(message: "some", untracked: true, paths: ["other.txt", "new.txt"], in: workspace, then: $0)
+            }.get()
+        )
+        #expect(try fixture.short() == [" M f.txt"], "what was not named is left as it was")
+        let listed = try answered(git) { try git.stashes(in: workspace, then: $0) }.get()
+        #expect(listed.first?.files.sorted() == ["new.txt", "other.txt"])
+        #expect(listed.first?.message == "On main: some")
+    }
+
     // MARK: Submodules
 
     @Test("How a submodule stands reads as a person would say it")

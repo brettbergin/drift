@@ -2084,7 +2084,14 @@ running app:
   Submodules say that they run in the status line and are called off
   by Stop Fetch, Pull, or Push, as a fetch is. `Git` (DriftCore) has
   the calls: `tags`, `createTag`, `deleteTag`, `pushTag`, `checkOut`,
-  `submodules`, `updateSubmodules`.
+  `submodules`, `updateSubmodules`. In the engine `git.tag_push` and
+  `git.submodule_update` now run as a fetch does, so they tell how far
+  they have got where git says and are called off by `git.cancel`.
+- Git > Stash Selected Files... lists the files that have changed;
+  choosing one picks it or takes it back out, and the list comes back
+  with what would be put away at its top. Choosing that asks what to
+  call it and stashes those files and no others (`git.stash` with
+  `paths`), a new file among them too.
 
 Still owed by the editor's use of git:
 - **The diff view is a window beside the editor's**, not a tab. Each
@@ -2100,8 +2107,8 @@ Still owed by the editor's use of git:
   chosen from the log, and the tags are not drawn in a view of their
   own. **One submodule cannot be updated alone** from a window (`Git`
   can: `updateSubmodules` takes paths), a submodule is not opened as a
-  folder from the list, and git says nothing of how far an update has
-  got (it is run quietly), so the status line says only that it runs.
+  folder from the list. **Files to stash are picked one at a time**
+  from a list that is put up again, not ticked in one list.
 - **Staging from text not yet saved saves it**: there is no staging
   of the text in the window while the file on disk is left as it was,
   which would need the engine to stage text git has not got.
