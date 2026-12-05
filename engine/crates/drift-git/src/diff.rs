@@ -126,9 +126,82 @@ fn hunk_start(line: &str) -> Option<Hunk> {
     })
 }
 
+/// Reads a name git wrote in C-style quotes, as it does (even with
+/// `core.quotepath=false`) for a name holding a `"`, a `\`, or a
+/// control character: `"a\tb"`. Returns the name and what follows the
+/// closing quote; None if `said` does not start with a quote or the
+/// quote is never closed.
+fn unquoted(said: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    let mut rest = said.strip_prefix(b"\"")?;
+    let mut name = Vec::new();
+    loop {
+        match *rest.first()? {
+            b'"' => return Some((name, &rest[1..])),
+            b'\\' => {
+                let escaped = *rest.get(1)?;
+                rest = &rest[2..];
+                name.push(match escaped {
+                    b'a' => 0x07,
+                    b'b' => 0x08,
+                    b't' => b'\t',
+                    b'n' => b'\n',
+                    b'v' => 0x0b,
+                    b'f' => 0x0c,
+                    b'r' => b'\r',
+                    b'0'..=b'3' => {
+                        let digits = rest.get(..2)?;
+                        if !digits.iter().all(|digit| (b'0'..=b'7').contains(digit)) {
+                            return None;
+                        }
+                        rest = &rest[2..];
+                        ((escaped - b'0') << 6) | ((digits[0] - b'0') << 3) | (digits[1] - b'0')
+                    }
+                    other => other,
+                });
+            }
+            byte => {
+                name.push(byte);
+                rest = &rest[1..];
+            }
+        }
+    }
+}
+
+/// A name as it follows `rename from ` and the like: quoted or not.
+fn name_said(said: &str) -> String {
+    match unquoted(said.as_bytes()) {
+        Some((name, b"")) => text_of(&name),
+        _ => said.to_string(),
+    }
+}
+
+/// A name after `+++ `: `b/x`, or `"b/x"` quoted. None for anything
+/// else, such as `/dev/null`.
+fn new_side(said: &str) -> Option<String> {
+    if let Some((name, rest)) = unquoted(said.as_bytes()) {
+        return (rest.is_empty())
+            .then(|| name.strip_prefix(b"b/").map(text_of))
+            .flatten();
+    }
+    said.strip_prefix("b/").map(str::to_string)
+}
+
 /// The file a `diff --git a/x b/x` line names, where both sides have
-/// the same name: the line says it twice.
+/// the same name: the line says it twice. Either side may be quoted.
 fn named_twice(line: &str) -> Option<String> {
+    if let Some(quoted) = line.strip_prefix("diff --git \"") {
+        let (old, rest) =
+            unquoted(format!("\"{quoted}").as_bytes()).map(|(name, rest)| (name, rest.to_vec()))?;
+        let old = old.strip_prefix(b"a/")?.to_vec();
+        let rest = rest.strip_prefix(b" ")?;
+        let new = match unquoted(rest) {
+            Some((name, b"")) => name,
+            Some(_) => return None,
+            None => rest.to_vec(),
+        };
+        let new = new.strip_prefix(b"b/")?;
+        return (old == new).then(|| text_of(&old));
+    }
     let rest = line.strip_prefix("diff --git a/")?;
     // "x b/x": twice the name, and " b/" between.
     let length = rest.len().checked_sub(3)? / 2;
@@ -294,18 +367,18 @@ impl FileDiff {
                     .strip_prefix("rename from ")
                     .or_else(|| said.strip_prefix("copy from "))
                 {
-                    file.from = Some(from.to_string());
+                    file.from = Some(name_said(from));
                 } else if let Some(to) = said
                     .strip_prefix("rename to ")
                     .or_else(|| said.strip_prefix("copy to "))
                 {
-                    file.path = to.to_string();
+                    file.path = name_said(to);
                 } else if said.starts_with("Binary files ") || said == "GIT binary patch" {
                     file.binary = true;
-                } else if let Some(new) = said.strip_prefix("+++ b/")
+                } else if let Some(new) = said.strip_prefix("+++ ").and_then(new_side)
                     && file.path.is_empty()
                 {
-                    file.path = new.to_string();
+                    file.path = new;
                 }
             }
         }

@@ -48,10 +48,13 @@ struct Defined {
     column: usize,
 }
 
-/// What `symbols` are, as places: a line and a UTF-16 column each.
+/// What `symbols` are, as places: a line and a UTF-16 column each. An
+/// `implementation` (Rust's `impl Point`) is part of a file's outline
+/// and defines nothing: Go to Definition of `Point` is not to it.
 fn defined(text: &Rope, symbols: Vec<Symbol>) -> Vec<Defined> {
     symbols
         .into_iter()
+        .filter(|symbol| symbol.kind != "implementation")
         .map(|symbol| {
             let line = text.byte_to_line(symbol.at);
             let column =

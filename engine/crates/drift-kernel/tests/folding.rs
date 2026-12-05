@@ -510,3 +510,67 @@ fn fold_on_a_folded_markdown_section_folds_the_section_around_it() {
     assert_eq!(hidden_in(&fold_at(&mut engine, view, 4)), vec![(5, 6)]);
     assert_eq!(hidden_in(&fold_at(&mut engine, view, 4)), vec![(1, 6)]);
 }
+
+// MARK: A file read again
+
+/// A file holding `text`, open in an engine, and its view.
+fn open_file(name: &str, text: &str) -> (Engine, u64, PathBuf) {
+    let dir = std::env::temp_dir().join(format!(
+        "drift-folding-{}-{name}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    let mut engine = Engine::new();
+    let view = run(&mut engine, "doc.open", json!({"path": path}))["view"]
+        .as_u64()
+        .unwrap();
+    (engine, view, path)
+}
+
+#[test]
+fn a_file_read_again_keeps_what_was_folded() {
+    let (mut engine, view, path) = open_file("kept.txt", SOURCE);
+    fold_at(&mut engine, view, 1);
+    fold_at(&mut engine, view, 5);
+    assert_eq!(hidden(&mut engine, view), vec![(2, 3), (6, 6)]);
+    // Someone else puts two lines at the top, and a line in `f`: each
+    // fold goes with the line it was folded under, and puts away what
+    // is under that line now.
+    let changed = format!(
+        "import os\n\n{}",
+        SOURCE.replace("x = 1\n", "x = 1\n        x += 1\n")
+    );
+    std::fs::write(&path, changed).unwrap();
+    run(&mut engine, "doc.reload", json!({"view": view}));
+    assert_eq!(hidden(&mut engine, view), vec![(4, 6), (9, 9)]);
+}
+
+#[test]
+fn a_fold_whose_first_line_is_gone_is_not_folded_again() {
+    let (mut engine, view, path) = open_file("gone.txt", SOURCE);
+    fold_at(&mut engine, view, 1);
+    fold_at(&mut engine, view, 5);
+    std::fs::write(&path, SOURCE.replace("def f(self):", "def renamed(self):")).unwrap();
+    run(&mut engine, "doc.reload", json!({"view": view}));
+    assert_eq!(hidden(&mut engine, view), vec![(6, 6)]);
+}
+
+#[test]
+fn a_fold_inside_a_fold_comes_back_inside_it() {
+    let (mut engine, view, path) = open_file("inside.txt", SOURCE);
+    fold_at(&mut engine, view, 1);
+    fold_at(&mut engine, view, 0);
+    let before = hidden(&mut engine, view);
+    std::fs::write(&path, format!("{SOURCE}z = 4\n")).unwrap();
+    run(&mut engine, "doc.reload", json!({"view": view}));
+    assert_eq!(hidden(&mut engine, view), before);
+    // Opening the outer one shows the inner one still folded.
+    run(&mut engine, "fold.open", json!({"view": view, "line": 0}));
+    assert_eq!(hidden(&mut engine, view), vec![(2, 3)]);
+}

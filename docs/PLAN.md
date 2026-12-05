@@ -1348,7 +1348,10 @@ Done, each with tests written first:
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
-  is in it unfolded. A file read again from disk comes back unfolded.
+  is in it unfolded. A file read again from disk keeps its folds in
+  the engine, each under the line it was folded under if that line is
+  still there (the nearest, of several the same); a fold whose first
+  line is gone or was blank is not folded again.
 - **Code in a hover or a completion's notes is colored but not
   slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
@@ -1833,7 +1836,8 @@ Still owed by the editor's use of servers:
 Still owed by the half that needs no server:
 - **Peek is not built.**
 - **The breadcrumbs know only what the outline knows.** A Rust `impl`
-  block is not in it, so a method's crumbs skip it; a thing's crumb
+  block is in it now, as an `implementation` named for its type (the
+  window has no title or picture for that kind yet); a thing's crumb
   goes to it and does not list what is beside it, as a folder's does;
   and the mark that stands for crumbs that gave way cannot be clicked.
   The bar cannot be put away.
@@ -2121,10 +2125,11 @@ Still owed by the engine's half:
   (`diff.renames=copies`) was read with no name, now fixed.
   `random_tests.rs` still hands each reader bytes at random. Still
   owed: nothing learns from what it covers, as the fuzzing section 10
-  asks for does; the worktree and stash lists are read inside
-  `Repo`, where these tests do not reach; and a diff's name that git
-  quotes (one with a `"`, a `\`, or a control character) is read
-  as no name.
+  asks for does; and the worktree and stash lists are read inside
+  `Repo`, where these tests do not reach. A diff's name that git
+  quotes (one with a `"`, a `\`, or a control character) is read as
+  the name it is, which tests with git itself show, but these tests
+  do not yet print such names.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is in the engine (`git.stash` takes
@@ -2171,15 +2176,49 @@ both.
 Still owed by the editor's use of flow:
 - **A look is made when it is asked for**, not when a file changes:
   what is listed is as the folder was.
-- **The graph is of every path at once**: it does not pick out the
-  one that is open, and a hop's line cannot be chosen.
-- **A mark cannot be taken back from a window**, and a rule cannot be
-  switched off from the list of rules: both are edits to
-  `.drift/flow.toml`.
-- **A mark is of a name**, wherever it is called, not of the one
-  symbol the caret was on.
-- **The dot in the margin** shares it with the line's number in a
-  file of many thousand lines.
+- **The folder's rules are changed on disk.** A `.drift/flow.toml`
+  that is open in a tab and not saved is not what is changed, by
+  marking or by these.
+
+Done since, of what the editor's use of flow owed:
+- **The graph picks out the path the list is on.** Its boxes and
+  lines are drawn strongly and the rest dimmed, and the step the list
+  is at is in the caret's color, a box for a source or a sink and a
+  line for a hop. Clicking a line selects the hop that makes it, of
+  the path that is picked out if it has one there and of the first
+  that has if not, opens that path in the list, and shows the hop's
+  line in the editor. In the graph the arrows step along the path
+  and Escape gives the editor the keyboard. `FlowGraph` keeps each
+  path's way through it and the hops that make each line.
+- **A mark is taken back from a window, and a rule switched off and
+  on from the list of rules.** Remove a Mark lists what is marked;
+  choosing a rule in What Flow Looks For switches it off, and the
+  rules switched off are listed over those in force, to switch on.
+  Both change `.drift/flow.toml` as text (`FlowRules`): the rule that
+  marking made is taken out, or one name put in or taken out of
+  `disable`, and every comment, the order, and the spacing of the
+  rest stay as written; a `disable` laid out a name to a line stays
+  so. A look is made again, and the list of rules comes back as it
+  now is. Drift's own TOML reader does not write and does not read
+  arrays of tables, so this is not built on it: it finds where the
+  tables start, minding a query's brackets inside a string that goes
+  on over lines, and reads only a rule's own keys and `disable`.
+- **A mark is of the one definition, where that is asked for.** Mark
+  This Definition finds the one thing the name at the caret is, by
+  the folder's index of names (the one the caret is on, the only one,
+  or one chosen from several), and asks `flow.mark` for a mark of it
+  (`defined`: its file and line), which the engine makes and answers
+  for. It is listed in Remove a Mark with where it is, apart from a
+  mark of the name alone, and is taken back whole.
+- **A rule that is switched off is listed with its language and its
+  kind**, as `flow.catalog` now says them, one row for each language
+  that has a rule of that name. A name in `disable` that no rule has
+  is still listed, by itself, to be taken out.
+- **The dot in the margin has room of its own.** The margin is wider
+  by what the padding and the space before the numbers do not already
+  give the marks at its outer edge: nothing at the usual padding, a
+  few points where there is little. A test holds the dot clear of a
+  five-figure number at paddings from none to 24.
 
 Still owed by the engine's half:
 - **The engine does not ask a language server itself.** A look takes
@@ -2398,7 +2437,11 @@ Still owed:
   feature has marks: one engine command for each pane. The engine now
   says when nothing moved (an edit's answer carries the marks'
   revision as `marks`, and `marks.list` takes `since`), but the window
-  does not use it yet. It has not been timed with thousands of marks.
+  does not use it yet. Timed in the engine with 10,000 marks in
+  100,000 lines (`tests/marks.rs`; a 4-core Linux machine in the
+  cloud, not this Mac): setting them 23 ms, listing them 28 ms, a key
+  typed 2.3 ms with them there, and `marks.list` with `since` when
+  nothing moved 5 microseconds. Not timed: drawing them.
 - **A file read again from disk keeps its marks** in the engine, each
   on its text or its line, but the window is not asked to draw them
   again and the feature is not told that some moved or went.

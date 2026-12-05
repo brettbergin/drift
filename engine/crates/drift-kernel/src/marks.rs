@@ -56,7 +56,7 @@ struct ListArgs {
 /// The bytes of line `line` of `text`, without what ends it: where a
 /// mark on that line is tracked, so that what is typed above it, or at
 /// its start, takes the mark along.
-fn line_text(text: &drift_rope::Rope, line: usize) -> std::ops::Range<usize> {
+pub(crate) fn line_text(text: &drift_rope::Rope, line: usize) -> std::ops::Range<usize> {
     let lines = text.len_lines();
     let start = text.line_to_byte(line);
     let end = if line + 1 < lines {
@@ -87,15 +87,24 @@ impl Document {
     /// moved on when a mark's line is not the one it was when last
     /// worked out. Cheap: one line lookup for each mark.
     pub(crate) fn marks_revision(&mut self) -> u64 {
-        if self.marks.is_empty() && self.marks_lines.is_empty() {
+        let at = self.buffer.revision();
+        if (self.marks.is_empty() && self.marks_lines.is_empty()) || self.marks_seen_at == Some(at)
+        {
             return self.marks_revision;
         }
+        self.marks_seen_at = Some(at);
         let text = self.buffer.text();
-        let lines: Vec<usize> = self
-            .marks_here()
-            .iter()
-            .map(|(range, _)| text.byte_to_line(range.start))
-            .collect();
+        // Only where each is: a mark's note is not copied to find
+        // that out, as this is asked after every edit.
+        let tracked = self.buffer.tracked(LAYER_MARKS);
+        let lines: Vec<usize> = if tracked.len() == self.marks.len() {
+            tracked
+                .iter()
+                .map(|range| text.byte_to_line(range.start))
+                .collect()
+        } else {
+            Vec::new()
+        };
         if lines != self.marks_lines {
             self.marks_lines = lines;
             self.marks_revision += 1;
@@ -157,6 +166,7 @@ impl Document {
     fn marks_changed(&mut self) {
         self.marks_lines.clear();
         self.marks_revision += 1;
+        self.marks_seen_at = Some(self.buffer.revision());
         let text = self.buffer.text();
         self.marks_lines = self
             .marks_here()

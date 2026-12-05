@@ -166,7 +166,34 @@ fn rust_s_types_and_functions_are_listed() {
         .iter()
         .map(|(name, _, _, line, _)| (name.as_str(), *line))
         .collect();
-    assert_eq!(names, vec![("Point", 0), ("norm", 3), ("main", 6)]);
+    assert_eq!(
+        names,
+        vec![("Point", 0), ("Point", 2), ("norm", 3), ("main", 6)]
+    );
+}
+
+#[test]
+fn a_rust_impl_block_is_in_the_outline_with_its_methods_under_it() {
+    let text = "struct Point<T> { x: T }
+
+impl<T> Point<T> {
+    fn norm(&self) {}
+}
+
+impl Default for Point<u8> {
+    fn default() -> Self { todo!() }
+}
+";
+    assert_eq!(
+        outline(text, Some("rust")),
+        vec![
+            entry("Point", "class", 0, 0, 7),
+            entry("Point<T>", "implementation", 0, 2, 8),
+            entry("norm", "method", 1, 3, 7),
+            entry("Point<u8>", "implementation", 0, 6, 17),
+            entry("default", "method", 1, 7, 7),
+        ]
+    );
 }
 
 #[test]
