@@ -131,48 +131,9 @@ public final class TaskRun: @unchecked Sendable {
     /// `text` without what a terminal would have acted on and not
     /// shown: colors, cursor moves, a window title. A line ending is
     /// one line feed, and a line drawn over itself is a line for each
-    /// time it was drawn.
+    /// time it was drawn (see `TerminalText`).
     public static func plain(_ text: String) -> String {
-        var out = String.UnicodeScalarView()
-        var scalars = text.unicodeScalars.makeIterator()
-        var held: Unicode.Scalar?
-        func next() -> Unicode.Scalar? {
-            if let waiting = held {
-                held = nil
-                return waiting
-            }
-            return scalars.next()
-        }
-        while let scalar = next() {
-            switch scalar {
-            case "\u{1b}":
-                guard let kind = next() else { break }
-                if kind == "[" {
-                    // A control sequence: parameters, then one letter.
-                    while let part = next(), !(0x40...0x7E).contains(part.value) {}
-                } else if kind == "]" {
-                    // An operating system command: to a bell, or to
-                    // escape and backslash.
-                    while let part = next() {
-                        if part == "\u{07}" { break }
-                        if part == "\u{1b}" {
-                            _ = next()
-                            break
-                        }
-                    }
-                }
-                // Any other escape is two characters, both gone.
-            case "\r":
-                // With a line feed, a line ending; alone, the line is
-                // about to be drawn again.
-                if let following = next() {
-                    if following != "\n" { held = following }
-                }
-                out.append("\n")
-            default:
-                out.append(scalar)
-            }
-        }
-        return String(out)
+        var reader = TerminalText()
+        return reader.take(text).text + reader.finish().text
     }
 }
