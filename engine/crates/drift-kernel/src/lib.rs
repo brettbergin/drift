@@ -24,6 +24,7 @@ mod flow;
 mod fold;
 mod git;
 mod lsp;
+mod marks;
 mod search;
 mod symbols;
 mod syntax;
@@ -194,6 +195,7 @@ impl Engine {
             .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)
             .chain(lsp::COMMANDS)
+            .chain(marks::COMMANDS)
         {
             engine.register(*command);
         }
