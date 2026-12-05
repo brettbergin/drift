@@ -1348,7 +1348,10 @@ Done, each with tests written first:
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
-  is in it unfolded. A file read again from disk comes back unfolded.
+  is in it unfolded. A file read again from disk keeps its folds in
+  the engine, each under the line it was folded under if that line is
+  still there (the nearest, of several the same); a fold whose first
+  line is gone or was blank is not folded again.
 - **Code in a hover or a completion's notes is colored but not
   slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
