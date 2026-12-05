@@ -132,6 +132,31 @@ pub struct BlameLine {
     pub summary: String,
 }
 
+/// A file one commit changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ChangedFile {
+    /// Where it is after the commit, from the repository's top folder.
+    pub path: String,
+    /// What it was called before, if the commit renamed or copied it.
+    pub from: Option<String>,
+    /// What the commit did to it.
+    pub change: Change,
+}
+
+/// One commit, shown: itself, its whole message, and the files it
+/// changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    /// The commit, as the log lists it.
+    pub commit: Commit,
+    /// Its message, every line of it, with no line ending after the
+    /// last.
+    pub message: String,
+    /// The files it changed, against its first parent, in order of
+    /// path.
+    pub files: Vec<ChangedFile>,
+}
+
 /// One place the checkout has been.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ReflogEntry {
@@ -186,19 +211,56 @@ fn refused<T>(why: &str) -> Done<T> {
 }
 
 /// What git is told so that a diff is written the one way drift reads,
-/// whatever a person's settings say.
-const DIFF: &[&str] = &[
-    "-c",
-    "diff.noprefix=false",
-    "-c",
-    "diff.mnemonicPrefix=false",
-    "diff",
-    "--no-ext-diff",
-    "--no-color",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "-U3",
-];
+/// whatever a person's settings say: `how` is `diff` or `diff-tree`.
+fn diff_args(how: &str) -> Vec<&str> {
+    vec![
+        "-c",
+        "diff.noprefix=false",
+        "-c",
+        "diff.mnemonicPrefix=false",
+        how,
+        "--no-ext-diff",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "-U3",
+    ]
+}
+
+/// Reads what `diff-tree -z --name-status` printed: a letter for what
+/// happened (with a score after it for a rename or a copy), then the
+/// path, or the old path and the new.
+fn changed_files(printed: &[u8]) -> Vec<ChangedFile> {
+    let mut words = printed
+        .split(|byte| *byte == 0)
+        .filter(|word| !word.is_empty())
+        .map(text);
+    let mut files = Vec::new();
+    while let Some(status) = words.next() {
+        let change = match status.chars().next() {
+            Some('A') => Change::Added,
+            Some('D') => Change::Deleted,
+            Some('R') => Change::Renamed,
+            Some('C') => Change::Copied,
+            Some('T') => Change::TypeChanged,
+            Some('U') => Change::Unmerged,
+            _ => Change::Modified,
+        };
+        let Some(first) = words.next() else {
+            break;
+        };
+        let (path, from) = if matches!(change, Change::Renamed | Change::Copied) {
+            match words.next() {
+                Some(second) => (second, Some(first)),
+                None => break,
+            }
+        } else {
+            (first, None)
+        };
+        files.push(ChangedFile { path, from, change });
+    }
+    files
+}
 
 impl Repo {
     /// The repository `inside` is in.
@@ -267,12 +329,13 @@ impl Repo {
     /// The changes to the file at `path` on one side. A file with none
     /// has no hunks.
     pub fn diff(&self, path: &str, side: Side) -> Done<FileDiff> {
-        let mut args = DIFF.to_vec();
+        let mut args = diff_args("diff");
         if side == Side::Index {
             args.push("--cached");
         }
         let printed = self.run_on(&args, &[path])?;
-        if let Some(found) = FileDiff::parse(&printed).into_iter().next() {
+        if let Some(mut found) = FileDiff::parse(&printed).into_iter().next() {
+            found.mark_within();
             return Ok(found);
         }
         // git shows nothing of a file it does not know: all of it is
@@ -288,6 +351,87 @@ impl Repo {
             path: path.to_string(),
             ..FileDiff::default()
         })
+    }
+
+    /// The commit `named` names, as itself and its first parent if it
+    /// has one. A name git would read as an option is refused.
+    fn commit_named(&self, named: &str) -> Done<(Commit, Option<String>)> {
+        if named.is_empty() || named.starts_with('-') {
+            return refused(&format!("{named} is not the name of a commit"));
+        }
+        let spec = format!("{named}^{{commit}}");
+        let found = match self.run(&["rev-parse", "--verify", "--quiet", &spec]) {
+            Ok(printed) => text(&printed).trim().to_string(),
+            Err(Error::Failed(_)) => return refused(&format!("there is no commit {named}")),
+            Err(other) => return Err(other),
+        };
+        let commit = log::parse(&self.run(&["log", "-1", log::FORMAT, &found])?)
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Unreadable(format!("the commit {found}")))?;
+        let parent = commit.parents.first().cloned();
+        Ok((commit, parent))
+    }
+
+    /// What is compared to show what `commit` did: its first parent
+    /// and it, or for a first commit, nothing and it.
+    fn against(commit: &Commit, parent: Option<&String>) -> Vec<String> {
+        match parent {
+            Some(parent) => vec![parent.clone(), commit.id.clone()],
+            None => vec!["--root".to_string(), commit.id.clone()],
+        }
+    }
+
+    /// A commit: its whole message, and the files it changed against
+    /// its first parent.
+    pub fn show(&self, commit: &str) -> Done<Shown> {
+        let (commit, parent) = self.commit_named(commit)?;
+        let message = text(&self.run(&["show", "-s", "--format=%B", &commit.id])?)
+            .trim_end_matches('\n')
+            .to_string();
+        let mut args = vec![
+            "diff-tree",
+            "-r",
+            "-z",
+            "-M",
+            "--name-status",
+            "--no-commit-id",
+        ];
+        let between = Self::against(&commit, parent.as_ref());
+        args.extend(between.iter().map(String::as_str));
+        let printed = self.run(&args)?;
+        let mut files = changed_files(&printed);
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(Shown {
+            commit,
+            message,
+            files,
+        })
+    }
+
+    /// What `commit` did to the file at `path` (against its first
+    /// parent), which was at `from` before if the commit renamed it.
+    /// A file it did not change has no hunks.
+    pub fn commit_diff(&self, commit: &str, path: &str, from: Option<&str>) -> Done<FileDiff> {
+        let (commit, parent) = self.commit_named(commit)?;
+        // `diff` compares a commit only with a commit; `diff-tree`
+        // compares the first with nothing too.
+        let mut args = diff_args("diff-tree");
+        args.extend(["-p", "-r", "-M", "--no-commit-id"]);
+        let between = Self::against(&commit, parent.as_ref());
+        args.extend(between.iter().map(String::as_str));
+        let mut paths = vec![path];
+        paths.extend(from);
+        let printed = self.run_on(&args, &paths)?;
+        let mut found = FileDiff::parse(&printed)
+            .into_iter()
+            .find(|diff| diff.path == path)
+            .unwrap_or_else(|| FileDiff {
+                path: path.to_string(),
+                ..FileDiff::default()
+            });
+        found.mark_within();
+        Ok(found)
     }
 
     /// What git holds of a file: `:path` is what the index has,

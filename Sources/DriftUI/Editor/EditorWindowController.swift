@@ -237,6 +237,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// What the last git command that offers choices offered: the
     /// branches to switch to, say. Kept for a test to choose from.
     var gitChoices: [PaletteItem] = []
+    /// git's views beside this window: a file's changes, the log, and
+    /// blame (see EditorWindowController+GitViews.swift).
+    let gitViews = GitViewPanels()
     /// What the last git command that asks for a name is showing: what
     /// would be made of what is typed. Kept for a test to type into.
     var gitNaming: PaletteModel?
@@ -1253,6 +1256,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Commands that need another pane are off while there is only one.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let gitView = validateGitView(item) { return gitView }
         switch item.action {
         case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)), #selector(focusPaneUp(_:)),
              #selector(focusPaneDown(_:)), #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),

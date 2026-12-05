@@ -1063,3 +1063,57 @@ fn a_command_that_is_missing_what_it_needs_is_refused_at_once() {
         assert_eq!(refused.code, "bad_arguments", "{name}: {refused:?}");
     }
 }
+
+#[test]
+fn a_changed_line_comes_with_what_changed_inside_it() {
+    let fixture = Fixture::new();
+    fixture.write("f.txt", "let x = 1;\n");
+    fixture.commit("first");
+    fixture.write("f.txt", "let x = 2;\n");
+    let (mut engine, workspace) = fixture.engine();
+    let diff = ask(
+        &mut engine,
+        "git.diff",
+        json!({"workspace": workspace, "path": "f.txt"}),
+    );
+    let lines = &diff["hunks"][0]["lines"];
+    assert_eq!(lines[0]["kind"], "removed");
+    assert_eq!(lines[0]["within"], json!([[8, 9]]), "in bytes of its text");
+    assert_eq!(lines[1]["within"], json!([[8, 9]]));
+}
+
+#[test]
+fn a_commit_is_shown_whole_and_what_it_did_to_a_file_is_a_diff() {
+    let fixture = Fixture::new();
+    fixture.write("f.txt", "let x = 1;\n");
+    fixture.commit("first");
+    fixture.write("f.txt", "let x = 2;\n");
+    fixture.write("n.txt", "new\n");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "Two things\n\nWhy, at length."]);
+    let id = fixture.head();
+    let (mut engine, workspace) = fixture.engine();
+    let shown = ask(
+        &mut engine,
+        "git.show",
+        json!({"workspace": workspace, "commit": id}),
+    );
+    assert_eq!(shown["commit"]["id"], json!(id));
+    assert_eq!(shown["message"], "Two things\n\nWhy, at length.");
+    assert_eq!(
+        shown["files"],
+        json!([
+            {"path": "f.txt", "from": null, "change": "modified"},
+            {"path": "n.txt", "from": null, "change": "added"},
+        ])
+    );
+    let diff = ask(
+        &mut engine,
+        "git.diff",
+        json!({"workspace": workspace, "path": "f.txt", "commit": id}),
+    );
+    assert_eq!(diff["hunks"][0]["lines"][1]["text"], "let x = 2;");
+    assert_eq!(diff["hunks"][0]["lines"][1]["within"], json!([[8, 9]]));
+    // Nothing is changed by looking.
+    assert!(fixture.git(&["status", "--porcelain"]).is_empty());
+}

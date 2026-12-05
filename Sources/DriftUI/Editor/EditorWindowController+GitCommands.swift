@@ -271,7 +271,9 @@ extension EditorWindowController {
             .joined(separator: "   ")
     }
 
-    private func logAnswered(_ answer: Result<Git.Log, Git.Failure>, placeholder: String) {
+    /// Lists `answer`'s commits; choosing one says it and shows it in
+    /// the log's window, drawn as a graph unless the log is of a file.
+    private func logAnswered(_ answer: Result<Git.Log, Git.Failure>, placeholder: String, ofFile: Bool = false) {
         switch answer {
         case let .failure(why):
             say(why.said)
@@ -279,6 +281,7 @@ extension EditorWindowController {
             let items = log.commits.map { commit in
                 PaletteItem(title: commit.subject, detail: Self.detail(of: commit)) { [weak self] in
                     self?.say("\(commit.id.prefix(7)): \(commit.subject) (\(commit.author), \(Git.day(commit.time)))")
+                    self?.presentLog(log, graph: !ofFile, choosing: commit.id)
                 }
             }
             choose(items, placeholder: placeholder, none: "There are no commits yet")
@@ -301,7 +304,7 @@ extension EditorWindowController {
             return
         }
         askGit({ git, done in try git.log(in: workspace, path: path, then: done) }) { [weak self] answer in
-            self?.logAnswered(answer, placeholder: "Find a commit that changed this file")
+            self?.logAnswered(answer, placeholder: "Find a commit that changed this file", ofFile: true)
         }
     }
 

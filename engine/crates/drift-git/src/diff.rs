@@ -4,6 +4,8 @@
 
 use serde::Serialize;
 
+use crate::lines::within;
+
 /// What a line of a hunk is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,6 +27,12 @@ pub struct Line {
     pub text: String,
     /// Whether it is the last line of its file and has no line ending.
     pub no_newline: bool,
+    /// The stretches of `text` that changed within the line, in bytes,
+    /// in order: on a removed line what is gone, on an added line what
+    /// came. Empty for a line that is not one of a pair (see
+    /// [`FileDiff::mark_within`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub within: Vec<(usize, usize)>,
     /// Its text as git gave it, byte for byte, without the final line
     /// feed: what a patch is written from.
     #[serde(skip)]
@@ -208,6 +216,7 @@ impl FileDiff {
                     kind,
                     text: text_of(raw.strip_suffix(b"\r").unwrap_or(raw)),
                     no_newline: false,
+                    within: Vec::new(),
                     raw: raw.to_vec(),
                 });
                 continue;
@@ -307,6 +316,57 @@ impl FileDiff {
         Some(patch)
     }
 
+    /// Marks what changed within each line that stands in place of
+    /// another (`Line::within`).
+    ///
+    /// In each run of changed lines, the first line that is gone is
+    /// paired with the first that came, the second with the second,
+    /// and so on, and the words of each pair that differ are marked
+    /// on both. Lines left over have no partner: they are new, or
+    /// gone, whole. A pair that has nothing in common has nothing
+    /// marked either, since the whole line is the change.
+    pub fn mark_within(&mut self) {
+        for hunk in &mut self.hunks {
+            let lines = &mut hunk.lines;
+            let mut at = 0;
+            while at < lines.len() {
+                if lines[at].kind == LineKind::Context {
+                    at += 1;
+                    continue;
+                }
+                let start = at;
+                while at < lines.len() && lines[at].kind != LineKind::Context {
+                    at += 1;
+                }
+                let of = |kind: LineKind| -> Vec<usize> {
+                    (start..at)
+                        .filter(|index| lines[*index].kind == kind)
+                        .collect()
+                };
+                let (gone, came) = (of(LineKind::Removed), of(LineKind::Added));
+                for (old, new) in gone.into_iter().zip(came) {
+                    let (marked_old, marked_new) = within(&lines[old].text, &lines[new].text);
+                    let covered = |marked: &[std::ops::Range<usize>]| -> usize {
+                        marked.iter().map(std::ops::Range::len).sum()
+                    };
+                    if covered(&marked_old) == lines[old].text.len()
+                        && covered(&marked_new) == lines[new].text.len()
+                    {
+                        continue;
+                    }
+                    let pairs = |marked: Vec<std::ops::Range<usize>>| -> Vec<(usize, usize)> {
+                        marked
+                            .into_iter()
+                            .map(|range| (range.start, range.end))
+                            .collect()
+                    };
+                    lines[old].within = pairs(marked_old);
+                    lines[new].within = pairs(marked_new);
+                }
+            }
+        }
+    }
+
     /// A file git does not know yet, as changes: every line of `text`
     /// is new.
     #[must_use]
@@ -331,6 +391,7 @@ impl FileDiff {
                     kind: LineKind::Added,
                     text: text_of(raw.strip_suffix(b"\r").unwrap_or(raw)),
                     no_newline: !line.ends_with(b"\n"),
+                    within: Vec::new(),
                     raw: raw.to_vec(),
                 }
             })

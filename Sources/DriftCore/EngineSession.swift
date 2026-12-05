@@ -255,6 +255,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case gitPush = "git.push"
     case gitReflog = "git.reflog"
     case gitResolve = "git.resolve"
+    case gitShow = "git.show"
     case gitStage = "git.stage"
     case gitStageAll = "git.stage_all"
     case gitStageHunk = "git.stage_hunk"

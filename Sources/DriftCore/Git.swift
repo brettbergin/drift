@@ -171,11 +171,53 @@ public final class Git {
         public var text: String
         /// Whether it is its file's last line and has no line ending.
         public var noNewline: Bool
+        /// What changed inside it, in bytes of its text's UTF-8: on a
+        /// removed line what is gone, on an added line what came.
+        /// Empty for a line that stands in place of no other.
+        public var within: [Range<Int>]
 
-        public init(kind: Kind, text: String, noNewline: Bool) {
+        public init(kind: Kind, text: String, noNewline: Bool, within: [Range<Int>] = []) {
             self.kind = kind
             self.text = text
             self.noNewline = noNewline
+            self.within = within
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case kind, text, noNewline, within
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try values.decode(Kind.self, forKey: .kind)
+            text = try values.decode(String.self, forKey: .text)
+            noNewline = try values.decode(Bool.self, forKey: .noNewline)
+            within = (try values.decodeIfPresent([[Int]].self, forKey: .within) ?? []).compactMap { pair in
+                pair.count == 2 && pair[0] <= pair[1] ? pair[0]..<pair[1] : nil
+            }
+        }
+
+        /// `within`, as places in the text that Swift's strings and
+        /// AppKit count: UTF-16 units.
+        public var marks: [Range<Int>] { Self.utf16(text, within) }
+
+        /// `ranges` of `text`'s UTF-8 as the same stretches of its
+        /// UTF-16. One that does not start and end between characters,
+        /// or that goes past the end, is left out.
+        public static func utf16(_ text: String, _ ranges: [Range<Int>]) -> [Range<Int>] {
+            let utf8 = text.utf8
+            // The place `offset` bytes in, if a character starts or the
+            // text ends there.
+            func place(_ offset: Int) -> Int? {
+                guard offset >= 0, offset <= utf8.count else { return nil }
+                let index = utf8.index(utf8.startIndex, offsetBy: offset)
+                guard let at = index.samePosition(in: text.unicodeScalars) else { return nil }
+                return text.utf16.distance(from: text.utf16.startIndex, to: at.samePosition(in: text.utf16) ?? at)
+            }
+            return ranges.compactMap { range in
+                guard let start = place(range.lowerBound), let end = place(range.upperBound) else { return nil }
+                return start..<end
+            }
         }
     }
 
@@ -306,10 +348,38 @@ public final class Git {
         }
     }
 
+    /// A file one commit changed.
+    public struct ChangedFile: Decodable, Equatable, Sendable {
+        /// Where it is after the commit, from the repository's top.
+        public var path: String
+        /// What it was called before, if the commit renamed it.
+        public var from: String?
+        public var change: Change
+
+        public init(path: String, from: String?, change: Change) {
+            self.path = path
+            self.from = from
+            self.change = change
+        }
+    }
+
+    /// One commit, shown: itself, every line of its message, and the
+    /// files it changed against its first parent, by path.
+    public struct Shown: Decodable, Equatable, Sendable {
+        public var commit: Commit
+        public var message: String
+        public var files: [ChangedFile]
+    }
+
     /// Commits, newest first, and a row of the graph for each.
     public struct Log: Decodable, Equatable, Sendable {
         public var commits: [Commit]
         public var graph: [GraphRow]
+
+        public init(commits: [Commit], graph: [GraphRow]) {
+            self.commits = commits
+            self.graph = graph
+        }
     }
 
     /// A branch, here or on a remote.
@@ -724,6 +794,41 @@ public final class Git {
         }
         return try ask(
             .gitDiff, Diff(workspace: workspace.id, path: path, staged: staged), read: { try $0.read(as: FileDiff.self) }, then: then
+        )
+    }
+
+    /// What `commit` did to the file at `path`, against its first
+    /// parent; `from` is what the file was called before, if the
+    /// commit renamed it.
+    @discardableResult
+    public func diff(
+        of path: String, madeBy commit: String, from: String?, in workspace: Workspace,
+        then: @escaping (Result<FileDiff, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        struct Diff: Encodable {
+            var workspace: UInt64
+            var path: String
+            var commit: String
+            var from: String?
+        }
+        return try ask(
+            .gitDiff, Diff(workspace: workspace.id, path: path, commit: commit, from: from),
+            read: { try $0.read(as: FileDiff.self) }, then: then
+        )
+    }
+
+    /// A commit, with every line of its message and the files it
+    /// changed.
+    @discardableResult
+    public func show(
+        _ commit: String, in workspace: Workspace, then: @escaping (Result<Shown, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        struct Arguments: Encodable {
+            var workspace: UInt64
+            var commit: String
+        }
+        return try ask(
+            .gitShow, Arguments(workspace: workspace.id, commit: commit), read: { try $0.read(as: Shown.self) }, then: then
         )
     }
 
@@ -1318,7 +1423,7 @@ public struct ChangesList: Equatable, Sendable {
     }
 
     /// The letter for a change.
-    static func letter(_ change: Git.Change) -> String {
+    public static func letter(_ change: Git.Change) -> String {
         switch change {
         case .none: ""
         case .modified: "M"

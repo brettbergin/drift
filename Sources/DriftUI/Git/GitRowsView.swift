@@ -1,0 +1,607 @@
+import AppKit
+import DriftCore
+
+/// Rows of text, drawn one under another, as tall as they are and as
+/// wide as their widest: what the views of git beside a window are made
+/// of. Each kind says how many rows it has and draws one; this keeps
+/// them in a scroll view, finds the row under a point, and keeps a row
+/// in view.
+@MainActor
+public class GitRowsView: NSView {
+    public var theme: EditorTheme {
+        didSet { fit() }
+    }
+
+    /// Give the window the keyboard back.
+    var onLeave: (() -> Void)?
+
+    public init(theme: EditorTheme) {
+        self.theme = theme
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override public var isFlipped: Bool { true }
+    override public var acceptsFirstResponder: Bool { true }
+    override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    /// How many rows there are.
+    var rowCount: Int { 0 }
+
+    /// How wide the widest row wants to be.
+    var wantedWidth: CGFloat { 0 }
+
+    /// How tall a row is, at the look's size.
+    var rowHeight: CGFloat { theme.scaled(19) }
+
+    /// The space above the first row.
+    var top: CGFloat { theme.scaled(4) }
+
+    /// The font rows are written in.
+    var font: NSFont { theme.mono(12) }
+
+    /// How wide `count` characters of `font` are.
+    func width(of count: Int) -> CGFloat {
+        CGFloat(count) * ("M" as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    /// Where row `index` is.
+    func rowFrame(_ index: Int) -> CGRect {
+        CGRect(x: 0, y: top + CGFloat(index) * rowHeight, width: bounds.width, height: rowHeight)
+    }
+
+    /// The row at `point`, if there is one there.
+    func row(at point: CGPoint) -> Int? {
+        let index = Int(((point.y - top) / rowHeight).rounded(.down))
+        return point.y >= top && index >= 0 && index < rowCount ? index : nil
+    }
+
+    /// Makes the view as large as its rows, and at least as large as
+    /// the scroll view it is in.
+    func fit() {
+        let least = enclosingScrollView?.contentSize ?? .zero
+        let size = NSSize(
+            width: max(wantedWidth, least.width), height: max(CGFloat(rowCount) * rowHeight + 2 * top, least.height)
+        )
+        if frame.size != size { setFrameSize(size) }
+        needsDisplay = true
+    }
+
+    override public func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        fit()
+    }
+
+    override public func resize(withOldSuperviewSize oldSize: NSSize) {
+        super.resize(withOldSuperviewSize: oldSize)
+        fit()
+    }
+
+    override public func becomeFirstResponder() -> Bool {
+        needsDisplay = true
+        return true
+    }
+
+    override public func resignFirstResponder() -> Bool {
+        needsDisplay = true
+        return true
+    }
+
+    /// Brings row `index` into view.
+    func reveal(_ index: Int) {
+        scrollToVisible(rowFrame(index).insetBy(dx: 0, dy: -rowHeight))
+    }
+
+    /// Whether the keyboard is here: a selection is drawn stronger.
+    var isFocused: Bool { window?.firstResponder === self }
+
+    /// Draws row `index` in `frame`.
+    func drawRow(_: Int, in _: CGRect) {}
+
+    override public func draw(_ dirty: NSRect) {
+        theme.background.withAlphaComponent(1).setFill()
+        dirty.fill()
+        guard rowCount > 0 else { return }
+        let first = max(0, Int(((dirty.minY - top) / rowHeight).rounded(.down)))
+        let last = min(rowCount - 1, Int(((dirty.maxY - top) / rowHeight).rounded(.up)))
+        guard first <= last else { return }
+        for index in first...last { drawRow(index, in: rowFrame(index)) }
+    }
+
+    /// Writes `text` in `frame`, from its left, on one line.
+    func write(
+        _ text: String, in frame: CGRect, color: NSColor, font: NSFont? = nil, cut: NSLineBreakMode = .byClipping
+    ) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = cut
+        let written = NSAttributedString(string: text, attributes: [
+            .font: font ?? self.font, .foregroundColor: color, .paragraphStyle: style,
+        ])
+        let height = written.size().height
+        written.draw(in: CGRect(x: frame.minX, y: frame.midY - height / 2, width: frame.width, height: height))
+    }
+
+    /// A rounded mark across `frame`, for what is selected.
+    func pill(_ frame: CGRect) {
+        let scale = theme.scale
+        let shape = NSBezierPath(roundedRect: frame.insetBy(dx: 4 * scale, dy: 1), xRadius: 4 * scale, yRadius: 4 * scale)
+        theme.text.withAlphaComponent(isFocused ? 0.16 : 0.09).setFill()
+        shape.fill()
+    }
+
+    /// The keys every view of git takes: Escape gives the keyboard
+    /// back. Whether it was one of them.
+    func tookKey(_ event: NSEvent) -> Bool {
+        if event.keyCode == 53 {
+            onLeave?()
+            return true
+        }
+        return false
+    }
+
+    /// The color of a file's letter, as the list of changes has it.
+    func color(of change: Git.Change) -> NSColor {
+        let marks = theme.problemMarks
+        switch change {
+        case .added, .untracked: return marks.indices.contains(2) ? marks[2] : theme.text
+        case .deleted, .unmerged: return marks.first ?? theme.text
+        default: return marks.indices.contains(1) ? marks[1] : theme.text
+        }
+    }
+}
+
+// MARK: A file's changes
+
+/// A file's changes, drawn: what is staged and what is not, a hunk at a
+/// time, each line with its numbers on the old side and the new, and
+/// what changed inside a line drawn stronger. A hunk's first row has a
+/// button for each thing that can be done to it.
+///
+/// With the keyboard the arrows go from hunk to hunk, Space stages the
+/// selected hunk or unstages it, Delete discards it, and Return opens
+/// the file at it.
+@MainActor
+public final class DiffView: GitRowsView {
+    /// What is shown, and which hunk is selected.
+    public var sheet = DiffSheet(path: "", notStaged: nil, staged: nil) {
+        didSet { fit() }
+    }
+
+    /// Do something to a hunk.
+    var onAction: ((DiffSheet.Action, DiffSheet.HunkID) -> Void)?
+    /// Open the file at a hunk.
+    var onOpen: ((DiffSheet.HunkID) -> Void)?
+
+    override var rowCount: Int { sheet.rows.count }
+
+    override var wantedWidth: CGFloat {
+        let widest = sheet.rows.map { $0.text.utf16.count }.max() ?? 0
+        return textStart + width(of: widest) + theme.scaled(24)
+    }
+
+    /// Where a line's number on each side goes, and where its text
+    /// starts.
+    private var oldNumberEnd: CGFloat { theme.scaled(8) + width(of: 5) }
+    private var newNumberEnd: CGFloat { oldNumberEnd + theme.scaled(6) + width(of: 5) }
+    private var textStart: CGFloat { newNumberEnd + theme.scaled(10) + width(of: 2) }
+
+    /// A button on a hunk's first row.
+    struct Button {
+        var action: DiffSheet.Action
+        var frame: CGRect
+    }
+
+    static func title(_ action: DiffSheet.Action) -> String {
+        switch action {
+        case .stage: "Stage"
+        case .unstage: "Unstage"
+        case .discard: "Discard"
+        }
+    }
+
+    /// The buttons on `hunk`'s first row, right to left from the row's
+    /// right edge: one for each thing that can be done to it.
+    func buttons(of hunk: DiffSheet.HunkID) -> [Button] {
+        guard let index = sheet.row(of: hunk) else { return [] }
+        let frame = rowFrame(index)
+        // The right edge of what is in view, not of the whole width.
+        var right = min(frame.maxX, visibleRect.maxX > 0 ? visibleRect.maxX : frame.maxX) - theme.scaled(8)
+        var found: [Button] = []
+        for action in sheet.actions(for: hunk).reversed() {
+            let width = (Self.title(action) as NSString).size(withAttributes: [.font: theme.mono(11)]).width + theme.scaled(14)
+            found.insert(Button(action: action, frame: CGRect(x: right - width, y: frame.minY + 1, width: width, height: frame.height - 2)), at: 0)
+            right -= width + theme.scaled(6)
+        }
+        return found
+    }
+
+    /// What a click at `point` does: on a button, what it says; on a
+    /// hunk's row, selects the hunk.
+    func click(at point: CGPoint) {
+        guard let index = row(at: point), let hunk = sheet.rows[index].hunk else { return }
+        if let button = buttons(of: hunk).first(where: { $0.frame.contains(point) }) {
+            sheet.select(hunk)
+            onAction?(button.action, hunk)
+            return
+        }
+        sheet.select(hunk)
+    }
+
+    /// Moves the selection a hunk on or back, and keeps its first row
+    /// in view.
+    func move(by delta: Int) {
+        sheet.move(by: delta)
+        if let hunk = sheet.selected, let index = sheet.row(of: hunk) { reveal(index) }
+    }
+
+    /// Does `action` to the selected hunk, if it can be done to it.
+    private func perform(_ wanted: [DiffSheet.Action]) {
+        guard let hunk = sheet.selected, let action = sheet.actions(for: hunk).first(where: wanted.contains) else { return }
+        onAction?(action, hunk)
+    }
+
+    override public func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        click(at: point)
+        if event.clickCount == 2, let hunk = sheet.selected { onOpen?(hunk) }
+    }
+
+    override public func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .upArrow: move(by: -1)
+        case .downArrow: move(by: 1)
+        case .carriageReturn, .enter: if let hunk = sheet.selected { onOpen?(hunk) }
+        case .delete, .backspace, .deleteForward: perform([.discard])
+        default:
+            if event.charactersIgnoringModifiers == " " {
+                perform([.stage, .unstage])
+            } else if !tookKey(event) {
+                super.keyDown(with: event)
+            }
+        }
+    }
+
+    override func drawRow(_ index: Int, in frame: CGRect) {
+        let row = sheet.rows[index]
+        let scale = theme.scale
+        let marks = theme.changeMarks
+        let added = marks.first ?? theme.text
+        let removed = marks.count > 2 ? marks[2] : theme.text
+        let selected = row.hunk != nil && row.hunk == sheet.selected
+        switch row.kind {
+        case .heading:
+            write(row.text, in: frame.insetBy(dx: 10 * scale, dy: 0), color: theme.statusText, font: theme.mono(11, weight: .semibold))
+        case .note:
+            write(row.text, in: frame.insetBy(dx: 10 * scale, dy: 0), color: theme.statusText)
+        case .hunk:
+            if selected { pill(frame) } else {
+                theme.text.withAlphaComponent(0.05).setFill()
+                frame.insetBy(dx: 0, dy: 1).fill()
+            }
+            let room = CGRect(x: 10 * scale, y: frame.minY, width: frame.width - 20 * scale, height: frame.height)
+            write(row.text, in: room, color: theme.statusText, cut: .byTruncatingTail)
+            if let hunk = row.hunk {
+                for button in buttons(of: hunk) {
+                    let shape = NSBezierPath(roundedRect: button.frame, xRadius: 4 * scale, yRadius: 4 * scale)
+                    theme.background.withAlphaComponent(1).setFill()
+                    shape.fill()
+                    theme.text.withAlphaComponent(0.25).setStroke()
+                    shape.stroke()
+                    let title = NSAttributedString(string: Self.title(button.action), attributes: [
+                        .font: theme.mono(11), .foregroundColor: theme.text,
+                    ])
+                    let size = title.size()
+                    title.draw(at: CGPoint(x: button.frame.midX - size.width / 2, y: button.frame.midY - size.height / 2))
+                }
+            }
+        case .context, .added, .removed:
+            let tint: NSColor? = row.kind == .added ? added : row.kind == .removed ? removed : nil
+            if let tint {
+                tint.withAlphaComponent(0.13).setFill()
+                frame.fill()
+            }
+            if selected {
+                (tint ?? theme.text).withAlphaComponent(0.8).setFill()
+                CGRect(x: 0, y: frame.minY, width: 3 * scale, height: frame.height).fill()
+            }
+            let number = { (value: Int?, end: CGFloat) in
+                guard let value else { return }
+                let text = NSAttributedString(string: "\(value)", attributes: [.font: self.font, .foregroundColor: self.theme.lineNumber])
+                let size = text.size()
+                text.draw(at: CGPoint(x: end - size.width, y: frame.midY - size.height / 2))
+            }
+            number(row.old, oldNumberEnd)
+            number(row.new, newNumberEnd)
+            let sign = row.kind == .added ? "+" : row.kind == .removed ? "-" : " "
+            write(sign, in: CGRect(x: newNumberEnd + 6 * scale, y: frame.minY, width: width(of: 2), height: frame.height),
+                  color: tint ?? theme.statusText)
+            let text = NSMutableAttributedString(string: row.text, attributes: [.font: font, .foregroundColor: theme.text])
+            for mark in row.marks where mark.upperBound <= text.length {
+                text.addAttribute(.backgroundColor, value: (tint ?? theme.text).withAlphaComponent(0.4), range: NSRange(mark))
+            }
+            let height = text.size().height
+            text.draw(at: CGPoint(x: textStart, y: frame.midY - height / 2))
+        }
+    }
+}
+
+// MARK: The log
+
+/// The log, drawn: a row to a commit, newest first, with the lines of
+/// the graph beside it (a dot for the commit, its lines of history
+/// coming down into it and going on from it) and the branches at it,
+/// its first line, and who made it and when. The arrows choose a
+/// commit; Return goes to its files.
+@MainActor
+public final class GitLogView: GitRowsView {
+    public var log = Git.Log(commits: [], graph: []) {
+        didSet {
+            selection = log.commits.isEmpty ? nil : min(selection ?? 0, log.commits.count - 1)
+            fit()
+        }
+    }
+
+    /// Whether the graph is drawn: not for a file's history, whose
+    /// commits leave out the ones between.
+    public var showsGraph = true {
+        didSet { fit() }
+    }
+
+    /// Which commit is chosen.
+    public var selection: Int? {
+        didSet { needsDisplay = true }
+    }
+
+    public var selectedCommit: Git.Commit? {
+        selection.flatMap { log.commits.indices.contains($0) ? log.commits[$0] : nil }
+    }
+
+    /// A commit was chosen.
+    var onSelect: ((Git.Commit) -> Void)?
+    /// Go to the chosen commit's files.
+    var onOpen: (() -> Void)?
+
+    override var rowCount: Int { log.commits.count }
+
+    /// How many columns the graph takes.
+    public var columns: Int {
+        showsGraph ? log.graph.map(\.width).max() ?? 0 : 0
+    }
+
+    private var lane: CGFloat { theme.scaled(14) }
+    private var textStart: CGFloat { theme.scaled(10) + CGFloat(columns) * lane + theme.scaled(8) }
+
+    override var wantedWidth: CGFloat { textStart + theme.scaled(480) }
+
+    /// Chooses commit `index`, keeps it in view, and says so.
+    func choose(_ index: Int) {
+        guard log.commits.indices.contains(index) else { return }
+        selection = index
+        reveal(index)
+        onSelect?(log.commits[index])
+    }
+
+    override public func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        if let index = row(at: convert(event.locationInWindow, from: nil)) { choose(index) }
+        if event.clickCount == 2 { onOpen?() }
+    }
+
+    override public func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .upArrow: choose(max(0, (selection ?? 0) - 1))
+        case .downArrow: choose(min(log.commits.count - 1, (selection ?? -1) + 1))
+        case .carriageReturn, .enter, .tab: onOpen?()
+        default: if !tookKey(event) { super.keyDown(with: event) }
+        }
+    }
+
+    /// The color of the lines in column `column`.
+    private func color(ofColumn column: Int) -> NSColor {
+        let colors = theme.pinMarks.isEmpty ? [theme.text] : theme.pinMarks
+        return colors[column % colors.count].withAlphaComponent(1)
+    }
+
+    override func drawRow(_ index: Int, in frame: CGRect) {
+        let commit = log.commits[index]
+        let scale = theme.scale
+        if index == selection { pill(frame) }
+        if showsGraph, log.graph.indices.contains(index) {
+            let row = log.graph[index]
+            let x = { (column: Int) in self.theme.scaled(10) + (CGFloat(column) + 0.5) * self.lane }
+            let y = { (level: Git.GraphRow.Level) -> CGFloat in
+                switch level {
+                case .top: frame.minY
+                case .middle: frame.midY
+                case .bottom: frame.maxY
+                }
+            }
+            for stroke in row.strokes {
+                let path = NSBezierPath()
+                let from = CGPoint(x: x(stroke.fromColumn), y: y(stroke.fromLevel))
+                let to = CGPoint(x: x(stroke.toColumn), y: y(stroke.toLevel))
+                path.move(to: from)
+                if from.x == to.x {
+                    path.line(to: to)
+                } else {
+                    let half = (to.y - from.y) / 2
+                    path.curve(to: to, controlPoint1: CGPoint(x: from.x, y: from.y + half), controlPoint2: CGPoint(x: to.x, y: to.y - half))
+                }
+                path.lineWidth = 1.5 * scale
+                // A line is the color of the column it goes down in.
+                color(ofColumn: stroke.fromLevel == .middle ? stroke.toColumn : stroke.fromColumn).setStroke()
+                path.stroke()
+            }
+            let radius = 3.5 * scale
+            let dot = NSBezierPath(ovalIn: CGRect(x: x(row.column) - radius, y: frame.midY - radius, width: 2 * radius, height: 2 * radius))
+            color(ofColumn: row.column).setFill()
+            dot.fill()
+        }
+        let detail = "\(commit.id.prefix(7))   \(Git.day(commit.time))   \(commit.author)"
+        let detailWidth = (detail as NSString).size(withAttributes: [.font: theme.mono(11)]).width
+        let right = max(textStart, frame.maxX - detailWidth - 12 * scale)
+        write(detail, in: CGRect(x: right, y: frame.minY, width: detailWidth + 4, height: frame.height), color: theme.statusText, font: theme.mono(11))
+        var left = textStart
+        if !commit.refs.isEmpty {
+            let refs = commit.refs.joined(separator: ", ")
+            let width = min((refs as NSString).size(withAttributes: [.font: theme.mono(11)]).width, max(0, right - left) / 2)
+            write(refs, in: CGRect(x: left, y: frame.minY, width: width, height: frame.height),
+                  color: color(ofColumn: showsGraph && log.graph.indices.contains(index) ? log.graph[index].column : 0),
+                  font: theme.mono(11, weight: .semibold), cut: .byTruncatingTail)
+            left += width + 8 * scale
+        }
+        write(commit.subject, in: CGRect(x: left, y: frame.minY, width: max(0, right - left - 8 * scale), height: frame.height),
+              color: theme.text, cut: .byTruncatingTail)
+    }
+}
+
+/// The files a commit changed, a row to each with a letter for what it
+/// did. Return, or a double click, opens what it did to one.
+@MainActor
+public final class CommitFilesView: GitRowsView {
+    public var files: [Git.ChangedFile] = [] {
+        didSet {
+            selection = files.isEmpty ? nil : 0
+            fit()
+        }
+    }
+
+    public var selection: Int? {
+        didSet { needsDisplay = true }
+    }
+
+    /// Open what the commit did to a file.
+    var onOpen: ((Git.ChangedFile) -> Void)?
+
+    override var rowCount: Int { files.count }
+
+    override var wantedWidth: CGFloat {
+        theme.scaled(40) + width(of: files.map { ($0.from.map { "\($0) -> " } ?? "").count + $0.path.count }.max() ?? 0)
+    }
+
+    private func open() {
+        if let selection, files.indices.contains(selection) { onOpen?(files[selection]) }
+    }
+
+    override public func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        if let index = row(at: convert(event.locationInWindow, from: nil)) { selection = index }
+        if event.clickCount == 2 { open() }
+    }
+
+    override public func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .upArrow: if let selection, selection > 0 { self.selection = selection - 1; reveal(selection - 1) }
+        case .downArrow: if let selection, selection + 1 < files.count { self.selection = selection + 1; reveal(selection + 1) }
+        case .carriageReturn, .enter: open()
+        default: if !tookKey(event) { super.keyDown(with: event) }
+        }
+    }
+
+    override func drawRow(_ index: Int, in frame: CGRect) {
+        let file = files[index]
+        let scale = theme.scale
+        if index == selection { pill(frame) }
+        let letter = ChangesList.letter(file.change)
+        write(letter, in: CGRect(x: 12 * scale, y: frame.minY, width: 16 * scale, height: frame.height), color: color(of: file.change))
+        let name = file.from.map { "\($0) -> \(file.path)" } ?? file.path
+        write(name, in: CGRect(x: 30 * scale, y: frame.minY, width: frame.width - 40 * scale, height: frame.height),
+              color: theme.text, cut: .byTruncatingHead)
+    }
+}
+
+// MARK: Blame
+
+/// A file's lines, each beside who last changed it: the lines one
+/// commit last changed, next to each other, are a run, shaded as one
+/// and named at its top. Return goes to the selected line in the
+/// editor, and Space shows its commit.
+@MainActor
+public final class BlameView: GitRowsView {
+    public var sheet = BlameSheet([]) {
+        didSet { fit() }
+    }
+
+    /// The file's lines, as the window has them.
+    public var lines: [String] = [] {
+        didSet { fit() }
+    }
+
+    /// Which line is selected, from 0.
+    public var selection: Int? {
+        didSet { needsDisplay = true }
+    }
+
+    /// Go to a line in the editor.
+    var onGo: ((Int) -> Void)?
+    /// Show a commit.
+    var onShowCommit: ((String) -> Void)?
+
+    override var rowCount: Int { lines.count }
+
+    private var gutterWidth: CGFloat { theme.scaled(16) + width(of: 34) }
+    private var numberEnd: CGFloat { gutterWidth + theme.scaled(8) + width(of: 5) }
+    private var textStart: CGFloat { numberEnd + theme.scaled(14) }
+
+    override var wantedWidth: CGFloat {
+        textStart + width(of: lines.map(\.utf16.count).max() ?? 0) + theme.scaled(24)
+    }
+
+    private func showCommit() {
+        guard let selection, let run = sheet.run(at: selection), run.committed else { return }
+        onShowCommit?(run.commit)
+    }
+
+    override public func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = row(at: point) else { return }
+        selection = index
+        if event.clickCount == 2 {
+            if point.x < gutterWidth { showCommit() } else { onGo?(index) }
+        }
+    }
+
+    override public func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .upArrow: if let selection, selection > 0 { self.selection = selection - 1; reveal(selection - 1) }
+        case .downArrow:
+            let next = (selection ?? -1) + 1
+            if next < lines.count { selection = next; reveal(next) }
+        case .carriageReturn, .enter: if let selection { onGo?(selection) }
+        default:
+            if event.charactersIgnoringModifiers == " " {
+                showCommit()
+            } else if !tookKey(event) {
+                super.keyDown(with: event)
+            }
+        }
+    }
+
+    override func drawRow(_ index: Int, in frame: CGRect) {
+        let scale = theme.scale
+        // Every other run is shaded, so that one is told from the next.
+        if let run = sheet.run(at: index), let number = sheet.runs.firstIndex(of: run), number % 2 == 1 {
+            theme.text.withAlphaComponent(0.04).setFill()
+            frame.fill()
+        }
+        if sheet.startsRun(index), index > 0 {
+            theme.divider.withAlphaComponent(0.6).setFill()
+            CGRect(x: 0, y: frame.minY, width: frame.width, height: 1).fill()
+        }
+        if index == selection { pill(frame) }
+        let gutter = sheet.gutter(at: index)
+        let first = sheet.startsRun(index)
+        write(gutter, in: CGRect(x: 10 * scale, y: frame.minY, width: gutterWidth - 14 * scale, height: frame.height),
+              color: first ? theme.text.withAlphaComponent(0.85) : theme.statusText, font: theme.mono(11), cut: .byTruncatingTail)
+        let number = NSAttributedString(string: "\(index + 1)", attributes: [.font: font, .foregroundColor: theme.lineNumber])
+        let size = number.size()
+        number.draw(at: CGPoint(x: numberEnd - size.width, y: frame.midY - size.height / 2))
+        write(lines[index], in: CGRect(x: textStart, y: frame.minY, width: frame.width - textStart, height: frame.height), color: theme.text)
+    }
+}

@@ -131,7 +131,7 @@ terminal split an editor.
 | `problem.list` | Show Problems...: a list of what language servers have found wrong in every file, the worst first in each; choosing one goes to it | `cmd+shift+m` |
 | `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own, in the colors it printed it in. While it runs, what you type in that tab goes to it: see the end of this page | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
-| `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a field for a commit's message above, which grows with its lines. In the list the arrows move, Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
+| `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a field for a commit's message above, which grows with its lines. In the list the up and down arrows move, the right arrow shows the file's changes (as Show File Changes does), Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
 | `git.stage` | Stage: stage the file selected in the list of changes, or with the keyboard in the editor the file in front | |
 | `git.unstage` | Unstage: take that file back out of what is staged, leaving it as it is | |
 | `git.stage_all` | Stage All | |
@@ -141,6 +141,7 @@ terminal split an editor.
 | `git.previous_change` | Previous Change | `shift+f7` |
 | `git.stage_change` | Stage Change: stage the change the caret is in, which is the run of lines marked there and no other. The file has to be saved: git stages what is on disk | |
 | `git.discard_change` | Discard Change...: throw away the change the caret is in, putting its lines back as the index has them. Asks first: it cannot be undone | |
+| `git.file_changes` | Show File Changes: show what has changed of the file selected in the list of changes, or the one in front, in a window beside this one: what is staged, then what is not, a hunk at a time, each line with its numbers and what changed inside it drawn stronger. Each hunk has buttons to stage, unstage, or discard it; with the keyboard the arrows go from hunk to hunk, Space stages or unstages, Delete discards (asking first), Return opens the file at the hunk, and Escape goes back to the editor | |
 | `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same; Option-Return starts its next line, for a message with a body under its first line | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `git.switch_branch` | Switch Branch...: list the other branches, here and on remotes; choosing one checks it out. A remote's branch is checked out as a branch here that follows it. git refuses if changes would be lost, and its reason is said | |
@@ -155,9 +156,11 @@ terminal split an editor.
 | `git.pull` | Pull: bring in what the branch that is followed has. The status line says "Pulling..." while it runs | |
 | `git.push` | Push: send the branch that is checked out to the one it follows, or if it follows none, to one of its name on the remote (`origin`, if there is one of that name), which it then follows. Refused, with git's reason, if the remote has what is not here. The status line says "Pushing" and the branch while it runs | |
 | `git.push_force` | Push, Overwriting...: push over what the remote has, if that is still what was last fetched from it (`--force-with-lease`, never a plain force). Asks first | |
-| `git.log` | Show Log: list the commits of the branch that is checked out, newest first, each with its short name, its author, its day, and the branches at it | |
-| `git.file_history` | Show File History: list the commits that changed the file in front | |
+| `git.log` | Show Log: list the commits of the branch that is checked out, newest first, each with its short name, its author, its day, and the branches at it. Choosing one shows it as Show History does | |
+| `git.history` | Show History: draw the log of every branch in a window beside this one, a line of the graph for each line of history beside the commits. The arrows choose a commit, and under the log are its whole message and the files it changed; Return goes to the files, and Return on one shows what the commit did to it, as Show File Changes does | |
+| `git.file_history` | Show File History: list the commits that changed the file in front. Choosing one shows it as Show History does, without the graph | |
 | `git.blame_line` | Blame Line: say in the status line which commit last changed the line the caret is on, whose it was, and when; of the text as it is in the window, saved or not | |
+| `git.blame` | Blame File: show the lines of the file in front, as they are in the window, saved or not, in a window beside this one, each beside who last changed it. The lines one commit last changed, next to each other, are a run, named at its top with the commit, who made it, and the day, and its first line under that. Return goes to the selected line, and Space (or a double click on the run) shows its commit. Again puts it away | |
 | `git.reflog` | Show Reflog: list where the checkout has been, newest first | |
 | `git.take_ours` | Take Our Side...: settle the conflict in the file selected in the list of changes, or the one in front, by taking the whole of what was here. Asks first: the other side's changes to the file are dropped | |
 | `git.take_theirs` | Take Their Side...: the same, taking the whole of what was being brought in | |

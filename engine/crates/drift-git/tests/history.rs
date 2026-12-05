@@ -4,7 +4,7 @@
 mod common;
 
 use common::Fixture;
-use drift_git::{Commit, GraphRow, graph};
+use drift_git::{Change, Commit, Error, GraphRow, LineKind, graph};
 
 fn three_commits(fixture: &Fixture) -> Vec<String> {
     fixture.write("a.txt", "one\n");
@@ -348,4 +348,159 @@ fn where_the_checkout_has_been_is_listed_newest_first() {
     assert!(reflog[3].what.contains("first"), "{:?}", reflog[3]);
     assert_eq!(reflog[3].commit, ids[2]);
     assert_eq!(fixture.repo().reflog(2).unwrap().len(), 2);
+}
+
+// One commit: its whole message, the files it changed, and what it did
+// to each.
+
+#[test]
+fn a_commit_is_shown_with_its_whole_message_and_the_files_it_changed() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "one\n");
+    fixture.write("b.txt", "gone soon\n");
+    let long = "a line long enough that a file that has it is the same file when moved\n".repeat(4);
+    fixture.write("c.txt", &long);
+    fixture.commit("first");
+    fixture.write("a.txt", "one, changed\n");
+    fixture.remove("b.txt");
+    fixture.git(&["mv", "c.txt", "d.txt"]);
+    fixture.write("n.txt", "new\n");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&[
+        "commit",
+        "-q",
+        "-m",
+        "The subject\n\nA body, of\ntwo lines.",
+    ]);
+    let id = fixture.head();
+    let shown = fixture.repo().show(&id).unwrap();
+    assert_eq!(shown.commit.id, id);
+    assert_eq!(shown.commit.subject, "The subject");
+    assert_eq!(shown.message, "The subject\n\nA body, of\ntwo lines.");
+    let files: Vec<(String, Option<String>, Change)> = shown
+        .files
+        .iter()
+        .map(|file| (file.path.clone(), file.from.clone(), file.change))
+        .collect();
+    assert_eq!(
+        files,
+        vec![
+            ("a.txt".to_string(), None, Change::Modified),
+            ("b.txt".to_string(), None, Change::Deleted),
+            (
+                "d.txt".to_string(),
+                Some("c.txt".to_string()),
+                Change::Renamed
+            ),
+            ("n.txt".to_string(), None, Change::Added),
+        ]
+    );
+}
+
+#[test]
+fn the_first_commit_adds_every_file_and_a_merge_is_shown_against_its_first_parent() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "one\n");
+    let first = fixture.commit("first");
+    let repo = fixture.repo();
+    let shown = repo.show(&first).unwrap();
+    assert_eq!(shown.files.len(), 1);
+    assert_eq!(shown.files[0].change, Change::Added);
+    fixture.git(&["switch", "-q", "-c", "side"]);
+    fixture.write("side.txt", "side\n");
+    fixture.commit("on the side");
+    fixture.git(&["switch", "-q", "main"]);
+    fixture.write("main.txt", "main\n");
+    fixture.commit("on main");
+    fixture.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    let merge = repo.show(&fixture.head()).unwrap();
+    assert_eq!(merge.commit.parents.len(), 2);
+    assert_eq!(
+        merge
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["side.txt"],
+        "what the merge brought onto main"
+    );
+}
+
+#[test]
+fn what_a_commit_did_to_one_file_is_its_hunks_marked_within_their_lines() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "let x = 1;\nkept\n");
+    let first = fixture.commit("first");
+    fixture.write("a.txt", "let x = 2;\nkept\n");
+    let second = fixture.commit("second");
+    let repo = fixture.repo();
+    let diff = repo.commit_diff(&second, "a.txt", None).unwrap();
+    assert_eq!(diff.path, "a.txt");
+    assert_eq!(diff.hunks.len(), 1);
+    let lines = &diff.hunks[0].lines;
+    assert_eq!(
+        lines
+            .iter()
+            .map(|line| (line.kind, line.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (LineKind::Removed, "let x = 1;"),
+            (LineKind::Added, "let x = 2;"),
+            (LineKind::Context, "kept"),
+        ]
+    );
+    assert_eq!(lines[1].within, vec![(8, 9)]);
+    // The first commit has nothing before it: all of it is new.
+    let made = repo.commit_diff(&first, "a.txt", None).unwrap();
+    assert_eq!(made.hunks.len(), 1);
+    assert!(
+        made.hunks[0]
+            .lines
+            .iter()
+            .all(|line| line.kind == LineKind::Added)
+    );
+}
+
+#[test]
+fn a_renamed_file_is_shown_as_renamed_when_its_old_name_is_given() {
+    let fixture = Fixture::new();
+    let long = "a line long enough that a file that has it is the same file when moved\n".repeat(4);
+    fixture.write("c.txt", &long);
+    fixture.commit("first");
+    fixture.git(&["mv", "c.txt", "d.txt"]);
+    fixture.write("d.txt", &format!("{long}and one more\n"));
+    let moved = fixture.commit("moved");
+    let diff = fixture
+        .repo()
+        .commit_diff(&moved, "d.txt", Some("c.txt"))
+        .unwrap();
+    assert_eq!(diff.from.as_deref(), Some("c.txt"));
+    assert_eq!(diff.hunks.len(), 1);
+    assert_eq!(
+        diff.hunks[0]
+            .lines
+            .iter()
+            .filter(|line| line.kind != LineKind::Context)
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["and one more"]
+    );
+}
+
+#[test]
+fn a_commit_that_reads_as_an_option_is_refused_and_one_that_is_not_there_is_an_error() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "one\n");
+    fixture.commit("first");
+    let repo = fixture.repo();
+    assert!(matches!(repo.show("--all"), Err(Error::Refused(_))));
+    assert!(matches!(
+        repo.commit_diff("--output=x", "a.txt", None),
+        Err(Error::Refused(_))
+    ));
+    assert!(!fixture.root().join("x").exists());
+    assert!(
+        repo.show("0123456789abcdef0123456789abcdef01234567")
+            .is_err()
+    );
 }

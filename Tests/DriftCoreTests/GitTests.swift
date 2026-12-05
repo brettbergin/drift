@@ -247,8 +247,10 @@ struct GitTests {
         #expect(counts == [1, 5, 1, 5])
         #expect(Array(first.lines.prefix(3)) == [
             Git.Line(kind: .context, text: "line 1", noNewline: false),
-            Git.Line(kind: .removed, text: "line 2", noNewline: false),
-            Git.Line(kind: .added, text: "line two", noNewline: false),
+            // What changed inside the line is marked, in bytes of its
+            // text.
+            Git.Line(kind: .removed, text: "line 2", noNewline: false, within: [5..<6]),
+            Git.Line(kind: .added, text: "line two", noNewline: false, within: [5..<8]),
         ])
         let staged = try answered(git) { try git.diff(of: "f.txt", staged: true, in: workspace, then: $0) }.get()
         #expect(staged.hunks.isEmpty)
@@ -558,6 +560,49 @@ struct GitTests {
         while try !git.lines(of: document).current, Date() < deadline {
             try git.wait(forLinesOf: document, timeout: 0.1)
         }
+    }
+
+    @Test("What changed inside a line is marked in bytes, and read as places in the text as Swift counts them")
+    func within() throws {
+        let (fixture, git, workspace) = try opened()
+        try fixture.write("other.txt", "café au lait\n")
+        let diff = try answered(git) { try git.diff(of: "other.txt", staged: false, in: workspace, then: $0) }.get()
+        let lines = try #require(diff.hunks.first?.lines)
+        #expect(lines.map(\.kind) == [.removed, .added])
+        #expect(lines[0].within.isEmpty, "other and café au lait have nothing in common")
+        try fixture.write("other.txt", "café noir\n")
+        try fixture.commit("coffee")
+        try fixture.write("other.txt", "café au lait\n")
+        let marked = try answered(git) { try git.diff(of: "other.txt", staged: false, in: workspace, then: $0) }.get()
+        let pair = try #require(marked.hunks.first?.lines)
+        #expect(pair[0].within == [6..<10], "noir, after the two bytes of é")
+        #expect(pair[0].marks == [5..<9], "and after its one UTF-16 unit")
+        #expect(pair[1].marks == [5..<12])
+        #expect(pair[1].marks.map { (pair[1].text as NSString).substring(with: NSRange($0)) } == ["au lait"])
+    }
+
+    @Test("A commit is shown with its whole message and its files, and what it did to each is a diff")
+    func shown() throws {
+        let (fixture, git, workspace) = try opened()
+        try fixture.write("f.txt", GitFixture.twenty(line: 3, as: "line three"))
+        try fixture.write("new.txt", "new\n")
+        try fixture.git("add", "-A")
+        try fixture.git("commit", "-q", "-m", "Two things\n\nWhy, at length.")
+        let id = try fixture.head()
+        let shown = try answered(git) { try git.show(id, in: workspace, then: $0) }.get()
+        #expect(shown.commit.id == id)
+        #expect(shown.commit.subject == "Two things")
+        #expect(shown.message == "Two things\n\nWhy, at length.")
+        #expect(shown.files == [
+            Git.ChangedFile(path: "f.txt", from: nil, change: .modified),
+            Git.ChangedFile(path: "new.txt", from: nil, change: .added),
+        ])
+        let diff = try answered(git) { try git.diff(of: "f.txt", madeBy: id, from: nil, in: workspace, then: $0) }.get()
+        let changed = try #require(diff.hunks.first?.lines.filter { $0.kind != .context })
+        #expect(changed.map(\.text) == ["line 3", "line three"])
+        #expect(changed[1].marks == [5..<10])
+        let refused = try answered(git) { try git.show("--all", in: workspace, then: $0) }
+        #expect(throws: Git.Failure.self) { try refused.get() }
     }
 
     @Test("A document's changed lines are known once the engine keeps what the index holds of its file")

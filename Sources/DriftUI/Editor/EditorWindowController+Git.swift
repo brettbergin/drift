@@ -72,6 +72,7 @@ extension EditorWindowController {
         list.onOpen = { [weak self] row in self?.openChange(row) }
         list.onToggle = { [weak self] row in self?.toggle(row) }
         list.onDiscard = { [weak self] row in self?.discard(row.path, staged: row.section == .staged) }
+        list.onShowChanges = { [weak self] row in self?.showChanges(of: row.path) }
         list.onLeave = leave
     }
 
@@ -133,6 +134,7 @@ extension EditorWindowController {
         // git may have written files: a discard, a branch switched to.
         reloadFilesGitChanged()
         refreshGit()
+        gitViewsHearChange()
     }
 
     /// Reads again every open file that has changed on disk and has
@@ -269,6 +271,7 @@ extension EditorWindowController {
     func stopHearingGit() {
         if let gitObserver { git.stopObserving(gitObserver) }
         gitObserver = nil
+        gitViews.closeAll()
     }
 
     // MARK: The changes panel
