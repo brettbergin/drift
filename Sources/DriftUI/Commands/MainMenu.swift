@@ -253,6 +253,7 @@ public enum MainMenu {
             nil,
             ShellCommand("tab.next", "Show Next Tab", #selector(EditorWindowController.selectNextTab(_:)), "cmd+shift+]"),
             ShellCommand("tab.previous", "Show Previous Tab", #selector(EditorWindowController.selectPreviousTab(_:)), "cmd+shift+["),
+            ShellCommand("tab.to_new_window", "Move Tab to New Window", #selector(EditorWindowController.moveTabToNewWindow(_:))),
         ]),
     ]
 
