@@ -43,7 +43,9 @@ public final class SessionKeeper {
             }
             saved.append(window)
         }
-        try store.save(Session(windows: saved))
+        // Pins are the whole app's: any window's engine has them all.
+        let pins = (try? windows.first?.editorDocument.session.pins()) ?? []
+        try store.save(Session(windows: saved, pins: pins.map { Session.Pinned($0.query) }))
         store.removeDrafts(except: drafts)
         written = written.filter { drafts.contains($0.key) }
     }

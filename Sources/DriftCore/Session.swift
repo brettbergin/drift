@@ -1,7 +1,9 @@
 import Foundation
 
 /// What was open when drift last ran: which files, where their windows
-/// were, how each was split, and where you were in each pane.
+/// were, how each was split, where you were in each pane and each tab
+/// and what was folded there, which panel was down the side, where Back
+/// went, and what was pinned (see SessionState.swift).
 ///
 /// A window shows a file, remembered by its path, or a document that was
 /// never saved, whose text is kept in a draft file beside the session
@@ -52,11 +54,31 @@ public struct Session: Codable, Equatable, Sendable {
         /// for the window's own document, which is all a window from
         /// before tabs has.
         public var tab: Int?
+        /// The lines that had something folded under them in this
+        /// pane; nil for none.
+        public var folds: [UInt64]?
 
-        public init(caret: TextPosition, scroll: Point, tab: Int? = nil) {
+        public init(caret: TextPosition, scroll: Point, tab: Int? = nil, folds: [UInt64]? = nil) {
             self.caret = caret
             self.scroll = scroll
             self.tab = tab
+            self.folds = folds
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case caret
+            case scroll
+            case tab
+            case folds
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            caret = try container.decode(TextPosition.self, forKey: .caret)
+            scroll = try container.decode(Point.self, forKey: .scroll)
+            tab = try container.decodeIfPresent(Int.self, forKey: .tab)
+            // Folds that cannot be read cost the folds, not the pane.
+            folds = (try? container.decodeIfPresent([UInt64].self, forKey: .folds)) ?? nil
         }
     }
 
@@ -157,6 +179,19 @@ public struct Session: Codable, Equatable, Sendable {
         /// usual size of the side.
         public static let sidebarWidths: ClosedRange<Double> = 120...600
 
+        // Where you were, beyond the panes (see SessionState.swift).
+
+        /// The lines that had something folded under them in the
+        /// window's own document, as `caret` and `scroll` are; nil for
+        /// none.
+        public var folds: [UInt64]?
+        /// Where the window was in each tab no pane showed.
+        public var places: [Place] = []
+        /// Which panel was down the side; nil for the folder's tree.
+        public var side: Side?
+        /// Where Back and Forward went.
+        public var jumps: Jumps?
+
         public init(
             path: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil, wrap: Bool = false
         ) {
@@ -205,6 +240,11 @@ public struct Session: Codable, Equatable, Sendable {
             case wrap
             case tabs
             case folder
+            // Where you were, beyond the panes.
+            case folds
+            case places
+            case side
+            case jumps
             case treeOpen
             case sidebarWidth
         }
@@ -252,6 +292,18 @@ public struct Session: Codable, Equatable, Sendable {
             // A session from before windows could wrap has no answer, and
             // nonsense for an answer costs the answer, not the window.
             wrap = ((try? container.decodeIfPresent(Bool.self, forKey: .wrap)) ?? nil) ?? false
+            decodeWhereYouWere(from: container, tabs: known.count)
+        }
+
+        /// Reads what a session from before them does not have, each of
+        /// which costs only itself if it cannot be read: the folds, the
+        /// places of tabs the window has, the side, and the jump list.
+        private mutating func decodeWhereYouWere(from container: KeyedDecodingContainer<CodingKeys>, tabs count: Int) {
+            folds = (try? container.decodeIfPresent([UInt64].self, forKey: .folds)) ?? nil
+            let read = ((try? container.decodeIfPresent([Place].self, forKey: .places)) ?? nil) ?? []
+            places = read.filter { (0..<count).contains($0.tab) }
+            side = (try? container.decodeIfPresent(Side.self, forKey: .side)) ?? nil
+            jumps = (try? container.decodeIfPresent(Jumps.self, forKey: .jumps)) ?? nil
             // The tree and the sidebar are the same: nonsense costs that
             // one, and a path that could reach outside the folder is
             // not taken.
@@ -272,9 +324,12 @@ public struct Session: Codable, Equatable, Sendable {
 
     /// Back to front.
     public var windows: [Window]
+    /// What was pinned, in the order of the pins' slots.
+    public var pins: [Pinned] = []
 
-    public init(windows: [Window]) {
+    public init(windows: [Window], pins: [Pinned] = []) {
         self.windows = windows
+        self.pins = pins
     }
 
     /// The part of this session that can be brought back now: windows on
@@ -290,6 +345,12 @@ public struct Session: Codable, Equatable, Sendable {
     /// place. A window with nothing left to show comes back only if it
     /// was on a folder that is still there. A folder that is gone is
     /// forgotten.
+    ///
+    /// A tab's place goes with it, and the tab that takes the place of
+    /// one that is gone comes back where it was. The side goes with the
+    /// folder, and the places in the jump list whose files are gone
+    /// are forgotten. Folds are kept as they are: only the document can
+    /// say whether they still fit.
     public func restorable(draftExists: (String) -> Bool = { _ in false }) -> Session {
         var seen = Set<String>()
         /// Whether the document `path` or `draft` names can be brought
@@ -307,6 +368,11 @@ public struct Session: Codable, Equatable, Sendable {
             else { return false }
             return seen.insert(path).inserted
         }
+        func isFile(_ path: String) -> Bool {
+            var isDirectory: ObjCBool = false
+            return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                && !isDirectory.boolValue
+        }
         func isFolder(_ path: String) -> Bool {
             var isDirectory: ObjCBool = false
             return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
@@ -315,6 +381,8 @@ public struct Session: Codable, Equatable, Sendable {
         return Session(windows: windows.compactMap { saved in
             var window = saved
             if let folder = window.folder, !isFolder(folder) { window.folder = nil }
+            if window.folder == nil { window.side = nil }
+            window.jumps = window.jumps?.forgetting { !isFile($0.path) }
             // The folders still there in the tree of one that still is,
             // and a width that can be used.
             if let folder = window.folder {
@@ -338,9 +406,12 @@ public struct Session: Codable, Equatable, Sendable {
                 window.split = nil
                 window.caret = TextPosition(line: 0, column: 0)
                 window.scroll = Point(x: 0, y: 0)
+                window.folds = nil
+                window.places = []
                 return window
             }
             guard !window.tabs.isEmpty else {
+                window.places = []
                 if window.path == nil, window.draft == nil { return empty() }
                 return usable(path: window.path, draft: window.draft) ? window : empty()
             }
@@ -354,11 +425,19 @@ public struct Session: Codable, Equatable, Sendable {
             guard let first = kept.first else { return empty() }
             if !kept.contains(where: { $0.path == window.path && $0.draft == window.draft }) {
                 // What was showing is gone: the first tab left shows,
-                // from its top.
+                // where it was, or from its top.
                 window.path = first.path
                 window.draft = first.draft
-                window.caret = TextPosition(line: 0, column: 0)
-                window.scroll = Point(x: 0, y: 0)
+                let heir = moved.first { $0.value == 0 }?.key
+                let place = window.places.first { $0.tab == heir }
+                window.caret = place?.caret ?? TextPosition(line: 0, column: 0)
+                window.scroll = place?.scroll ?? Point(x: 0, y: 0)
+                window.folds = place?.folds
+                window.places.removeAll { $0.tab == heir }
+            }
+            // Each place to where its tab has moved, if it is still there.
+            window.places = window.places.compactMap { place in
+                moved[place.tab].map { Place(tab: $0, caret: place.caret, scroll: place.scroll, folds: place.folds) }
             }
             if var split = window.split {
                 for index in split.panes.indices {
@@ -370,6 +449,7 @@ public struct Session: Codable, Equatable, Sendable {
             if kept.count == 1 {
                 // A window of one document, as it would have been saved.
                 window.tabs = []
+                window.places = []
                 if var split = window.split {
                     for index in split.panes.indices { split.panes[index].tab = nil }
                     window.split = split
@@ -390,6 +470,28 @@ public struct SessionStore: Sendable {
         static let currentVersion = 1
         var version: Int
         var windows: [Session.Window]
+        /// Nil in a file from before pins were kept.
+        var pins: [Session.Pinned]?
+
+        init(version: Int, windows: [Session.Window], pins: [Session.Pinned]) {
+            self.version = version
+            self.windows = windows
+            self.pins = pins.isEmpty ? nil : pins
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case version
+            case windows
+            case pins
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            version = try container.decode(Int.self, forKey: .version)
+            windows = try container.decode([Session.Window].self, forKey: .windows)
+            // Pins that cannot be read cost the pins, not the session.
+            pins = (try? container.decodeIfPresent([Session.Pinned].self, forKey: .pins)) ?? nil
+        }
     }
 
     public init(file: URL) {
@@ -414,7 +516,7 @@ public struct SessionStore: Sendable {
               let stored = try? JSONDecoder().decode(Stored.self, from: data),
               stored.version == Stored.currentVersion
         else { return nil }
-        return Session(windows: stored.windows)
+        return Session(windows: stored.windows, pins: stored.pins ?? [])
     }
 
     // MARK: Drafts
@@ -487,7 +589,7 @@ public struct SessionStore: Sendable {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(Stored(version: Stored.currentVersion, windows: session.windows))
+        let data = try encoder.encode(Stored(version: Stored.currentVersion, windows: session.windows, pins: session.pins))
         try data.write(to: file, options: .atomic)
     }
 }
