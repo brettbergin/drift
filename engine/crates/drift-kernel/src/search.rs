@@ -13,7 +13,8 @@
 //!   each only if it is still what the replace wrote. The last few
 //!   replaces of each folder can be undone, each once.
 //! - `search.stale` says which files a search found matches in are not
-//!   as they were when it searched them.
+//!   as they were when it searched them, and, apart, which files it
+//!   found nothing in have changed since.
 //! - `highlight.set` picks text out in every document, in the lines a
 //!   viewport hands over. Slot 0 is what is being looked for, by one
 //!   scope (a window, say) and drawn only for that scope; the slots
@@ -46,6 +47,12 @@ const MOST_FIND_BYTES: usize = 64 * 1024 * 1024;
 /// many bytes, each ending at the end of a line, and they are looked
 /// through on several threads.
 const FIND_WINDOW: usize = 4 * 1024 * 1024;
+
+/// How much of a large document is looked at at a time for a pattern
+/// that may run across lines. Matches are kept only from the first half
+/// of each window, so one that starts there is seen whole if it is
+/// shorter than half a window.
+const SPAN_WINDOW: usize = 8 * 1024 * 1024;
 
 /// How many replaces of a folder are kept to undo.
 const MOST_UNDOS: usize = 8;
@@ -414,7 +421,10 @@ fn search_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 }
 
 /// Which files a search found matches in are not as they were when it
-/// searched them: changed on disk or in the editor, or gone.
+/// searched them: changed on disk or in the editor, or gone. Apart from
+/// them, as `unmatched_changed`, the files it searched and found nothing
+/// in that have changed since (by length and time written on disk, or
+/// text in the editor), any of which may match now.
 fn search_stale(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SearchArgs { search, .. } = parse(args)?;
     let (workspace, _) = engine
@@ -423,7 +433,10 @@ fn search_stale(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         .ok_or_else(|| no_such_search(search))?;
     let unsaved = engine.unsaved_under(*workspace)?;
     let (_, running) = &engine.searches[&search];
-    Ok(json!({"files": running.stale(&unsaved)}))
+    Ok(json!({
+        "files": running.stale(&unsaved),
+        "unmatched_changed": running.unmatched_changed(&unsaved),
+    }))
 }
 
 // MARK: Highlights
@@ -579,6 +592,9 @@ enum Looked {
     /// A window of whole lines at a time, which a match on one line
     /// never crosses.
     InLines,
+    /// A pattern that may run across lines, in a large document: one
+    /// overlapping window at a time, from the end of the last match.
+    Spanning,
 }
 
 impl Looked {
@@ -595,8 +611,12 @@ impl Looked {
         // which in a window is not the document's.
         let ends_of_text =
             wanted.regex && (wanted.pattern.contains(r"\A") || wanted.pattern.contains(r"\z"));
-        if len > FIND_WINDOW && !pattern.crosses_lines() && !ends_of_text {
-            return Ok(Looked::InLines);
+        if len > FIND_WINDOW && !ends_of_text {
+            return Ok(if pattern.crosses_lines() {
+                Looked::Spanning
+            } else {
+                Looked::InLines
+            });
         }
         if len > MOST_FIND_BYTES {
             return Err(CommandError::new(
@@ -612,6 +632,7 @@ impl Looked {
         match self {
             Looked::Whole(whole) => pattern.matches(whole.as_bytes()),
             Looked::InLines => matches_in_windows(text, pattern),
+            Looked::Spanning => matches_spanning(text, pattern),
         }
     }
 
@@ -635,6 +656,10 @@ impl Looked {
                 let from = text.line_to_byte(line);
                 let line_text = text.slice_to_string(from..text.line_to_byte(line + 1));
                 pattern.replacement(line_text.as_bytes(), start - from, replacement, expands)
+            }
+            Looked::Spanning => {
+                let (from, around) = around(text, start, SPAN_WINDOW / 2);
+                pattern.replacement(around.as_bytes(), start - from, replacement, expands)
             }
         }
     }
@@ -692,6 +717,59 @@ fn matches_in_windows(text: &Rope, pattern: &TextPattern) -> Vec<(usize, usize)>
         }
         found
     })
+}
+
+/// The text from the character before `start` (so that what a match
+/// starts beside can be seen) to about `ahead` bytes past it, and where
+/// it starts.
+fn around(text: &Rope, start: usize, ahead: usize) -> (usize, String) {
+    let from = if start == 0 {
+        0
+    } else {
+        text.floor_char_boundary(start - 1)
+    };
+    let end = text.floor_char_boundary((start + ahead).min(text.len_bytes()));
+    (from, text.slice_to_string(from..end.max(start)))
+}
+
+/// Every match of `pattern`, which may run across lines, in `text`,
+/// without copying it out whole: from the end of the last match, a
+/// window of [`SPAN_WINDOW`] at a time, keeping the matches that start in
+/// its first half. A match that runs to the end of a window may have been
+/// cut short, so it is looked for again from a window that starts with
+/// it. A match longer than half a window may be found shorter than it is.
+fn matches_spanning(text: &Rope, pattern: &TextPattern) -> Vec<(usize, usize)> {
+    let len = text.len_bytes();
+    let mut found = Vec::new();
+    let mut from = 0;
+    while from < len {
+        let (window_start, window) = around(text, from, SPAN_WINDOW);
+        let window_end = window_start + window.len();
+        let at_end = window_end >= len;
+        let keep_before = if at_end { len } else { from + SPAN_WINDOW / 2 };
+        let mut next = from - window_start;
+        let mut resume = keep_before;
+        while let Some((start, end)) = pattern.next(window.as_bytes(), next) {
+            let (start, end) = (window_start + start, window_start + end);
+            if start >= keep_before {
+                break;
+            }
+            if !at_end && end >= window_end && start > from {
+                // Perhaps cut short: again, from a window that starts here.
+                resume = start;
+                break;
+            }
+            found.push((start, end));
+            resume = resume.max(end);
+            next = end - window_start;
+        }
+        from = text.floor_char_boundary(resume).max(from + 1).min(len);
+        // Not into the middle of a character.
+        while from < len && !text.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    found
 }
 
 /// The matches of `pattern` in a document: all of them, or with

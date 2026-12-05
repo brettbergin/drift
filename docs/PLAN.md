@@ -1031,6 +1031,7 @@ M1 on they are benchmarks that fail `make check` when they regress.
 | Global literal search, first results             | 50 ms              |
 | Global search over a 1 GB checkout, complete     | 1 s                |
 | Quick Look preview, file up to 1 MB              | 100 ms             |
+| First page of the log, 100k commits              | 1 s                |
 | Git status refresh                               | never blocks typing |
 
 What has been measured, on an M5 Max at 120 Hz. M0's figures came from a
@@ -1347,7 +1348,10 @@ Done, each with tests written first:
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
-  is in it unfolded. A file read again from disk comes back unfolded.
+  is in it unfolded. A file read again from disk keeps its folds in
+  the engine, each under the line it was folded under if that line is
+  still there (the nearest, of several the same); a fold whose first
+  line is gone or was blank is not folded again.
 - **Code in a hover or a completion's notes is colored but not
   slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
@@ -1539,6 +1543,10 @@ Done, each with tests written first:
 - Out-of-date results, in the engine: `search.stale` names the files a
   search found matches in whose text is not what it searched any more:
   changed on disk, gone, or (open and unsaved) changed in the editor.
+  Apart from them (`unmatched_changed`), it names the files the search
+  found nothing in that have changed since: by length and time written
+  on disk, gone, or changed in the editor. It keeps eight bytes a file
+  searched to tell, and does not look for the pattern again.
 
 Still owed:
 - **A replace across files is undone only in the engine.** The search
@@ -1551,22 +1559,26 @@ Still owed:
   finds nothing until it is turned off and on again.
 - **A match across lines has edges.** On screen it is marked only if
   it starts less than 64 KB above what is shown. A folder's files are
-  searched as they are on disk, so in a file with Windows line endings
-  `\n` does not match (`\r\n` does); a document is searched with them
-  as `\n`.
+  searched as they are on disk, but a line's end in the pattern (`\n`,
+  or a line break pasted in) matches `\r\n` too; a replacement with a
+  line break in it puts in `\n` whatever the file has.
 - **Results go stale, and the panel does not say so.** The engine
   names the result files that have changed (`search.stale`), but the
-  panel does not ask it or offer to search again. A file the search
-  found nothing in and that matches now is not noticed. There is no
-  history of searches.
+  panel does not ask it or offer to search again. The engine also names
+  the files the search found nothing in that have changed
+  (`unmatched_changed`), any of which may match now, but the panel does
+  not ask for them either. There is no history of searches.
 - **The find bar searches a document of any size** for a pattern on
   one line: past 4 MB it looks through windows of whole lines, about
   4 MB each, on up to eight threads, without copying the text out
   whole (a 1.1 GB log: 110 to 150 ms a find on a 4-core Linux machine
   in the cloud, not yet timed on this Mac). A pattern that may run
-  across lines (it has `\n` in it), or a regular expression with `\A`
-  or `\z`, still copies the text out whole, so over 64 MB it is still
-  refused as too large, and the find bar says so.
+  across lines (it has `\n` in it) is looked for past 4 MB in
+  overlapping windows of 8 MB, one after another on one thread (0.6
+  to 0.9 s a find in that log, there); a match of it longer than 4 MB
+  may be found shorter than it is. Only a regular expression with
+  `\A` or `\z` still copies the text out whole, so over 64 MB it is
+  still refused as too large, and the find bar says so.
 - **Not tried:** a real checkout of a gigabyte in the app (the search
   is measured on a made-up one, by itself), a cold disk, and a list
   of twenty thousand results, which is where a search stops.
@@ -1795,8 +1807,13 @@ Still owed by the client:
   says so.
 - **Text with no grammar gets no semantic colors**, only text a pack's
   grammar already colors.
-- **drift keeps no settings for servers.** One that asks for its
-  configuration is told there is none.
+- **A server's settings are its pack's** (`settings` under a server
+  in `language.toml`, `docs/packs.md`): given as its options when it
+  starts, also when it is started again after dying, and by section
+  when it asks for its configuration. There is no setting of them per
+  project or in drift's own settings, a server is not told when they
+  change (`workspace/didChangeConfiguration`), and no pack that ships
+  keeps any yet.
 
 Still owed by the editor's use of servers:
 - **A file a window on a folder opens from outside it gets no
@@ -1805,8 +1822,11 @@ Still owed by the editor's use of servers:
 - **Markdown is read a line at a time.** A paragraph's lines are not
   joined, a list is as it was written, there are no tables, and HTML
   is shown as it is but for a few entities.
-- **A fence whose language no pack is, is drawn plain**: clangd's
-  `cpp` among them, though the C pack would color most of it.
+- **A hover's fence goes by the shell's own list of short names**,
+  so clangd's `cpp` is still drawn plain there. The engine now knows
+  every name a pack answers to (`aliases` in a pack; `cpp` is C) and
+  says them in `syntax.languages` as `names`; `Markdown.pack(forFence:)`
+  has yet to use them in place of its list.
 - **The list of servers is as it was when it was opened**: it does
   not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,
@@ -1816,7 +1836,8 @@ Still owed by the editor's use of servers:
 Still owed by the half that needs no server:
 - **Peek is not built.**
 - **The breadcrumbs know only what the outline knows.** A Rust `impl`
-  block is not in it, so a method's crumbs skip it; a thing's crumb
+  block is in it now, as an `implementation` named for its type (the
+  window has no title or picture for that kind yet); a thing's crumb
   goes to it and does not list what is beside it, as a folder's does;
   and the mark that stands for crumbs that gave way cannot be clicked.
   The bar cannot be put away.
@@ -2079,22 +2100,47 @@ Still owed by the engine's half:
   pairs compared** (32 lines gone and 32 come): a longer run is paired
   in order. Any two lines with a word in common may be paired, however
   little that is.
-- **The log has never been timed.** It asks git for commits before
-  their parents (`--topo-order`), which on a very large history with
-  no commit graph file is slow for the first page.
-- **What reads git's output is tried with random bytes, not fuzzed.**
-  `engine/crates/drift-git/src/random_tests.rs` hands each reader
-  bytes made at random, and what git prints with some of it damaged,
-  and asks that nothing panics; and it makes diffs at random and asks
-  that each reads back as made, with the patches written from it. The
-  randomness is seeded and learns nothing from what it covers, which
-  is less than the fuzzing section 10 asks for.
+- **The first page of the log waits for git to walk the whole
+  history** when the repository has no commit graph file. It asks for
+  commits before their parents (`--topo-order`), and git can only be
+  sure of that order once it has seen every commit; `--date-order`
+  is no faster, and only git's own order is, which does not promise
+  it. `make bench` times the first 200 of 100,000 made-up commits
+  (`log-budget`): on a 4-core Linux VM about 600 ms, against a limit
+  of a second, and 10 ms once `git commit-graph write --reachable`
+  has run (about 140 ms for every branch). Writing that file is
+  git's to do, by `gc` or `fetch.writeCommitGraph`; drift does not
+  write it.
+- **What reads git's output is tried on what git would print, not
+  fuzzed.** `engine/crates/drift-git/src/property_tests.rs` makes a
+  status, a log, a diff, a blame, and a file in conflict from a model
+  at random (renames and copies, files in conflict, paths with spaces,
+  line feeds and bytes that are not UTF-8, new, gone, and binary
+  files, a mode changed, a last line with no line ending), prints
+  each as git would, and asks that it reads back as the model. Then
+  it cuts what it printed short at every byte, drops or repeats each
+  field, and swaps its separators, and asks that nothing panics. A
+  failure gives its seed and the bytes read, made smaller first;
+  `DRIFT_GIT_SEED` runs that case alone. It found that a copy
+  (`diff.renames=copies`) was read with no name, now fixed.
+  `random_tests.rs` still hands each reader bytes at random. Still
+  owed: nothing learns from what it covers, as the fuzzing section 10
+  asks for does; and the worktree and stash lists are read inside
+  `Repo`, where these tests do not reach. A diff's name that git
+  quotes (one with a `"`, a `\`, or a control character) is read as
+  the name it is, which tests with git itself show, but these tests
+  do not yet print such names.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
-- **A stash of some files only** is not there.
+- **A stash of some files only** is in the engine (`git.stash` takes
+  `paths`, which is `git stash push -- paths`), but no menu item or
+  list in the editor asks for one yet.
 - **The editor does not yet use** tags or submodules: the engine has
   them (section 7.8) and the shell has only their command names.
-- **A locked worktree** has to be unlocked before it can be removed.
+- **A locked worktree** can be removed without unlocking it first:
+  `git.worktree_remove` asks, saying why it was locked, and once told
+  it was asked about removes it with `git worktree remove -f -f`. The
+  editor shows that question as it shows the others.
 
 **M9 - Flow.** Section 7.7.
 Exit: for small deliberately vulnerable fixture apps (Flask and Express
@@ -2130,15 +2176,49 @@ both.
 Still owed by the editor's use of flow:
 - **A look is made when it is asked for**, not when a file changes:
   what is listed is as the folder was.
-- **The graph is of every path at once**: it does not pick out the
-  one that is open, and a hop's line cannot be chosen.
-- **A mark cannot be taken back from a window**, and a rule cannot be
-  switched off from the list of rules: both are edits to
-  `.drift/flow.toml`.
-- **A mark is of a name**, wherever it is called, not of the one
-  symbol the caret was on.
-- **The dot in the margin** shares it with the line's number in a
-  file of many thousand lines.
+- **The folder's rules are changed on disk.** A `.drift/flow.toml`
+  that is open in a tab and not saved is not what is changed, by
+  marking or by these.
+
+Done since, of what the editor's use of flow owed:
+- **The graph picks out the path the list is on.** Its boxes and
+  lines are drawn strongly and the rest dimmed, and the step the list
+  is at is in the caret's color, a box for a source or a sink and a
+  line for a hop. Clicking a line selects the hop that makes it, of
+  the path that is picked out if it has one there and of the first
+  that has if not, opens that path in the list, and shows the hop's
+  line in the editor. In the graph the arrows step along the path
+  and Escape gives the editor the keyboard. `FlowGraph` keeps each
+  path's way through it and the hops that make each line.
+- **A mark is taken back from a window, and a rule switched off and
+  on from the list of rules.** Remove a Mark lists what is marked;
+  choosing a rule in What Flow Looks For switches it off, and the
+  rules switched off are listed over those in force, to switch on.
+  Both change `.drift/flow.toml` as text (`FlowRules`): the rule that
+  marking made is taken out, or one name put in or taken out of
+  `disable`, and every comment, the order, and the spacing of the
+  rest stay as written; a `disable` laid out a name to a line stays
+  so. A look is made again, and the list of rules comes back as it
+  now is. Drift's own TOML reader does not write and does not read
+  arrays of tables, so this is not built on it: it finds where the
+  tables start, minding a query's brackets inside a string that goes
+  on over lines, and reads only a rule's own keys and `disable`.
+- **A mark is of the one definition, where that is asked for.** Mark
+  This Definition finds the one thing the name at the caret is, by
+  the folder's index of names (the one the caret is on, the only one,
+  or one chosen from several), and asks `flow.mark` for a mark of it
+  (`defined`: its file and line), which the engine makes and answers
+  for. It is listed in Remove a Mark with where it is, apart from a
+  mark of the name alone, and is taken back whole.
+- **A rule that is switched off is listed with its language and its
+  kind**, as `flow.catalog` now says them, one row for each language
+  that has a rule of that name. A name in `disable` that no rule has
+  is still listed, by itself, to be taken out.
+- **The dot in the margin has room of its own.** The margin is wider
+  by what the padding and the space before the numbers do not already
+  give the marks at its outer edge: nothing at the usual padding, a
+  few points where there is little. A test holds the dot clear of a
+  five-figure number at paddings from none to 24.
 
 Still owed by the engine's half:
 - **The engine does not ask a language server itself.** A look takes
@@ -2319,7 +2399,11 @@ Still owed:
   feature has marks: one engine command for each pane. The engine now
   says when nothing moved (an edit's answer carries the marks'
   revision as `marks`, and `marks.list` takes `since`), but the window
-  does not use it yet. It has not been timed with thousands of marks.
+  does not use it yet. Timed in the engine with 10,000 marks in
+  100,000 lines (`tests/marks.rs`; a 4-core Linux machine in the
+  cloud, not this Mac): setting them 23 ms, listing them 28 ms, a key
+  typed 2.3 ms with them there, and `marks.list` with `since` when
+  nothing moved 5 microseconds. Not timed: drawing them.
 - **A file read again from disk keeps its marks** in the engine, each
   on its text or its line, but the window is not asked to draw them
   again and the feature is not told that some moved or went.

@@ -165,4 +165,92 @@ struct FlowTests {
         try second.wait()
         #expect(try second.poll().done)
     }
+
+    // MARK: The folder's own rules, changed from the editor
+
+    @Test("A mark is taken back: the file is as it was before the name was marked, and the next look goes by that")
+    func unmarking() throws {
+        let folder = try ScratchFolder(["app.py": "def handle(message):\n    audit(read_queue())\n"])
+        let before = "# Ours.\ndisable = [\"Template rendering\"]\n"
+        try folder.write(before, to: ".drift/flow.toml")
+        let workspace = try open(folder)
+        #expect(workspace.flowMarks() == [])
+        try workspace.markForFlow("read_queue", as: .source)
+        let one = workspace.flowRules()
+        try workspace.markForFlow("audit", as: .sink)
+        #expect(workspace.flowMarks() == [
+            FlowRules.Mark(rule: "read_queue (marked)", what: .source), FlowRules.Mark(rule: "audit (marked)", what: .sink),
+        ])
+        #expect(try found(in: workspace).paths.count == 1)
+        #expect(try workspace.removeFlowMark(FlowRules.Mark(rule: "audit (marked)", what: .sink)))
+        #expect(workspace.flowRules() == one, "as it was with the one mark")
+        let found = try found(in: workspace)
+        #expect(found.paths.isEmpty)
+        #expect(found.problems == [], "what is left is still read")
+        #expect(try workspace.removeFlowMark(FlowRules.Mark(rule: "read_queue (marked)", what: .source)))
+        #expect(workspace.flowRules() == before)
+        #expect(try !workspace.removeFlowMark(FlowRules.Mark(rule: "read_queue (marked)", what: .source)), "it is gone already")
+        #expect(workspace.flowRules() == before)
+    }
+
+    @Test("A rule is switched off and on in the folder's own rules, and the engine reads what was written")
+    func switching() throws {
+        let folder = try sample()
+        let workspace = try open(folder)
+        #expect(workspace.flowRules() == "", "a folder with no rules of its own")
+        #expect(workspace.flowRulesOff() == [])
+        func sinks() throws -> [String] {
+            let catalog = try workspace.flowCatalog()
+            #expect(catalog.problems == [])
+            return catalog.languages.first { $0.pack == "python" }?.sinks.map(\.name) ?? []
+        }
+        #expect(try sinks().contains("SQL execution"))
+        #expect(try found(in: workspace).paths.count == 1)
+        #expect(try workspace.setFlowRule("SQL execution", off: true))
+        #expect(workspace.flowRules() == "disable = [\"SQL execution\"]\n")
+        #expect(workspace.flowRulesOff() == ["SQL execution"])
+        #expect(try !sinks().contains("SQL execution"))
+        // What is switched off is still said, with what it is.
+        #expect(try workspace.flowCatalog().disabled?.contains(
+            Flow.Disabled(name: "SQL execution", language: "python", kind: "sql", framework: nil, as: .sink)
+        ) == true)
+        #expect(try found(in: workspace).paths.isEmpty)
+        #expect(try !workspace.setFlowRule("SQL execution", off: true), "it is off already")
+        #expect(try workspace.setFlowRule("Code evaluation", off: true))
+        #expect(try !sinks().contains("Code evaluation"))
+        #expect(try workspace.setFlowRule("SQL execution", off: false))
+        #expect(workspace.flowRules() == "disable = [\"Code evaluation\"]\n")
+        #expect(try sinks().contains("SQL execution"))
+        #expect(try found(in: workspace).paths.count == 1)
+        // A `disable` that cannot be read is left as it is.
+        try folder.write("disable = \"all\"\n", to: ".drift/flow.toml")
+        #expect(throws: FlowRules.Unreadable.self) { try workspace.setFlowRule("SQL execution", off: true) }
+        #expect(workspace.flowRules() == "disable = \"all\"\n")
+    }
+
+    @Test("A mark asked for of the one definition is of that one, is told from a mark of the name, and is taken back")
+    func markingOne() throws {
+        let folder = try ScratchFolder([
+            "app.py": "import db\n\n\ndef handle(message):\n    db.audit(read_queue())\n",
+            "db.py": "def audit(what):\n    pass\n", "other.py": "def audit(what):\n    pass\n",
+        ])
+        let workspace = try open(folder)
+        let marked = try workspace.markForFlow("audit", definedAt: Flow.Definition(file: "db.py", line: 0), as: .sink)
+        #expect(marked.changed)
+        #expect(marked.ofDefinition, "the engine marks the one definition, and says so")
+        let mark = FlowRules.Mark(rule: "audit (marked at db.py:1)", what: .sink)
+        #expect(workspace.flowMarks() == [mark])
+        #expect(mark.name == "audit")
+        #expect(mark.place == "db.py:1")
+        // A mark of the name alone is another rule, and says nothing
+        // of a definition.
+        #expect(try !workspace.markForFlow("audit", as: .sink).ofDefinition)
+        #expect(workspace.flowMarks().map(\.place) == ["db.py:1", nil])
+        // The mark of the one definition is taken back whole, with
+        // the line that ties it there.
+        #expect(try workspace.removeFlowMark(mark))
+        #expect(!workspace.flowRules().contains("defined"))
+        #expect(workspace.flowMarks() == [FlowRules.Mark(rule: "audit (marked)", what: .sink)])
+        #expect(try workspace.flowCatalog().problems == [])
+    }
 }

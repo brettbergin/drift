@@ -323,3 +323,64 @@ fn reading_a_file_again_moves_the_marks_revision() {
     assert!(after > before);
     assert_eq!(revision(&mut engine, doc), after);
 }
+
+/// Ten thousand marks in a hundred thousand lines: setting them,
+/// listing them, and typing with them there each stay well inside what
+/// a keystroke can spend. The limits are loose, for a slow machine
+/// running an unoptimized build; what they catch is work that grows
+/// with the square of the marks.
+#[test]
+fn ten_thousand_marks_are_set_listed_and_typed_past_quickly() {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+    let mut text = String::new();
+    for line in 0..100_000 {
+        let _ = writeln!(text, "line {line} of some text that is about this long");
+    }
+    let (mut engine, doc) = open(&text);
+    let wanted: Vec<Value> = (0..10_000)
+        .map(|mark| json!({"line": mark * 10, "note": format!("note {mark}"), "color": "red"}))
+        .collect();
+    let started = Instant::now();
+    let set = run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": wanted}),
+    );
+    let setting = started.elapsed();
+    assert_eq!(set["marks"], 10_000);
+
+    let started = Instant::now();
+    let listed = run(&mut engine, "marks.list", json!({"doc": doc}));
+    let listing = started.elapsed();
+    assert_eq!(listed["marks"].as_array().unwrap().len(), 10_000);
+    let revision = listed["revision"].as_u64().unwrap();
+
+    // Typing on the first line moves no mark, and says so.
+    let started = Instant::now();
+    for _ in 0..100 {
+        let typed = run(&mut engine, "edit.insert", json!({"doc": doc, "text": "x"}));
+        assert_eq!(typed["marks"], revision);
+    }
+    let typing = started.elapsed() / 100;
+
+    let started = Instant::now();
+    let since = run(
+        &mut engine,
+        "marks.list",
+        json!({"doc": doc, "since": revision}),
+    );
+    let unchanged = started.elapsed();
+    assert_eq!(since["unchanged"], true);
+
+    eprintln!(
+        "10,000 marks: set {setting:?}, list {listing:?}, a key typed {typing:?}, unchanged {unchanged:?}"
+    );
+    assert!(setting < Duration::from_secs(2), "set took {setting:?}");
+    assert!(listing < Duration::from_secs(1), "list took {listing:?}");
+    assert!(typing < Duration::from_millis(500), "a key took {typing:?}");
+    assert!(
+        unchanged < Duration::from_millis(50),
+        "unchanged took {unchanged:?}"
+    );
+}
