@@ -801,6 +801,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             for views in paneViews.values {
                 for view in views.values { view.theme = newValue }
             }
+            peek?.theme = newValue
             tabBar.theme = newValue
             breadcrumbBar.theme = newValue
             fileTree.theme = newValue
@@ -869,6 +870,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What one pane types, the others show. Each asks the engine
         // where its own cursors were carried to.
         let revision = view.document.state?.revision
+        peekFollows(view)
         for other in editors where other !== view && other.document.id == view.document.id
             && other.document.state?.revision != revision {
             other.documentChangedInAnotherView()
@@ -1406,6 +1408,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// The places jumps were made from: where Back goes (see
     /// EditorWindowController+Navigate.swift).
+    /// What Peek Definition is showing, while it is: the view, what it
+    /// shows, the pane it is in, and the line it is under, kept on its
+    /// text by a mark (see EditorWindowController+Peek.swift).
+    var peek: PeekView?
+    var peekTarget: PeekTarget?
+    weak var peekHost: EditorView?
+    var peekMark: UInt64?
+    var peekLine = TextPosition(line: 0, column: 0)
+
     var jumps = JumpList()
     /// The marks this window has set for the places in `jumps`, by
     /// document (see `followEdits`).

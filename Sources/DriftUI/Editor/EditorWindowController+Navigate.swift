@@ -85,8 +85,10 @@ extension EditorWindowController {
     }
 
     /// `tab`'s document is leaving this window: its places are left
-    /// where their text is now, and their marks dropped.
+    /// where their text is now, and their marks dropped. A peek that
+    /// shows it is put away first.
     func settlePlaces(in tab: WindowTab) {
+        closePeek(showing: tab)
         followEdits()
         if let marks = jumpMarks.removeValue(forKey: tab.id) {
             try? tab.document.dropMarks(Array(marks))

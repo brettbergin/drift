@@ -54,6 +54,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Asked first about each key pressed in the view: true if whoever
     /// listens used it, as a running task's tab does.
     public var onKey: ((EditorView, NSEvent) -> Bool)?
+    /// Called after the text has been scrolled: what is laid over the
+    /// text at a line goes with it.
+    public var onScroll: ((EditorView) -> Void)?
     /// Called when the pointer has rested over the text for a moment,
     /// with where in the text it is.
     public var onPointerRest: ((EditorView, TextPosition) -> Void)?
@@ -184,6 +187,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             guard clamped != scroll else { return }
             scroll = clamped
             needsDisplay = true
+            onScroll?(self)
         }
     }
 
@@ -208,6 +212,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         guard place != anchor else { return }
         anchor = place
         needsDisplay = true
+        onScroll?(self)
     }
 
     // MARK: Wrapping
