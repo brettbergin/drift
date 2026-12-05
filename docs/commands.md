@@ -1662,7 +1662,7 @@ What Could Be Typed Here: Asks the document's server what could be typed at a pl
 
 ### `lsp.configure`
 
-Configure Language Servers: Says where language servers are looked for, and how long one is given to answer.
+Configure Language Servers: Says where language servers are looked for, how long one is given to answer, and where your settings for them are.
 
 - Access: `run`
 - Changes: everything
@@ -1672,6 +1672,7 @@ Configure Language Servers: Says where language servers are looked for, and how 
 |---|---|---|---|
 | `path` | array of string |  | The folders to look for servers' programs in, after a project's own. |
 | `timeout_ms` | number |  | How long a server is given to answer. |
+| `settings` | string |  | Where your settings file is, for what it says of servers (`[servers.<name>]`). Read each time it is given: a server whose settings changed is told, and one to be started another way is started again. |
 
 ### `lsp.definition`
 
@@ -1914,7 +1915,7 @@ Language Server Status: The servers that have been started, and the ones that ar
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{servers, missing}`.
+- Gives: `{servers, missing}`. Each server says how it counts columns, once it has said (`encoding`: `utf-16`, `utf-8`, or `utf-32`).
 - Takes: nothing
 
 ### `lsp.stop`
