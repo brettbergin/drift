@@ -1203,11 +1203,11 @@ fn a_search_says_which_of_its_results_are_out_of_date() {
     run(&mut engine, "search.wait", json!({"search": id}));
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": []})
+        json!({"files": [], "unmatched_changed": []})
     );
     // Changed on disk, gone, typed in, and written again as it was: the
-    // first three are out of date; the last is not, nor is a file the
-    // search found nothing in.
+    // first three are out of date; the last is not. A file the search
+    // found nothing in that has changed is named apart.
     fs::write(tree.0.join("a.txt"), "needle moved\n").unwrap();
     fs::remove_file(tree.0.join("b.txt")).unwrap();
     run(
@@ -1219,7 +1219,7 @@ fn a_search_says_which_of_its_results_are_out_of_date() {
     fs::write(tree.0.join("e.txt"), "something\n").unwrap();
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": ["a.txt", "b.txt", "c.txt"]})
+        json!({"files": ["a.txt", "b.txt", "c.txt"], "unmatched_changed": ["e.txt"]})
     );
     assert_eq!(
         refused(&mut engine, "search.stale", json!({"search": 999_999})),
@@ -1253,7 +1253,7 @@ fn a_search_of_unsaved_text_is_out_of_date_once_that_text_changes() {
     // What was searched is what is in the editor, not what is on disk.
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": []})
+        json!({"files": [], "unmatched_changed": []})
     );
     run(
         &mut engine,
@@ -1262,6 +1262,241 @@ fn a_search_of_unsaved_text_is_out_of_date_once_that_text_changes() {
     );
     assert_eq!(
         run(&mut engine, "search.stale", json!({"search": id})),
-        json!({"files": ["a.txt"]})
+        json!({"files": ["a.txt"], "unmatched_changed": []})
+    );
+}
+
+#[test]
+fn a_search_notices_a_file_it_found_nothing_in_that_has_changed() {
+    let tree = Tree::new(&[
+        ("a.txt", "needle\n"),
+        ("b.txt", "plain\n"),
+        ("c.txt", "plain\n"),
+        ("d.txt", "plain\n"),
+    ]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let open = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("c.txt")}),
+    );
+    let id = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace": workspace, "pattern": "needle"}),
+    )["search"]
+        .as_u64()
+        .expect("a search");
+    run(&mut engine, "search.wait", json!({"search": id}));
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": [], "unmatched_changed": []})
+    );
+    // Now matching on disk, typed into in the editor, and gone: each is
+    // named, though none of them had a match; the file with a match is
+    // left to `files`.
+    fs::write(tree.0.join("b.txt"), "a needle now\n").unwrap();
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": open["view"], "text": "needle "}),
+    );
+    fs::remove_file(tree.0.join("d.txt")).unwrap();
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": [], "unmatched_changed": ["b.txt", "c.txt", "d.txt"]})
+    );
+}
+
+// MARK: Finding in large documents
+
+/// About `bytes` of lines of every length up to a few hundred bytes,
+/// some with a word to find in them, so that however a large text is cut
+/// up to be looked through, matches sit at every distance from the cuts.
+fn large_text(bytes: usize) -> String {
+    let mut text = String::with_capacity(bytes + 512);
+    let mut line = 0usize;
+    while text.len() < bytes {
+        let width = line * 37 % 300;
+        if line % 11 == 3 {
+            text.push_str("Needle ");
+        }
+        text.push_str(&"x".repeat(width));
+        if line % 7 == 2 {
+            text.push_str(" needle");
+        }
+        text.push('\n');
+        line += 1;
+    }
+    text
+}
+
+/// What `find.next` says about `pattern` in the document of `view`.
+fn found(engine: &mut Engine, view: u64, pattern: Value) -> Value {
+    let mut args = pattern;
+    args["view"] = json!(view);
+    run(engine, "find.next", args)
+}
+
+#[test]
+fn find_looks_through_a_document_over_64_mb() {
+    let mut engine = Engine::new();
+    let mut text = "plain line\n".repeat(7 << 20);
+    text.push_str("the needle is here\n");
+    assert!(text.len() > 64 << 20);
+    let view = document(&mut engine, &text);
+    let plain = found(&mut engine, view, json!({"pattern": "needle"}));
+    assert_eq!(plain["found"], json!(true));
+    assert_eq!(plain["count"], json!(1));
+    let at = text.find("needle").unwrap();
+    assert_eq!(selection(&mut engine, view), (at as u64, at as u64 + 6));
+    let regex = found(
+        &mut engine,
+        view,
+        json!({"pattern": r"^the \w+", "regex": true}),
+    );
+    assert_eq!(regex["count"], json!(1));
+}
+
+#[test]
+fn find_counts_in_a_large_document_as_in_the_text_itself() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let needles = text.matches("needle").count();
+    let any_case = needles + text.matches("Needle").count();
+    let line_ends = text
+        .lines()
+        .filter(|line| line.ends_with(" needle"))
+        .count();
+    for (pattern, count) in [
+        (
+            json!({"pattern": "needle", "case_sensitive": true}),
+            needles,
+        ),
+        (json!({"pattern": "needle"}), any_case),
+        (json!({"pattern": "NEEDLE", "whole_word": true}), any_case),
+        (
+            json!({"pattern": r" needle$", "regex": true, "case_sensitive": true}),
+            line_ends,
+        ),
+        (
+            json!({"pattern": r"^Needle", "regex": true, "case_sensitive": true}),
+            text.matches("Needle").count(),
+        ),
+    ] {
+        let answer = found(&mut engine, view, pattern.clone());
+        assert_eq!(answer["count"], json!(count), "{pattern}");
+    }
+}
+
+#[test]
+fn replace_all_in_a_large_document_replaces_every_match() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": r"(n)eedle", "regex": true, "case_sensitive": true, "replacement": "${1}ail", "all": true}),
+    );
+    assert_eq!(done["replaced"], json!(text.matches("needle").count()));
+    assert_eq!(done["count"], json!(0));
+    let now = run(
+        &mut engine,
+        "doc.text",
+        json!({"view": view, "start": 0, "end": text.len() + 10}),
+    );
+    assert!(
+        now.as_str() == Some(text.replace("needle", "nail").as_str()),
+        "the text differs"
+    );
+}
+
+#[test]
+fn a_pattern_across_lines_is_found_in_a_document_over_64_mb() {
+    let mut engine = Engine::new();
+    let mut text = "plain line\n".repeat(7 << 20);
+    text.push_str("the needle\nis here\n");
+    let view = document(&mut engine, &text);
+    for pattern in [
+        json!({"pattern": "needle\nis", "case_sensitive": true}),
+        json!({"pattern": r"needle\n\w+", "regex": true}),
+    ] {
+        let answer = found(&mut engine, view, pattern.clone());
+        assert_eq!(answer["count"], json!(1), "{pattern}");
+        let at = text.find("needle").unwrap() as u64;
+        assert_eq!(selection(&mut engine, view).0, at, "{pattern}");
+    }
+}
+
+#[test]
+fn a_pattern_across_lines_counts_in_a_large_document_as_in_the_text_itself() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let joined = text.matches(" needle\nNeedle").count();
+    let line_starts = text.matches("x\nx").count();
+    for (pattern, count) in [
+        (
+            json!({"pattern": " needle\nNeedle", "case_sensitive": true}),
+            joined,
+        ),
+        (json!({"pattern": " NEEDLE\nneedle"}), joined),
+        (
+            json!({"pattern": r"needle$\n^Needle", "regex": true, "case_sensitive": true}),
+            joined,
+        ),
+        (
+            json!({"pattern": "x\nx", "case_sensitive": true}),
+            line_starts,
+        ),
+        (
+            json!({"pattern": r"x\nx", "regex": true, "whole_word": true}),
+            0,
+        ),
+    ] {
+        let answer = found(&mut engine, view, pattern.clone());
+        assert_eq!(answer["count"], json!(count), "{pattern}");
+    }
+}
+
+#[test]
+fn replace_all_across_lines_in_a_large_document_replaces_every_match() {
+    let mut engine = Engine::new();
+    let text = large_text(9 << 20);
+    let view = document(&mut engine, &text);
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": r"(needle)\n(Needle)", "regex": true, "case_sensitive": true, "replacement": "$2+$1", "all": true}),
+    );
+    assert_eq!(
+        done["replaced"],
+        json!(text.matches("needle\nNeedle").count())
+    );
+    let now = run(
+        &mut engine,
+        "doc.text",
+        json!({"view": view, "start": 0, "end": text.len() + 10}),
+    );
+    assert!(
+        now.as_str() == Some(text.replace("needle\nNeedle", "Needle+needle").as_str()),
+        "the text differs"
+    );
+}
+
+#[test]
+fn the_start_or_end_of_everything_in_a_document_over_64_mb_is_still_too_large() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, &"plain line\n".repeat(7 << 20));
+    assert_eq!(
+        refused(
+            &mut engine,
+            "find.next",
+            json!({"view": view, "pattern": r"line\n\z", "regex": true})
+        ),
+        "too_large"
     );
 }

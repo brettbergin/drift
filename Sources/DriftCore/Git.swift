@@ -375,10 +375,27 @@ public final class Git {
     public struct Log: Decodable, Equatable, Sendable {
         public var commits: [Commit]
         public var graph: [GraphRow]
+        /// The commit each column of the graph is waiting for under
+        /// the last of these, none for a column with no line in it:
+        /// what the next page is asked for with, so that its lines go
+        /// on from these.
+        public var waiting: [String?]
 
-        public init(commits: [Commit], graph: [GraphRow]) {
+        public init(commits: [Commit], graph: [GraphRow], waiting: [String?] = []) {
             self.commits = commits
             self.graph = graph
+            self.waiting = waiting
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case commits, graph, waiting
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            commits = try values.decode([Commit].self, forKey: .commits)
+            graph = try values.decode([GraphRow].self, forKey: .graph)
+            waiting = try values.decodeIfPresent([String?].self, forKey: .waiting) ?? []
         }
     }
 
@@ -539,6 +556,11 @@ public final class Git {
         /// A document has been compared with what the index holds of
         /// its file: the marks beside its lines are to be drawn again.
         case lines(document: DocumentID)
+        /// How far a fetch, a pull, or a push has got: which request,
+        /// in which folder's repository, what git is doing ("Receiving
+        /// objects"), and how much of that is done out of a hundred,
+        /// where git knows.
+        case progress(request: RequestID, workspace: UInt64, phase: String, percent: Int?)
     }
 
     // MARK: State
@@ -671,6 +693,13 @@ public final class Git {
                 if let workspace = event["workspace"]?.unsigned { events.append(.changed(workspace: workspace)) }
             case "lines":
                 if let document = event["doc"]?.unsigned { events.append(.lines(document: document)) }
+            case "progress":
+                if let request = event["request"]?.unsigned, let workspace = event["workspace"]?.unsigned {
+                    events.append(.progress(
+                        request: request, workspace: workspace, phase: event["phase"]?.string ?? "",
+                        percent: event["percent"]?.number.map { Int($0) }
+                    ))
+                }
             default:
                 continue
             }
@@ -970,11 +999,13 @@ public final class Git {
 
     /// The log: `count` commits after the first `skip`, newest first,
     /// with the graph's row for each. Of every branch with `all`; only
-    /// the commits that changed `path` if one is given.
+    /// the commits that changed `path` if one is given. A page after
+    /// the first is asked for with what the page before said its graph
+    /// was `waiting` for, and its lines go on from there.
     @discardableResult
     public func log(
         in workspace: Workspace, count: Int = 200, skip: Int = 0, all: Bool = false, path: String? = nil,
-        then: @escaping (Result<Log, Failure>) -> Void
+        waiting: [String?] = [], then: @escaping (Result<Log, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         struct Arguments: Encodable {
             var workspace: UInt64
@@ -982,9 +1013,10 @@ public final class Git {
             var skip: Int
             var all: Bool
             var path: String?
+            var waiting: [String?]
         }
         return try ask(
-            .gitLog, Arguments(workspace: workspace.id, count: count, skip: skip, all: all, path: path),
+            .gitLog, Arguments(workspace: workspace.id, count: count, skip: skip, all: all, path: path, waiting: waiting),
             read: { try $0.read(as: Log.self) }, then: then
         )
     }
@@ -1277,6 +1309,100 @@ public final class Git {
         return try askFirst(
             .gitResolve, Arguments(workspace: workspace.id, path: path, side: side, confirmed: confirmed), then: then
         )
+    }
+
+    /// The places the file at `path` is in conflict, as it is on disk.
+    @discardableResult
+    public func conflicts(
+        of path: String, in workspace: Workspace, then: @escaping (Result<Conflicts, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        struct Arguments: Encodable {
+            var workspace: UInt64
+            var path: String
+        }
+        return try ask(
+            .gitConflicts, Arguments(workspace: workspace.id, path: path), read: { try $0.read(as: Conflicts.self) }, then: then
+        )
+    }
+
+    /// Settles place `region` (from 0, as `conflicts` listed it) of
+    /// the file at `path` with the lines `take` names. `key` is the
+    /// place's own, as `conflicts` gave it: if the file has changed so
+    /// that it is no longer that place, nothing is done. Taking one
+    /// side asks first; both does not. The file is staged once no
+    /// place is left.
+    @discardableResult
+    public func resolveRegion(
+        _ region: Int, key: String, of path: String, taking take: Take, in workspace: Workspace, confirmed: Bool,
+        then: @escaping (Result<Asked, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        struct Arguments: Encodable {
+            var workspace: UInt64
+            var path: String
+            var region: Int
+            var key: String
+            var take: Take
+            var confirmed: Bool
+        }
+        return try askFirst(
+            .gitResolveRegion,
+            Arguments(workspace: workspace.id, path: path, region: region, key: key, take: take, confirmed: confirmed), then: then
+        )
+    }
+
+    /// Calls off the fetch, pull, or push that is `request`, running
+    /// or waiting its turn. Whether there was one to call off: its own
+    /// answer, when it comes, is a refusal whose code is `cancelled`.
+    @discardableResult
+    public func cancel(_ request: RequestID) throws(EngineError) -> Bool {
+        struct Arguments: Encodable {
+            var request: RequestID
+        }
+        struct Answer: Decodable {
+            var cancelled: Bool
+        }
+        let answer: Answer = try session.run(.gitCancel, Arguments(request: request))
+        return answer.cancelled
+    }
+}
+
+extension Git {
+    /// A place git marked in a file it could not merge.
+    public struct ConflictRegion: Decodable, Equatable, Sendable {
+        /// The lines its first mark and its last are on, from 0.
+        public var startLine: Int
+        public var endLine: Int
+        /// What git calls each side beside its mark.
+        public var oursLabel: String
+        public var baseLabel: String?
+        public var theirsLabel: String
+        /// Each side's lines, with their line endings; what both
+        /// started from only where git wrote it.
+        public var ours: [String]
+        public var base: [String]?
+        public var theirs: [String]
+        /// What the place is settled by: the engine refuses a key that
+        /// is no longer this place's, the file having changed.
+        public var key: String
+    }
+
+    /// The places a file is in conflict, in order.
+    public struct Conflicts: Decodable, Equatable, Sendable {
+        public var regions: [ConflictRegion]
+
+        public init(regions: [ConflictRegion]) {
+            self.regions = regions
+        }
+    }
+
+    /// Which lines settle a place in conflict.
+    public enum Take: String, Encodable, Sendable {
+        case ours
+        case theirs
+        /// Ours and then theirs.
+        case both
+        /// What both sides started from.
+        case base
     }
 }
 

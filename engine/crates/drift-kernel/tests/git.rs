@@ -646,6 +646,62 @@ fn removing_a_worktree_asks_only_if_work_in_it_would_be_lost() {
     assert!(!dirty.exists());
 }
 
+#[test]
+fn removing_a_locked_worktree_asks_first_and_says_why_it_was_locked() {
+    let fixture = Fixture::new();
+    let side = fixture.top.join("side");
+    fixture.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "side",
+        side.to_str().unwrap(),
+    ]);
+    fixture.git(&[
+        "worktree",
+        "lock",
+        "--reason",
+        "on a stick",
+        side.to_str().unwrap(),
+    ]);
+    let (mut engine, workspace) = fixture.engine();
+    let args = json!({"workspace": workspace, "path": side});
+    let (message, detail) = question(&mut engine, "git.worktree_remove", args.clone());
+    assert!(
+        message.starts_with("Remove the worktree at ") && message.contains("side"),
+        "{message}"
+    );
+    assert!(
+        detail.contains("locked") && detail.contains("on a stick"),
+        "{detail}"
+    );
+    assert!(side.exists(), "asked, it is still there");
+    ask(&mut engine, "git.worktree_remove", confirmed(args));
+    assert!(!side.exists());
+}
+
+#[test]
+fn stashing_some_files_puts_away_only_those() {
+    let fixture = Fixture::new();
+    fixture.write("g.txt", "one\n");
+    fixture.git(&["add", "g.txt"]);
+    fixture.git(&["commit", "-q", "-m", "g"]);
+    changed_in_two_places(&fixture);
+    fixture.write("g.txt", "one, changed\n");
+    let (mut engine, workspace) = fixture.engine();
+    let put_away = ask(
+        &mut engine,
+        "git.stash",
+        json!({"workspace": workspace, "paths": ["g.txt"]}),
+    );
+    assert_eq!(put_away["stashed"], true);
+    assert_eq!(fixture.read("g.txt"), "one\n");
+    assert_ne!(fixture.read("f.txt"), twenty(), "the other file is left");
+    let stashes = ask(&mut engine, "git.stashes", json!({"workspace": workspace}));
+    assert_eq!(stashes["stashes"][0]["files"], json!(["g.txt"]));
+}
+
 /// A repository that follows a remote beside it, whose last commit
 /// has been pushed, then replaced here.
 fn rewritten_after_pushing(fixture: &Fixture) -> PathBuf {
@@ -933,6 +989,44 @@ fn branches_are_listed_made_switched_to_and_renamed() {
         json!({"workspace": workspace, "name": "old", "base": "HEAD~1"}),
     );
     assert_ne!(fixture.git(&["rev-parse", "old"]).trim(), second);
+}
+
+#[test]
+fn a_log_read_a_page_at_a_time_is_drawn_as_it_is_read_at_once() {
+    let fixture = Fixture::new();
+    fixture.git(&["switch", "-q", "-c", "side"]);
+    fixture.write("side.txt", "side\n");
+    fixture.commit("on the side");
+    fixture.git(&["switch", "-q", "main"]);
+    fixture.write("other.txt", "main\n");
+    fixture.commit("on main");
+    fixture.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    let (mut engine, workspace) = fixture.engine();
+    let whole = ask(
+        &mut engine,
+        "git.log",
+        json!({"workspace": workspace, "count": 50}),
+    );
+    assert_eq!(
+        whole["waiting"],
+        json!([]),
+        "nothing is waited for at the end"
+    );
+    let first = ask(
+        &mut engine,
+        "git.log",
+        json!({"workspace": workspace, "count": 2}),
+    );
+    assert_eq!(first["waiting"].as_array().map(Vec::len), Some(2));
+    let second = ask(
+        &mut engine,
+        "git.log",
+        json!({"workspace": workspace, "count": 2, "skip": 2, "waiting": first["waiting"]}),
+    );
+    let rows = |log: &Value| log["graph"].as_array().expect("graph").clone();
+    let paged: Vec<Value> = rows(&first).into_iter().chain(rows(&second)).collect();
+    assert_eq!(paged, rows(&whole));
+    assert_eq!(second["waiting"], json!([]));
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use drift_syntax::{Pack, Packs};
+use drift_syntax::{Pack, Packs, ProjectKind, ProjectTask};
 
 /// A folder of packs made for one test, removed when it goes.
 struct Folder(PathBuf);
@@ -373,4 +373,149 @@ fn no_packs_at_all_is_not_a_problem() {
     assert!(packs.names().is_empty());
     assert!(problems.is_empty());
     assert!(packs.detect(Some(Path::new("a.py")), "").is_none());
+}
+
+#[test]
+fn a_pack_declares_kinds_of_project() {
+    let folder = Folder::new(&[(
+        "c",
+        r##"
+name = "c"
+
+[[project]]
+kind = "cmake"
+markers = ["CMakeLists.txt"]
+runtime = [".cmake-version"]
+tasks = [
+  { name = "build", command = "cmake -B build && cmake --build build" },
+  { name = "test", command = "ctest --test-dir build", when = ["CTestTestfile.cmake"] },
+]
+"##,
+    )]);
+    let (packs, problems) = folder.packs();
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(
+        packs.pack("c").unwrap().projects,
+        vec![ProjectKind {
+            kind: "cmake".to_string(),
+            markers: vec!["CMakeLists.txt".to_string()],
+            manager: None,
+            runtime: vec![".cmake-version".to_string()],
+            environment: Vec::new(),
+            tasks: vec![
+                ProjectTask {
+                    name: "build".to_string(),
+                    command: "cmake -B build && cmake --build build".to_string(),
+                    when: Vec::new(),
+                },
+                ProjectTask {
+                    name: "test".to_string(),
+                    command: "ctest --test-dir build".to_string(),
+                    when: vec!["CTestTestfile.cmake".to_string()],
+                },
+            ],
+        }]
+    );
+    // A pack that declares none has none.
+    let folder = Folder::new(&[("python", PYTHON)]);
+    assert!(folder.packs().0.pack("python").unwrap().projects.is_empty());
+}
+
+#[test]
+fn a_kind_of_project_that_cannot_be_told_is_a_problem() {
+    for (body, problem) in [
+        (
+            "kind = \"\"\nmarkers = [\"a\"]",
+            "project: a kind has no name",
+        ),
+        (
+            "kind = \"k\"\nmarkers = []",
+            "project: k has no marker files",
+        ),
+        (
+            "kind = \"k\"\nmarkers = [\"sub/a\"]",
+            "project: k names \"sub/a\", which is not a file's name in the project's folder",
+        ),
+        (
+            "kind = \"k\"\nmarkers = [\"a\"]\ntasks = [{ name = \"t\", command = \"\" }]",
+            "project: k has a task with no name or no command",
+        ),
+    ] {
+        let text = format!("name = \"odd\"\n\n[[project]]\n{body}\n");
+        let folder = Folder::new(&[("odd", &text)]);
+        let (packs, problems) = folder.packs();
+        assert!(packs.pack("odd").is_none(), "{body}");
+        assert_eq!(
+            problems,
+            vec![format!("odd/language.toml: {problem}")],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_file_with_no_extension_is_told_by_how_it_begins_and_only_it_is_read() {
+    let folder = Folder::new(&[("python", PYTHON), ("make", MAKE)]);
+    let (packs, _) = folder.packs();
+    let detect = |path: &str, start: &str| {
+        let mut asked = false;
+        let found = packs
+            .detect_file(Path::new(path), || {
+                asked = true;
+                Some(start.to_string())
+            })
+            .map(|pack| pack.name.clone());
+        (found, asked)
+    };
+    let script = "#!/usr/bin/env python3\n";
+    // Its name says: nothing is read.
+    assert_eq!(detect("a.py", ""), (Some("python".to_string()), false));
+    assert_eq!(
+        detect("Makefile", script),
+        (Some("make".to_string()), false)
+    );
+    // No extension: how it begins.
+    assert_eq!(
+        detect("bin/deploy", script),
+        (Some("python".to_string()), true)
+    );
+    assert_eq!(detect(".hook", script), (Some("python".to_string()), true));
+    assert_eq!(detect("notes", "words\n"), (None, true));
+    // An extension no pack knows: not read.
+    assert_eq!(detect("data.xyz", script), (None, false));
+}
+
+#[test]
+fn a_language_is_found_by_any_name_it_answers_to() {
+    let folder = Folder::new(&[
+        (
+            "c",
+            "name = \"c\"\n[detect]\nextensions = [\"c\", \"h\"]\naliases = [\"CPP\", \"c++\"]\n",
+        ),
+        ("python", PYTHON),
+        ("make", MAKE),
+    ]);
+    let (packs, problems) = folder.packs();
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(packs.pack("c").unwrap().detect.aliases, vec!["cpp", "c++"]);
+    let named = |name: &str| packs.named(name).map(|pack| pack.name.clone());
+    for (name, pack) in [
+        ("c", Some("c")),
+        ("cpp", Some("c")),
+        ("C++", Some("c")),
+        ("h", Some("c")),
+        ("py", Some("python")),
+        ("Python3", Some("python")),
+        ("makefile", Some("make")),
+        (" python ", Some("python")),
+        ("cobol", None),
+        ("", None),
+    ] {
+        assert_eq!(named(name).as_deref(), pack, "{name:?}");
+    }
+    // Every name, the pack's own first.
+    assert_eq!(
+        packs.pack("c").unwrap().names(),
+        vec!["c", "cpp", "c++", "h"]
+    );
 }
