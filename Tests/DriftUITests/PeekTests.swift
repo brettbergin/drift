@@ -42,7 +42,7 @@ struct PeekDefinitionTests {
 
     /// A window on a folder holding `files`, with what they define
     /// gathered. Nothing in it may put up a real alert.
-    private func window() throws -> EditorWindowController {
+    private func window(namesGathered: Bool = true) throws -> EditorWindowController {
         _ = NSApplication.shared
         let folder = try TestFolder(files)
         kept.folders.append(folder)
@@ -63,10 +63,18 @@ struct PeekDefinitionTests {
         }
         let workspace = try Workspace.open(path: folder.path, in: session)
         try workspace.finishIndexing()
-        try workspace.finishIndexingSymbols()
+        if namesGathered { try workspace.finishIndexingSymbols() }
         controller.openFolder(workspace)
         controller.window?.layoutIfNeeded()
         return controller
+    }
+
+    /// Lets timers run until `done`, or half a minute has gone.
+    private func wait(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(30)
+        while !done(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
     }
 
     private func open(_ path: String, at line: UInt64, _ column: UInt64, in controller: EditorWindowController) {
@@ -117,6 +125,38 @@ struct PeekDefinitionTests {
         #expect(peek.frame.maxY <= editor.bounds.height)
         // And the keyboard is still in the file.
         #expect(controller.window?.firstResponder === editor)
+    }
+
+    @Test("The bar's words have the room they need, and what was said before is taken back")
+    func theBar() throws {
+        let controller = try window()
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.say("No definition of Widget")
+        controller.peekDefinition(nil)
+        let peek = try #require(controller.peek)
+        peek.layoutSubtreeIfNeeded()
+        for label in [peek.title, peek.hint] {
+            let needed = try #require(label.cell).cellSize.width
+            #expect(label.frame.width >= needed, "\(label.stringValue) is cut short: \(label.frame.width) of \(needed)")
+            #expect(!label.isHidden)
+        }
+        #expect(peek.title.frame.maxX <= peek.hint.frame.minX)
+        #expect(!controller.statusText.hasPrefix("No definition"), "\(controller.statusText)")
+    }
+
+    @Test("What is shown starts at the top of a line and ends at the bottom of one")
+    func wholeLines() throws {
+        let controller = try window()
+        open("notes.txt", at: 4, 2, in: controller)
+        controller.peekDefinition(nil)
+        let peek = try #require(controller.peek)
+        peek.layoutSubtreeIfNeeded()
+        let inner = peek.editor
+        // The file ends two lines under the definition, so what is
+        // shown is its last twelve lines: 30 to 41.
+        #expect(inner.rect(of: TextPosition(line: 30, column: 0)).minY == 0, "a whole line at the top, with none of the line before it")
+        #expect(inner.rect(of: TextPosition(line: 41, column: 0)).maxY == inner.bounds.height, "and a whole line at the bottom")
+        #expect(inner.bounds.height == 12 * inner.lineHeight)
     }
 
     @Test("A short file is shown whole, and a long one twelve lines from the definition")
@@ -337,6 +377,18 @@ struct PeekDefinitionTests {
         controller.peekDefinition(nil)
         #expect(!controller.isShowingPeek)
         #expect(controller.statusText.hasPrefix("Widget is defined here   "), "\(controller.statusText)")
+    }
+
+    // MARK: A folder still being read
+
+    @Test("Asked before the folder's names have been gathered, it shows the definition once they have")
+    func beforeTheFolderIsRead() throws {
+        let controller = try window(namesGathered: false)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.peekDefinition(nil)
+        wait { controller.isShowingPeek }
+        #expect(controller.peek?.title.stringValue == "Widget   web/main.ts:3")
+        #expect(try place(controller) == "src/app.py 3:10")
     }
 
     // MARK: The command

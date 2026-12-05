@@ -1416,6 +1416,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     weak var peekHost: EditorView?
     var peekMark: UInt64?
     var peekLine = TextPosition(line: 0, column: 0)
+    /// Asks whether the folder's names have been gathered, while a
+    /// definition is waited for (see `afterFolderIsRead`).
+    var readingWait: (timer: Timer, from: JumpPlace, again: @MainActor () -> Void)?
 
     var jumps = JumpList()
     /// The marks this window has set for the places in `jumps`, by
@@ -1491,6 +1494,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Says `notice` in the status line until the caret next moves.
     public func say(_ notice: String) {
         self.notice = notice
+        refresh()
+    }
+
+    /// Takes back what was last said, if it is still being said.
+    func sayNothing() {
+        guard notice != nil else { return }
+        notice = nil
         refresh()
     }
 
@@ -2211,6 +2221,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         stopHearingServers()
         stopHearingGit()
         stopFlows()
+        readingWait?.timer.invalidate()
+        readingWait = nil
         if let statusRoomObserver { NotificationCenter.default.removeObserver(statusRoomObserver) }
         statusRoomObserver = nil
         navigationTimer?.invalidate()

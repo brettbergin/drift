@@ -38,8 +38,8 @@ final class PeekView: NSView {
     /// How tall the bar across the top is.
     var barHeight: CGFloat { (editor.lineHeight + 8).rounded() }
 
-    /// How tall the whole of it is.
-    var height: CGFloat { barHeight + CGFloat(lines) * editor.lineHeight + 2 * theme.padding.y }
+    /// How tall the whole of it is: the bar, and whole lines.
+    var height: CGFloat { barHeight + CGFloat(lines) * editor.lineHeight }
 
     /// A peek at `document`, `lines` lines of it, held as `hold` says.
     init(document: EditorDocument, hold: Hold, lines: Int, theme: EditorTheme) {
@@ -65,10 +65,12 @@ final class PeekView: NSView {
 
     /// The theme what is shown is drawn in: the window's, on a ground
     /// a little apart from the file's own, so that it reads as laid
-    /// over it.
+    /// over it, and with no space over the first line or under the
+    /// last, so that what shows is whole lines.
     private static func inner(_ theme: EditorTheme) -> EditorTheme {
         var inner = theme
         inner.background = ground(theme)
+        inner.padding.y = 0
         return inner
     }
 
@@ -92,16 +94,20 @@ final class PeekView: NSView {
     override func layout() {
         super.layout()
         let bar = barHeight
-        let hintSize = hint.intrinsicContentSize
-        let titleSize = title.intrinsicContentSize
+        // What each needs to be read whole, as its cell measures it.
+        let size = { (label: NSTextField) -> NSSize in
+            let needed = label.cell?.cellSize ?? label.intrinsicContentSize
+            return NSSize(width: needed.width.rounded(.up), height: needed.height.rounded(.up))
+        }
+        let (hintSize, titleSize) = (size(hint), size(title))
         let inset: CGFloat = 12
-        let hintWidth = min(hintSize.width, max(0, bounds.width - 2 * inset - 80))
+        // The hint is there only if both can be read whole.
+        hint.isHidden = titleSize.width + hintSize.width + 3 * inset > bounds.width
         hint.frame = NSRect(
-            x: bounds.width - inset - hintWidth, y: ((bar - hintSize.height) / 2).rounded(), width: hintWidth,
+            x: bounds.width - inset - hintSize.width, y: ((bar - hintSize.height) / 2).rounded(), width: hintSize.width,
             height: hintSize.height
         )
-        hint.isHidden = hintWidth < hintSize.width
-        let room = (hint.isHidden ? bounds.width - inset : hint.frame.minX - inset) - inset
+        let room = (hint.isHidden ? bounds.width : hint.frame.minX) - 2 * inset
         title.frame = NSRect(
             x: inset, y: ((bar - titleSize.height) / 2).rounded(), width: max(0, min(titleSize.width, room)),
             height: titleSize.height

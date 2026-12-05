@@ -46,7 +46,7 @@ struct NavigationTests {
 
     /// A window on a folder holding `files`, with what they define
     /// gathered. Nothing in it may put up a real alert.
-    private func window(_ files: [String: String]) throws -> EditorWindowController {
+    private func window(_ files: [String: String], namesGathered: Bool = true) throws -> EditorWindowController {
         _ = NSApplication.shared
         let folder = try TestFolder(files)
         kept.folders.append(folder)
@@ -71,7 +71,7 @@ struct NavigationTests {
         }
         let workspace = try Workspace.open(path: folder.path, in: session)
         try workspace.finishIndexing()
-        try workspace.finishIndexingSymbols()
+        if namesGathered { try workspace.finishIndexingSymbols() }
         controller.openFolder(workspace)
         controller.window?.layoutIfNeeded()
         return controller
@@ -210,6 +210,50 @@ struct NavigationTests {
         #expect(try place(controller) == "web/main.ts 2:6")
         controller.goBack(nil)
         #expect(try place(controller) == "src/app.py 3:10", "back to where the click put the caret")
+    }
+
+    // MARK: A folder still being read
+
+    /// Lets timers run until `done`, or half a minute has gone.
+    private func wait(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(30)
+        while !done(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    @Test("Asked before the folder's names have been gathered, Go to Definition goes once they have")
+    func beforeTheFolderIsRead() throws {
+        let controller = try window(files, namesGathered: false)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        wait { (try? place(controller)) == "web/main.ts 2:6" }
+        #expect(try place(controller) == "web/main.ts 2:6")
+        #expect(!controller.statusText.hasPrefix("No definition"), "\(controller.statusText)")
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 3:10")
+    }
+
+    @Test("A name the folder turns out not to define is said to have no definition, once the folder has been read")
+    func noDefinitionOnceRead() throws {
+        let controller = try window(files, namesGathered: false)
+        open("notes.txt", at: 0, 12, in: controller)
+        controller.goToDefinition(nil)
+        #expect(!controller.statusText.hasPrefix("No definition"), "not said while it cannot be known: \(controller.statusText)")
+        wait { controller.statusText.hasPrefix("No definition of mentioned   ") }
+        #expect(controller.statusText.hasPrefix("No definition of mentioned   "), "\(controller.statusText)")
+        #expect(try place(controller) == "notes.txt 0:12")
+    }
+
+    @Test("Moving on while the folder is read calls the going off")
+    func movedOnWhileReading() throws {
+        let controller = try window(files, namesGathered: false)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        controller.goTo(TextPosition(line: 0, column: 0))
+        try controller.workspace?.finishIndexingSymbols()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        #expect(try place(controller) == "src/app.py 0:0")
     }
 
     // MARK: Back and Forward

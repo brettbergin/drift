@@ -215,7 +215,13 @@ extension EditorWindowController {
     func goToDefinition(byIndex asked: (name: String, choice: DefinitionChoice)) {
         switch asked.choice {
         case .none:
-            say("No definition of \(asked.name)")
+            // Not among the names gathered so far: asked again once
+            // the folder has been read.
+            let again = { @MainActor [weak self] in
+                guard let self, let asked = definitionChoice() else { return }
+                goToDefinition(byIndex: asked)
+            }
+            if !afterFolderIsRead(again) { say("No definition of \(asked.name)") }
         case .here:
             say("\(asked.name) is defined here")
         case let .go(symbol):
@@ -223,6 +229,50 @@ extension EditorWindowController {
         case let .choose(symbols):
             showList(definitionItems(symbols), placeholder: "Definitions of \(asked.name)", emptyMessage: nil)
         }
+    }
+
+    // MARK: A folder still being read
+
+    /// How often a window that is waiting for the folder's names asks
+    /// whether they have been gathered, in seconds.
+    static let readingPoll: TimeInterval = 0.1
+
+    /// Whether the folder's files are still being asked what they
+    /// define, so that a name not found may yet be.
+    var isReadingFolder: Bool { (try? workspace?.symbolStatus())?.indexing ?? false }
+
+    /// If the folder's names are still being gathered, says so, and
+    /// has `again` called once they have been, unless the caret has
+    /// moved by then: a name asked for a moment after a window opens
+    /// is found, a moment late, and not said to be defined nowhere.
+    /// False, with nothing done, if the folder has been read.
+    func afterFolderIsRead(_ again: @escaping @MainActor () -> Void) -> Bool {
+        readingWait?.timer.invalidate()
+        readingWait = nil
+        guard isReadingFolder, let here = currentPlace() else { return false }
+        say("Reading the folder...")
+        // A timer, not a task: it is the run loop that a window waits in.
+        let timer = Timer.scheduledTimer(
+            timeInterval: Self.readingPoll, target: self, selector: #selector(askWhetherFolderIsRead(_:)), userInfo: nil,
+            repeats: true
+        )
+        readingWait = (timer, here, again)
+        return true
+    }
+
+    /// Calls what is waiting for the folder's names, if they have been
+    /// gathered; and stops waiting if the caret has moved since.
+    @objc func askWhetherFolderIsRead(_ timer: Timer) {
+        guard let waiting = readingWait, waiting.timer === timer, currentPlace() == waiting.from else {
+            // Moved on, or asked again since: nobody is waiting for this.
+            timer.invalidate()
+            if readingWait?.timer === timer { readingWait = nil }
+            return
+        }
+        guard !isReadingFolder else { return }
+        timer.invalidate()
+        readingWait = nil
+        waiting.again()
     }
 
     // MARK: Go to Symbol in Folder

@@ -45,7 +45,13 @@ extension EditorWindowController {
         }
         switch asked.choice {
         case .none:
-            say("No definition of \(asked.name)")
+            // Not among the names gathered so far: asked again once
+            // the folder has been read.
+            let again = { @MainActor [weak self] in
+                guard let self, let asked = definitionChoice() else { return }
+                peekDefinition(byIndex: asked)
+            }
+            if !afterFolderIsRead(again) { say("No definition of \(asked.name)") }
         case .here:
             say("\(asked.name) is defined here")
         case let .go(symbol):
@@ -102,8 +108,9 @@ extension EditorWindowController {
             _ = try? document.setCursors([TextCursor(at: target.position)])
         }
         let total = (try? document.info())?.lines ?? 1
+        // What fits in the pane under one line of the file.
         let bar = host.lineHeight + 8
-        let room = Int(((host.bounds.height - host.lineHeight - bar - 2 * theme.padding.y) / host.lineHeight).rounded(.down))
+        let room = Int(((host.bounds.height - host.lineHeight - bar) / host.lineHeight).rounded(.down))
         let view = PeekView(
             document: document, hold: hold, lines: PeekLayout.lines(inFile: Int(clamping: total), room: room), theme: theme
         )
@@ -112,6 +119,8 @@ extension EditorWindowController {
         // Its keys are the peek's, wherever the keyboard is.
         view.editor.onAssistKey = { [weak self] _, key in self?.peekKey(key) ?? false }
         view.autoresizingMask = [.width]
+        // Whatever was last said was about not having this.
+        sayNothing()
         peek = view
         peekTarget = target
         peekHost = host
