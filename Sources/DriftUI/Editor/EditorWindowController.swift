@@ -107,6 +107,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let tabBar = TabBarView(theme: .standard)
     /// How tall the tab bar is: nothing while it is hidden.
     private var tabBarHeight: NSLayoutConstraint?
+    /// The windows a tab dragged off this window's bar may be dropped
+    /// on, front to back (see EditorWindowController+TabDrag.swift).
+    public var tabDropTargets: () -> [EditorWindowController] = {
+        NSApp.orderedWindows.compactMap { $0.windowController as? EditorWindowController }
+    }
     /// Where the caret is, over the panes: the folders down to the file
     /// in front and the things in it the caret is inside (see
     /// EditorWindowController+Breadcrumbs.swift).
@@ -742,6 +747,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             guard let self, tabs.indices.contains(index) else { return }
             close(tabs[index])
         }
+        tabBar.onMove = { [weak self] index, gap in self?.moveTab(from: index, to: gap) }
+        tabBar.onDropOutside = { [weak self] index, point in self?.dropTab(index, at: point) }
         wireFindBar()
         wireSearch()
         wirePins()
@@ -846,6 +853,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         pane.onType = { [weak self] view, text in self?.typed(text, in: view) }
         pane.onAssistKey = { [weak self] view, key in self?.assistKey(key, in: view) ?? false }
         pane.onPointerRest = { [weak self] view, position in self?.pointerRested(at: position, in: view) }
+        pane.onKey = { [weak self] view, event in self?.taskKey(event, in: view) ?? false }
     }
 
     /// Only one pane among several fades when it loses the keyboard.
@@ -980,6 +988,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         let view = EditorView(document: document, theme: theme)
         view.wrapsLines = wrapsLines
+        // A task's output in the colors it was printed in.
+        view.lineStyles = { [weak tab] number in tab?.outputStyles[number] }
         adopt(view)
         if document === tab.document { tab.holder = view }
         return view
@@ -1026,6 +1036,66 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refresh()
         onStateChange?()
         return true
+    }
+
+    /// Puts the tab at `index` in gap `gap` of the row (see `TabOrder`).
+    public func moveTab(from index: Int, to gap: Int) {
+        guard tabs.indices.contains(index), TabOrder.moves(from: index, to: gap) else { return }
+        tabs = TabOrder.moving(tabs, from: index, to: gap)
+        refresh()
+        onStateChange?()
+    }
+
+    /// Moves `tab` to `other`, into gap `gap` of its tabs, and shows it
+    /// there: the same document, with its unsaved text, its cursors, and
+    /// a task still running in it. A window left with no tab closes, as
+    /// it does when its last tab is closed, asking nothing.
+    public func move(_ tab: WindowTab, to other: EditorWindowController, at gap: Int) {
+        guard other !== self, other.window != nil, tabs.contains(where: { $0 === tab }),
+              !isTransient, !other.isTransient, !isQuickEdit, !other.isQuickEdit
+        else { return }
+        let lastTab = tabs.count == 1
+        if lastTab {
+            // Something to show while it goes, closed with the window.
+            guard let blank = try? EditorDocument.untitled(in: editorDocument.session) else { return }
+            open(blank)
+        }
+        let scroll = tab.holder?.scrollOffset
+        let task = running.removeValue(forKey: tab.id)
+        let index = tabs.firstIndex { $0 === tab } ?? 0
+        let heir = index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
+        for pane in grid.arrangement.panes where (grid.view(for: pane) as? EditorView)?.document.id == tab.id {
+            show(heir, in: pane)
+        }
+        for pane in Array(paneViews.keys) {
+            if let view = paneViews[pane]?.removeValue(forKey: tab.id) { discard(view) }
+        }
+        tab.holder = nil
+        // A document with no file cannot be gone back to from here.
+        jumps.forget { $0.path == nil && $0.document == tab.id }
+        tabs.remove(at: index)
+        refresh()
+        onStateChange?()
+
+        other.take(tab, at: gap, scrolledTo: scroll, task: task)
+        if lastTab { window?.close() }
+    }
+
+    /// Takes in `tab`, moved from another window, at gap `gap`, and
+    /// shows it.
+    private func take(_ tab: WindowTab, at gap: Int, scrolledTo scroll: CGPoint?, task: Running?) {
+        tabs.insert(tab, at: min(max(gap, 0), tabs.count))
+        // Moving it was choosing it: it stays.
+        tab.isPreview = false
+        if let task {
+            task.owner = self
+            running[tab.id] = task
+        }
+        select(tab)
+        if let scroll, editor.document.id == tab.id { editor.scrollOffset = scroll }
+        attachToServer(tab)
+        trackForGit(tab.document)
+        refresh()
     }
 
     /// Whether `tab` may close: yes if it has nothing unsaved, and
@@ -1474,13 +1544,29 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     // MARK: Tasks and recents
 
     /// The shell tasks run through. Nil, the usual case, is the user's
-    /// own, as a login shell.
+    /// own, in their login shell's environment (`taskEnvironment`).
     public var taskShell: String?
+    /// The login shell's environment, if it is known yet (see
+    /// `ShellEnvironment`): a task runs in it, through a shell that is
+    /// not a login shell. Until it is known a task runs through a login
+    /// shell of its own. Not asked while `taskShell` is set.
+    public var taskEnvironment: () -> [String: String]? = {
+        ShellEnvironment.Kept.shared.prepare()
+        return ShellEnvironment.Kept.shared.variables
+    }
 
     /// A task that is running: the run, and whether it was told to stop.
-    private final class Running {
+    final class Running {
         let run: TaskRun
         var stopped = false
+        /// What the task has printed so far, read as a terminal would.
+        var reader = TerminalText()
+        /// The line being typed to the task, not yet sent: at the end
+        /// of the tab's text, after what the task has printed.
+        var typed = ""
+        /// The window the task's tab is in, which it writes to; another
+        /// one if the tab is moved.
+        weak var owner: EditorWindowController?
 
         init(_ run: TaskRun) {
             self.run = run
@@ -1488,7 +1574,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     /// The tasks that are running, by the document their output is in.
-    private var running: [DocumentID: Running] = [:]
+    var running: [DocumentID: Running] = [:]
 
     /// Whether a task started from this window is still running.
     public var isRunningTask: Bool { !running.isEmpty }
@@ -1514,27 +1600,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             if let length = try? tab.document.info().length {
                 _ = try? tab.document.replace(TextRange(start: 0, end: length), with: "")
             }
+            tab.outputStyles = [:]
         } else {
             guard let document = try? EditorDocument.untitled(in: workspace.session) else { return }
             tab = open(document)
             tab.label = task.command
             tab.isScratch = true
         }
-        write("$ \(task.command)\n", to: tab)
-        let run = TaskRun(command: task.command, folder: workspace.path(of: task.folder), shell: taskShell)
+        let heading = "$ \(task.command)\n"
+        write(heading, to: tab)
+        let run = TaskRun(
+            command: task.command, folder: workspace.path(of: task.folder), shell: taskShell,
+            environment: taskShell == nil ? taskEnvironment() : nil
+        )
         let entry = Running(run)
+        entry.owner = self
+        entry.reader.skip(heading)
         running[tab.id] = entry
         do {
+            // Whichever window the tab is in by then.
             try run.start(
-                onOutput: { [weak self, weak tab] text in
-                    guard let self, let tab, running[tab.id] === entry else { return }
-                    write(TaskRun.plain(text), to: tab)
+                onOutput: { [weak entry, weak tab] text in
+                    guard let entry, let tab, let owner = entry.owner, owner.running[tab.id] === entry else { return }
+                    owner.writeOutput(entry.reader.take(text), to: tab)
                 },
-                onExit: { [weak self, weak tab] status in
-                    guard let self, let tab, running[tab.id] === entry else { return }
-                    running[tab.id] = nil
+                onExit: { [weak entry, weak tab] status in
+                    guard let entry, let tab, let owner = entry.owner, owner.running[tab.id] === entry else { return }
+                    owner.writeOutput(entry.reader.finish(), to: tab)
+                    owner.running[tab.id] = nil
                     let ending = entry.stopped ? "stopped" : (status == 0 ? "finished" : "exit \(status)")
-                    write("\n[\(ending)]\n", to: tab)
+                    owner.write("\n[\(ending)]\n", to: tab)
                 }
             )
         } catch {
@@ -1549,11 +1644,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         entry?.run.stop()
     }
 
-    /// Adds `text` to the end of `tab`'s document, and keeps the panes
-    /// that show it at its end.
-    private func write(_ text: String, to tab: WindowTab) {
+    /// Adds what a task printed to the end of `tab`'s document, in its
+    /// styles.
+    private func writeOutput(_ output: (text: String, runs: [TerminalText.Run]), to tab: WindowTab) {
+        for run in output.runs {
+            tab.outputStyles[UInt64(run.line), default: []].append(run)
+        }
+        guard !output.text.isEmpty else { return }
+        // Above the line being typed, if one is.
+        write(output.text, to: tab, before: running[tab.id]?.typed ?? "")
+    }
+
+    /// Adds `text` to the end of `tab`'s document, or just before
+    /// `end` there, and keeps the panes that show it at its end.
+    func write(_ text: String, to tab: WindowTab, before end: String = "") {
         guard let length = try? tab.document.info().length else { return }
-        _ = try? tab.document.replace(TextRange(start: length, end: length), with: text)
+        let at = length - min(length, UInt64(end.utf16.count))
+        _ = try? tab.document.replace(TextRange(start: at, end: at), with: text)
         for pane in editors where pane.document.id == tab.id {
             _ = try? pane.document.move(.documentEnd)
             pane.documentDidChangeElsewhere()
@@ -1569,6 +1676,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Opens a list of the project's tasks; choosing one runs it.
     @objc public func showRunTask(_: Any?) {
+        // Asked for while the list is up, the login shell's environment
+        // is likely known by the time a task is chosen.
+        if taskShell == nil { _ = taskEnvironment() }
         showList(
             taskItems(), placeholder: "Run a task",
             emptyMessage: workspace == nil ? "Open a folder to run its tasks" : "This folder has no tasks drift knows of"

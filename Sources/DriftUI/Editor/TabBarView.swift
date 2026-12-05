@@ -4,7 +4,9 @@ import DriftCore
 /// The row of tabs across the top of a window: one for each document
 /// open in it. Clicking a tab shows its document in the pane with the
 /// keyboard; clicking its close mark, or clicking it with the middle
-/// button, closes it.
+/// button, closes it. Dragging a tab along the bar puts it somewhere
+/// else in the row; letting go of it off the bar hands it to whoever
+/// listens, to put in another window.
 ///
 /// Tabs are one width, and share the bar when there are more of them
 /// than fit at the width a tab likes to be.
@@ -55,6 +57,29 @@ public final class TabBarView: NSView {
     public var onSelect: ((Int) -> Void)?
     /// Called with the number of the tab whose close mark was clicked.
     public var onClose: ((Int) -> Void)?
+    /// Called with the number of a tab dragged along the bar and the
+    /// gap it was let go in (see `TabOrder`), when that moves it.
+    public var onMove: ((Int, Int) -> Void)?
+    /// Called with the number of a tab dragged off the bar and where on
+    /// the screen it was let go.
+    public var onDropOutside: ((Int, CGPoint) -> Void)?
+
+    /// A tab being pressed or dragged: which, where the press was, and
+    /// once it has moved far enough to be a drag, the gap it would go
+    /// in, nil while it is off the bar.
+    private struct Drag {
+        var index: Int
+        var start: CGPoint
+        var dragging = false
+        var gap: Int?
+    }
+
+    private var drag: Drag? {
+        didSet { needsDisplay = true }
+    }
+
+    /// How far a press moves before it is a drag rather than a click.
+    private static let dragDistance: CGFloat = 4
 
     /// The tab the pointer is over, whose close mark shows.
     private var hovered: Int? {
@@ -130,7 +155,57 @@ public final class TabBarView: NSView {
     }
 
     override public func mouseDown(with event: NSEvent) {
-        click(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        click(at: point)
+        // A press on a tab, not on its close mark, may become a drag.
+        if let index = tab(at: point), !closeFrame(index).contains(point), items.indices.contains(index) {
+            drag = Drag(index: index, start: point)
+        } else {
+            drag = nil
+        }
+    }
+
+    /// The gap a tab let go at `point` goes in, or nil if `point` is
+    /// off the bar.
+    func gap(at point: CGPoint) -> Int? {
+        // A little above and below the bar still counts as on it.
+        let slack = bounds.height / 2
+        guard point.y >= bounds.minY - slack, point.y <= bounds.maxY + slack,
+              point.x >= bounds.minX, point.x <= bounds.maxX
+        else { return nil }
+        return gapAlong(point.x)
+    }
+
+    /// The gap nearest `x` along the row, wherever it is.
+    func gapAlong(_ x: CGFloat) -> Int {
+        let frames = tabFrames()
+        guard let first = frames.first else { return 0 }
+        return TabOrder.gap(at: Double(x), start: Double(first.minX), width: Double(first.width), count: frames.count)
+    }
+
+    override public func mouseDragged(with event: NSEvent) {
+        guard var drag else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if !drag.dragging {
+            guard hypot(point.x - drag.start.x, point.y - drag.start.y) >= Self.dragDistance else { return }
+            drag.dragging = true
+        }
+        drag.gap = gap(at: point)
+        self.drag = drag
+    }
+
+    override public func mouseUp(with event: NSEvent) {
+        guard let drag, drag.dragging else {
+            self.drag = nil
+            return
+        }
+        self.drag = nil
+        let point = convert(event.locationInWindow, from: nil)
+        if let gap = gap(at: point) {
+            if TabOrder.moves(from: drag.index, to: gap) { onMove?(drag.index, gap) }
+        } else if let window {
+            onDropOutside?(drag.index, window.convertPoint(toScreen: event.locationInWindow))
+        }
     }
 
     override public func otherMouseDown(with event: NSEvent) {
@@ -214,5 +289,18 @@ public final class TabBarView: NSView {
                 cross.stroke()
             }
         }
+        // Where a tab being dragged would go: a line in the gap.
+        if let drag, drag.dragging, let gap = drag.gap, TabOrder.moves(from: drag.index, to: gap) {
+            drawGap(gap, in: frames)
+        }
+    }
+
+    /// The mark of where a dragged tab would go, in gap `gap`.
+    private func drawGap(_ gap: Int, in frames: [CGRect]) {
+        guard let first = frames.first else { return }
+        let x = first.minX + CGFloat(gap) * first.width
+        let line = CGRect(x: x - theme.scale, y: 4 * theme.scale, width: 2 * theme.scale, height: bounds.height - 8 * theme.scale)
+        theme.caret.setFill()
+        NSBezierPath(roundedRect: line, xRadius: theme.scale, yRadius: theme.scale).fill()
     }
 }

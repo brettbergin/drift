@@ -42,6 +42,9 @@ public final class WindowTab {
     /// task's output. Such a tab is never asked about, kept as a draft,
     /// or made part of a session.
     public var isScratch = false
+    /// The styles of stretches of a task's output, by line: the colors
+    /// the program printed it in (see `TerminalText`).
+    public var outputStyles: [UInt64: [TerminalText.Run]] = [:]
     /// Whether the file is only being looked at, from a search's
     /// results: the next file looked at takes this tab's place. Opening
     /// it on purpose, or typing in it, makes it stay.

@@ -28,26 +28,7 @@ public enum ShellPath {
     /// It waits, so it is for a thread that may: not the main one of
     /// an app that is drawing.
     public static func ask(shell: String? = nil, timeout: TimeInterval = 5) -> [String]? {
-        let shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-l", "-c", "printf '%s' \"\(mark)${PATH}\(mark)\""]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-        guard finished.wait(timeout: .now() + timeout) == .success else {
-            process.terminate()
-            return nil
-        }
-        let printed = output.fileHandleForReading.readDataToEndOfFile()
-        return folders(in: String(decoding: printed, as: UTF8.self))
+        let script = "printf '%s' \"\(mark)${PATH}\(mark)\""
+        return ShellEnvironment.login(shell: shell, script: script, environment: nil, timeout: timeout).flatMap(folders(in:))
     }
 }

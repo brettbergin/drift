@@ -136,6 +136,194 @@ struct TasksTests {
         #expect(try shown(controller).hasSuffix("\n[stopped]\n"))
     }
 
+    @Test("A task's tab moved to another window goes on showing what the task prints, there")
+    func moved() async throws {
+        let (controller, folder) = try window([
+            "Makefile": "slow:\n\t@echo started; sleep 0.5; echo later\n",
+            "notes.txt": "x\n",
+        ])
+        controller.openFile("notes.txt")
+        try run(0, in: controller)
+        try await wait { (try? shown(controller))?.contains("started") == true }
+        let other = EditorWindowController(
+            document: try EditorDocument.untitled(in: try #require(controller.workspace).session),
+            contentSize: NSSize(width: 900, height: 500)
+        )
+        let tab = controller.currentTab
+        controller.move(tab, to: other, at: 1)
+        #expect(!controller.isRunningTask)
+        #expect(other.isRunningTask, "the task went with its tab")
+        try await wait { other.isRunningTask == false }
+        #expect(try shown(other) == "$ make slow\nstarted\nlater\n\n[finished]\n")
+        #expect(controller.tabs.map(\.title) == ["notes.txt"])
+        _ = folder
+    }
+
+    @Test("A task's colors are shown in the theme's own, and the escapes that asked for them are not")
+    func colors() async throws {
+        let (controller, folder) = try window([
+            "Makefile": "colors:\n\t@printf '\\033[31mredredred\\033[0m plainplain \\033[1;38;2;0;255;0mgreengreen\\033[m\\n'\n",
+        ])
+        _ = folder
+        // White text on black, the theme's red pure red: nothing else
+        // on the screen is either red or green.
+        var theme = EditorTheme.standard
+        theme.background = .black
+        theme.text = .white
+        theme.currentLine = .clear
+        theme.ansi[1] = DriftCore.RGBColor(red: 255, green: 0, blue: 0)
+        controller.theme = theme
+        try run(0, in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make colors\nredredred plainplain greengreen\n\n[finished]\n")
+
+        let view = controller.editor
+        view.frame = NSRect(x: 0, y: 0, width: 800, height: 300)
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        /// The part of the output's line that columns `columns` are in.
+        func area(_ columns: Range<Int>) -> NSRect {
+            NSRect(
+                x: view.textOrigin.x + CGFloat(columns.lowerBound) * view.characterWidth,
+                y: view.textOrigin.y + view.lineHeight,
+                width: CGFloat(columns.count) * view.characterWidth, height: view.lineHeight
+            )
+        }
+        let red = tally(bitmap, in: area(0..<9))
+        #expect(red.red > 20, "in the theme's red")
+        #expect(red.white == 0)
+        let plain = tally(bitmap, in: area(10..<20))
+        #expect(plain.white > 5, "in the text's own color")
+        #expect(plain.red == 0 && plain.green == 0)
+        let green = tally(bitmap, in: area(21..<31))
+        #expect(green.green > 20, "true color, as asked for")
+        #expect(green.red == 0)
+    }
+
+    /// How many pixels of `area` are plainly red, plainly green, or
+    /// white (as SyntaxColorTests counts them).
+    private func tally(_ image: NSBitmapImageRep, in area: NSRect) -> (red: Int, green: Int, white: Int) {
+        var (red, green, white) = (0, 0, 0)
+        let scale = CGFloat(image.pixelsWide) / image.size.width
+        for y in Int(area.minY * scale)..<Int(area.maxY * scale) {
+            for x in Int(area.minX * scale)..<Int(area.maxX * scale) {
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let (r, g, b) = (color.redComponent, color.greenComponent, color.blueComponent)
+                if r > 0.6, r > g + 0.3, r > b + 0.3 { red += 1 }
+                if g > 0.6, g > r + 0.3, g > b + 0.3 { green += 1 }
+                if r > 0.6, g > 0.6, b > 0.6, max(r, g, b) - min(r, g, b) < 0.2 { white += 1 }
+            }
+        }
+        return (red, green, white)
+    }
+
+    @Test("Once the login shell's environment is known, a task runs in it without a login shell of its own")
+    func keptEnvironment() async throws {
+        let (controller, folder) = try window(["Makefile": "env:\n\t@echo \"$$DRIFT_KEPT\"\n"])
+        _ = folder
+        controller.taskShell = nil
+        var wanted = 0
+        controller.taskEnvironment = {
+            wanted += 1
+            return ["DRIFT_KEPT": "from the login shell", "PATH": "/usr/bin:/bin", "HOME": NSTemporaryDirectory()]
+        }
+        try run(0, in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make env\nfrom the login shell\n\n[finished]\n")
+        #expect(wanted == 1)
+    }
+
+    // MARK: Typing to a task
+
+    /// Presses a key in the pane with the keyboard: `characters`, with
+    /// `modifiers` held.
+    private func press(
+        _ characters: String, keyCode: UInt16 = 0, modifiers: NSEvent.ModifierFlags = [], in controller: EditorWindowController
+    ) throws {
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ))
+        controller.editor.keyDown(with: event)
+    }
+
+    private func type(_ text: String, in controller: EditorWindowController) throws {
+        for character in text {
+            try press(String(character), in: controller)
+        }
+    }
+
+    private func pressReturn(in controller: EditorWindowController) throws {
+        try press("\r", keyCode: 36, in: controller)
+    }
+
+    @Test("What is typed in a running task's tab shows at its end, and Return sends the line to the task")
+    func typing() async throws {
+        let (controller, folder) = try window(["Makefile": "ask:\n\t@echo name?; read name; echo \"hello $$name\"\n"])
+        _ = folder
+        try run(0, in: controller)
+        try await wait { (try? shown(controller))?.contains("name?") == true }
+        try type("bop", in: controller)
+        try press("\u{7f}", keyCode: 51, in: controller)
+        try type("b", in: controller)
+        #expect(try shown(controller) == "$ make ask\nname?\nbob")
+        #expect(controller.isRunningTask, "nothing is sent before Return")
+        try pressReturn(in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make ask\nname?\nbob\nhello bob\n\n[finished]\n")
+    }
+
+    @Test("What the task prints while a line is being typed goes above the line")
+    func printingWhileTyping() async throws {
+        let (controller, folder) = try window([
+            "Makefile": "ask:\n\t@echo ready; sleep 0.4; echo later; read x; echo \"got $$x\"\n",
+        ])
+        _ = folder
+        try run(0, in: controller)
+        try await wait { (try? shown(controller))?.contains("ready") == true }
+        try type("abc", in: controller)
+        try await wait { (try? shown(controller))?.contains("later") == true }
+        #expect(try shown(controller) == "$ make ask\nready\nlater\nabc")
+        try pressReturn(in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make ask\nready\nlater\nabc\ngot abc\n\n[finished]\n")
+    }
+
+    @Test("Control-D ends the task's input; Control-C interrupts it")
+    func controlKeys() async throws {
+        let (controller, folder) = try window([
+            "Makefile": "echo:\n\t@cat; echo done\n\nslow:\n\t@echo started; sleep 30\n",
+        ])
+        _ = folder
+        try run(0, in: controller)
+        try type("hi", in: controller)
+        try pressReturn(in: controller)
+        try await wait { (try? shown(controller))?.hasSuffix("hi\nhi\n") == true }
+        #expect(controller.isRunningTask, "cat reads on until its input ends")
+        try press("d", keyCode: 2, modifiers: .control, in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make echo\nhi\nhi\ndone\n\n[finished]\n")
+
+        try run(1, in: controller)
+        try await wait { (try? shown(controller))?.contains("started") == true }
+        try press("c", keyCode: 8, modifiers: .control, in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(!controller.isRunningTask, "interrupted")
+        let text = try shown(controller)
+        #expect(!text.contains("[finished]") && !text.contains("[stopped]"), "it ended of itself, interrupted: \(text)")
+    }
+
+    @Test("Once the task has ended, keys edit the tab's text as anywhere else")
+    func afterEnding() async throws {
+        let (controller, folder) = try window(project)
+        _ = folder
+        try run(0, in: controller)
+        try await wait { controller.isRunningTask == false }
+        try type("x", in: controller)
+        #expect(try shown(controller) == "$ make hello\nhello from make\n\n[finished]\nx")
+    }
+
     // MARK: Open Recent
 
     @Test("Open Recent lists what the app says was opened lately, and choosing one asks the app to open it")

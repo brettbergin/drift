@@ -129,7 +129,7 @@ terminal split an editor.
 | `problem.next` | Next Problem: go to the next thing a language server found wrong in the file, and say what it is in the status line | `f8` |
 | `problem.previous` | Previous Problem | `shift+f8` |
 | `problem.list` | Show Problems...: a list of what language servers have found wrong in every file, the worst first in each; choosing one goes to it | `cmd+shift+m` |
-| `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own | `cmd+shift+b` |
+| `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own, in the colors it printed it in. While it runs, what you type in that tab goes to it: see the end of this page | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
 | `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a field for a commit's message above, which grows with its lines. In the list the arrows move, Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
 | `git.stage` | Stage: stage the file selected in the list of changes, or with the keyboard in the editor the file in front | |
@@ -186,3 +186,16 @@ terminal split an editor.
 Keys that are not menu commands (the arrows, Return, Delete, and the
 rest of what a Mac text field does) follow the system's key bindings,
 including your own `~/Library/KeyBindings/DefaultKeyBinding.dict`.
+
+In the tab of a task that is running, what you type goes to the task,
+a line at a time, as in a terminal: the line shows at the end of the
+tab, Return sends it, and Delete takes back what you typed. These are
+not commands and cannot be changed:
+
+- `return` sends the line typed to the task.
+- `ctrl+c` interrupts the task (SIGINT), as in a terminal.
+- `ctrl+d` ends the task's input; on a line with something typed, it
+  sends that as it is.
+
+The arrows, and keys with `cmd`, do what they do anywhere. Once the
+task has ended, what you type edits the tab's text.

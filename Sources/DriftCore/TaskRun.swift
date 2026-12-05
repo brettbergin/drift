@@ -10,9 +10,19 @@ public final class TaskRun: @unchecked Sendable {
     public let command: String
     public let folder: String
     private let shell: String
+    /// The login shell's environment, if it is known: the command is
+    /// then run in it through a shell that is not a login shell, which
+    /// starts at once.
+    private let environment: [String: String]?
     private let process = Process()
     private let lock = NSLock()
     private var started = false
+    /// Where what is sent to the command is written, until its input
+    /// is closed.
+    private var input: FileHandle?
+    /// Writes to the input in order, off the main thread: a command
+    /// that is not reading may keep a write waiting.
+    private let writing = DispatchQueue(label: "drift-task-input")
 
     public enum Failure: Error, Equatable {
         /// The folder to run in is not a folder.
@@ -52,12 +62,15 @@ public final class TaskRun: @unchecked Sendable {
     }
 
     /// A run of `command` in `folder`. `shell` is the shell to run it
-    /// through; by default the user's own, as a login shell, so that
-    /// the command finds what it would find in their terminal.
-    public init(command: String, folder: String, shell: String? = nil) {
+    /// through; by default the user's own. So that the command finds
+    /// what it would find in their terminal, it is run either in
+    /// `environment`, what their login shell has (see
+    /// `ShellEnvironment`), or else through a login shell.
+    public init(command: String, folder: String, shell: String? = nil, environment: [String: String]? = nil) {
         self.command = command
         self.folder = folder
         self.shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        self.environment = environment
     }
 
     /// Starts the command.
@@ -70,25 +83,34 @@ public final class TaskRun: @unchecked Sendable {
         }
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: shell)
-        // A login shell, for the user's own PATH; `sh` has no such thing
-        // and does not need it.
-        process.arguments = (shell.hasSuffix("/sh") ? [] : ["-l"]) + ["-c", command]
+        // A login shell, for the user's own PATH, unless that is known
+        // already; `sh` has no such thing and does not need it.
+        let login = environment == nil && !shell.hasSuffix("/sh")
+        process.arguments = (login ? ["-l"] : []) + ["-c", command]
         process.currentDirectoryURL = URL(fileURLWithPath: folder)
         process.standardOutput = pipe
         process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
-        var environment = ProcessInfo.processInfo.environment
-        // There is no terminal here: tools that ask are told so, and
-        // most then leave their colors out.
-        environment["TERM"] = "dumb"
-        environment["NO_COLOR"] = "1"
+        let inputPipe = Pipe()
+        process.standardInput = inputPipe
+        // A command that has stopped reading is no reason for drift to
+        // be sent SIGPIPE: the write fails, and that is all.
+        _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        var environment = self.environment ?? ProcessInfo.processInfo.environment
+        // There is no terminal here, but colors are shown (see
+        // `TerminalText`): tools that ask are told one that has them,
+        // and those that would leave them out of a pipe are asked not
+        // to. Cursor moves are left out of what is shown.
+        environment["TERM"] = "xterm-256color"
+        environment["NO_COLOR"] = nil
+        environment["CLICOLOR_FORCE"] = "1"
+        environment["FORCE_COLOR"] = "1"
         process.environment = environment
 
         // Read on a thread of its own until the pipe closes, which is
         // when the command and everything it started have let go of it.
         let reading = pipe.fileHandleForReading
         let process = process
-        let reader = Thread {
+        let reader = Thread { [weak self] in
             var joiner = Joiner()
             while true {
                 let piece = reading.availableData
@@ -100,6 +122,8 @@ public final class TaskRun: @unchecked Sendable {
             }
             let rest = joiner.finish()
             process.waitUntilExit()
+            // Nothing is reading what would be sent.
+            self?.endInput()
             let status = process.terminationReason == .uncaughtSignal ? -process.terminationStatus : process.terminationStatus
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -110,10 +134,55 @@ public final class TaskRun: @unchecked Sendable {
         }
         reader.name = "drift-task"
         try process.run()
+        // The command has its own copy of the reading end.
+        try? inputPipe.fileHandleForReading.close()
         lock.lock()
         started = true
+        input = inputPipe.fileHandleForWriting
         lock.unlock()
         reader.start()
+    }
+
+    /// Writes `text` to the command's input. Nothing, once the input
+    /// is closed.
+    public func send(_ text: String) {
+        lock.lock()
+        let input = input
+        lock.unlock()
+        guard let input else { return }
+        writing.async {
+            try? input.write(contentsOf: Data(text.utf8))
+        }
+    }
+
+    /// Closes the command's input: what it reads next is the end, once
+    /// it has read what was sent before.
+    public func endInput() {
+        lock.lock()
+        let input = input
+        self.input = nil
+        lock.unlock()
+        guard let input else { return }
+        writing.async {
+            try? input.close()
+        }
+    }
+
+    /// Interrupts the command, as Control-C in a terminal does: SIGINT,
+    /// to the whole group if the shell made one and to the shell.
+    public func interrupt() {
+        signal(SIGINT)
+    }
+
+    private func signal(_ number: Int32) {
+        lock.lock()
+        let running = started && process.isRunning
+        lock.unlock()
+        guard running else { return }
+        // The group, if the shell made one; the shell, if not.
+        if kill(-process.processIdentifier, number) != 0 {
+            kill(process.processIdentifier, number)
+        }
     }
 
     /// Ends the command, if it is still running.
@@ -131,48 +200,9 @@ public final class TaskRun: @unchecked Sendable {
     /// `text` without what a terminal would have acted on and not
     /// shown: colors, cursor moves, a window title. A line ending is
     /// one line feed, and a line drawn over itself is a line for each
-    /// time it was drawn.
+    /// time it was drawn (see `TerminalText`).
     public static func plain(_ text: String) -> String {
-        var out = String.UnicodeScalarView()
-        var scalars = text.unicodeScalars.makeIterator()
-        var held: Unicode.Scalar?
-        func next() -> Unicode.Scalar? {
-            if let waiting = held {
-                held = nil
-                return waiting
-            }
-            return scalars.next()
-        }
-        while let scalar = next() {
-            switch scalar {
-            case "\u{1b}":
-                guard let kind = next() else { break }
-                if kind == "[" {
-                    // A control sequence: parameters, then one letter.
-                    while let part = next(), !(0x40...0x7E).contains(part.value) {}
-                } else if kind == "]" {
-                    // An operating system command: to a bell, or to
-                    // escape and backslash.
-                    while let part = next() {
-                        if part == "\u{07}" { break }
-                        if part == "\u{1b}" {
-                            _ = next()
-                            break
-                        }
-                    }
-                }
-                // Any other escape is two characters, both gone.
-            case "\r":
-                // With a line feed, a line ending; alone, the line is
-                // about to be drawn again.
-                if let following = next() {
-                    if following != "\n" { held = following }
-                }
-                out.append("\n")
-            default:
-                out.append(scalar)
-            }
-        }
-        return String(out)
+        var reader = TerminalText()
+        return reader.take(text).text + reader.finish().text
     }
 }
