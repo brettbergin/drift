@@ -632,9 +632,16 @@ fn a_patch_written_for_some_lines_changes_those_lines_and_adds_up() {
                         .iter()
                         .map(|line| (hunk.lines[*line].kind, hunk.lines[*line].raw.as_slice()))
                         .collect();
-                    assert_eq!(
-                        made,
-                        wanted,
+                    // Beside those, only a line that has no line
+                    // ending and is given one because lines now come
+                    // after it: gone and come, the same text.
+                    let unended = |raw: &[u8]| {
+                        hunk.lines
+                            .iter()
+                            .any(|line| line.no_newline && line.raw == raw)
+                    };
+                    assert!(
+                        is_chosen_and_endings(&made, &wanted, &unended),
                         "{direction:?}: {}",
                         String::from_utf8_lossy(&patch)
                     );
@@ -642,4 +649,24 @@ fn a_patch_written_for_some_lines_changes_those_lines_and_adds_up() {
             }
         }
     }
+}
+
+/// Whether the changes `made` are those `wanted`, in order, and beside
+/// them only lines `unended` is true of, each gone and come again
+/// with the same text.
+fn is_chosen_and_endings(
+    made: &[(LineKind, &[u8])],
+    wanted: &[(LineKind, &[u8])],
+    unended: &dyn Fn(&[u8]) -> bool,
+) -> bool {
+    let Some(first) = made.first() else {
+        return wanted.is_empty();
+    };
+    if wanted.first() == Some(first) && is_chosen_and_endings(&made[1..], &wanted[1..], unended) {
+        return true;
+    }
+    first.0 == LineKind::Removed
+        && made.get(1) == Some(&(LineKind::Added, first.1))
+        && unended(first.1)
+        && is_chosen_and_endings(&made[2..], wanted, unended)
 }

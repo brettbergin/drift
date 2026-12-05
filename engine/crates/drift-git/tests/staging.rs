@@ -287,3 +287,100 @@ fn discarding_one_hunk_leaves_the_other_change_in_the_file() {
     assert_eq!(ours.state(), gits.state());
     assert_eq!(ours.read("f.txt"), second_change());
 }
+
+// Some lines of a hunk at a file's last line, where a line has no line
+// ending. A line that ends its file and has no ending cannot stay so
+// once a line comes after it: it takes the ending it has on the other
+// side, whether it was chosen or not.
+
+/// A committed file whose last line `b` has no line ending, since
+/// given one and followed by `c`, which has none: ` a`, `-b` (no
+/// ending), `+b`, `+c` (no ending).
+fn a_line_added_after_a_last_line_with_no_ending(fixture: &Fixture) {
+    fixture.write("f.txt", "a\nb");
+    fixture.commit("first");
+    fixture.write("f.txt", "a\nb\nc");
+}
+
+fn kinds_of(fixture: &Fixture, side: Side) -> Vec<(String, bool)> {
+    fixture.repo().diff("f.txt", side).unwrap().hunks[0]
+        .lines
+        .iter()
+        .map(|line| (line.text.clone(), line.no_newline))
+        .collect()
+}
+
+#[test]
+fn staging_a_line_added_after_a_last_line_with_no_ending_gives_that_line_its_ending() {
+    let (ours, gits) = twins(a_line_added_after_a_last_line_with_no_ending);
+    assert_eq!(
+        kinds_of(&ours, Side::Worktree),
+        vec![
+            ("a".to_string(), false),
+            ("b".to_string(), true),
+            ("b".to_string(), false),
+            ("c".to_string(), true)
+        ],
+        "the hunk these numbers count in"
+    );
+    // `+c` alone: b cannot stay with no ending before it.
+    ours.repo().stage_lines("f.txt", 0, &[3]).unwrap();
+    index_holds(&gits, "f.txt", "a\nb\nc");
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
+fn staging_a_line_before_a_new_last_line_with_no_ending_leaves_that_one_out() {
+    let (ours, gits) = twins(a_line_added_after_a_last_line_with_no_ending);
+    // `+b` alone, after the old b, which now needs its ending.
+    ours.repo().stage_lines("f.txt", 0, &[2]).unwrap();
+    index_holds(&gits, "f.txt", "a\nb\nb\n");
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
+fn staging_only_a_new_last_line_that_has_no_ending_keeps_the_old_one_before_it() {
+    let (ours, gits) = twins(|fixture| {
+        fixture.write("f.txt", "a\nb");
+        fixture.commit("first");
+        fixture.write("f.txt", "a\nz");
+    });
+    // ` a`, `-b`, `+z`, neither with an ending: `+z` alone.
+    ours.repo().stage_lines("f.txt", 0, &[2]).unwrap();
+    index_holds(&gits, "f.txt", "a\nb\nz");
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
+fn unstaging_the_loss_of_a_last_line_with_no_ending_puts_it_back_before_what_came() {
+    let (ours, gits) = twins(|fixture| {
+        a_line_added_after_a_last_line_with_no_ending(fixture);
+        fixture.git(&["add", "f.txt"]);
+    });
+    // Of what is staged, take back `-b`: the index has the old b
+    // again, with an ending now that lines come after it.
+    ours.repo().unstage_lines("f.txt", 0, &[1]).unwrap();
+    index_holds(&gits, "f.txt", "a\nb\nb\nc");
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
+fn unstaging_a_new_last_line_with_no_ending_leaves_the_one_before_it_ended() {
+    let (ours, gits) = twins(|fixture| {
+        a_line_added_after_a_last_line_with_no_ending(fixture);
+        fixture.git(&["add", "f.txt"]);
+    });
+    // Take back `+c`: what is left staged is b's line ending.
+    ours.repo().unstage_lines("f.txt", 0, &[3]).unwrap();
+    index_holds(&gits, "f.txt", "a\nb\n");
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
+fn discarding_a_line_added_after_a_last_line_leaves_the_file_ending_as_it_did_before_it() {
+    let (ours, gits) = twins(a_line_added_after_a_last_line_with_no_ending);
+    ours.repo().discard_lines("f.txt", 0, &[3]).unwrap();
+    gits.write("f.txt", "a\nb\n");
+    assert_eq!(ours.state(), gits.state());
+    assert_eq!(ours.read("f.txt"), "a\nb\n");
+}

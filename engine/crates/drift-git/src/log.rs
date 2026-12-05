@@ -83,8 +83,21 @@ pub struct GraphRow {
 /// drawn in the leftmost of them.
 #[must_use]
 pub fn graph(commits: &[Commit]) -> Vec<GraphRow> {
+    graph_from(&[], commits).0
+}
+
+/// The graph of `commits` where they follow others already drawn:
+/// `waiting` is the commit each column's line was waiting for under the
+/// last of those, none for a column with no line in it. With the rows,
+/// what is waited for under the last of these, to go on from: so a log
+/// read a page at a time is drawn as it would be read at once.
+#[must_use]
+pub fn graph_from(
+    waiting: &[Option<String>],
+    commits: &[Commit],
+) -> (Vec<GraphRow>, Vec<Option<String>>) {
     // The commit each column's line is waiting for.
-    let mut waiting: Vec<Option<&str>> = Vec::new();
+    let mut waiting: Vec<Option<&str>> = waiting.iter().map(Option::as_deref).collect();
     // The first column with no line in it, made if need be.
     fn free(waiting: &mut Vec<Option<&str>>) -> usize {
         waiting.iter().position(Option::is_none).unwrap_or_else(|| {
@@ -92,7 +105,7 @@ pub fn graph(commits: &[Commit]) -> Vec<GraphRow> {
             waiting.len() - 1
         })
     }
-    commits
+    let rows = commits
         .iter()
         .map(|commit| {
             let joins: Vec<usize> = (0..waiting.len())
@@ -128,5 +141,14 @@ pub fn graph(commits: &[Commit]) -> Vec<GraphRow> {
                 forks,
             }
         })
-        .collect()
+        .collect();
+    // Columns at the right with no line in them are not kept.
+    while waiting.last() == Some(&None) {
+        waiting.pop();
+    }
+    let waiting = waiting
+        .into_iter()
+        .map(|awaited| awaited.map(str::to_string))
+        .collect();
+    (rows, waiting)
 }

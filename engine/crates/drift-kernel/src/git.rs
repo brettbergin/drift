@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use drift_git::{
     Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, changed,
-    graph,
+    graph_from,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -805,6 +805,10 @@ struct LogArgs {
     all: bool,
     /// Only the commits that changed this file.
     path: Option<String>,
+    /// The commit each column of the graph was waiting for under the
+    /// last commit of the page before: what that page answered.
+    #[serde(default)]
+    waiting: Vec<Option<String>>,
 }
 
 /// The log, and where each of its commits goes in a drawing of it.
@@ -815,10 +819,12 @@ fn git_log(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         skip,
         all,
         path,
+        waiting,
     } = parse(args)?;
     engine.git_read(workspace, move |repo| {
         let commits = repo.log(count, skip, all, path.as_deref())?;
-        said(&json!({"graph": graph(&commits), "commits": commits}))
+        let (graph, waiting) = graph_from(&waiting, &commits);
+        said(&json!({"graph": graph, "waiting": waiting, "commits": commits}))
     })
 }
 

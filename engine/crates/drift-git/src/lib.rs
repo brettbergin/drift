@@ -32,7 +32,7 @@ mod random_tests;
 
 pub use diff::{Direction, FileDiff, Hunk, Line, LineKind};
 pub use lines::{Changed, ChangedKind, changed, within};
-pub use log::{Commit, GraphRow, graph};
+pub use log::{Commit, GraphRow, graph, graph_from};
 pub use repo::{
     BlameLine, Branch, ChangedFile, NewWorktree, Push, ReflogEntry, Repo, Resolve, Shown, Side,
     Stash, Worktree,
