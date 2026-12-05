@@ -26,12 +26,11 @@
 
 <!-- TODO screenshots. Only real captures go here; add each file under
      docs/images/ and a line beside the section it belongs to.
-       docs/images/flow.png        Find Flows: the list of paths with one open, its lines tinted in the editor
-       docs/images/flow-graph.png  Show Flow Graph
-       docs/images/workspace.png   one window with several folders in the tree
-       docs/images/git.png         the changes panel, and Show History with its graph
-       docs/images/markdown.png    Markdown Preview beside its text
+       docs/images/git-history.png Show History with its graph
        docs/images/update.png      the Update button in the status line
+     The captures in docs/images/ other than editor.png are drawn by a
+     test (Tests/DriftUITests/ReadmeCaptureTests.swift):
+       DRIFT_CAPTURE_DIR=$PWD/docs/images swift test --filter ReadmeCaptures
 -->
 
 ## Why drift
@@ -80,6 +79,8 @@ data through a program.
   them. There are no workspace files: the session remembers.
 - A file tree, a fuzzy file finder (Cmd+P), and breadcrumbs.
 
+![One window on two folders, shop-api and shop-lib, each a top row in the file tree](docs/images/workspace.png)
+
 **Search**
 - Find and replace in a document (Cmd+F) and across folders
   (Cmd+Shift+F), with results listed as they are found and a preview of
@@ -99,6 +100,8 @@ data through a program.
 - Markdown Preview (Cmd+Shift+V) draws a Markdown file beside its text
   as you type.
 
+![A README's Markdown text on the left and its Markdown Preview on the right](docs/images/markdown.png)
+
 **Git**
 - The branch in the status line, change marks in the margin and the
   tree, and a changes panel (Ctrl+Shift+G) to stage, unstage, discard,
@@ -110,6 +113,8 @@ data through a program.
 - drift runs the git you already have. Anything that would lose
   uncommitted work asks first, and a forced push is always
   `--force-with-lease`.
+
+![The changes panel with one file staged and two not, and change marks in the margin of the file open beside it](docs/images/git.png)
 
 **At home on a Mac**
 - Press Space on a source file in Finder for a preview in its language,
@@ -168,6 +173,8 @@ git config --global core.editor "drift --wait"
 Open a folder and choose Flow > Find Flows. drift reads the folder on
 background threads and lists what it finds down the side:
 
+![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute, the editor following into each file](docs/images/demo.gif)
+
 - **A path** is a source, some hops, and a sink. A hop is a call, a
   value handed back to a caller, or a function written inside another.
 - **Each hop says how it was worked out**: by an import, by name (and
@@ -180,6 +187,10 @@ background threads and lists what it finds down the side:
 - **Mark as a Source** and **Mark as a Sink** take the name at the
   caret and write a rule into the folder's `.drift/flow.toml`.
 - **Write Out as SARIF** gives you something other tools can read.
+
+![The list of paths with the SQL path open: its source, two calls, and its sink, and the source and current call tinted in the editor](docs/images/flow.png)
+
+![Show Flow Graph: a box for each function, the open path picked out from list_products through search to find_products](docs/images/flow-graph.png)
 
 Once a folder has been looked through, drift looks again by itself when
 a file under it changes. Test files are left out unless you ask for
