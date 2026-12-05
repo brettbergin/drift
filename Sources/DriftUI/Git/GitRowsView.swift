@@ -163,7 +163,15 @@ public class GitRowsView: NSView {
 ///
 /// With the keyboard the arrows go from hunk to hunk, Space stages the
 /// selected hunk or unstages it, Delete discards it, and Return opens
-/// the file at it.
+/// the file at it. The right arrow goes into the hunk, to its first
+/// change: then the arrows go from line to line, with Shift choosing
+/// every line passed, and Space and Delete do to the chosen lines what
+/// they did to the hunk; the left arrow, or Escape, comes back out.
+/// Lines are chosen with the mouse too, by a click, a click with Shift,
+/// or a drag.
+///
+/// A file in conflict is shown a place at a time, each with a button
+/// for our lines, theirs, and both: O, T, and B on the keyboard.
 @MainActor
 public final class DiffView: GitRowsView {
     /// What is shown, and which hunk is selected.
@@ -171,8 +179,10 @@ public final class DiffView: GitRowsView {
         didSet { fit() }
     }
 
-    /// Do something to a hunk.
-    var onAction: ((DiffSheet.Action, DiffSheet.HunkID) -> Void)?
+    /// Do something to a hunk, or to those of its lines given (each as
+    /// which of the hunk's lines it is, from 0): none is the hunk
+    /// whole.
+    var onAction: ((DiffSheet.Action, DiffSheet.HunkID, [Int]) -> Void)?
     /// Open the file at a hunk.
     var onOpen: ((DiffSheet.HunkID) -> Void)?
 
@@ -195,12 +205,23 @@ public final class DiffView: GitRowsView {
         var frame: CGRect
     }
 
-    static func title(_ action: DiffSheet.Action) -> String {
-        switch action {
-        case .stage: "Stage"
-        case .unstage: "Unstage"
-        case .discard: "Discard"
+    /// What a button for `action` says: with lines chosen, that it is
+    /// those it does it to.
+    func title(of action: DiffSheet.Action) -> String {
+        let lines = sheet.chosenLines.isEmpty ? "" : " Lines"
+        return switch action {
+        case .stage: "Stage" + lines
+        case .unstage: "Unstage" + lines
+        case .discard: "Discard" + lines
+        case .takeOurs: "Ours"
+        case .takeTheirs: "Theirs"
+        case .takeBoth: "Both"
         }
+    }
+
+    /// The lines chosen in `hunk`: none unless it is the one selected.
+    private func chosen(in hunk: DiffSheet.HunkID) -> [Int] {
+        hunk == sheet.selected ? sheet.chosenLines : []
     }
 
     /// The buttons on `hunk`'s first row, right to left from the row's
@@ -212,23 +233,31 @@ public final class DiffView: GitRowsView {
         var right = min(frame.maxX, visibleRect.maxX > 0 ? visibleRect.maxX : frame.maxX) - theme.scaled(8)
         var found: [Button] = []
         for action in sheet.actions(for: hunk).reversed() {
-            let width = (Self.title(action) as NSString).size(withAttributes: [.font: theme.mono(11)]).width + theme.scaled(14)
+            let said = hunk == sheet.selected ? title(of: action) : title(of: action).replacingOccurrences(of: " Lines", with: "")
+            let width = (said as NSString).size(withAttributes: [.font: theme.mono(11)]).width + theme.scaled(14)
             found.insert(Button(action: action, frame: CGRect(x: right - width, y: frame.minY + 1, width: width, height: frame.height - 2)), at: 0)
             right -= width + theme.scaled(6)
         }
         return found
     }
 
-    /// What a click at `point` does: on a button, what it says; on a
-    /// hunk's row, selects the hunk.
-    func click(at point: CGPoint) {
+    /// What a click at `point` does: on a button, what it says, to
+    /// the lines chosen in its hunk or the hunk whole; on a hunk's
+    /// first row, selects the hunk whole; on a line, chooses it, or
+    /// with `extending` every line from the one chosen first to it.
+    func click(at point: CGPoint, extending: Bool = false) {
         guard let index = row(at: point), let hunk = sheet.rows[index].hunk else { return }
-        if let button = buttons(of: hunk).first(where: { $0.frame.contains(point) }) {
+        if sheet.rows[index].kind == .hunk {
+            if let button = buttons(of: hunk).first(where: { $0.frame.contains(point) }) {
+                sheet.select(hunk)
+                onAction?(button.action, hunk, chosen(in: hunk))
+                return
+            }
             sheet.select(hunk)
-            onAction?(button.action, hunk)
+            sheet.clearLines()
             return
         }
-        sheet.select(hunk)
+        sheet.selectLine(index, extending: extending)
     }
 
     /// Moves the selection a hunk on or back, and keeps its first row
@@ -238,30 +267,61 @@ public final class DiffView: GitRowsView {
         if let hunk = sheet.selected, let index = sheet.row(of: hunk) { reveal(index) }
     }
 
-    /// Does `action` to the selected hunk, if it can be done to it.
+    /// Moves the line chosen in the selected hunk, or goes into the
+    /// hunk if none is, and keeps it in view.
+    private func moveLine(by delta: Int, extending: Bool) {
+        let before = sheet.lines
+        sheet.moveLine(by: delta, extending: extending)
+        guard let lines = sheet.lines else { return }
+        reveal(before.map { $0.lowerBound != lines.lowerBound } == true ? lines.lowerBound : lines.upperBound)
+    }
+
+    /// Does `action` to the selected hunk, or the lines chosen in it,
+    /// if it can be done to it.
     private func perform(_ wanted: [DiffSheet.Action]) {
         guard let hunk = sheet.selected, let action = sheet.actions(for: hunk).first(where: wanted.contains) else { return }
-        onAction?(action, hunk)
+        onAction?(action, hunk, chosen(in: hunk))
     }
 
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
-        click(at: point)
+        click(at: point, extending: event.modifierFlags.contains(.shift))
         if event.clickCount == 2, let hunk = sheet.selected { onOpen?(hunk) }
     }
 
+    override public func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = row(at: point), sheet.lines != nil, sheet.rows[index].kind != .hunk else { return }
+        sheet.selectLine(index, extending: true)
+        autoscroll(with: event)
+    }
+
+    override func tookKey(_ event: NSEvent) -> Bool {
+        // Escape comes out of a hunk's lines before it leaves the view.
+        if event.keyCode == 53, sheet.lines != nil {
+            sheet.clearLines()
+            return true
+        }
+        return super.tookKey(event)
+    }
+
     override public func keyDown(with event: NSEvent) {
+        let shift = event.modifierFlags.contains(.shift)
         switch event.specialKey {
-        case .upArrow: move(by: -1)
-        case .downArrow: move(by: 1)
+        case .upArrow: if sheet.lines != nil || shift { moveLine(by: -1, extending: shift) } else { move(by: -1) }
+        case .downArrow: if sheet.lines != nil || shift { moveLine(by: 1, extending: shift) } else { move(by: 1) }
+        case .rightArrow: if sheet.lines == nil { moveLine(by: 1, extending: false) }
+        case .leftArrow: sheet.clearLines()
         case .carriageReturn, .enter: if let hunk = sheet.selected { onOpen?(hunk) }
         case .delete, .backspace, .deleteForward: perform([.discard])
         default:
-            if event.charactersIgnoringModifiers == " " {
-                perform([.stage, .unstage])
-            } else if !tookKey(event) {
-                super.keyDown(with: event)
+            switch event.charactersIgnoringModifiers {
+            case " ": perform([.stage, .unstage])
+            case "o": perform([.takeOurs])
+            case "t": perform([.takeTheirs])
+            case "b": perform([.takeBoth])
+            default: if !tookKey(event) { super.keyDown(with: event) }
             }
         }
     }
@@ -277,7 +337,8 @@ public final class DiffView: GitRowsView {
         case .heading:
             write(row.text, in: frame.insetBy(dx: 10 * scale, dy: 0), color: theme.statusText, font: theme.mono(11, weight: .semibold))
         case .note:
-            write(row.text, in: frame.insetBy(dx: 10 * scale, dy: 0), color: theme.statusText)
+            write(row.text, in: frame.insetBy(dx: 10 * scale, dy: 0), color: theme.statusText,
+                  font: row.hunk == nil ? nil : theme.mono(11, weight: .semibold))
         case .hunk:
             if selected { pill(frame) } else {
                 theme.text.withAlphaComponent(0.05).setFill()
@@ -292,17 +353,28 @@ public final class DiffView: GitRowsView {
                     shape.fill()
                     theme.text.withAlphaComponent(0.25).setStroke()
                     shape.stroke()
-                    let title = NSAttributedString(string: Self.title(button.action), attributes: [
+                    let said = hunk == sheet.selected ? title(of: button.action) : title(of: button.action).replacingOccurrences(of: " Lines", with: "")
+                    let title = NSAttributedString(string: said, attributes: [
                         .font: theme.mono(11), .foregroundColor: theme.text,
                     ])
                     let size = title.size()
                     title.draw(at: CGPoint(x: button.frame.midX - size.width / 2, y: button.frame.midY - size.height / 2))
                 }
             }
-        case .context, .added, .removed:
-            let tint: NSColor? = row.kind == .added ? added : row.kind == .removed ? removed : nil
+        case .context, .added, .removed, .ours, .base, .theirs:
+            // Our lines are drawn as what is there, theirs as what is
+            // coming, and what was there before as neither.
+            let tint: NSColor? = switch row.kind {
+            case .added, .ours: added
+            case .removed, .theirs: removed
+            default: nil
+            }
             if let tint {
                 tint.withAlphaComponent(0.13).setFill()
+                frame.fill()
+            }
+            if selected, sheet.lines?.contains(index) == true {
+                theme.text.withAlphaComponent(isFocused ? 0.16 : 0.09).setFill()
                 frame.fill()
             }
             if selected {
@@ -318,9 +390,15 @@ public final class DiffView: GitRowsView {
             number(row.old, oldNumberEnd)
             number(row.new, newNumberEnd)
             let sign = row.kind == .added ? "+" : row.kind == .removed ? "-" : " "
+            let dim = row.kind == .base
             write(sign, in: CGRect(x: newNumberEnd + 6 * scale, y: frame.minY, width: width(of: 2), height: frame.height),
                   color: tint ?? theme.statusText)
-            let text = NSMutableAttributedString(string: row.text, attributes: [.font: font, .foregroundColor: theme.text])
+            let text = NSMutableAttributedString(string: row.text, attributes: [
+                .font: font, .foregroundColor: dim ? theme.statusText : theme.text,
+            ])
+            for stretch in row.colors where stretch.range.upperBound <= text.length && theme.syntax.indices.contains(stretch.role.number) {
+                text.addAttribute(.foregroundColor, value: theme.syntax[stretch.role.number], range: NSRange(stretch.range))
+            }
             for mark in row.marks where mark.upperBound <= text.length {
                 text.addAttribute(.backgroundColor, value: (tint ?? theme.text).withAlphaComponent(0.4), range: NSRange(mark))
             }
@@ -363,6 +441,39 @@ public final class GitLogView: GitRowsView {
 
     /// A commit was chosen.
     var onSelect: ((Git.Commit) -> Void)?
+    /// The end of the log is near: read its next page, if it has one.
+    var onNeedMore: (() -> Void)?
+
+    /// How many rows from the end is near it.
+    private static let near = 40
+
+    /// The log was scrolled: asks for more if its end is near what is
+    /// in view.
+    func scrolled() {
+        guard rowCount > 0 else { return }
+        if visibleRect.maxY >= rowFrame(rowCount - 1).minY - CGFloat(Self.near) * rowHeight { onNeedMore?() }
+    }
+
+    override public func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+        guard let clip = superview as? NSClipView else { return }
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(clipMoved(_:)), name: NSView.boundsDidChangeNotification, object: clip
+        )
+    }
+
+    /// How far down the log was last seen scrolled.
+    private var scrolledTo: CGFloat = 0
+
+    @objc private func clipMoved(_: Notification) {
+        // Only for being scrolled, not for being laid out.
+        let now = visibleRect.minY
+        guard now != scrolledTo else { return }
+        scrolledTo = now
+        scrolled()
+    }
     /// Go to the chosen commit's files.
     var onOpen: (() -> Void)?
 
@@ -384,6 +495,8 @@ public final class GitLogView: GitRowsView {
         selection = index
         reveal(index)
         onSelect?(log.commits[index])
+        // At the last commit there is nothing to scroll to.
+        if index == log.commits.count - 1 { onNeedMore?() }
     }
 
     override public func mouseDown(with event: NSEvent) {

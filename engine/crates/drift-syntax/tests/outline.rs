@@ -201,7 +201,7 @@ fn a_thing_two_patterns_find_is_listed_once_as_the_first_says() {
     let source = "struct Point;\n\nimpl Point {\n    fn norm(&self) {}\n}\n";
     assert_eq!(
         listed("rust", source),
-        vec!["0 class Point", "0 method norm"]
+        vec!["0 class Point", "0 implementation Point", "1 method norm"]
     );
 }
 

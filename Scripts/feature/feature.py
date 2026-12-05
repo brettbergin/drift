@@ -3,8 +3,15 @@
 
 It adds a command, "Add to __TITLE__", and a panel, "__TITLE__", to a
 drift that is running. The command adds an item to the panel; saving a
-file adds one to look it over; choosing an item marks it done, and
-choosing it again marks it not.
+file adds one to look it over, and marks the file's first line in the
+margin; choosing an item marks it done, and choosing it again marks it
+not.
+
+It shows the same items three more ways, one for each other kind of
+panel: a tree (by whether they are done), a table, and a form that
+adds an item with the words typed into it. How many are left to do is
+its status item, at the end of drift's status line. And it has two
+settings, which feature.toml declares and config.toml can change.
 
 Run it while drift is running:
 
@@ -70,52 +77,132 @@ class Drift:
         return json.loads(line) if line else None
 
 
+# The settings, as feature.toml declares them: what this feature goes
+# by when drift does not start it, and so cannot read that file.
+SETTINGS = {"item": "Item", "mark_saved": True}
+
+
 class Feature:
     """What this feature adds, and what it does when it is used."""
 
     def __init__(self, drift):
         self.drift = drift
-        # Each item: what it says, and whether it is done.
+        # Each item: what it says, whether it is done, and the document
+        # it is about, if it is about one.
         self.items = []
+        self.settings = dict(SETTINGS)
 
     def register(self):
-        self.drift.call(
+        registered = self.drift.call(
             "feature.register",
             id="__NAME__",
             title="__TITLE__",
             commands=[{"id": "__NAME__.add", "title": "Add to __TITLE__"}],
-            panels=[{"id": "__NAME__.list", "title": "__TITLE__", "kind": "list"}],
+            panels=[
+                {"id": "__NAME__.list", "title": "__TITLE__", "kind": "list"},
+                {"id": "__NAME__.tree", "title": "__TITLE__ by State", "kind": "tree"},
+                {"id": "__NAME__.table", "title": "__TITLE__ as a Table", "kind": "table"},
+                {"id": "__NAME__.new", "title": "New in __TITLE__", "kind": "form"},
+            ],
         )
+        # Its settings come with the answer: feature.toml's, with what
+        # config.toml gives in their place under [features.__NAME__].
+        self.settings.update(registered.get("settings", {}))
         # What happens in drift's windows is told only to who asks.
         self.drift.call("events.subscribe", events=["doc.saved"])
+        # A form is said once: what a person types in it is theirs.
+        self.drift.call(
+            "panel.set",
+            panel="__NAME__.new",
+            submit="Add",
+            fields=[
+                {"id": "title", "label": "What to do"},
+                {"id": "done", "label": "Done already", "kind": "check"},
+            ],
+        )
         self.show()
 
+    def add(self, title, done=False, doc=None):
+        self.items.append({"title": title, "done": done, "doc": doc})
+
     def show(self):
-        """Makes the panel show the items as they are now."""
+        """Makes the panels and the status item show the items as they
+        are now."""
         rows = [
-            {"id": str(index), "title": title, "detail": "done" if done else ""}
-            for index, (title, done) in enumerate(self.items)
+            {"id": str(index), "title": item["title"], "detail": "done" if item["done"] else ""}
+            for index, item in enumerate(self.items)
         ]
+        # A table: the names of its columns, and a row of cells for each.
+        self.drift.call(
+            "panel.set",
+            panel="__NAME__.table",
+            columns=["Item", "State"],
+            rows=[{"id": row["id"], "cells": [row["title"], row["detail"] or "to do"]} for row in rows],
+        )
+        # A tree: rows under rows. A person opens and closes them.
+        branches = [
+            {
+                "id": state,
+                "title": title,
+                "open": True,
+                "children": [
+                    {"id": row["id"], "title": row["title"]} for row in rows if (row["detail"] == "done") == done
+                ],
+            }
+            for state, title, done in [("todo", "To do", False), ("done", "Done", True)]
+        ]
+        self.drift.call("panel.set", panel="__NAME__.tree", items=branches)
+        left = sum(1 for item in self.items if not item["done"])
+        # The status item: a few words at the end of the status line.
+        # Saying nothing takes it away.
+        self.drift.call("status.set", feature="__NAME__", text=f"{left} to do" if left else "")
         self.drift.call("panel.set", panel="__NAME__.list", items=rows)
+
+    def mark(self, doc):
+        """Marks the first line of a document that has something to
+        look over, in the margin, or takes the mark away. A mark stays
+        on its line's text as the document is edited."""
+        waiting = any(item["doc"] == doc and not item["done"] for item in self.items)
+        marks = [{"line": 0, "note": "__TITLE__: look this over", "color": "yellow"}] if waiting else []
+        try:
+            self.drift.call("marks.set", feature="__NAME__", doc=doc, marks=marks)
+        except RuntimeError:
+            # The document has closed since: there is nothing to mark.
+            pass
 
     def handle(self, event):
         """Does what an event asks for."""
         if event["event"] == "command" and event["command"] == "__NAME__.add":
-            self.items.append((f"Item {len(self.items) + 1}", False))
+            self.add(f"{self.settings['item']} {len(self.items) + 1}")
             self.show()
             self.drift.call("panel.show", panel="__NAME__.list")
             count = len(self.items)
             self.drift.call("app.say", text=f"__TITLE__ has {count} item{'' if count == 1 else 's'}")
             self.done(event)
         elif event["event"] == "doc.saved" and event.get("path"):
-            self.items.append((f"Look over {os.path.basename(event['path'])}", False))
+            self.add(f"Look over {os.path.basename(event['path'])}", doc=event.get("doc"))
             self.show()
-        elif event["event"] == "panel.chosen" and event["panel"] == "__NAME__.list":
+            if self.settings["mark_saved"] and event.get("doc") is not None:
+                self.mark(event["doc"])
+        elif event["event"] == "panel.chosen" and event["item"].isdigit():
+            # A row of the list, the table, or the tree: each is known
+            # by the item's place. (The tree's two branches are not.)
             index = int(event["item"])
             if 0 <= index < len(self.items):
-                title, done = self.items[index]
-                self.items[index] = (title, not done)
+                item = self.items[index]
+                item["done"] = not item["done"]
                 self.show()
+                if item["doc"] is not None:
+                    self.mark(item["doc"])
+        elif event["event"] == "panel.submitted" and event["panel"] == "__NAME__.new":
+            # The form's button: what each field holds, by its id.
+            values = event["values"]
+            if values.get("title"):
+                self.add(values["title"], done=bool(values.get("done")))
+                self.show()
+        elif event["event"] == "settings.changed":
+            # config.toml was saved with something else for this feature.
+            self.settings = {**SETTINGS, **event["settings"]}
 
     def done(self, event):
         """Says a run of a command is done: whoever ran it with app.run

@@ -2,8 +2,10 @@
 
 A feature is a program outside drift that talks to a running drift
 over a socket. It can run any command drift has, add commands and
-panels of its own, be told when they are used, and be told when a
-file is opened, saved, or closed and where the caret is. drift is not
+panels of its own (lists, text, trees, tables, forms), be told when
+they are used, put a status item in the status line and marks in a
+document's margin, have settings, and be told when a file is opened,
+saved, or closed and where the caret is. drift is not
 rebuilt for it, and it can be written in anything that can open a
 socket and write JSON. `make feature NAME=todo` makes one that works,
 and drift starts the ones in its features folder by itself.
@@ -20,7 +22,10 @@ python3 ~/drift-features/todo/todo.py      # while drift is running
 
 drift's menu bar now has a Features menu with "Add to Todo" and "Show
 Todo", and the command palette has them too. Saving a file adds an
-item to look it over. Stop the program (Ctrl+C) and they go. The folder has the feature (`todo.py`, Python 3
+item to look it over, and marks the file's first line. The same items
+are a tree, a table, and what a form adds to, each under Features >
+Show; how many are left is at the end of the status line. Stop the
+program (Ctrl+C) and they go. The folder has the feature (`todo.py`, Python 3
 and nothing else), its tests against a stand-in for drift
 (`python3 -m unittest test_todo.py`), and a README. Change `register`
 and `handle` into what you want.
@@ -41,7 +46,12 @@ outright). Each folder in it with a `feature.toml` is a feature, and
 `run` in that file says how to start it:
 
 ```toml
+id = "todo"
 run = ["python3", "todo.py"]
+
+[settings]
+item = "Item"
+mark_saved = true
 ```
 
 - drift runs it from its own folder, with `DRIFT_SOCKET` set to where
@@ -58,8 +68,13 @@ run = ["python3", "todo.py"]
   the last line it wrote to standard error. drift goes on trying.
 - **It is stopped when drift quits**, or when drift stops listening
   (`control.socket = false`). Its standard output goes nowhere.
-- The folder is read once, when drift starts listening: a feature
-  added to it later is started by the next drift.
+- **The folder is read again when it changes.** A feature put in it
+  while drift runs is started then; one taken out is stopped; one
+  whose `run` is changed is stopped and run the new way; and one that
+  is as it was is left running.
+- `id` is what the feature calls itself when it connects, if that is
+  not its folder's name, and `[settings]` is its settings: see
+  [Settings](#settings).
 
 ## From a terminal
 
@@ -137,11 +152,13 @@ An event is something drift tells a program. It has an `event` and no
 ```json
 {"event": "command", "command": "todo.add", "run": 4}
 {"event": "panel.chosen", "panel": "todo.list", "item": "3"}
+{"event": "panel.submitted", "panel": "todo.new", "values": {"title": "Write it down"}}
+{"event": "settings.changed", "feature": "todo", "settings": {"item": "Task"}}
 {"event": "doc.saved", "doc": 12, "path": "/Users/me/code/app.py"}
 ```
 
-A feature is told of its own commands and panels. Anything else it is
-told of only if it asks: see [Events](#events).
+A feature is told of its own commands, panels, and settings. Anything
+else it is told of only if it asks: see [Events](#events).
 
 A line that is not a request is answered `bad_request`, and the
 connection goes on. An empty line is nothing. A line longer than 16 MB
@@ -182,7 +199,7 @@ These are the shell's:
 | `app.windows`  |           | `{windows}`: each window, the one in front first, with its `folder` and `workspace` if it is on a folder, and its `tabs`: each a `doc`, a `title`, a `path` if it has one, whether it is `current`, and whether it is `edited` |
 | `app.open`     | `path`    | Opens a file as a tab of the window in front, or a folder in a window on it, as the `drift` launcher does. The path starts at `/`. `no_such_file` if nothing is there; `not_opened` if drift could not open what is, which it also says in the window, as when a person asks |
 | `app.say`      | `text`    | Says it in the status line of the window in front, until the caret next moves |
-| `app.commands` |           | `{commands}`: every menu command (`id`, `title`, and `key` if it has one, as [keys.toml](keys.md) writes keys) and every command a feature added (`id`, `title`, `feature`) |
+| `app.commands` |           | `{commands}`: every menu command (`id`, `title`, and `key` if it has one, as [keys.toml](keys.md) writes keys) and every command a feature added (`id`, `title`, `feature`, and `key` if keys.toml gives it one) |
 | `app.run`      | `command`, and if wanted `wait` | Runs a menu command, or a feature's, in the window in front, as choosing it from the menu would, and is answered when it is done. A menu command is done when what it does has been done: one that puts up a sheet, when the sheet is up; one that ends drift is never answered, and the connection closes. A feature's command is done when the feature says so (`command.done`), and the answer is the `result` it gives; `feature_gone` if it goes first. With `"wait": false` it is answered as soon as the command is handed over. `no_such_command` if there is none; `not_now` if it has nothing to act on. `drift ctl` waits a minute for an answer |
 | `events.subscribe` | `events` | Says what this connection is to be told of, from the list under [Events](#events): it replaces what it asked before, and `[]` is nothing. `{events}`: what it will be told of |
 
@@ -190,9 +207,11 @@ And these add to drift:
 
 | Command              | Arguments | What it does |
 |----------------------|-----------|--------------|
-| `feature.register`   | `id`, and any of `title`, `commands`, `panels` | Adds a feature, or says again what one this program added is |
-| `feature.unregister` | `id`      | Takes it away |
-| `panel.set`          | `panel`, and `items` or `text` | Says what a panel shows |
+| `feature.register`   | `id`, and any of `title`, `commands`, `panels` | Adds a feature, or says again what one this program added is. `{feature, commands, panels, settings}`: how many of each it has, and its [settings](#settings) |
+| `feature.unregister` | `id`      | Takes it away, with its status item and its marks |
+| `panel.set`          | `panel`, and what its kind takes: see [Panels](#panels) | Says what a panel shows |
+| `status.set`         | `feature`, `text` | Says what the feature's [status item](#a-status-item) reads. `""` takes it away |
+| `marks.set`          | `feature`, `doc`, `marks` | Makes the feature's [marks](#marks) in a document the ones given, in place of those it had there. `[]` is none |
 | `panel.show`         | `panel`   | Puts the panel down the side of the window in front. The keyboard stays where it was |
 | `command.done`       | `run`, and if wanted `result` | Says that the run of one of this feature's commands numbered `run` is done. Whoever ran it with `app.run` is answered then, with `result` (any JSON) or `{}`. A run nobody waits on is done all the same |
 
@@ -236,15 +255,114 @@ A panel is described as data, and drift draws it.
 |--------|-------------------|----------------------|
 | `list` | `items`: each a `title`, and if wanted a `detail` (shown at the row's end) and an `id` | Move through the rows with the arrows; choose one with Return or a double click. The feature is sent `panel.chosen` with the row's `id`, or its place in the list if it has none |
 | `text` | `text`            | Read it. It is wrapped to the panel and scrolls |
+| `tree` | `items`: each as a list's, and if wanted `children` (items again, to 32 deep) and `open` (whether its children show to begin with: they do not unless it says so) | As a list; and open a row with the right arrow or a click on its arrow, close it with the left. `panel.chosen` has the row's `id`, or its place if it has none: `"0.2"` is the third row under the first |
+| `table` | `columns`: the name of each; and `rows`: each its `cells`, words for each column in turn (fewer is blank at the end; more is refused), and if wanted an `id` | As a list. `panel.chosen` has the row's `id`, or its place |
+| `form` | `fields`: each an `id`, and if wanted a `label`, a `kind` (`"text"`, which it is if none is said, `"check"`, or `"choice"`), a `value` to start with (words; true or false for a check), and for a choice its `options`; and if wanted `submit`, what the button says | Fill in the fields and press the button, or Return. The feature is sent `panel.submitted` with `values`: what each field holds, by its `id` |
+
+```json
+{"cmd": "panel.set", "args": {"panel": "todo.tree", "items": [
+  {"id": "todo", "title": "To do", "open": true, "children": [{"id": "3", "title": "Write it down"}]}]}}
+{"cmd": "panel.set", "args": {"panel": "todo.table", "columns": ["Item", "State"],
+  "rows": [{"id": "3", "cells": ["Write it down", "to do"]}]}}
+{"cmd": "panel.set", "args": {"panel": "todo.new", "submit": "Add", "fields": [
+  {"id": "title", "label": "What to do"},
+  {"id": "done", "label": "Done already", "kind": "check"},
+  {"id": "size", "label": "Size", "kind": "choice", "options": ["small", "large"]}]}}
+{"event": "panel.submitted", "panel": "todo.new", "values": {"title": "Write it down", "done": false, "size": "small"}}
+```
 
 A panel is shown from Features > Show, or when its feature asks
 (`panel.show`). It takes the tree's place down the side of a window,
 on a folder or not; View > Sidebar puts it away, and Show Files gives
 the side back to the tree. Escape gives the editor the keyboard.
 
-A list keeps its selection on the row it was on when the feature sets
-its items again, as long as that row's `id` is still there: give rows
-ids if their order changes.
+A list, a tree, and a table keep their selection on the row it was on
+when the feature sets them again, as long as that row's `id` is still
+there: give rows ids if their order changes. A row of a tree a person
+opened or closed stays as they left it, whatever `open` says, until
+another panel is shown. A field of a form keeps what a person put in
+it when the feature sets the form again, unless the feature gives
+that field something else than it gave before.
+
+## A status item
+
+```json
+{"cmd": "status.set", "args": {"feature": "todo", "text": "3 to do"}}
+```
+
+A feature has one status item: a few words at the end of the status
+line of every window, after where the caret is and what git says.
+Features' items are in order of the features' names. It is one line,
+and no more than 60 characters: the rest is cut. `""` takes it away,
+and it goes when the feature does. It cannot be clicked.
+
+## Marks
+
+```json
+{"cmd": "marks.set", "args": {"feature": "todo", "doc": 12, "marks": [
+  {"line": 41, "note": "Look this over", "color": "yellow"}]}}
+```
+
+A mark is a dot in the margin of a line of a document, in the first
+row of the line. `line` counts from 0; `note` is what the pointer is
+told when it rests on the dot, and may be left out; `color` is one of
+`blue` (which it is if none is said), `green`, `yellow`, `orange`,
+`red`, `purple`, and `gray`.
+
+- **A feature's marks in a document are set together.** `marks.set`
+  replaces the ones that feature had there, and nobody else's.
+- **A mark stays on its text.** Lines typed or taken away above it
+  move it with its line, and undo moves it back. The engine keeps
+  where it is; `marks.list` with a `doc` gives every feature's marks
+  there, each with its `owner` and the `line` it is on now, and the
+  `revision` that list is. Given `since`, the revision last listed,
+  and nothing has moved, it lists nothing and says `unchanged`. An
+  edit's answer carries the revision as `marks` once a document has
+  had marks, so a window need not ask after a change that moved none.
+- **A file read again from disk keeps them.** Each goes to the line
+  with the text its line had (the nearest, if there are several),
+  failing that stays on the line it was on, and goes when there is no
+  such line any more.
+- **They go with the feature**, and with the document when it closes.
+- A line that two features marked has one dot, the colour of the
+  first by name, and both notes. A line that is a step of the open
+  flow path shows that step's dot and not a feature's.
+- A line past the end, or a colour that is not one of those, is
+  refused (`bad_arguments`), and the marks are left as they were.
+
+## Settings
+
+A feature's settings are declared in its `feature.toml`, each with
+what it is unless a person says otherwise:
+
+```toml
+[settings]
+item = "Item"
+mark_saved = true
+```
+
+and a person says otherwise in [config.toml](config.md), in a table
+named for the feature's `id`:
+
+```toml
+[features.todo]
+item = "Task"
+```
+
+- **The feature is told them when it registers**: `settings` in the
+  answer to `feature.register` is every declared setting, with the
+  person's value in its place where they gave one.
+- **And when they change.** Saving config.toml, or the feature's
+  `feature.toml`, with something else sends the feature
+  `{"event": "settings.changed", "feature": "todo", "settings": {...}}`,
+  the whole of them again. It is not sent when nothing of that
+  feature's changed.
+- A value is words, a number, true or false, or a list of those. One
+  that is not the kind of thing its default is, and one the feature
+  does not declare, is left out and said in the log (`make logs`).
+- A feature drift does not start (one run by hand) has no
+  `feature.toml` drift reads: it is told what `[features.<id>]` holds,
+  as it is, and keeps its defaults itself.
 
 ## Events
 
@@ -268,16 +386,18 @@ these are what the windows do.
 
 ## What there is not
 
-- **Only lists and text.** A tree, a table, a diff, a graph, and a
-  form are not panel kinds yet, and a feature cannot draw in the
-  editor: no marks in the margin, no highlights of its own, no text
-  between lines.
+- **No diff and no graph.** Those are not panel kinds yet. A table's
+  columns cannot be sorted or sized by a person, and a form has three
+  kinds of field: no number, no date, no file.
+- **In the editor, only marks.** A dot in the margin with a note. No
+  highlights of a feature's own, no text between lines, and a mark
+  cannot be clicked.
+- **A status item is words.** It cannot be clicked and has no colour.
 - **No default key.** A feature cannot give its command a key of its
   own; `keys.toml` can.
 - **Four events.** Not that text was typed, that the selection
   changed, or that git's state did. It can ask (`app.windows`,
   `doc.info`, `git.status`), but it is not told.
-- **No settings and no status item** of a feature's own.
 - **One panel to a window**, in the side. A feature cannot have a
   window of its own.
 - **In-repo features** as section 6 of the plan first drew them (a

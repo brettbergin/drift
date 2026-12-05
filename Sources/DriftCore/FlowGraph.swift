@@ -43,8 +43,72 @@ public struct FlowGraph: Equatable, Sendable {
         public var paths: Int
     }
 
+    /// A hop that makes a line: which path's, and which of its hops.
+    public struct Made: Equatable, Sendable {
+        public var path: Int
+        public var hop: Int
+
+        public init(path: Int, hop: Int) {
+            self.path = path
+            self.hop = hop
+        }
+    }
+
+    /// Somewhere in the graph: a node, or a line.
+    public enum Spot: Equatable, Sendable {
+        case node(Int)
+        case edge(Int)
+    }
+
+    /// One path's way through the graph: the node of each function it
+    /// goes through, first to last, and the line of each of its hops.
+    public struct Trail: Equatable, Sendable {
+        public var nodes: [Int]
+        public var edges: [Int]
+
+        public init(nodes: [Int], edges: [Int]) {
+            self.nodes = nodes
+            self.edges = edges
+        }
+
+        /// Where a step of the path is: its source in the first node,
+        /// a hop on its line, and its sink in the last node. Nil if
+        /// the path has no such step.
+        public func spot(ofStep step: Int) -> Spot? {
+            switch step {
+            case 0: nodes.first.map(Spot.node)
+            case 1..<(edges.count + 1): .edge(edges[step - 1])
+            case edges.count + 1: nodes.last.map(Spot.node)
+            default: nil
+            }
+        }
+    }
+
     public private(set) var nodes: [Node] = []
     public private(set) var edges: [Edge] = []
+    /// Each path's way through, in the paths' order.
+    private var trails: [Trail] = []
+    /// The hops that make each line, in the lines' order.
+    private var made: [[Made]] = []
+
+    /// The way through the graph of path number `path`. Nil if there
+    /// is no such path.
+    public func trail(of path: Int) -> Trail? {
+        trails.indices.contains(path) ? trails[path] : nil
+    }
+
+    /// The hops that make line number `edge`, in the paths' order.
+    public func hops(of edge: Int) -> [Made] {
+        made.indices.contains(edge) ? made[edge] : []
+    }
+
+    /// The hop to show for line number `edge`: the hop of path
+    /// `preferring` that makes it, if that path does, and otherwise
+    /// the first path's that does.
+    public func hop(of edge: Int, preferring path: Int?) -> Made? {
+        let hops = hops(of: edge)
+        return hops.first { $0.path == path } ?? hops.first
+    }
 
     /// The node for a function, made if this is the first that is seen
     /// of it. The top of a file is nowhere in particular.
@@ -56,19 +120,28 @@ public struct FlowGraph: Equatable, Sendable {
     }
 
     public init(_ paths: [Flow.Path]) {
-        for path in paths {
+        for (number, path) in paths.enumerated() {
             var here = node(path.source.function, of: path.source.file, at: path.source.functionAt)
             nodes[here].hasSource = true
-            for hop in path.hops {
+            var trail = Trail(nodes: [here], edges: [])
+            for (hopNumber, hop) in path.hops.enumerated() {
                 let next = node(hop.to, of: hop.toFile, at: hop.toAt)
+                let line: Int
                 if let known = edges.firstIndex(where: { $0.from == here && $0.to == next && $0.kind == hop.kind }) {
                     edges[known].paths += 1
+                    line = known
                 } else {
                     edges.append(Edge(from: here, to: next, kind: hop.kind, paths: 1))
+                    made.append([])
+                    line = edges.count - 1
                 }
+                made[line].append(Made(path: number, hop: hopNumber))
+                trail.nodes.append(next)
+                trail.edges.append(line)
                 here = next
             }
             nodes[here].hasSink = true
+            trails.append(trail)
         }
         // Each node as far down as the shortest way to it from a
         // source: the sources first, then what they reach, and so on.

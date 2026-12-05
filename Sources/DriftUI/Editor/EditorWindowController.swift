@@ -205,6 +205,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public static let featureWidth: CGFloat = 300
     /// Which feature's panel the side holds, if it holds one.
     public internal(set) var featurePanelShown: String?
+    /// What features' status items say, as the status line last showed
+    /// them.
+    var featureStatusesShown: [String] = []
 
     /// The look through the folder that is under way, or the last
     /// that was.
@@ -259,6 +262,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// git's views beside this window: a file's changes, the log, and
     /// blame (see EditorWindowController+GitViews.swift).
     let gitViews = GitViewPanels()
+    /// The fetch, pull, or push this window last started.
+    let gitRemote = GitRemoteRun()
     /// What the last git command that asks for a name is showing: what
     /// would be made of what is typed. Kept for a test to type into.
     var gitNaming: PaletteModel?
@@ -908,6 +913,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         notice = nil
         if view === editor { assistAfterChange() }
         gitNotes(view.document)
+        gitViewsNote(view.document)
         refresh()
     }
 
@@ -1317,6 +1323,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // And only a folder to search, or to know the names of, or
             // to have changes in.
             return workspace != nil
+        case #selector(stopRemote(_:)):
+            // Only while something goes to a remote or comes from one.
+            return gitRemoteRequest != nil
         case #selector(stageSelection(_:)), #selector(unstageSelection(_:)), #selector(stageAll(_:)),
              #selector(unstageAll(_:)), #selector(discardSelection(_:)), #selector(commitChanges(_:)),
              #selector(amendCommit(_:)), #selector(stageChange(_:)), #selector(discardChange(_:)):
@@ -1338,7 +1347,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
         case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)),
-             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)):
+             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),
+             #selector(markDefinitionAsFlowSource(_:)), #selector(markDefinitionAsFlowSink(_:)):
             // Flows are looked for in a folder, by its rules.
             return workspace != nil
         case #selector(stopLookingForFlows(_:)):
@@ -1396,6 +1406,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         control?.caretMoved(in: editorDocument.id, path: info.path, line: info.caret.line, column: info.caret.column)
         // Whichever file a pane shows now has its own steps marked.
         updateFlowMarks()
+        updateFeatureMarks()
         // A file that was only being looked at, once typed in, is open
         // to stay.
         if info.dirty { currentTab.isPreview = false }
@@ -1404,9 +1415,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
-        let said = (underWay + [notice, wrong].compactMap(\.self)).joined(separator: StatusLine.between)
+        // How far what goes to a remote has got is said after it.
+        var running = underWay
+        if let progress = gitRemoteProgress, !running.isEmpty { running[running.count - 1] += " " + progress }
+        let said = (running + [notice, wrong].compactMap(\.self)).joined(separator: StatusLine.between)
         statusSaid = said.isEmpty ? nil : said
-        statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
+        statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self) + featureStatuses
         fitStatus()
         reloadTabBar()
         updateBreadcrumbs(info)

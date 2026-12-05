@@ -72,7 +72,7 @@ pub enum Direction {
 pub struct FileDiff {
     /// The file, from the repository's top folder.
     pub path: String,
-    /// What it was called, if it was renamed.
+    /// What it was called, if it was renamed, or what it is a copy of.
     pub from: Option<String>,
     /// Everything git says of the file before its first hunk, as it
     /// said it: what a patch of the file starts with.
@@ -126,9 +126,82 @@ fn hunk_start(line: &str) -> Option<Hunk> {
     })
 }
 
+/// Reads a name git wrote in C-style quotes, as it does (even with
+/// `core.quotepath=false`) for a name holding a `"`, a `\`, or a
+/// control character: `"a\tb"`. Returns the name and what follows the
+/// closing quote; None if `said` does not start with a quote or the
+/// quote is never closed.
+fn unquoted(said: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    let mut rest = said.strip_prefix(b"\"")?;
+    let mut name = Vec::new();
+    loop {
+        match *rest.first()? {
+            b'"' => return Some((name, &rest[1..])),
+            b'\\' => {
+                let escaped = *rest.get(1)?;
+                rest = &rest[2..];
+                name.push(match escaped {
+                    b'a' => 0x07,
+                    b'b' => 0x08,
+                    b't' => b'\t',
+                    b'n' => b'\n',
+                    b'v' => 0x0b,
+                    b'f' => 0x0c,
+                    b'r' => b'\r',
+                    b'0'..=b'3' => {
+                        let digits = rest.get(..2)?;
+                        if !digits.iter().all(|digit| (b'0'..=b'7').contains(digit)) {
+                            return None;
+                        }
+                        rest = &rest[2..];
+                        ((escaped - b'0') << 6) | ((digits[0] - b'0') << 3) | (digits[1] - b'0')
+                    }
+                    other => other,
+                });
+            }
+            byte => {
+                name.push(byte);
+                rest = &rest[1..];
+            }
+        }
+    }
+}
+
+/// A name as it follows `rename from ` and the like: quoted or not.
+fn name_said(said: &str) -> String {
+    match unquoted(said.as_bytes()) {
+        Some((name, b"")) => text_of(&name),
+        _ => said.to_string(),
+    }
+}
+
+/// A name after `+++ `: `b/x`, or `"b/x"` quoted. None for anything
+/// else, such as `/dev/null`.
+fn new_side(said: &str) -> Option<String> {
+    if let Some((name, rest)) = unquoted(said.as_bytes()) {
+        return (rest.is_empty())
+            .then(|| name.strip_prefix(b"b/").map(text_of))
+            .flatten();
+    }
+    said.strip_prefix("b/").map(str::to_string)
+}
+
 /// The file a `diff --git a/x b/x` line names, where both sides have
-/// the same name: the line says it twice.
+/// the same name: the line says it twice. Either side may be quoted.
 fn named_twice(line: &str) -> Option<String> {
+    if let Some(quoted) = line.strip_prefix("diff --git \"") {
+        let (old, rest) =
+            unquoted(format!("\"{quoted}").as_bytes()).map(|(name, rest)| (name, rest.to_vec()))?;
+        let old = old.strip_prefix(b"a/")?.to_vec();
+        let rest = rest.strip_prefix(b" ")?;
+        let new = match unquoted(rest) {
+            Some((name, b"")) => name,
+            Some(_) => return None,
+            None => rest.to_vec(),
+        };
+        let new = new.strip_prefix(b"b/")?;
+        return (old == new).then(|| text_of(&old));
+    }
     let rest = line.strip_prefix("diff --git a/")?;
     // "x b/x": twice the name, and " b/" between.
     let length = rest.len().checked_sub(3)? / 2;
@@ -151,8 +224,9 @@ impl Hunk {
     }
 }
 
-/// Writes `line` to `patch` as a line of `kind`.
-fn write_line(patch: &mut Vec<u8>, kind: LineKind, line: &Line) {
+/// Writes `line` to `patch` as a line of `kind`, saying after it that
+/// it has no line ending if `unended`.
+fn write_line(patch: &mut Vec<u8>, kind: LineKind, line: &Line, unended: bool) {
     patch.push(match kind {
         LineKind::Context => b' ',
         LineKind::Added => b'+',
@@ -160,9 +234,64 @@ fn write_line(patch: &mut Vec<u8>, kind: LineKind, line: &Line) {
     });
     patch.extend_from_slice(&line.raw);
     patch.push(b'\n');
-    if line.no_newline {
+    if unended {
         patch.extend_from_slice(b"\\ No newline at end of file\n");
     }
+}
+
+/// How alike two lines are, as two numbers: the bytes of both that are
+/// in words they share, and the bytes of both. Nothing of nothing for
+/// two empty lines.
+fn likeness(old: &str, new: &str) -> (u64, u64) {
+    let (gone, come) = within(old, new);
+    let covered = |marked: &[std::ops::Range<usize>]| -> usize {
+        marked.iter().map(std::ops::Range::len).sum()
+    };
+    let all = old.len() + new.len();
+    let shared = all - covered(&gone) - covered(&come);
+    (shared as u64, all as u64)
+}
+
+/// The most pairs of lines that are each compared with each other to
+/// find which are alike: a run with more is paired in order.
+const MOST_COMPARED: usize = 1024;
+
+/// Which of the lines `gone` stands in place of which of `came`: each
+/// pair is the two most alike of those not yet paired, and of pairs as
+/// alike as each other, the one whose lines are nearest in their order,
+/// then the earliest. Lines with no word in common are not paired. A
+/// run too long to compare each with each is paired in order.
+fn pairs(lines: &[Line], gone: &[usize], came: &[usize]) -> Vec<(usize, usize)> {
+    if gone.len().saturating_mul(came.len()) > MOST_COMPARED {
+        return gone.iter().copied().zip(came.iter().copied()).collect();
+    }
+    // Each pair with something in common: how alike, and where.
+    let mut scored: Vec<((u64, u64), usize, usize)> = Vec::new();
+    for (from, old) in gone.iter().enumerate() {
+        for (to, new) in came.iter().enumerate() {
+            let alike = likeness(&lines[*old].text, &lines[*new].text);
+            if alike.0 > 0 {
+                scored.push((alike, from, to));
+            }
+        }
+    }
+    scored.sort_by(|a, b| {
+        // a's share against b's, each a fraction: compared crosswise.
+        (b.0.0 * a.0.1)
+            .cmp(&(a.0.0 * b.0.1))
+            .then(a.1.abs_diff(a.2).cmp(&b.1.abs_diff(b.2)))
+            .then(a.1.cmp(&b.1))
+    });
+    let (mut old_taken, mut new_taken) = (vec![false; gone.len()], vec![false; came.len()]);
+    let mut found = Vec::new();
+    for (_, from, to) in scored {
+        if !old_taken[from] && !new_taken[to] {
+            old_taken[from] = true;
+            new_taken[to] = true;
+            found.push((gone[from], came[to]));
+        }
+    }
+    found
 }
 
 impl FileDiff {
@@ -232,16 +361,24 @@ impl FileDiff {
                 }
             } else if file.hunks.is_empty() {
                 file.header.push_str(&text_of(line));
-                if let Some(from) = said.strip_prefix("rename from ") {
-                    file.from = Some(from.to_string());
-                } else if let Some(to) = said.strip_prefix("rename to ") {
-                    file.path = to.to_string();
+                // A copy is told as a rename is, where git is set to
+                // find copies (`diff.renames=copies`).
+                if let Some(from) = said
+                    .strip_prefix("rename from ")
+                    .or_else(|| said.strip_prefix("copy from "))
+                {
+                    file.from = Some(name_said(from));
+                } else if let Some(to) = said
+                    .strip_prefix("rename to ")
+                    .or_else(|| said.strip_prefix("copy to "))
+                {
+                    file.path = name_said(to);
                 } else if said.starts_with("Binary files ") || said == "GIT binary patch" {
                     file.binary = true;
-                } else if let Some(new) = said.strip_prefix("+++ b/")
+                } else if let Some(new) = said.strip_prefix("+++ ").and_then(new_side)
                     && file.path.is_empty()
                 {
-                    file.path = new.to_string();
+                    file.path = new;
                 }
             }
         }
@@ -256,7 +393,7 @@ impl FileDiff {
         let mut patch = self.header.clone().into_bytes();
         patch.extend_from_slice(hunk.start(hunk.old_count, hunk.new_count).as_bytes());
         for line in &hunk.lines {
-            write_line(&mut patch, line.kind, line);
+            write_line(&mut patch, line.kind, line, line.no_newline);
         }
         Some(patch)
     }
@@ -291,8 +428,7 @@ impl FileDiff {
             Direction::Forward => (LineKind::Removed, LineKind::Added),
             Direction::Reverse => (LineKind::Added, LineKind::Removed),
         };
-        let mut body = Vec::new();
-        let (mut old_count, mut new_count) = (0, 0);
+        let mut written: Vec<(LineKind, &Line)> = Vec::new();
         for (index, line) in hunk.lines.iter().enumerate() {
             let kind = if line.kind == LineKind::Context || chosen(index) {
                 line.kind
@@ -302,13 +438,42 @@ impl FileDiff {
                 debug_assert_eq!(line.kind, absent);
                 continue;
             };
-            if kind != LineKind::Added {
+            written.push((kind, line));
+        }
+        // A line with no line ending ends its file, so on each side of
+        // the patch only the last line can be one. Leaving changes out
+        // may have put lines after such a line on one side: it has an
+        // ending there, and so is written as a change of its own, gone
+        // as it is on one side and come as it is on the other.
+        // With every change chosen the patch is the hunk's own, and
+        // every line is written as git wrote it.
+        let whole = written.len() == hunk.lines.len()
+            && written
+                .iter()
+                .zip(&hunk.lines)
+                .all(|(written, line)| written.0 == line.kind);
+        let last = |not: LineKind| written.iter().rposition(|(kind, _)| *kind != not);
+        let (last_old, last_new) = (last(LineKind::Added), last(LineKind::Removed));
+        let mut body = Vec::new();
+        let (mut old_count, mut new_count) = (0, 0);
+        for (index, (kind, line)) in written.iter().enumerate() {
+            let ends_old = line.no_newline && (whole || last_old == Some(index));
+            let ends_new = line.no_newline && (whole || last_new == Some(index));
+            if *kind != LineKind::Added {
                 old_count += 1;
             }
-            if kind != LineKind::Removed {
+            if *kind != LineKind::Removed {
                 new_count += 1;
             }
-            write_line(&mut body, kind, line);
+            match kind {
+                LineKind::Context if ends_old != ends_new => {
+                    write_line(&mut body, LineKind::Removed, line, ends_old);
+                    write_line(&mut body, LineKind::Added, line, ends_new);
+                }
+                LineKind::Context => write_line(&mut body, *kind, line, ends_old),
+                LineKind::Removed => write_line(&mut body, *kind, line, ends_old),
+                LineKind::Added => write_line(&mut body, *kind, line, ends_new),
+            }
         }
         let mut patch = self.header.clone().into_bytes();
         patch.extend_from_slice(hunk.start(old_count, new_count).as_bytes());
@@ -319,12 +484,12 @@ impl FileDiff {
     /// Marks what changed within each line that stands in place of
     /// another (`Line::within`).
     ///
-    /// In each run of changed lines, the first line that is gone is
-    /// paired with the first that came, the second with the second,
-    /// and so on, and the words of each pair that differ are marked
-    /// on both. Lines left over have no partner: they are new, or
-    /// gone, whole. A pair that has nothing in common has nothing
-    /// marked either, since the whole line is the change.
+    /// In each run of changed lines, a line that is gone is paired
+    /// with the line that came that is most like it ([`pairs`]), and
+    /// the words of each pair that differ are marked on both. Lines
+    /// left over have no partner: they are new, or gone, whole. Lines
+    /// with nothing in common are not paired, since the whole line is
+    /// the change.
     pub fn mark_within(&mut self) {
         for hunk in &mut self.hunks {
             let lines = &mut hunk.lines;
@@ -344,7 +509,7 @@ impl FileDiff {
                         .collect()
                 };
                 let (gone, came) = (of(LineKind::Removed), of(LineKind::Added));
-                for (old, new) in gone.into_iter().zip(came) {
+                for (old, new) in pairs(lines, &gone, &came) {
                     let (marked_old, marked_new) = within(&lines[old].text, &lines[new].text);
                     let covered = |marked: &[std::ops::Range<usize>]| -> usize {
                         marked.iter().map(std::ops::Range::len).sum()
@@ -354,14 +519,14 @@ impl FileDiff {
                     {
                         continue;
                     }
-                    let pairs = |marked: Vec<std::ops::Range<usize>>| -> Vec<(usize, usize)> {
+                    let places = |marked: Vec<std::ops::Range<usize>>| -> Vec<(usize, usize)> {
                         marked
                             .into_iter()
                             .map(|range| (range.start, range.end))
                             .collect()
                     };
-                    lines[old].within = pairs(marked_old);
-                    lines[new].within = pairs(marked_new);
+                    lines[old].within = places(marked_old);
+                    lines[new].within = places(marked_new);
                 }
             }
         }
