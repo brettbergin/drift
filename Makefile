@@ -137,9 +137,9 @@ register:
 unregister:
 	Scripts/register.sh --remove
 
-# A release, built into dist/ and signed with your release key. Nothing
-# leaves this Mac until `make publish`, which asks first. `make
-# release-key` makes the key, once.
+# A release, built into dist/, notarized by Apple, and signed with your
+# release key. Nothing goes on GitHub until `make publish`, which asks
+# first. `make release-key` makes the key, once.
 release:
 	Scripts/release.sh
 

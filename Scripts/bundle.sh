@@ -90,6 +90,15 @@ cp build/grammars/*.dylib "$APP/Contents/Frameworks/grammars/"
 # Signing, inside out. Ad hoc ("-") by default: Apple Silicon runs nothing
 # unsigned.
 IDENTITY="${DRIFT_SIGN_IDENTITY:--}"
+# A real identity signs for notarization, which wants the hardened
+# runtime on every executable and a secure timestamp on every signature.
+# The runtime's library validation still lets the engine dlopen the
+# grammars: they are signed here, by the same team. Ad hoc builds stay
+# as they were, quick and offline.
+SIGN=(codesign --force --sign "$IDENTITY")
+if [[ $IDENTITY != - ]]; then
+  SIGN+=(--options runtime --timestamp)
+fi
 
 # The Quick Look preview extension: the SwiftPM executable wrapped in an
 # .appex by hand, since SwiftPM has no app extension product. It carries
@@ -119,16 +128,16 @@ if [[ ${DRIFT_QUICKLOOK:-} == 1 ]]; then
   cp -R "$APP/Contents/Resources/packs" "$QL/Contents/Resources/packs"
   cp -R "$APP/Contents/Frameworks/grammars" "$QL/Contents/Frameworks/grammars"
   for grammar in "$QL"/Contents/Frameworks/grammars/*.dylib; do
-    codesign --force --sign "$IDENTITY" "$grammar" >/dev/null
+    "${SIGN[@]}" "$grammar" >/dev/null
   done
-  codesign --force --sign "$IDENTITY" --entitlements Resources/QuickLook/QuickLook.entitlements "$QL" >/dev/null
+  "${SIGN[@]}" --entitlements Resources/QuickLook/QuickLook.entitlements "$QL" >/dev/null
 fi
 
 for grammar in "$APP"/Contents/Frameworks/grammars/*.dylib; do
-  codesign --force --sign "$IDENTITY" "$grammar" >/dev/null
+  "${SIGN[@]}" "$grammar" >/dev/null
 done
-codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-updater" >/dev/null
-codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-wait" >/dev/null
-codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/drift-ctl" >/dev/null
-codesign --force --sign "$IDENTITY" "$APP" >/dev/null
+"${SIGN[@]}" "$APP/Contents/Helpers/drift-updater" >/dev/null
+"${SIGN[@]}" "$APP/Contents/Helpers/drift-wait" >/dev/null
+"${SIGN[@]}" "$APP/Contents/Helpers/drift-ctl" >/dev/null
+"${SIGN[@]}" "$APP" >/dev/null
 echo "Built $APP ($VERSION build $BUILD, $CONFIG)"

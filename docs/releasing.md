@@ -34,7 +34,35 @@ signature then names your team in every release, so macOS knows each
 update as the same app: a Keychain item drift was allowed to read (the
 update token, below) stays allowed after an update. With no Developer
 ID the release is signed ad hoc, and macOS asks again after each update.
-The release is not notarized.
+
+A Developer ID signature carries the hardened runtime and a secure
+timestamp on every executable, which notarization requires. Ad hoc
+builds (`make app`, `make check`) are signed as before.
+
+## Once: notary credentials
+
+A Developer ID release is notarized: `make release` sends a zip of the
+signed app to Apple's notary service, waits for it to be accepted, and
+staples the ticket to the app before zipping the release. Gatekeeper
+then opens a downloaded drift without a warning, offline too.
+
+The notary service signs in with an app-specific password, which
+`notarytool` keeps in your Keychain. Make one at
+[account.apple.com](https://account.apple.com) (Sign-In and Security,
+App-Specific Passwords), then:
+
+```bash
+xcrun notarytool store-credentials drift-notary --apple-id <your Apple ID> --team-id <your team ID>
+```
+
+It asks for the password and checks it with Apple. The team ID is the
+one in parentheses in `security find-identity -v -p codesigning`.
+`DRIFT_NOTARY_PROFILE` names another profile. `DRIFT_NOTARIZE=0`
+builds a release that is not notarized, for this Mac only.
+
+If Apple refuses the app, `make release` prints Apple's log and stops.
+After stapling it runs `spctl --assess`, which must say
+`source=Notarized Developer ID`.
 
 ## Each release
 
@@ -63,6 +91,7 @@ make publish
 
 `make release` builds `dist/drift-<version>.zip` and `dist/drift.json`
 from the commit you are on and refuses a working tree with changes.
+Notarizing usually takes a few minutes of it.
 `make publish` creates the GitHub release `v<version>` with both files,
 using `gh`. Installed copies see it within a day, or at once with
 drift > Check for Updates.
@@ -88,8 +117,10 @@ built before there is a key, never updates.
 
 ## A private repository
 
-The feed goes through GitHub's API, so a private repository works with
-a token that can read its releases:
+The repository is public, so drift needs no token to see its releases.
+The token still works, for a fork or a feed kept private: the feed goes
+through GitHub's API, so a private repository works with a token that
+can read its releases:
 
 ```bash
 security add-generic-password -s com.brettbergin.drift.update-token -a github -w
