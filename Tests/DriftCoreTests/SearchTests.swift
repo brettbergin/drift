@@ -111,6 +111,53 @@ struct SearchTests {
         #expect(try String(contentsOfFile: folder.path + "/a.txt", encoding: .utf8).contains("pin"))
     }
 
+    @Test("A replace leaves out the files and the matches it is told to")
+    func replacingButFor() throws {
+        let folder = try sample()
+        let workspace = try open(folder)
+        let done = try workspace.replace(
+            SearchQuery(pattern: "needle", replacement: "pin"),
+            leaving: [
+                SearchLeftOut(path: "src/b.rs"),
+                SearchLeftOut(path: "a.txt", hits: [SearchLeftOut.Hit(line: 2, column: 0)]),
+            ]
+        )
+        #expect(done.files == ["a.txt"])
+        #expect(done.replacements == 2)
+        #expect(done.skipped.isEmpty)
+        #expect(try String(contentsOfFile: folder.path + "/a.txt", encoding: .utf8) == "first pin\nnothing\nNeedle and pin\n")
+        #expect(try String(contentsOfFile: folder.path + "/src/b.rs", encoding: .utf8) == "fn needle() {}\n")
+    }
+
+    @Test("A replace can be put back, once, and a file changed since is left alone and named")
+    func undoing() throws {
+        let folder = try sample()
+        let workspace = try open(folder)
+        let done = try workspace.replace(SearchQuery(pattern: "needle", caseSensitive: true, replacement: "pin"))
+        let undo = try #require(done.undo)
+        try "changed since\n".write(toFile: folder.path + "/src/b.rs", atomically: true, encoding: .utf8)
+        let back = try workspace.undoReplace(undo)
+        #expect(back.files == ["a.txt"])
+        #expect(back.changed == ["src/b.rs"])
+        #expect(back.skipped.isEmpty && back.failed.isEmpty)
+        #expect(try String(contentsOfFile: folder.path + "/a.txt", encoding: .utf8) == "first needle\nnothing\nNeedle and needle\n")
+        #expect(try String(contentsOfFile: folder.path + "/src/b.rs", encoding: .utf8) == "changed since\n")
+        #expect(throws: EngineError.self) { try workspace.undoReplace(undo) }
+        // A replace that wrote nothing has nothing to put back.
+        #expect(try workspace.replace(SearchQuery(pattern: "nowhere", replacement: "x")).undo == nil)
+    }
+
+    @Test("A search says which of its files have changed since it searched them")
+    func stale() throws {
+        let folder = try sample()
+        let workspace = try open(folder)
+        let search = try workspace.search(SearchQuery(pattern: "needle"))
+        try search.wait()
+        #expect(try search.stale().isEmpty)
+        try "no more\n".write(toFile: folder.path + "/src/b.rs", atomically: true, encoding: .utf8)
+        #expect(try search.stale() == ["src/b.rs"])
+    }
+
     @Test("A file open with unsaved changes is left alone, and one open and unchanged is read again")
     func replacingAroundOpenDocuments() throws {
         let folder = try sample()

@@ -144,4 +144,107 @@ struct SearchResultsTests {
         results.add(progress(two))
         #expect(results.paths == ["a.txt", "src/b.rs"])
     }
+
+    // MARK: Left out of a replace
+
+    @Test("A match is left out of a replace, or taken back in, by its row; the counts and the summary follow")
+    func leavingOutAMatch() {
+        var results = SearchResults()
+        results.add(progress(two))
+        #expect(results.leftOutCount == 0)
+        #expect(results.leaving.isEmpty)
+        results.toggleLeftOut(2)
+        #expect(results.isLeftOut(row: 2))
+        #expect(!results.isLeftOut(row: 1) && !results.isLeftOut(row: 0))
+        #expect(results.leftOutCount == 1)
+        #expect(results.replaceCount == 2)
+        #expect(results.replaceFileCount == 2)
+        #expect(results.keptCount(in: "a.txt") == 1)
+        #expect(results.summary == "3 results in 2 files, 1 left out")
+        #expect(results.leaving == [SearchLeftOut(path: "a.txt", hits: [SearchLeftOut.Hit(line: 4, column: 2)])])
+        results.toggleLeftOut(2)
+        #expect(!results.isLeftOut(row: 2))
+        #expect(results.summary == "3 results in 2 files")
+    }
+
+    @Test("A file's row leaves out every match of the file, and brings them all back")
+    func leavingOutAFile() {
+        var results = SearchResults()
+        results.add(progress(two))
+        results.toggleLeftOut(0)
+        #expect(results.isLeftOut(row: 0) && results.isLeftOut(row: 1) && results.isLeftOut(row: 2))
+        #expect(!results.isLeftOut(row: 3))
+        #expect(results.replaceCount == 1)
+        #expect(results.replaceFileCount == 1)
+        #expect(results.leaving == [SearchLeftOut(path: "a.txt")], "a file left out whole is named, not its matches")
+        // One taken back in: the file is no longer left out whole, and
+        // its row then leaves the rest out again.
+        results.toggleLeftOut(1)
+        #expect(!results.isLeftOut(row: 0))
+        #expect(results.leaving == [SearchLeftOut(path: "a.txt", hits: [SearchLeftOut.Hit(line: 4, column: 2)])])
+        results.toggleLeftOut(0)
+        #expect(results.isLeftOut(row: 0) && results.isLeftOut(row: 1))
+        results.toggleLeftOut(0)
+        #expect(results.leftOutCount == 0)
+    }
+
+    @Test("What is left out stays left out while a file's matches are put away, and a new search starts with nothing left out")
+    func leftOutAndCollapsed() {
+        var results = SearchResults()
+        results.add(progress(two))
+        results.toggleLeftOut(1)
+        results.toggle(0)
+        #expect(results.leftOutCount == 1)
+        results.toggle(0)
+        #expect(results.isLeftOut(row: 1))
+        // Put away, the file's row still leaves all of it out.
+        results.toggle(0)
+        results.toggleLeftOut(0)
+        #expect(results.replaceCount == 1)
+        results.reset()
+        #expect(results.leftOut.isEmpty)
+    }
+
+    @Test("What was left out can be handed to the same search asked again; a place with no match counts for nothing")
+    func carriedOver() {
+        var results = SearchResults()
+        results.leaveOut([SearchPlace(path: "a.txt", line: 4, column: 2), SearchPlace(path: "gone.txt", line: 0, column: 0)])
+        results.add(progress(two))
+        #expect(results.isLeftOut(row: 2))
+        #expect(results.leftOutCount == 1)
+        #expect(results.leaving.map(\.path) == ["a.txt"])
+    }
+
+    // MARK: Out of date
+
+    @Test("The files that have changed since they were searched are kept, and whether that is news is said")
+    func stale() {
+        var results = SearchResults()
+        results.add(progress(two))
+        #expect(!results.isStale)
+        let step1 = results.markStale(["a.txt"])
+        #expect(step1)
+        #expect(results.isStale)
+        #expect(results.stale == ["a.txt"])
+        let again = results.markStale(["a.txt"])
+        #expect(!again, "nothing new")
+        let step2 = results.markStale([])
+        #expect(step2)
+        #expect(!results.isStale)
+    }
+
+    @Test("A change in a file that is not listed makes the list out of date too, and is news once")
+    func staleElsewhere() {
+        var results = SearchResults()
+        results.add(progress(two))
+        let first = results.markStale([], elsewhere: true)
+        #expect(first)
+        #expect(results.isStale)
+        #expect(results.stale.isEmpty)
+        let again = results.markStale([], elsewhere: true)
+        #expect(!again)
+        let gone = results.markStale([])
+        #expect(gone)
+        #expect(!results.isStale)
+    }
 }

@@ -26,6 +26,43 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
     public let replaceAllButton: ChipButton
     /// How the search went: "12 results in 3 files".
     public let summaryLabel = NSTextField(labelWithString: "")
+    /// What there is to say under the summary, and to do about it.
+    public let noticeLabel = NSTextField(labelWithString: "")
+    /// Looks again: beside the words that the results may be out of
+    /// date.
+    public let searchAgainButton: ChipButton
+    /// Puts back what the last Replace All wrote.
+    public let undoButton: ChipButton
+
+    /// What the row under the summary is for.
+    public enum Notice: Equatable, Sendable {
+        case none
+        /// Some file listed has changed since it was searched.
+        case stale
+        /// A replace has just been written, and can be put back.
+        case undo
+    }
+
+    /// What the row under the summary says and offers. With nothing
+    /// to say it takes no room.
+    public var notice: Notice = .none {
+        didSet {
+            guard notice != oldValue else { return }
+            layOutNotice()
+        }
+    }
+
+    private var noticeHeight: NSLayoutConstraint?
+    private var noticeGap: NSLayoutConstraint?
+
+    private func layOutNotice() {
+        noticeLabel.stringValue = notice == .stale ? SearchResults.staleNotice : ""
+        noticeLabel.isHidden = notice != .stale
+        searchAgainButton.isHidden = notice != .stale
+        undoButton.isHidden = notice != .undo
+        noticeHeight?.constant = notice == .none ? 0 : theme.scaled(20)
+        noticeGap?.constant = notice == .none ? 0 : 4
+    }
     /// What was found.
     public let list: SearchResultsView
     private let scroll = NSScrollView()
@@ -34,6 +71,17 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
     var onChange: (() -> Void)?
     /// Replace every match.
     var onReplaceAll: (() -> Void)?
+    /// Look again for what the list's results are for.
+    var onSearchAgain: (() -> Void)?
+    /// Put back what the last Replace All wrote.
+    var onUndo: (() -> Void)?
+    /// The up arrow in the search field, or with false the down arrow:
+    /// what was looked for before this, or after. Says whether it put
+    /// anything in the field.
+    var onHistory: ((Bool) -> Bool)?
+    /// The keyboard is going into the list: what is in the field has
+    /// been looked for in earnest.
+    var onCommit: (() -> Void)?
     /// Give the editor the keyboard.
     var onLeave: (() -> Void)?
 
@@ -54,9 +102,14 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         summaryLabel.font = theme.mono(11)
         summaryLabel.textColor = theme.statusText
         summaryHeight?.constant = theme.scaled(14)
+        noticeLabel.font = theme.mono(11)
+        noticeLabel.textColor = theme.text.withAlphaComponent(0.86)
+        layOutNotice()
     }
 
-    private var chips: [ChipButton] { [caseButton, wordButton, regexButton, replaceAllButton] }
+    private var chips: [ChipButton] {
+        [caseButton, wordButton, regexButton, replaceAllButton, searchAgainButton, undoButton]
+    }
 
     public init(theme: EditorTheme) {
         self.theme = theme
@@ -67,6 +120,8 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         wordButton = ChipButton("W", isSwitch: true, tip: "Whole Word", theme: theme)
         regexButton = ChipButton(".*", isSwitch: true, tip: "Regular Expression", theme: theme)
         replaceAllButton = ChipButton("Replace All", theme: theme)
+        searchAgainButton = ChipButton("Search Again", theme: theme)
+        undoButton = ChipButton("Undo Replace", tip: "Undo Replace in Files", theme: theme)
         list = SearchResultsView(theme: theme)
         super.init(frame: .zero)
 
@@ -82,13 +137,19 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         scroll.scrollerStyle = .overlay
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [findBox, replaceBox, filesBox, summaryLabel, scroll] { addSubview(view) }
+        noticeLabel.lineBreakMode = .byTruncatingTail
+        noticeLabel.translatesAutoresizingMaskIntoConstraints = false
+        noticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        for view in [findBox, replaceBox, filesBox, summaryLabel, noticeLabel, scroll] { addSubview(view) }
         for chip in chips {
             addSubview(chip)
             chip.target = self
         }
         for chip in [caseButton, wordButton, regexButton] { chip.action = #selector(optionPressed(_:)) }
         replaceAllButton.action = #selector(replaceAllPressed(_:))
+        searchAgainButton.action = #selector(searchAgainPressed(_:))
+        undoButton.action = #selector(undoPressed(_:))
         for field in [field, replaceField, filesField] { field.delegate = self }
         // Tab goes down the fields and round.
         field.nextKeyView = replaceField
@@ -98,6 +159,12 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         let edge: CGFloat = 10
         let summaryHeight = summaryLabel.heightAnchor.constraint(equalToConstant: 14)
         self.summaryHeight = summaryHeight
+        // The row under the summary: words on the left, what to do
+        // about them on the right. No room while there is nothing.
+        let noticeHeight = noticeLabel.heightAnchor.constraint(equalToConstant: 0)
+        let noticeGap = noticeLabel.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 0)
+        self.noticeHeight = noticeHeight
+        self.noticeGap = noticeGap
         restyleSummary()
         NSLayoutConstraint.activate([
             findBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
@@ -125,7 +192,16 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
             summaryHeight,
 
-            scroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 4),
+            noticeGap,
+            noticeHeight,
+            noticeLabel.leadingAnchor.constraint(equalTo: summaryLabel.leadingAnchor),
+            searchAgainButton.leadingAnchor.constraint(greaterThanOrEqualTo: noticeLabel.trailingAnchor, constant: 6),
+            searchAgainButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            searchAgainButton.centerYAnchor.constraint(equalTo: noticeLabel.centerYAnchor),
+            undoButton.leadingAnchor.constraint(equalTo: summaryLabel.leadingAnchor),
+            undoButton.centerYAnchor.constraint(equalTo: noticeLabel.centerYAnchor),
+
+            scroll.topAnchor.constraint(equalTo: noticeLabel.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -147,6 +223,7 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
 
     /// Puts the keyboard in the list, on its first match.
     func enterList() {
+        onCommit?()
         guard !list.results.rows.isEmpty else { return }
         window?.makeFirstResponder(list)
         if list.results.selection == nil {
@@ -167,14 +244,29 @@ public final class SearchPanelView: NSView, NSTextFieldDelegate {
         onReplaceAll?()
     }
 
+    @objc private func searchAgainPressed(_: Any?) {
+        onSearchAgain?()
+    }
+
+    @objc private func undoPressed(_: Any?) {
+        onUndo?()
+    }
+
     public func controlTextDidChange(_: Notification) {
         onChange?()
     }
 
     /// Return and the down arrow go into the list; Escape gives the
-    /// editor the keyboard.
-    public func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch NSStringFromSelector(selector) {
+    /// editor the keyboard. In the search field the up arrow steps
+    /// back through what was looked for before, and the down arrow
+    /// comes forward again before it goes into the list.
+    public func control(_ control: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+        let name = NSStringFromSelector(selector)
+        if name == "moveUp:" || name == "moveDown:", control === field,
+           !field.stringValue.contains(where: \.isNewline), onHistory?(name == "moveUp:") == true {
+            return true
+        }
+        switch name {
         case "insertNewline:", "moveDown:":
             enterList()
             return true

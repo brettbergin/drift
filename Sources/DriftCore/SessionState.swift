@@ -157,6 +157,94 @@ extension Session {
         }
     }
 
+    /// What a window's search panel was asking for, as the session
+    /// keeps it: the fields as they were typed, and the options.
+    public struct Search: Codable, Equatable, Sendable {
+        public var pattern: String
+        public var regex: Bool
+        public var caseSensitive: Bool
+        public var wholeWord: Bool
+        /// What was in the replace field; nil for nothing.
+        public var replacement: String?
+        /// What was in the files field, globs and commas as typed; nil
+        /// for nothing.
+        public var files: String?
+
+        public init(
+            pattern: String, regex: Bool = false, caseSensitive: Bool = false, wholeWord: Bool = false,
+            replacement: String? = nil, files: String? = nil
+        ) {
+            self.pattern = pattern
+            self.regex = regex
+            self.caseSensitive = caseSensitive
+            self.wholeWord = wholeWord
+            self.replacement = replacement
+            self.files = files
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case pattern
+            case regex
+            case caseSensitive
+            case wholeWord
+            case replacement
+            case files
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            pattern = try container.decode(String.self, forKey: .pattern)
+            // Nothing to look for is nothing to bring back.
+            guard !pattern.isEmpty else {
+                throw DecodingError.dataCorruptedError(forKey: .pattern, in: container, debugDescription: "nothing to look for")
+            }
+            // What it does not say, or says in nonsense, is as a new
+            // panel has it.
+            func flag(_ key: CodingKeys) -> Bool {
+                ((try? container.decodeIfPresent(Bool.self, forKey: key)) ?? nil) ?? false
+            }
+            func text(_ key: CodingKeys) -> String? {
+                ((try? container.decodeIfPresent(String.self, forKey: key)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+            }
+            regex = flag(.regex)
+            caseSensitive = flag(.caseSensitive)
+            wholeWord = flag(.wholeWord)
+            replacement = text(.replacement)
+            files = text(.files)
+        }
+    }
+
+    /// What had been looked for, as the session keeps it: by the find
+    /// bars and by the search panels, each oldest first. It is the
+    /// whole app's, not a window's.
+    public struct History: Codable, Equatable, Sendable {
+        public var find: [String]
+        public var search: [String]
+
+        public init(find: [String] = [], search: [String] = []) {
+            self.find = find
+            self.search = search
+        }
+
+        public var isEmpty: Bool { find.isEmpty && search.isEmpty }
+
+        private enum CodingKeys: String, CodingKey {
+            case find
+            case search
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            // Either that cannot be read costs itself. The file is
+            // outside input: no more of each than a history keeps.
+            func list(_ key: CodingKeys) -> [String] {
+                SearchHistory(((try? container.decodeIfPresent([String].self, forKey: key)) ?? nil) ?? []).entries
+            }
+            find = list(.find)
+            search = list(.search)
+        }
+    }
+
     /// Pins in `engine` what this session had pinned, in the order of
     /// their slots, so each comes back in the slot it had when the
     /// engine has none. A pattern that is not one is left out.

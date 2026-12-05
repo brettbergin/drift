@@ -91,6 +91,10 @@ pub const MARK_INFO: u8 = 12;
 /// The kind of mark on text a language server has a suggestion for.
 pub const MARK_HINT: u8 = 13;
 
+/// The kind of mark on what a find is kept to: what was selected when
+/// Find in Selection was turned on, as edits have since moved it.
+pub const MARK_KEPT: u8 = 14;
+
 /// A line no fold starts on ([`ViewLine::fold`]).
 pub const FOLD_NONE: u8 = 0;
 /// A line something could be folded under.

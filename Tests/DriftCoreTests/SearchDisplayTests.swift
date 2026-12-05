@@ -113,11 +113,60 @@ struct SearchDisplayTests {
         ]))
         let asked = results.replaceQuestion(pattern: "needle", replacement: "pin")
         #expect(asked.message == "Replace 3 results in 2 files?")
-        #expect(asked.detail == "Every \"needle\" becomes \"pin\". The files are written at once; this cannot be undone from here.")
+        #expect(
+            asked.detail == "Every \"needle\" becomes \"pin\". The files are written at once; "
+                + "Undo Replace in Files puts them back while they are as the replace left them."
+        )
         var one = SearchResults()
         one.add(progress([SearchFile(path: "a.txt", hits: [hit("needle", at: 0, length: 6)])]))
         #expect(one.replaceQuestion(pattern: "needle", replacement: "").message == "Replace 1 result in 1 file?")
         #expect(one.replaceQuestion(pattern: "needle", replacement: "").detail.hasPrefix("Every \"needle\" is removed."))
+    }
+
+    @Test("What is left out of a replace is not in the question's count, and the question says so")
+    func questionLeavingOut() {
+        var results = SearchResults()
+        results.add(progress([
+            SearchFile(path: "a.txt", hits: [hit("needle", at: 0, length: 6), hit("a needle", at: 2, length: 6)]),
+            SearchFile(path: "b.txt", hits: [hit("needle", at: 0, length: 6)]),
+        ]))
+        results.toggleLeftOut(1)
+        results.toggleLeftOut(3)
+        let asked = results.replaceQuestion(pattern: "needle", replacement: "pin")
+        #expect(asked.message == "Replace 1 result in 1 file?")
+        #expect(asked.detail.hasPrefix("Every \"needle\" becomes \"pin\", but for the 2 left out."))
+        var many = SearchResults()
+        many.add(progress([SearchFile(path: "a.txt", hits: [hit("needle", at: 0, length: 6)])], truncated: true))
+        many.toggleLeftOut(0)
+        #expect(many.replaceQuestion(pattern: "needle", replacement: "pin").detail.hasSuffix("all of them are replaced but those left out."))
+    }
+
+    @Test("After an undo of a replace across files, one line says what was put back and the rest names what was left")
+    func undone() throws {
+        func decoded(_ json: String) throws -> UndoOutcome {
+            try JSONDecoder().decode(UndoOutcome.self, from: Data(json.utf8))
+        }
+        let all = try decoded(#"{"files": ["a.txt", "b.txt"], "skipped": [], "changed": [], "failed": [], "reloaded": []}"#)
+        #expect(all.summary == "Put back 2 files")
+        #expect(all.problems == nil)
+        let some = try decoded(
+            #"{"files": ["a.txt"], "skipped": ["b.txt"], "changed": ["c.txt"], "failed": [{"path": "d.txt", "why": "no"}], "reloaded": []}"#
+        )
+        #expect(some.summary == "Put back 1 file; 3 files were left")
+        #expect(some.problems == """
+        Changed since the replace, or gone, and left alone:
+        c.txt
+
+        Open with unsaved changes, and left alone:
+        b.txt
+
+        Could not be written:
+        d.txt (no)
+        """)
+        let none = try decoded(#"{"files": [], "skipped": [], "changed": ["c.txt"], "failed": [], "reloaded": []}"#)
+        #expect(none.summary == "Nothing put back; 1 file was left")
+        let nothing = try decoded(#"{"files": [], "skipped": [], "changed": [], "failed": [], "reloaded": []}"#)
+        #expect(nothing.summary == "Nothing to put back")
     }
 
     @Test("A search that stopped at its limit says the replace goes further than the list")
