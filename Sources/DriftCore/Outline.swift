@@ -15,13 +15,25 @@ public struct OutlineSymbol: Decodable, Equatable, Sendable {
     /// Where its name starts.
     public var line: UInt64
     public var column: UInt64
+    /// Where all of it starts: its first word, which may come before
+    /// its name (`pub fn`, `class`).
+    public var start: TextPosition
+    /// Just after the last of it. A heading's is its section's: up to
+    /// the next heading as high or higher.
+    public var end: TextPosition
 
-    public init(name: String, kind: String, depth: Int, line: UInt64, column: UInt64) {
+    /// A thing given no `start` or `end` is only its name's place.
+    public init(
+        name: String, kind: String, depth: Int, line: UInt64, column: UInt64,
+        start: TextPosition? = nil, end: TextPosition? = nil
+    ) {
         self.name = name
         self.kind = kind
         self.depth = depth
         self.line = line
         self.column = column
+        self.start = start ?? TextPosition(line: line, column: column)
+        self.end = end ?? TextPosition(line: line, column: column)
     }
 
     public var position: TextPosition { TextPosition(line: line, column: column) }

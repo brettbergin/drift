@@ -18,10 +18,21 @@ struct OutlineTests {
     @Test("A document's outline is what it defines, with where each thing is and how deep")
     func outline() throws {
         let symbols = try document(python, language: "python").outline()
-        #expect(symbols == [
-            OutlineSymbol(name: "Greeter", kind: "class", depth: 0, line: 0, column: 6),
-            OutlineSymbol(name: "greet", kind: "function", depth: 1, line: 1, column: 8),
-            OutlineSymbol(name: "main", kind: "function", depth: 0, line: 4, column: 4),
+        #expect(symbols.map { [$0.name, $0.kind] } == [["Greeter", "class"], ["greet", "function"], ["main", "function"]])
+        #expect(symbols.map(\.depth) == [0, 1, 0])
+        #expect(symbols.map(\.position) == [
+            TextPosition(line: 0, column: 6), TextPosition(line: 1, column: 8), TextPosition(line: 4, column: 4),
+        ])
+    }
+
+    @Test("Each thing says where all of it starts and ends: from its first word to its last")
+    func extent() throws {
+        let symbols = try document(python, language: "python").outline()
+        #expect(symbols.map(\.start) == [
+            TextPosition(line: 0, column: 0), TextPosition(line: 1, column: 4), TextPosition(line: 4, column: 0),
+        ])
+        #expect(symbols.map(\.end) == [
+            TextPosition(line: 2, column: 12), TextPosition(line: 2, column: 12), TextPosition(line: 5, column: 8),
         ])
     }
 
