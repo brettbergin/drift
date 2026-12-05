@@ -196,6 +196,41 @@ struct ThemeOverridesTests {
         #expect(mocha.color(for: .comment, overrides: overrides) == mocha.color(for: .comment))
     }
 
+    @Test("A parameter is the color of a variable, whatever that has been made, unless it is given its own")
+    func parameterColor() {
+        #expect(mocha.color(for: .parameter, overrides: ThemeOverrides()) == mocha.foreground)
+        let variable = overrides("[syntax]\nvariable = \"#00ff00\"\n")
+        #expect(variable.diagnostics.isEmpty)
+        #expect(mocha.color(for: .parameter, overrides: variable) == RGBColor(hex: "#00ff00"))
+        let both = overrides("[syntax]\nvariable = \"#00ff00\"\nparameter = 3\n")
+        #expect(both.diagnostics.isEmpty)
+        #expect(mocha.color(for: .parameter, overrides: both) == mocha.palette[3])
+        #expect(mocha.color(for: .variable, overrides: both) == RGBColor(hex: "#00ff00"))
+    }
+
+    @Test("Which roles are slanted can be said too")
+    func slant() {
+        let none = ThemeOverrides()
+        #expect(none.isItalic(.parameter) && none.isItalic(.emphasis))
+        #expect(!none.isItalic(.comment))
+        let said = overrides("""
+        [italic]
+        parameter = false
+        comment = true
+        keyword = "yes"
+        nonsense = true
+        """)
+        #expect(!said.isItalic(.parameter), "a parameter upright")
+        #expect(said.isItalic(.comment), "and comments slanted")
+        #expect(said.isItalic(.emphasis), "the rest as they were")
+        #expect(!said.isItalic(.keyword))
+        #expect(said.diagnostics == [
+            ThemeOverrides.Diagnostic(line: 4, message: "italic.keyword is true or false"),
+            ThemeOverrides.Diagnostic(line: 5, message: "there is no role named nonsense"),
+        ])
+        #expect(said != none)
+    }
+
     @Test("docs/theme.md lists every role, and no others")
     func documented() throws {
         let text = try String(contentsOf: Packs.root.appendingPathComponent("docs/theme.md"), encoding: .utf8)

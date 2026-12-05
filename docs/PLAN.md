@@ -1278,7 +1278,7 @@ Done, each with tests written first:
   Markdown, a script in HTML) are colored in place.
 - Detection by file name, extension, `#!` line, modeline, and first
   line; View > Set Language... overrides it for a document.
-- Colors from the Ghostty theme, nineteen roles, any of them changed in
+- Colors from the Ghostty theme, twenty roles, any of them changed in
   `~/.config/drift/theme.toml` ([theme.md](theme.md)). Text no pack
   knows gets strings, numbers, comments, and brackets.
 - Parsing that does not hold up typing (section 7.3).
@@ -1320,17 +1320,24 @@ Done, each with tests written first:
   the parameter's color whatever the name looks like (`MAX_SIZE` as a
   parameter is not a constant), and the same name outside is not.
   Python, JavaScript, TypeScript, TSX, and Rust have one; Python's and
-  Rust's are drift's own, their grammars having none. A parameter is
-  painted as a variable, as a language server's are. Only what is in
+  Rust's are drift's own, their grammars having none. Only what is in
   some scope, within 16 KB above what is on screen, is looked at.
+- A parameter has a role of its own, the twentieth: what a pack
+  captures as `variable.parameter` and what a language server calls a
+  `parameter` are it (one a server says is not to be changed is still
+  a constant). It is a variable's color, slanted: in the font's italic
+  if it has one, and otherwise in the font leaned over, each character
+  as wide as it was. `theme.toml` gives it a color of its own under
+  `[syntax]`, and says which roles slant under `[italic]`. The packs'
+  snapshots changed where a parameter is declared or used, and
+  nowhere else; each was read.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
   is in it unfolded. A file read again from disk comes back unfolded.
-- **A parameter has no role of its own**, so a theme cannot color one
-  apart from any other variable; locals show only where a name's
-  spelling would have made it something else.
+- **Code in a hover or a completion's notes is colored but not
+  slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1392,12 +1399,55 @@ Done, each with tests written first unless its commit says otherwise:
   start to first output of `echo hi` through zsh, median of 15: 25 ms
   through a login shell and 3 ms now with this machine's own startup
   files; 513 ms and 3 ms with a `.zprofile` that takes half a second.
+- The tree does things to files. A right click on a row offers New
+  File, New Folder, Rename..., and Move to Trash, and below the rows
+  the first two for the folder itself; with the keyboard in the tree
+  F2 renames and Cmd+Delete moves to the Trash, and Return still
+  opens ([keys.md](keys.md)). The four are commands as well
+  (`tree.*`), with no keys of their own, acting on the tree's
+  selection, which is the file being looked at. A new file or folder
+  is made as `untitled` and its name asked in a field over its row;
+  named, a file opens. A row dragged onto a folder moves into it (onto
+  a file, into that file's folder; below the rows, into the folder
+  itself), a file dragged in from Finder is copied in, and a row
+  dragged out of drift is offered as a copy only, so that a file never
+  leaves its folder by being dropped somewhere.
+- What that may not do is `TreeFiles`'s to say (DriftCore), for paths
+  from the folder's root: a name is something, with no slash, and not
+  `.` or `..`; nothing is made, moved, or renamed outside the folder,
+  not through a link in it that leads out either; a folder does not
+  go into itself; and nothing that is there is written over. That last
+  is a question: asked, and answered yes, what was in the way goes to
+  the Trash first. Move to Trash asks first and goes through the
+  Trash; nothing is removed any other way. A file open with changes
+  not saved is never replaced: the window says to save or close it.
+- A document follows its file. The shell moves the file and tells
+  the engine (`doc.moved`, a file or a folder): every document open on
+  it, or in it, is the same document at the new path, with its unsaved
+  text, its undo history, and its cursors; nothing is read or
+  written. It is another document to its language server (closed as
+  one, opened as the other) and another language if its new name says
+  so, and its tab says the new name in every window that has it. A
+  trashed file's tab closes unless it has changes not saved, in which
+  case it stays, with its text; the window stays, on an empty
+  document if that was all it had.
 
 Still owed:
 - **Detectors declared by packs.** Each kind of project is a detector
   written in Rust; a pack cannot add one.
-- **The tree only opens files.** No new file, rename, move, or delete
-  from it, and nothing can be dragged into or out of it.
+- **One row at a time in the tree.** There is no selecting several
+  rows to move or trash together, no Duplicate, no Reveal in Finder,
+  and no undo of a rename or a move (the Trash's Put Back undoes a
+  trashing). Go > Back passes over a place in a file renamed since,
+  and Open Recent forgets a file that was renamed.
+- **The tree's menu and its drags were not tried by hand.** The
+  running app could not be sent a right click or a drag (nothing here
+  has permission to send it input), so the menu was never seen open,
+  and no row was dragged with a mouse, to a folder, from Finder, or
+  out to it. Tests bring the menu up by asking the tree for it and
+  hand a drop its paths. Seen in the app, through the commands: the
+  name field over its row for Rename File... and for New File in
+  Folder, the new file on disk, and the question before the Trash.
 - **A tab cannot be dragged out to a window of its own**, onto the
   desktop; only to a window that is there.
 - **A task is not a terminal.** It is typed to a line at a time, with
@@ -1521,6 +1571,11 @@ section 7.9 says how each is built:
   request.
 - The preview's budget in `make bench`.
 - The spike's code is gone: its extension, its probe, its scripts.
+- Open in Full Window looks for a window already on the file's folder
+  (any window of the IDE whose folder holds the file, as a file from
+  Finder does): the file becomes a tab of that window, with what was
+  typed and not saved, and the Quick Edit window closes. With no such
+  window it becomes the project's window itself, as before.
 
 Checked with a debug build registered on this Mac and unregistered
 after (`qlmanage -p`, which is macOS's own Quick Look, with the app
@@ -1549,8 +1604,6 @@ Still owed:
 - **A preview asked for in the same second its app starts failed
   once**: macOS was still taking the app in and killed the plug-in.
   The next preview was fine.
-- **Open in Full Window does not look for a window already on the
-  project**: there are then two.
 - **`.ts` files and files with no extension are not previewed**, by
   the choices in section 7.9, which are yours to change.
 - **A second copy of the packs and grammars** rides in the

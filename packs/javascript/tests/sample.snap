@@ -25,13 +25,13 @@ class Greeter extends Base {
   greet(name) {
   ^^^^^ function
        ^ punctuation
-        ^^^^ variable
+        ^^^^ parameter
             ^ punctuation
               ^ punctuation
     if (name === null) {
     ^^ keyword
        ^ punctuation
-        ^^^^ variable
+        ^^^^ parameter
              ^^^ operator
                  ^^^^ constant
                      ^ punctuation
@@ -46,7 +46,7 @@ class Greeter extends Base {
     ^^^^^^ keyword
            ^^^^^^^ string
                   ^^ operator
-                    ^^^^ variable
+                    ^^^^ parameter
                         ^ operator
                          ^^ escape
                            ^ string
@@ -114,16 +114,16 @@ function scale(value, MAX_SIZE) {
 ^^^^^^^^ keyword
          ^^^^^ function
               ^ punctuation
-               ^^^^^ variable
+               ^^^^^ parameter
                     ^ punctuation
-                      ^^^^^^^^ variable
+                      ^^^^^^^^ parameter
                               ^ punctuation
                                 ^ punctuation
   return value * MAX_SIZE;
   ^^^^^^ keyword
-         ^^^^^ variable
+         ^^^^^ parameter
                ^ operator
-                 ^^^^^^^^ variable
+                 ^^^^^^^^ parameter
                          ^ punctuation
 }
 ^ punctuation

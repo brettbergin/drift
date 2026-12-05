@@ -201,6 +201,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case cursorSetRange = "cursor.set_range"
     case docClose = "doc.close"
     case docInfo = "doc.info"
+    case docMoved = "doc.moved"
     case docNew = "doc.new"
     case docOpen = "doc.open"
     case docReload = "doc.reload"
