@@ -47,6 +47,9 @@ struct ServerNavigationTests {
             Issue.record("asked \"\(question.message)\", which no test said to expect")
             return false
         }
+        // The folder's names are gathered: until they have been, a
+        // name the folder is asked for is waited for, not given up on.
+        try controller.workspace?.finishIndexingSymbols()
         controller.openFile("a.demo")
         #expect(try controller.servers.waitForEvents(timeout: 10) { events in
             events.contains { if case .server(_, _, .running, _) = $0 { true } else { false } }
