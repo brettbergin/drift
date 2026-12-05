@@ -69,8 +69,9 @@ typedef struct {
 typedef struct {
     uint32_t start; // UTF-16 units from the start of the line
     uint32_t end;   // UTF-16 units from the start of the line
-    uint8_t kind;   // why: DRIFT_MARK_BRACKET, DRIFT_MARK_FOUND, a pin, or
-                    // one of the kinds from DRIFT_MARK_ERROR
+    uint8_t kind;   // why: DRIFT_MARK_BRACKET, DRIFT_MARK_FOUND, a pin,
+                    // one of the kinds from DRIFT_MARK_ERROR, or
+                    // DRIFT_MARK_KEPT
 } DriftMark;
 
 // The bracket by the caret, or its partner.
@@ -86,6 +87,9 @@ typedef struct {
 #define DRIFT_MARK_WARNING 11
 #define DRIFT_MARK_INFO 12
 #define DRIFT_MARK_HINT 13
+// What a find is kept to (find.within): what was selected when Find in
+// Selection was turned on. It lies under the other kinds.
+#define DRIFT_MARK_KEPT 14
 
 // One line to draw, or one slice of a line.
 typedef struct {
