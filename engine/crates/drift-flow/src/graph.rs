@@ -292,11 +292,12 @@ fn joined(folder: &str, relative: &str) -> Option<String> {
 /// is: by the way `family` names modules. None if that cannot be told
 /// (a family whose imports are not known, a name a build tool makes
 /// up); empty if it is outside the folder.
-fn modules(
+fn modules<'a>(
     family: &str,
     from: &str,
     module: &str,
-    paths: &HashMap<&str, usize>,
+    paths: &HashMap<&'a str, usize>,
+    tails: &HashMap<&'a str, Vec<(&'a str, usize)>>,
 ) -> Option<Vec<usize>> {
     let file = |path: &str| paths.get(path).copied();
     match family {
@@ -325,8 +326,13 @@ fn modules(
                 return Some(vec![found]);
             }
             let ends = [format!("/{dotted}.py"), format!("/{dotted}/__init__.py")];
-            let mut found: Vec<usize> = paths
-                .iter()
+            // Only a file whose own name, or whose package's, is the
+            // module's last can end so: the rest are not gone through.
+            let last = dotted.rsplit('/').next().unwrap_or(&dotted);
+            let mut found: Vec<usize> = tails
+                .get(last)
+                .into_iter()
+                .flatten()
                 .filter(|(path, _)| ends.iter().any(|end| path.ends_with(end.as_str())))
                 .map(|(_, file)| *file)
                 .collect();
@@ -466,10 +472,24 @@ impl<'a> Map<'a> {
             .enumerate()
             .map(|(file, read)| (read.path.as_str(), file))
             .collect();
+        // The Python files by the name a module would know each by:
+        // its own, or its folder's if it is a package's `__init__.py`.
+        let mut tails: HashMap<&str, Vec<(&str, usize)>> = HashMap::new();
+        for (path, file) in &paths {
+            let tail = match path.strip_suffix("/__init__.py") {
+                Some(package) => Some(package),
+                None => path.strip_suffix(".py"),
+            };
+            if let Some(tail) = tail {
+                let name = tail.rsplit('/').next().unwrap_or(tail);
+                tails.entry(name).or_default().push((path, *file));
+            }
+        }
         for read in files {
             let mut bound = HashMap::new();
             for import in &read.facts.imports {
-                let module = |module: &str| modules(&read.family, &read.path, module, &paths);
+                let module =
+                    |module: &str| modules(&read.family, &read.path, module, &paths, &tails);
                 // What is taken from a package may be a module of it.
                 let inner = import.name.as_deref().and_then(|name| {
                     let dot = if import.module.ends_with('.') {
