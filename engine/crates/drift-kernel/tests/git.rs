@@ -726,6 +726,104 @@ fn settling_a_conflict_by_taking_one_side_asks_first() {
     assert_eq!(fixture.short(), vec!["M  other.txt"]);
 }
 
+/// A merge that stops on `a.txt` with two conflicts, at its line 2 and
+/// its line 19.
+fn merge_that_stops_twice(fixture: &Fixture) {
+    fixture.write("a.txt", &twenty());
+    fixture.commit("twenty");
+    fixture.git(&["switch", "-q", "-c", "side"]);
+    fixture.write(
+        "a.txt",
+        &with_line(&with_line(&twenty(), 2, "theirs 2"), 19, "theirs 19"),
+    );
+    fixture.commit("theirs");
+    fixture.git(&["switch", "-q", "main"]);
+    fixture.write(
+        "a.txt",
+        &with_line(&with_line(&twenty(), 2, "ours 2"), 19, "ours 19"),
+    );
+    fixture.commit("ours");
+    assert!(
+        fixture
+            .try_git_in(&fixture.root(), &["merge", "-q", "side"])
+            .is_err()
+    );
+}
+
+#[test]
+fn the_conflicts_in_a_file_are_listed_with_both_sides_lines() {
+    let fixture = Fixture::new();
+    merge_that_stops_twice(&fixture);
+    let (mut engine, workspace) = fixture.engine();
+    let found = ask(
+        &mut engine,
+        "git.conflicts",
+        json!({"workspace": workspace, "path": "a.txt"}),
+    );
+    let regions = found["regions"].as_array().expect("regions");
+    assert_eq!(regions.len(), 2);
+    assert_eq!(regions[0]["start_line"], 1);
+    assert_eq!(regions[0]["end_line"], 5);
+    assert_eq!(regions[0]["ours"], json!(["ours 2\n"]));
+    assert_eq!(regions[0]["theirs"], json!(["theirs 2\n"]));
+    assert_eq!(regions[0]["ours_label"], "HEAD");
+    assert_eq!(regions[0]["theirs_label"], "side");
+    assert_eq!(regions[0]["base"], Value::Null);
+    assert_eq!(regions[1]["ours"], json!(["ours 19\n"]));
+}
+
+#[test]
+fn settling_one_conflict_by_taking_one_side_asks_first() {
+    let fixture = Fixture::new();
+    merge_that_stops_twice(&fixture);
+    let (mut engine, workspace) = fixture.engine();
+    let was = fixture.read("a.txt");
+    let args = json!({"workspace": workspace, "path": "a.txt", "region": 1, "take": "theirs"});
+    let (message, detail) = question(&mut engine, "git.resolve_region", args.clone());
+    assert_eq!(message, "Take their side of conflict 2 in a.txt?");
+    assert!(detail.contains("cannot be undone"), "{detail}");
+    assert!(detail.contains("ours 19"), "says which lines go: {detail}");
+    assert_eq!(fixture.read("a.txt"), was, "asked, nothing changed");
+
+    ask(&mut engine, "git.resolve_region", confirmed(args));
+    let now = fixture.read("a.txt");
+    assert!(
+        now.contains("theirs 19\nline 20\n") && !now.contains("ours 19"),
+        "{now}"
+    );
+    assert!(
+        now.contains("<<<<<<< HEAD\nours 2\n"),
+        "the other is left: {now}"
+    );
+    assert_eq!(fixture.short(), vec!["UU a.txt"], "a conflict is left");
+
+    // Both sides lose no line of either, and are not asked about. The
+    // last one settled stages the file.
+    let both = ask(
+        &mut engine,
+        "git.resolve_region",
+        json!({"workspace": workspace, "path": "a.txt", "region": 0, "take": "both"}),
+    );
+    assert!(both["confirm"].is_null(), "{both}");
+    assert_eq!(
+        fixture.read("a.txt"),
+        with_line(
+            &with_line(&twenty(), 19, "theirs 19"),
+            2,
+            "ours 2\ntheirs 2"
+        )
+    );
+    assert_eq!(fixture.short(), vec!["M  a.txt"]);
+
+    // There is no conflict left to number.
+    let (refused, _) = asked(
+        &mut engine,
+        "git.resolve_region",
+        json!({"workspace": workspace, "path": "a.txt", "region": 0, "take": "ours", "confirmed": true}),
+    );
+    assert!(refused.is_err(), "{refused:?}");
+}
+
 // Branches, history, worktrees, remotes.
 
 #[test]
@@ -1054,6 +1152,15 @@ fn a_command_that_is_missing_what_it_needs_is_refused_at_once() {
             "git.resolve",
             json!({"workspace": workspace, "path": "other.txt", "side": "both"}),
         ),
+        (
+            "git.resolve_region",
+            json!({"workspace": workspace, "path": "other.txt", "region": 0, "take": "mine"}),
+        ),
+        (
+            "git.resolve_region",
+            json!({"workspace": workspace, "path": "other.txt"}),
+        ),
+        ("git.conflicts", json!({"workspace": workspace})),
         (
             "git.worktree_add",
             json!({"workspace": workspace, "path": "/tmp/x"}),

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::conflict::{self, Conflicts, MARKER_SIZE, Take};
 use crate::diff::{Direction, FileDiff};
 use crate::log::{self, Commit};
 use crate::run::{Error, Git};
@@ -1006,6 +1007,68 @@ impl Repo {
         };
         self.run_on(&["checkout", side], &[path])?;
         self.run_on(&["add"], &[path]).map(drop)
+    }
+
+    /// How long the conflict markers git writes into `path` are: its
+    /// `conflict-marker-size` attribute, or seven.
+    fn marker_size(&self, path: &str) -> Done<usize> {
+        // With -z: the path, the attribute, and its value, each ended
+        // with a nul.
+        let printed = self.run_on(&["check-attr", "-z", "conflict-marker-size"], &[path])?;
+        Ok(printed
+            .split(|byte| *byte == 0)
+            .nth(2)
+            .and_then(|value| std::str::from_utf8(value).ok()?.parse().ok())
+            .filter(|size| *size > 0)
+            .unwrap_or(MARKER_SIZE))
+    }
+
+    fn working_file(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    /// The conflicts git marked in the file at `path`, as the file is
+    /// now. A file with none, or whose markers are not as git writes
+    /// them, has none.
+    pub fn conflicts(&self, path: &str) -> Done<Conflicts> {
+        let size = self.marker_size(path)?;
+        let text = std::fs::read(self.working_file(path))
+            .map_err(|error| Error::Refused(format!("{path} cannot be read: {error}")))?;
+        Ok(conflict::parse(&text, size))
+    }
+
+    /// Settles conflict `index` of `path` (from 0, as [`Repo::conflicts`]
+    /// lists them now) with the lines `take` says, and leaves every
+    /// other byte of the file as it is. When that was the last
+    /// conflict in a file git has as unmerged, the file is staged, as
+    /// [`Repo::resolve`] does. So the conflicts that are left are
+    /// numbered again: ask for them again after each.
+    ///
+    /// What is not taken is gone from the file, and is in no commit if
+    /// it was typed since the merge stopped.
+    pub fn resolve_region(&self, path: &str, index: usize, take: Take) -> Done {
+        let size = self.marker_size(path)?;
+        let file = self.working_file(path);
+        let text = std::fs::read(&file)
+            .map_err(|error| Error::Refused(format!("{path} cannot be read: {error}")))?;
+        let count = conflict::parse(&text, size).regions.len();
+        if index >= count {
+            return refused(&format!(
+                "{path} has {count} conflicts now, and none numbered {index}"
+            ));
+        }
+        let Some(settled) = conflict::settle(&text, size, index, take) else {
+            return refused(&format!(
+                "Conflict {index} of {path} does not show the lines both sides started from"
+            ));
+        };
+        std::fs::write(&file, &settled)
+            .map_err(|error| Error::Refused(format!("{path} cannot be written: {error}")))?;
+        let unmerged = !self.run_on(&["ls-files", "-u"], &[path])?.is_empty();
+        if unmerged && conflict::parse(&settled, size).regions.is_empty() {
+            self.run_on(&["add"], &[path])?;
+        }
+        Ok(())
     }
 }
 

@@ -13,6 +13,9 @@
 //!   line, commits, branches, stashes, remotes, worktrees.
 //! - [`FileDiff`] is a file's changes as git shows them, and writes the
 //!   patch for one hunk or for some of its lines.
+//! - [`Conflicts`] are the blocks git marked in a file it could not
+//!   merge, each of which can be settled with one side, both, or the
+//!   base ([`Take`]).
 //! - [`changed`] and [`within`] are drift's own comparison of two
 //!   texts, for what is in an editor and in no file yet.
 //! - [`graph`] lays a log out as columns.
@@ -20,6 +23,7 @@
 //! Nothing here asks before it destroys. What cannot be undone says so
 //! in its documentation, and whoever calls it asks first.
 
+mod conflict;
 mod diff;
 mod lines;
 mod log;
@@ -30,6 +34,7 @@ mod status;
 #[cfg(test)]
 mod random_tests;
 
+pub use conflict::{Conflicts, MARKER_SIZE, Region, Take};
 pub use diff::{Direction, FileDiff, Hunk, Line, LineKind};
 pub use lines::{Changed, ChangedKind, changed, within};
 pub use log::{Commit, GraphRow, graph};
