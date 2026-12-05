@@ -233,4 +233,51 @@ struct AssistTests {
         #expect(list([item("a")], incomplete: true).incomplete)
         #expect(!list([item("a")]).incomplete)
     }
+
+    // MARK: Which keys set things off
+
+    @Test("Until a server says which keys it wants to hear of, or if it names none, the usual ones")
+    func usualKeys() {
+        #expect(AssistKeys(nil) == .usual)
+        #expect(AssistKeys(Servers.Triggers(completion: [], signature: [], signatureAgain: [])) == .usual)
+        let keys = AssistKeys.usual
+        #expect(keys.asksCompletion("."))
+        #expect(!keys.asksCompletion(":"))
+        #expect(keys.asksSignature("(", showing: false))
+        #expect(keys.asksSignature(",", showing: false))
+        #expect(!keys.asksSignature(")", showing: true))
+    }
+
+    @Test("A server's own keys are the ones that ask it, and a key to ask again asks only while a signature is shown")
+    func serversKeys() {
+        let keys = AssistKeys(Servers.Triggers(completion: [":", "::"], signature: ["<"], signatureAgain: [";"]))
+        #expect(keys.asksCompletion(":"))
+        #expect(!keys.asksCompletion("."), "the usual key is not the server's")
+        #expect(keys.asksSignature("<", showing: false))
+        #expect(!keys.asksSignature("(", showing: false))
+        #expect(!keys.asksSignature(";", showing: false))
+        #expect(keys.asksSignature(";", showing: true))
+        #expect(keys.asksSignature("<", showing: true))
+        // A server that names keys for one thing and not another has the
+        // usual keys for the other.
+        let some = AssistKeys(Servers.Triggers(completion: ["@"], signature: [], signatureAgain: []))
+        #expect(some.asksCompletion("@") && !some.asksCompletion("."))
+        #expect(some.asksSignature("(", showing: false) && some.asksSignature(",", showing: false))
+    }
+
+    @Test("A server's keys are read as the engine writes them")
+    func readingKeys() throws {
+        let said = """
+        {"id": 1, "name": "fake", "root": "/p", "state": "running", "can": ["completion"],
+         "triggers": {"completion": ["."], "signature": ["("], "signature_again": [","]}}
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let server = try decoder.decode(Servers.Server.self, from: Data(said.utf8))
+        #expect(server.triggers == Servers.Triggers(completion: ["."], signature: ["("], signatureAgain: [","]))
+        let unknown = try decoder.decode(
+            Servers.Server.self, from: Data("{\"id\": 1, \"name\": \"f\", \"root\": \"/p\", \"state\": \"starting\"}".utf8)
+        )
+        #expect(unknown.triggers == nil)
+    }
 }

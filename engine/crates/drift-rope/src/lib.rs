@@ -315,6 +315,84 @@ impl Rope {
         text.get(offset - start..)?.chars().next()
     }
 
+    /// How many bytes this and `other` start with in common.
+    ///
+    /// A snapshot and the rope it was taken of share every leaf an
+    /// edit did not touch, so those are passed over without being read.
+    #[must_use]
+    pub fn common_prefix(&self, other: &Rope) -> usize {
+        if Arc::ptr_eq(&self.root, &other.root) {
+            return self.len_bytes();
+        }
+        let most = self.len_bytes().min(other.len_bytes());
+        let mut ours = self.chunks(0..self.len_bytes());
+        let mut theirs = other.chunks(0..other.len_bytes());
+        let (mut a, mut b): (&str, &str) = ("", "");
+        let mut same = 0;
+        while same < most {
+            if a.is_empty() {
+                a = ours.next().unwrap_or("");
+            }
+            if b.is_empty() {
+                b = theirs.next().unwrap_or("");
+            }
+            let step = a.len().min(b.len());
+            if step == 0 {
+                break;
+            }
+            let (x, y) = (&a.as_bytes()[..step], &b.as_bytes()[..step]);
+            if !std::ptr::eq(x, y) && x != y {
+                return same + x.iter().zip(y).take_while(|(x, y)| x == y).count();
+            }
+            // Cut where both are whole characters: `step` is the end
+            // of one of the two pieces, and the bytes before it match.
+            a = a.get(step..).unwrap_or("");
+            b = b.get(step..).unwrap_or("");
+            same += step;
+        }
+        same.min(most)
+    }
+
+    /// How many bytes this and `other` end with in common, counting
+    /// back no further than `most`.
+    #[must_use]
+    pub fn common_suffix(&self, other: &Rope, most: usize) -> usize {
+        let most = most.min(self.len_bytes()).min(other.len_bytes());
+        if Arc::ptr_eq(&self.root, &other.root) {
+            return most;
+        }
+        // From the end of each, a leaf at a time.
+        let (mut ours, mut theirs) = (self.len_bytes(), other.len_bytes());
+        let (mut a, mut b): (&[u8], &[u8]) = (&[], &[]);
+        let mut same = 0;
+        while same < most {
+            if a.is_empty() {
+                let (text, start) = self.leaf_at(ours - 1);
+                a = &text.as_bytes()[..ours - start];
+            }
+            if b.is_empty() {
+                let (text, start) = other.leaf_at(theirs - 1);
+                b = &text.as_bytes()[..theirs - start];
+            }
+            let step = a.len().min(b.len()).min(most - same);
+            let (x, y) = (&a[a.len() - step..], &b[b.len() - step..]);
+            if !std::ptr::eq(x, y) && x != y {
+                return same
+                    + x.iter()
+                        .rev()
+                        .zip(y.iter().rev())
+                        .take_while(|(x, y)| x == y)
+                        .count();
+            }
+            a = &a[..a.len() - step];
+            b = &b[..b.len() - step];
+            ours -= step;
+            theirs -= step;
+            same += step;
+        }
+        same
+    }
+
     /// How many levels the tree has; a single leaf is 0. For tests and
     /// diagnostics.
     #[must_use]

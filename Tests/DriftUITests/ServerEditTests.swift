@@ -291,7 +291,7 @@ struct ServerEditTests {
     @Test("Restart Language Servers starts a dead server again")
     func restart() throws {
         let folder = try ServedFolder(
-            script: "{\"capabilities\": {\"hoverProvider\": true}, \"replies\": {\"textDocument/hover\": {\"exit\": 3}}}",
+            script: "{\"capabilities\": {\"hoverProvider\": true}, \"after\": {\"initialized\": [{\"exit\": 3}]}}",
             files: ["a.demo": text]
         )
         kept.folders.append(folder)

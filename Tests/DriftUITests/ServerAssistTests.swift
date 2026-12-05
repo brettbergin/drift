@@ -244,6 +244,37 @@ struct ServerAssistTests {
         #expect(!controller.isShowingTip)
     }
 
+    @Test("A server's own keys ask it, and the usual ones then do not")
+    func serversOwnKeys() throws {
+        let (controller, folder) = try window(
+            capabilities: """
+            {"completionProvider": {"triggerCharacters": [":"]},
+             "signatureHelpProvider": {"triggerCharacters": ["<"], "retriggerCharacters": [";"]}}
+            """,
+            replies: """
+            {"textDocument/signatureHelp": {"result": {"signatures": [{"label": "f<a; b>"}]}},
+             "textDocument/completion": {"result": [{"label": "thing"}]}}
+            """
+        )
+        type("(", in: controller)
+        type(";", in: controller)
+        #expect(asked("textDocument/signatureHelp", of: folder).isEmpty, "not the server's keys, and nothing shown to ask again")
+        type("<", in: controller)
+        try answered(controller)
+        #expect(controller.isShowingTip)
+        type(";", in: controller)
+        try answered(controller)
+        #expect(asked("textDocument/signatureHelp", of: folder).count == 2, "asked again while it is shown")
+
+        type(".", in: controller)
+        type(":", in: controller)
+        try answered(controller)
+        let sent = asked("textDocument/completion", of: folder)
+        #expect(sent.count == 1, "only the server's key asked")
+        let context = (sent.last?["params"] as? [String: Any])?["context"] as? [String: Any]
+        #expect(context?["triggerCharacter"] as? String == ":")
+    }
+
     @Test("A server that cannot say how functions are called is not asked")
     func noSignatures() throws {
         let (controller, folder) = try window(capabilities: "{}")
