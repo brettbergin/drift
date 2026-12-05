@@ -17,5 +17,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1"
 
+[dev-dependencies]
+# The SARIF schema's patterns, which one test holds what is written
+# out to. Already in the engine: drift-workspace searches with it.
+regex = "1"
+
 [lints]
 workspace = true

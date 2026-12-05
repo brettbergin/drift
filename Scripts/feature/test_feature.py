@@ -79,6 +79,16 @@ class FeatureTests(unittest.TestCase):
         """What the panel was last made to show."""
         return [args for args in self.asked("panel.set") if args["panel"] == panel][-1]
 
+    def test_it_gives_the_token_it_was_started_with(self):
+        os.environ["DRIFT_TOKEN"] = "a-token"
+        self.addCleanup(os.environ.pop, "DRIFT_TOKEN", None)
+        other = StandIn()
+        self.addCleanup(other.close)
+        connection = feature.Drift(other.path)
+        self.addCleanup(connection.socket.close)
+        self.assertEqual(other.asked[0]["cmd"], "connection.identify")
+        self.assertEqual(other.asked[0]["args"], {"token": "a-token"})
+
     def test_it_adds_a_command_and_a_panel(self):
         self.feature.register()
         registered = self.asked("feature.register")

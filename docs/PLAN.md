@@ -619,12 +619,17 @@ it):
   there is, the hop saying "one of 3". More than four of a name and
   the call is not followed. Each hop carries how it was resolved and a
   trust from 0 to 1; a path's is its hops' multiplied.
+- **What a look finds in a file is kept** for the look after it, by
+  the file's text, and files are read several at a time: a look with
+  nothing changed parses nothing. A script with no ending to its name
+  is read by its first line.
 - **The search is bounded**: eight hops, the three shortest paths from
   one source to one sink, five hundred paths, two hundred thousand
   steps. A look that stops at a bound says so.
 - **Paths are written out** as a report in Markdown, and as SARIF
   2.1.0: a result for each path at its sink, the path as its code
-  flow, a rule for each kind of sink.
+  flow, a rule for each kind of sink. A test holds the SARIF to the
+  standard's own schema.
 - **`drift-syntax` runs a query that is not one of a pack's four**
   (`Language::pattern`, `Syntax::find`): what a catalog's queries are
   run by.
@@ -635,7 +640,9 @@ As built, in the editor (a Flow menu; `docs/keys.md` has each command):
   down the side, in the tree's place (`FlowPanelView`). The look runs
   in the engine; the window asks ten times a second how it is getting
   on, says so, and says what was found once, when it is done. A
-  problem with the rules is said before the count.
+  problem with the rules is said before the count. A folder that has
+  been looked through is looked through again by itself a second
+  after a file under it last changed or was saved (`FlowRefresh`).
 - **The list is the stepper.** A path is a row: what it is called,
   and under that how long it is and how far to trust it. One path at
   a time is open, with its steps under it, source at the top and sink
@@ -1230,20 +1237,45 @@ Still owed before M1 is finished:
   method that asks where its text is drawn is told where that text
   starts, not where the caret has got to, which is where it hangs its
   candidates.
-- **Large files:** a load of plain UTF-8 (no byte order mark, no
-  carriage returns) no longer reads the whole file into one piece: up to
-  eight threads each read their own part a megabyte at a time, with
-  positioned reads, and check and build it into the rope as they go. On
-  a 4-core Linux machine in the cloud a 1 GB file went from 2.3 s to
-  about 0.4 s at best, and the file is in memory once, not twice; not
-  yet measured on this Mac, where it was 0.6 s. `make bench` holds it to
-  600 ms (`drift-buffer --example load-budget`). A file with CR LF
-  endings, a byte order mark, or bytes that are not UTF-8 still takes the
-  old way. For the window: `file::Loading` loads on a thread of its own,
-  says how many bytes it has read, can be cancelled, and is asked whether
-  it is done or waited on; `file::peek` gives the file's first lines to
-  show meanwhile. Still owed: using them, so the window is up before the
-  load is done (the kernel's `doc.open` and the Swift side).
+- **Large files:** what is left of opening one behind its window (see
+  Done, below). A session that comes back with a large file puts its
+  caret and scroll back before the file is read, so a place past the
+  first lines (the first 256 KB) is lost: it should wait for the whole
+  text. A file with CR LF endings, a byte order mark, or bytes that are
+  not UTF-8 is still read in one piece, so its bar stays empty until it
+  is done, and it is in memory twice while it is decoded. A load that
+  fails leaves the first lines, read-only, and says why in the status
+  line once; nothing offers to try again but Reload. Until the file is
+  read, search in the file, the outline, git's marks, and a language
+  server see only the first lines. And none of this has been looked at
+  in the running app: the tests drive the window, not the screen.
+
+Done since, each with tests written first (the window's tests could
+only fail to build before there was anything to call; the engine's
+failed as tests):
+- **A large file's window is up before the file is read.** `doc.open`
+  on a file of 32 MB or more (`LOAD_BEHIND_BYTES`; size is the only
+  thing that decides) answers at once with the file's first lines in a
+  document that cannot be changed or saved (`loading` in its info), and
+  the rest is read on a thread of its own (`file::Loading`).
+  `doc.loading` says how far that has got and is the one place the
+  whole text is taken in, so the text never changes under the shell
+  unasked; every view's cursors stay where they were, and closing the
+  document calls the load off. The window asks every 50 ms, draws a
+  2-point bar along the top of each pane on the file and says "Loading
+  name 43%" in the status line, takes no typing, deleting, pasting, or
+  undoing meanwhile (the engine refuses too, and refuses a save, which
+  would write the first lines over the file), and stays scrolled where
+  it was when the text arrives. A smaller file opens whole, as before.
+  No new C ABI: it is a command, `doc.loading`, which the shell's list
+  has. The reading itself: a plain UTF-8 file (no byte order mark, no
+  carriage returns) goes straight into the rope on up to eight threads,
+  a megabyte at a time, checked as it is built, and is in memory once;
+  `make bench` holds 1 GB to 600 ms (`drift-buffer --example
+  load-budget`). On this Mac, with the file in the system's cache and the machine
+  busy: a 1 GB load takes 71 to 79 ms (limit 600); a 667 MB file's
+  `doc.open` answers in 1.2 ms with 2,596 lines where reading it first
+  takes 36 ms, and the whole 6.49 million lines are in at 68 ms.
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
@@ -1401,6 +1433,18 @@ Done, each with tests written first unless its commit says otherwise:
   unsaved text, its cursors and scroll, and a task still running in
   it. A window left with no tab closes, as Close Tab on the last one
   does, asking nothing.
+- A tab to a window of its own. Let go of anywhere else (the
+  desktop, the text of a window, its own included) a dragged tab
+  becomes a window: as big as the one it left, with its title bar
+  under the pointer, moved in as far as it takes to be on the screen
+  it was let go on (`tornOffFrame`). Move Tab to New Window
+  (`tab.to_new_window`) does the same for the tab that is showing,
+  and puts the window where a new one goes. The window is on the same
+  folder, and the tab is the same document: its unsaved text, its
+  undo, its cursors and scroll, a task still running in it. It is a
+  window like any other, made by the app through `newWindow`, so the
+  session keeps it. A window's only tab taken out is the window
+  moved, and the command is off while there is one tab.
 - Typing to a task. While a task runs, what is typed in its tab shows
   at the end, after what it printed, and Return sends the line to its
   input; Control-C interrupts it and Control-D ends its input
@@ -1465,8 +1509,13 @@ Still owed:
   hand a drop its paths. Seen in the app, through the commands: the
   name field over its row for Rename File... and for New File in
   Folder, the new file on disk, and the question before the Trash.
-- **A tab cannot be dragged out to a window of its own**, onto the
-  desktop; only to a window that is there.
+- **A tab taken out to a window of its own was not tried by hand.**
+  No tab was dragged off a bar with a mouse, and the app was not
+  looked at for it: tests send the bar the press, the drags, and the
+  release, and ask the window where it would put one let go at a
+  point. Nothing is drawn of the window to be while the tab is still
+  held, and the new window does not take the old one's split, its
+  side's width, or which folders its tree had open.
 - **A task is not a terminal.** It is typed to a line at a time, with
   no terminal of its own (a program that asks whether it has one is
   told no, and one that draws a screen cannot); a background color is
@@ -2193,9 +2242,29 @@ the size of its graph. Marking a name and writing out were not tried
 there, the fixtures being files this repository keeps; tests do
 both.
 
+Done since, in the editor:
+- **What is listed is as the folder is.** A change under the folder,
+  or a save, looks again: a second after the last change, once for
+  however much changes together, never while a look is under way, and
+  at most ten seconds after the first change. The path that is open
+  stays open, and a look nobody asked for says what it found only if
+  that is not what was found before.
+
+Done since, in the engine:
+- **Files are read several at a time, and a file that has not changed
+  is not read again.** `make bench` holds a look to limits over
+  twelve thousand made-up files (9,000 Python, 3,000 JavaScript, 47
+  MB): the first look, 4 s; a look after it, with nothing changed or
+  with one file changed, 1.2 s. Before, each took 4.1 s; now the
+  first takes about 1.0 s and one after it about 0.2 s.
+- **The SARIF is held to the SARIF 2.1.0 schema**, vendored as OASIS
+  publishes it. No JSON Schema library was taken on: the schema uses
+  a dozen words, and the test checks each itself and refuses a schema
+  that uses another.
+
 Still owed by the editor's use of flow:
-- **A look is made when it is asked for**, not when a file changes:
-  what is listed is as the folder was.
+- **A change that is typed and not saved** does not make the list
+  again: a look reads it as it is in the editor, when a look is made.
 - **The folder's rules are changed on disk.** A `.drift/flow.toml`
   that is open in a tab and not saved is not what is changed, by
   marking or by these.
@@ -2252,9 +2321,9 @@ Still owed by the engine's half:
 - **Calls are found by the catalog's own queries, not from the symbol
   index**, which keeps what files define and not what they call. So
   a folder is parsed once for the index and again for a look.
-- **Files are read one at a time**, and all again for every look:
-  nothing is kept from the look before. It has not been timed on a
-  large folder.
+- **Every file is still read from disk for every look**, to see
+  whether its text has changed; what is kept goes when the folder is
+  closed; and the bench's folder is made up, and warm.
 - **Go, Rust, and Bash have catalogs of calls only.** In Go a gin
   call with a key that is not a literal is read as SQL; Rust's
   extractors are sources by type, but `query!` macros are not sinks;
@@ -2263,8 +2332,6 @@ Still owed by the engine's half:
 - **A fix that checks a value is not seen**: there is no value
   tracking and no catalog of sanitizers, which the plan has as
   "later". The fixed fixture apps take the call away.
-- **The SARIF has not been through a validator.** Its shape is tested
-  field by field against the standard as I read it.
 - **Only a script with no extension is read by its `#!` line.** A
   script named `deploy.cgi`, whose extension no pack knows, is not.
 
@@ -2369,6 +2436,44 @@ Done since, each with tests written first:
   `feature_gone` if it goes first). `"wait": false` is the old
   answer on handing over. `make feature`'s feature says when it is
   done.
+- **Every command is described** (`commands.describe`, over the
+  socket and from `drift ctl`): what it takes, each parameter with
+  its kind and whether it is needed; what it gives, in words; the
+  permission a feature needs to send it; and what a window must take
+  in again after it. The engine's 168 are in `drift-kernel`'s
+  `describe.rs`, written beside the commands and held to them by
+  tests: a command with no description fails, and each parameter
+  described is put to its command, left out and of the wrong kind,
+  to see that it is read as described. `docs/commands.md` is the
+  descriptions written out, and a test fails when it is not. The
+  shell's fifteen are described in the same shape, and a test reads
+  the server's source for a case that has none.
+- **A window takes in only what a program could have changed.** A
+  command that only reads has no window do anything; one that names
+  a document or a view has the windows that show it take that
+  document in; the rest have every window take in everything, as all
+  once did. Timed in a test on four windows of three tabs, a hundred
+  commands cost the windows' thread 252 ms and 163 ms in two runs
+  when each had everything taken in, 35 ms and 25 ms when each named
+  one document, and nothing when each only read.
+- **A feature has permissions** (`read`, `edit`, `files`, `git`,
+  `run`), which its `feature.toml` lists. drift gives each feature it
+  starts a token in `DRIFT_TOKEN`; the feature gives it back
+  (`connection.identify`), and from then on a command outside its
+  permissions is refused `not_allowed`, saying what it needs and what
+  it has, with nothing done. A `feature.toml` that says nothing of
+  permissions allows everything, as before. A program that gives no
+  token does as it always could, unless `control.require_token` is
+  set, when it is refused everything; the user's own token is kept
+  beside the socket, for the user alone, and `drift ctl` gives it.
+  `docs/extending.md` says what this does not keep out, which is any
+  program that means harm.
+- **`app.run` stops waiting on a feature** after half a minute, or
+  the `timeout` the call gives, and answers `timed_out`. The feature
+  is not stopped.
+- **A command with nothing to say is answered `null`** over the
+  socket. It was answered as refused, with the command done: found
+  by the test of what windows take in.
 
 - **Trees, tables, and forms are panel kinds** (`Features.Kind`,
   `FeatureList`, `FeatureListView`). A tree's items have `children`
@@ -2446,19 +2551,24 @@ Still owed:
   panels**: that a document was opened, saved, or closed, and where
   the caret came to rest. Not that text was typed, the selection
   changed, or git's state did; it can ask, and is not told.
-- **Whoever can open the socket can do anything drift can**: there is
-  no permission narrower than being the user. A command that would
-  lose work answers with its question first, and a program can
-  answer it itself.
-- **A feature that never says its command is done** keeps whoever ran
-  it with `app.run` waiting until it goes; nothing times it out but
-  `drift ctl`'s minute.
-- **The engine's commands are described nowhere but in the engine**:
-  `commands.list` gives their names and titles, and what each takes
-  is read from `engine/crates/drift-kernel`. There is no schema.
-- **After every engine command from outside, every window takes in
-  every document again**: a program that asks a hundred things a
-  second makes drift do that a hundred times. It has not been timed.
+- **Permissions hold a feature that keeps to them and no other
+  program.** A feature runs as the user: it can do without drift
+  what drift refuses it, read the user's token, or give none.
+  Nobody is asked before a `feature.toml` is believed, a file that
+  says nothing of permissions allows everything, and there is none
+  narrower than the five: not one folder, not one document. A
+  command that would lose work answers with its question first, and
+  a program can answer it itself.
+- **What a command gives is described in words.** Its parameters are
+  held to the command by tests; its result is not, and a parameter a
+  command reads that is not needed and not described is seen by no
+  test.
+- **A command that does not name its document has every window take
+  everything in**: git's, a search's replacing, a pin. And
+  `git.poll` and `lsp.poll` hand each event over once, so a program
+  that polls takes what a window was waiting for.
+- **A menu command run with `app.run` is not timed out**, only a
+  feature's; and a feature whose command timed out is not told.
 - **That a connection from another user is refused has no test**: a
   test cannot be another user.
 - **In-repo features** (a `features/` folder of crates behind a
