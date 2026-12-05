@@ -8,7 +8,7 @@ can be handed to that query". It does not say the data arrives, or
 arrives unchecked, and a check on the way does not remove the path.
 
 It is `engine/crates/drift-flow`, and the engine's `flow.*` commands.
-Python, JavaScript, TypeScript, and TSX have catalogs so far.
+Python, JavaScript, TypeScript, TSX, Go, and Rust have catalogs so far.
 
 ## In a window
 
@@ -60,8 +60,13 @@ end at. Each hop says how it was worked out and how far to trust it.
   callers. By default a path goes back up once.
 - **The top of a file is not a function.** What is read there is not,
   for that, in reach of every function written under it.
+- **A call by a path is not followed yet.** A call is resolved by the
+  name after its last `.`, so Rust's `db::run(q)` is not taken to be
+  a call to `run`; `run(q)` after `use db::run`, and `store.run(q)`,
+  are.
 - **Languages of one family call each other.** JavaScript,
-  TypeScript, and TSX are one family; Python is another.
+  TypeScript, and TSX are one family; Python, Go, and Rust are each
+  their own.
 
 Trust is a number from 0 to 1: 0.8 for a call to a function in the
 calling file, 0.6 for one elsewhere, divided by the number of

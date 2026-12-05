@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::{JAVASCRIPT, PYTHON, languages};
+use common::{JAVASCRIPT, PYTHON, languages, read_with, reader, root};
 use drift_flow::{Catalog, Catalogs, Project, Reader};
 
 fn catalog(text: &str) -> Catalog {
@@ -167,8 +167,10 @@ fn the_packs_own_catalogs_are_read_and_every_query_in_them_is_right() {
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(
         catalogs.packs(),
-        ["javascript", "python", "tsx", "typescript"]
+        ["go", "javascript", "python", "rust", "tsx", "typescript"]
     );
+    assert_eq!(catalogs.family("go"), Some("go"));
+    assert_eq!(catalogs.family("rust"), Some("rust"));
     assert_eq!(catalogs.family("tsx"), Some("javascript"));
     assert_eq!(catalogs.family("typescript"), Some("javascript"));
     for pack in catalogs.packs() {
@@ -202,4 +204,120 @@ fn the_packs_own_catalogs_are_read_and_every_query_in_them_is_right() {
             );
         }
     }
+}
+
+#[test]
+fn go_and_rust_have_the_kinds_they_can_be_told_by() {
+    let languages = languages();
+    let (catalogs, problems) = Catalogs::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    // Neither has an eval, and what is unsafe to load is not told by
+    // a call in either: the rest of what section 7.7 lists, both have.
+    for pack in ["go", "rust"] {
+        let catalog = catalogs.get(pack).expect("it was listed");
+        let kinds = |rules: &[drift_flow::Rule]| -> Vec<String> {
+            rules.iter().map(|rule| rule.kind.clone()).collect()
+        };
+        for source in ["request", "environment", "file", "argv", "input"] {
+            assert!(
+                kinds(&catalog.sources).contains(&source.to_string()),
+                "{pack} has no source of the kind {source}"
+            );
+        }
+        for sink in ["sql", "command", "path", "outbound", "template"] {
+            assert!(
+                kinds(&catalog.sinks).contains(&sink.to_string()),
+                "{pack} has no sink of the kind {sink}"
+            );
+        }
+    }
+}
+
+/// What the pack's own catalog finds in `source`: each source and
+/// each sink as its rule and its line, counted from 1.
+fn found_by_the_pack(pack: &str, source: &str) -> (Vec<String>, Vec<String>) {
+    let catalog = std::fs::read_to_string(root().join("packs").join(pack).join("flow.toml"))
+        .expect("the pack has a catalog");
+    let facts = read_with(&reader(pack, &catalog), pack, source);
+    let said = |sites: &[drift_flow::Site]| -> Vec<String> {
+        sites
+            .iter()
+            .map(|site| format!("{} {}", site.at.line + 1, site.rule))
+            .collect()
+    };
+    (said(&facts.sources), said(&facts.sinks))
+}
+
+#[test]
+fn in_go_a_query_asked_for_a_name_is_a_source_and_one_handed_sql_is_a_sink() {
+    let (sources, sinks) = found_by_the_pack(
+        "go",
+        "package main
+
+func handle(c *gin.Context) {
+\tname := c.Query(\"name\")
+\tkeys := r.URL.Query()
+\trows, _ := db.Query(\"SELECT * FROM notes WHERE owner = '\" + name + \"'\")
+\trows, _ = db.Query(q)
+\trows, _ = db.Query(\"SELECT * FROM notes WHERE owner = ?\", name)
+\tdb.ExecContext(ctx, q)
+\tdb.ExecContext(ctx, \"DELETE FROM notes\")
+\tdb.Exec(\"DELETE FROM notes\")
+\tos.Getenv(\"HOME\")
+\t_ = os.Args[1]
+}
+",
+    );
+    assert_eq!(
+        sources,
+        [
+            "4 Gin or Echo request data",
+            "5 net/http request data",
+            "12 Environment",
+            "13 Command line",
+        ]
+    );
+    assert_eq!(
+        sinks,
+        ["6 SQL execution", "7 SQL execution", "9 SQL execution"]
+    );
+}
+
+#[test]
+fn in_rust_a_handlers_extractors_are_sources_and_paths_are_names_either_way() {
+    let (sources, sinks) = found_by_the_pack(
+        "rust",
+        "async fn handle(Query(q): Query<Params>, body: web::Json<Body>, n: u32) {
+    let home = std::env::var(\"HOME\");
+    let first = env::args().nth(1);
+    std::process::Command::new(&q.cmd);
+    Command::new(&q.cmd);
+    std::fs::write(&q.path, \"\");
+    fs::write(&q.path, \"\");
+    conn.execute(&q.sql, []);
+    let made = Connection::open(\"notes.db\");
+    let page = Html(q.name);
+}
+",
+    );
+    assert_eq!(
+        sources,
+        [
+            "1 Request extractor",
+            "1 Request extractor",
+            "2 Environment",
+            "3 Command line",
+        ]
+    );
+    assert_eq!(
+        sinks,
+        [
+            "4 Command execution",
+            "5 Command execution",
+            "6 File path",
+            "7 File path",
+            "8 SQL execution",
+            "10 Template rendering",
+        ]
+    );
 }

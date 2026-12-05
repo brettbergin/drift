@@ -109,7 +109,7 @@ fn app() -> Tree {
             "README.md",
             "# An app\n\nrequest.args and cursor.execute are words here.\n",
         ),
-        ("build.rs", "fn main() { execute(); }\n"),
+        ("build.c", "int main(void) { execute(); }\n"),
     ])
 }
 
@@ -170,7 +170,7 @@ fn a_folder_is_looked_through_and_what_is_found_is_handed_over_whole() {
     assert_eq!(found["problems"], json!([]));
     assert_eq!(
         found["files"], 2,
-        "the two a catalog can read: not the Markdown, not the Rust"
+        "the two a catalog can read: not the Markdown, not the C"
     );
     assert_eq!(found["read"], 2);
     assert_eq!(
@@ -506,8 +506,11 @@ fn what_is_looked_for_can_be_asked() {
         .iter()
         .filter_map(|language| language["pack"].as_str())
         .collect();
-    assert_eq!(packs, ["javascript", "python", "tsx", "typescript"]);
-    let python = &languages[1];
+    assert_eq!(
+        packs,
+        ["go", "javascript", "python", "rust", "tsx", "typescript"]
+    );
+    let python = &languages[2];
     assert_eq!(python["family"], "python");
     let sinks: Vec<&str> = python["sinks"]
         .as_array()
@@ -533,5 +536,6 @@ fn what_is_looked_for_can_be_asked() {
         (&flask["kind"], &flask["framework"]),
         (&json!("request"), &json!("flask"))
     );
-    assert_eq!(languages[3]["family"], "javascript");
+    assert_eq!(languages[5]["family"], "javascript");
+    assert_eq!(languages[3]["family"], "rust");
 }

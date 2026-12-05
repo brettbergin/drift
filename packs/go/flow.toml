@@ -1,0 +1,148 @@
+# What flow needs to know of Go: what a function and a call are, where
+# a stranger's data comes in, and where it must not reach unchecked.
+# docs/flow.md says how a catalog is read.
+#
+# A rule finds its places by a query (each is what the query captures
+# as @source or @sink), by names of things whose calls are its places
+# (`*` is anything), or by both.
+
+functions = '''
+(function_declaration name: (identifier) @name) @function
+(method_declaration name: (field_identifier) @name) @function
+(func_literal) @function
+'''
+
+calls = '''
+(call_expression function: (_) @callee) @call
+'''
+
+# Where data comes in.
+
+[[source]]
+name = "net/http request data"
+kind = "request"
+framework = "net/http"
+# By the names a handler by custom gives its request: `r.URL.Query()`,
+# `r.Header.Get(..)` and `r.Body` are each found as their `r.` part.
+query = '''
+(selector_expression
+  operand: (identifier) @object
+  field: (field_identifier) @part
+  (#any-of? @object "r" "req" "request")
+  (#any-of? @part
+    "URL" "Body" "Form" "PostForm" "MultipartForm" "Header" "Trailer"
+    "RequestURI" "Host" "RemoteAddr")) @source
+'''
+symbols = [
+  "*.FormValue", "*.PostFormValue", "*.FormFile", "*.MultipartReader",
+  "*.Cookie", "*.Cookies", "*.PathValue",
+]
+
+[[source]]
+name = "Gin or Echo request data"
+kind = "request"
+framework = "gin"
+# `c.Query("name")`: a context's reader, asked for one name written
+# out. That is what tells it from `db.Query(q)` and from `db.Query("SELECT
+# ...", id)`, which are SQL: a name has no space in it, a statement has.
+query = '''
+(call_expression
+  function: (selector_expression
+    field: (field_identifier) @part
+    (#any-of? @part
+      "Query" "QueryArray" "QueryMap" "Param" "PostForm" "PostFormArray"
+      "PostFormMap" "GetHeader" "QueryParam"))
+  arguments: (argument_list . [(interpreted_string_literal) (raw_string_literal)] @name .)
+  (#not-match? @name "\\s")) @source
+(call_expression
+  function: (selector_expression
+    field: (field_identifier) @part
+    (#any-of? @part "DefaultQuery" "DefaultPostForm" "FormParams" "QueryParams"))) @source
+'''
+symbols = ["*.ShouldBind", "*.ShouldBindJSON", "*.BindJSON", "*.Bind", "*.GetRawData"]
+
+[[source]]
+name = "Environment"
+kind = "environment"
+symbols = ["os.Getenv", "os.LookupEnv", "os.Environ"]
+
+[[source]]
+name = "Command line"
+kind = "argv"
+query = '''
+(selector_expression
+  operand: (identifier) @object
+  field: (field_identifier) @part
+  (#eq? @object "os")
+  (#eq? @part "Args")) @source
+'''
+symbols = ["flag.Arg", "flag.Args"]
+
+[[source]]
+name = "What is typed"
+kind = "input"
+query = '''
+(selector_expression
+  operand: (identifier) @object
+  field: (field_identifier) @part
+  (#eq? @object "os")
+  (#eq? @part "Stdin")) @source
+'''
+
+[[source]]
+name = "File contents"
+kind = "file"
+symbols = ["os.ReadFile", "ioutil.ReadFile"]
+
+# Where it must not reach unchecked.
+
+[[sink]]
+name = "SQL execution"
+kind = "sql"
+# `Query`, `QueryRow` and `Exec` of database/sql (and sqlx, pgx) are
+# taken when what they are handed first is not a string written out,
+# and the `...Context` forms when what follows the context is not:
+# `db.Query(q)` and `db.Query("..." + id)` are found, `db.Query("...",
+# id)` is not, and nor is gin's `c.Query("name")`, which is a source.
+query = '''
+(call_expression
+  function: (selector_expression
+    field: (field_identifier) @part
+    (#any-of? @part "Query" "QueryRow" "Exec" "Queryx" "QueryRowx" "MustExec" "Prepare"))
+  arguments: (argument_list .
+    [(identifier) (binary_expression) (call_expression) (selector_expression) (index_expression)])) @sink
+(call_expression
+  function: (selector_expression
+    field: (field_identifier) @part
+    (#any-of? @part "QueryContext" "QueryRowContext" "ExecContext" "PrepareContext"))
+  arguments: (argument_list . (_) .
+    [(identifier) (binary_expression) (call_expression) (selector_expression) (index_expression)])) @sink
+'''
+
+[[sink]]
+name = "Command execution"
+kind = "command"
+symbols = ["exec.Command", "exec.CommandContext", "syscall.Exec", "syscall.ForkExec"]
+
+[[sink]]
+name = "File path"
+kind = "path"
+symbols = [
+  "os.Open", "os.OpenFile", "os.Create", "os.ReadFile", "os.WriteFile",
+  "os.Remove", "os.RemoveAll", "os.Rename", "os.Mkdir", "os.MkdirAll",
+  "os.ReadDir", "ioutil.ReadFile", "ioutil.WriteFile", "http.ServeFile",
+]
+
+[[sink]]
+name = "Outbound request"
+kind = "outbound"
+symbols = [
+  "http.Get", "http.Post", "http.PostForm", "http.Head",
+  "http.NewRequest", "http.NewRequestWithContext",
+]
+
+[[sink]]
+name = "Template rendering"
+kind = "template"
+# What html/template is told is already safe, and so is not escaped.
+symbols = ["template.HTML", "template.JS", "template.URL", "template.HTMLAttr", "template.CSS"]

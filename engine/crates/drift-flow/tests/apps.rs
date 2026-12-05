@@ -185,6 +185,102 @@ fn with_the_calls_taken_out_of_the_express_app_nothing_is_found() {
     );
 }
 
+/// The sources and the sinks read in the fixed app `name`, and that
+/// no path is found between them.
+fn nothing_is_found_in(name: &str, sources: usize, sinks: usize) {
+    let files = read(name);
+    // It still reads its requests, and still has its sinks: what is
+    // gone is the way from one to the other.
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.facts.sources.len())
+            .sum::<usize>(),
+        sources,
+        "{name}"
+    );
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.facts.sinks.len())
+            .sum::<usize>(),
+        sinks,
+        "{name}"
+    );
+    let found = paths(&files, &Bounds::default());
+    assert!(
+        found.paths.is_empty(),
+        "{name}: {:#?}",
+        found.paths.iter().map(lines).collect::<Vec<_>>()
+    );
+    assert!(!found.truncated, "{name}");
+}
+
+#[test]
+fn every_way_from_a_request_to_a_sink_in_the_go_app_is_found() {
+    assert_eq!(
+        told("nethttp/vulnerable"),
+        [
+            vec![
+                "source main.go:17 net/http request data in ping",
+                "sink main.go:18 Command execution in ping",
+            ],
+            vec![
+                "source main.go:28 net/http request data in greet",
+                "sink main.go:30 Template rendering in greet",
+            ],
+            vec![
+                "source main.go:12 net/http request data in listNotes",
+                "calls notesFor at main.go:13 (the only one)",
+                "sink db.go:8 SQL execution in notesFor",
+            ],
+            vec![
+                "source main.go:23 net/http request data in export",
+                "calls exportReport at main.go:24 (the only one)",
+                "sink reports.go:10 File path in exportReport",
+            ],
+        ]
+    );
+}
+
+#[test]
+fn with_the_calls_taken_out_of_the_go_app_nothing_is_found() {
+    nothing_is_found_in("nethttp/fixed", 4, 2);
+}
+
+#[test]
+fn every_way_from_a_request_to_a_sink_in_the_rust_app_is_found() {
+    assert_eq!(
+        told("axum/vulnerable"),
+        [
+            vec![
+                "source src/main.rs:28 Request extractor in ping",
+                "sink src/main.rs:29 Command execution in ping",
+            ],
+            vec![
+                "source src/main.rs:38 Request extractor in greet",
+                "sink src/main.rs:39 Template rendering in greet",
+            ],
+            vec![
+                "source src/main.rs:34 Request extractor in export",
+                "calls export_report at src/main.rs:35 (the only one)",
+                "sink src/reports.rs:6 File path in export_report",
+            ],
+            vec![
+                "source src/main.rs:24 Request extractor in list_notes",
+                "calls notes_for at src/main.rs:25 (the only one)",
+                "calls run at src/db.rs:5 (in this file)",
+                "sink src/db.rs:10 SQL execution in run",
+            ],
+        ]
+    );
+}
+
+#[test]
+fn with_the_calls_taken_out_of_the_rust_app_nothing_is_found() {
+    nothing_is_found_in("axum/fixed", 4, 2);
+}
+
 #[test]
 fn what_is_found_in_the_apps_is_written_out_as_sarif_and_as_a_report() {
     for (name, kinds) in [
@@ -195,6 +291,14 @@ fn what_is_found_in_the_apps_is_written_out_as_sarif_and_as_a_report() {
         (
             "express/vulnerable",
             ["flow/path", "flow/command", "flow/sql", "flow/template"],
+        ),
+        (
+            "nethttp/vulnerable",
+            ["flow/command", "flow/template", "flow/sql", "flow/path"],
+        ),
+        (
+            "axum/vulnerable",
+            ["flow/command", "flow/template", "flow/path", "flow/sql"],
         ),
     ] {
         let found = found(name);
@@ -236,7 +340,12 @@ fn what_is_found_in_the_apps_is_written_out_as_sarif_and_as_a_report() {
         );
     }
     // And of the fixed ones, that there is nothing.
-    for name in ["flask/fixed", "express/fixed"] {
+    for name in [
+        "flask/fixed",
+        "express/fixed",
+        "nethttp/fixed",
+        "axum/fixed",
+    ] {
         let log = sarif(&found(name), None, "0.0.1");
         assert_eq!(
             log["runs"][0]["results"].as_array().map(Vec::len),
@@ -289,7 +398,7 @@ fn a_file_is_read_by_the_catalog_of_its_language_or_not_at_all() {
     );
     // A language with no catalog, and a file of no language.
     assert_eq!(
-        readers.read(&mut languages, "main.rs", "fn main() {}\n"),
+        readers.read(&mut languages, "main.c", "int main(void) { return 0; }\n"),
         None
     );
     assert_eq!(readers.read(&mut languages, "notes", "just words\n"), None);
@@ -304,7 +413,9 @@ fn a_file_is_read_by_the_catalog_of_its_language_or_not_at_all() {
         ("server.ts", true),
         ("page.tsx", true),
         ("x.mjs", true),
-        ("main.rs", false),
+        ("main.rs", true),
+        ("main.go", true),
+        ("main.c", false),
         ("notes", false),
         ("README.md", false),
     ] {
