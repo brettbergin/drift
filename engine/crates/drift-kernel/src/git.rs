@@ -14,7 +14,8 @@
 //! would lose work that is in no commit (discarding changes, dropping a
 //! stash, deleting a branch whose commits are nowhere else, deleting a
 //! tag, removing a worktree with changes in it, overwriting a remote's
-//! branch, taking one side of a conflict whole) does nothing unless it is told
+//! branch, taking one side of a conflict whole or of one of its blocks,
+//! updating a submodule that moved or has changes) does nothing unless it is told
 //! `"confirmed": true`. Without that its answer is a question,
 //! `{"confirm": {"message", "detail"}}`, that says what would be lost,
 //! for the shell to put to the person.
@@ -31,8 +32,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use drift_git::{
-    Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, changed,
-    graph,
+    Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, Take,
+    changed, graph,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1325,6 +1326,106 @@ fn git_resolve(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     })
 }
 
+#[derive(Deserialize)]
+struct ConflictsArgs {
+    workspace: u64,
+    path: String,
+}
+
+/// The blocks git marked in a file it could not merge:
+/// `{"regions": [{start_line, end_line, ours_label, base_label,
+/// theirs_label, ours, base, theirs}]}`, lines from 0, each side's
+/// lines with their line endings.
+fn git_conflicts(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ConflictsArgs { workspace, path } = parse(args)?;
+    engine.git_read(workspace, move |repo| said(&repo.conflicts(&path)?))
+}
+
+#[derive(Deserialize)]
+struct ResolveRegionArgs {
+    workspace: u64,
+    path: String,
+    /// Which block, from 0, as `git.conflicts` lists them now.
+    region: usize,
+    /// `ours`, `theirs`, `both`, or `base`.
+    take: String,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// "1 line, "ours 2"", "3 lines, the first "a"": enough of what goes
+/// for a person to know it.
+fn lines_said(lines: &[String]) -> String {
+    let first = lines
+        .first()
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+        .unwrap_or_default();
+    match lines.len() {
+        0 => "no lines".to_string(),
+        1 => format!("1 line, \"{first}\""),
+        many => format!("{many} lines, the first \"{first}\""),
+    }
+}
+
+/// Settles one block of a conflict with one side's lines, both, or
+/// the lines both started from. Asks first unless it is both, which
+/// keeps every line of either side. Once no block is left in a file
+/// git has as unmerged, the file is staged.
+fn git_resolve_region(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ResolveRegionArgs {
+        workspace,
+        path,
+        region,
+        take,
+        confirmed,
+    } = parse(args)?;
+    let take = match take.as_str() {
+        "ours" => Take::Ours,
+        "theirs" => Take::Theirs,
+        "both" => Take::Both,
+        "base" => Take::Base,
+        _ => {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "take is \"ours\", \"theirs\", \"both\", or \"base\"",
+            ));
+        }
+    };
+    engine.git_do(workspace, move |repo| {
+        if confirmed || take == Take::Both {
+            return repo.resolve_region(&path, region, take).and_then(done);
+        }
+        let conflicts = repo.conflicts(&path)?;
+        let Some(block) = conflicts.regions.get(region) else {
+            // Refused in drift-git's own words.
+            return repo.resolve_region(&path, region, take).and_then(done);
+        };
+        let number = region + 1;
+        let (message, lost) = match take {
+            Take::Ours => (
+                format!("Take our side of conflict {number} in {path}?"),
+                format!("Their side's {} in it goes", lines_said(&block.theirs)),
+            ),
+            Take::Theirs => (
+                format!("Take their side of conflict {number} in {path}?"),
+                format!("Our side's {} in it goes", lines_said(&block.ours)),
+            ),
+            Take::Base | Take::Both => (
+                format!("Take what both sides started from in conflict {number} in {path}?"),
+                format!(
+                    "Our side's {} and their side's {} in it go",
+                    lines_said(&block.ours),
+                    lines_said(&block.theirs)
+                ),
+            ),
+        };
+        ask(
+            message,
+            format!("{lost}, with anything typed in it since the merge stopped. {FOR_GOOD}"),
+        )
+    })
+}
+
 /// What has happened since events were last asked for: answers, and
 /// repositories that may have changed.
 fn git_poll(engine: &mut Engine, _: Value) -> Result<Value, CommandError> {
@@ -1479,6 +1580,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: git_configure,
     },
     CommandSpec {
+        name: "git.conflicts",
+        title: "List a File's Conflicts",
+        run: git_conflicts,
+    },
+    CommandSpec {
         name: "git.diff",
         title: "Changes to a File",
         run: git_diff,
@@ -1537,6 +1643,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.resolve",
         title: "Take One Side of a Conflict",
         run: git_resolve,
+    },
+    CommandSpec {
+        name: "git.resolve_region",
+        title: "Settle One Conflict",
+        run: git_resolve_region,
     },
     CommandSpec {
         name: "git.show",
