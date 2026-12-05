@@ -519,6 +519,11 @@ fn dropping_a_stash_asks_first_and_the_other_stash_commands_do_what_they_say() {
             .unwrap()
             .ends_with("half an idea")
     );
+    assert_eq!(
+        stashes["stashes"][0]["files"],
+        json!(["f.txt"]),
+        "what it holds"
+    );
 
     ask(
         &mut engine,
