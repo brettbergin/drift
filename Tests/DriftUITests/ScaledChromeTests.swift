@@ -151,7 +151,9 @@ struct ScaledChromeTests {
         window.layoutIfNeeded()
         let bar = controller.breadcrumbBar
         #expect(bar.crumbs.map(\.title) == ["src", "greet.py", "Greeter", "greet"])
-        let top = controller.grid.frame.maxY + bar.frame.height
+        // The one file has its tab, over the breadcrumbs.
+        #expect(!controller.tabBar.isHidden)
+        let top = controller.grid.frame.maxY + bar.frame.height + controller.tabBar.frame.height
         #expect(bar.frame.height == 22)
         #expect(bar.titleFont.pointSize == 11)
         let before = bar.crumbFrames()
@@ -160,7 +162,8 @@ struct ScaledChromeTests {
         window.layoutIfNeeded()
         #expect(bar.barHeight == 33)
         #expect(bar.frame.height == 33)
-        #expect(controller.grid.frame.maxY == top - 33, "the panes give it the room")
+        #expect(controller.tabBar.frame.height == 42)
+        #expect(controller.grid.frame.maxY == top - 33 - 42, "the panes give them the room")
         #expect(bar.titleFont.pointSize == 16.5)
         let frames = bar.crumbFrames()
         try #require(frames.count == 4)

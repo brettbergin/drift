@@ -229,7 +229,8 @@ struct BreadcrumbBarTests {
         #expect(controller.breadcrumbBar.frame.height == 0)
         let top = controller.grid.frame.maxY
         try open("notes.md", at: 0, 0, in: controller)
-        #expect(controller.grid.frame.maxY == top - 22)
+        // The file's crumbs, and its tab over them.
+        #expect(controller.grid.frame.maxY == top - 22 - TabBarView.height)
         controller.newTab(nil)
         window.layoutIfNeeded()
         #expect(controller.breadcrumbBar.isHidden)
