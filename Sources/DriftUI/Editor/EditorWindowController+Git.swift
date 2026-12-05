@@ -434,7 +434,7 @@ extension EditorWindowController {
         case let .success(commit):
             // Only what was committed is cleared: more may have been
             // typed since.
-            if changesPanel.messageField.stringValue == message { changesPanel.messageField.stringValue = "" }
+            if changesPanel.messageField.stringValue == message { changesPanel.setMessage("") }
             say("\(amend ? "Amended" : "Committed") \(commit.id.prefix(7)): \(commit.subject)")
         case let .failure(why):
             say(why.said)

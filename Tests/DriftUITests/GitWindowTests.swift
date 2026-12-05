@@ -516,6 +516,55 @@ struct GitWindowTests {
         #expect(rows(controller) == ["Changes: M a.txt", "Changes: ? new.txt", "Changes: M src/c.txt"])
     }
 
+    @Test("Option-Return starts another line of the message, the field grows to show it, and Return commits it whole")
+    func committingSeveralLines() throws {
+        let (controller, folder) = try window(severalChanges)
+        controller.showChanges(nil)
+        controller.window?.layoutIfNeeded()
+        let field = controller.changesPanel.messageField
+        let oneLine = field.frame.height
+        controller.window?.makeFirstResponder(field)
+        let typing = try #require(field.currentEditor() as? NSTextView)
+        typing.insertText("Change b", replacementRange: typing.selectedRange())
+        // What Option-Return asks of the field.
+        typing.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+        typing.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+        typing.insertText("Because it was wrong,\nand now it is not.", replacementRange: typing.selectedRange())
+        #expect(controller.gitAsked.isEmpty, "a new line does not commit")
+        controller.window?.layoutIfNeeded()
+        #expect(field.frame.height >= oneLine * 3.5, "four lines are shown: \(field.frame.height) against \(oneLine)")
+        // Return.
+        typing.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try settle(controller)
+        #expect(
+            try folder.git("log", "-1", "--format=%B").trimmingCharacters(in: .newlines)
+                == "Change b\n\nBecause it was wrong,\nand now it is not."
+        )
+        let made = try folder.head()
+        #expect(controller.statusText.hasPrefix("Committed \(made.prefix(7)): Change b   "), "\(controller.statusText)")
+        #expect(field.stringValue == "")
+        controller.window?.layoutIfNeeded()
+        #expect(field.frame.height == oneLine, "and it is one line again")
+    }
+
+    @Test("In a message of several lines the down arrow goes down them, and from the last into the list")
+    func downTheMessage() throws {
+        let (controller, _) = try window(severalChanges)
+        controller.showChanges(nil)
+        let field = controller.changesPanel.messageField
+        controller.window?.makeFirstResponder(field)
+        let typing = try #require(field.currentEditor() as? NSTextView)
+        typing.insertText("Change b\n\nBecause.", replacementRange: typing.selectedRange())
+        typing.setSelectedRange(NSRange(location: 0, length: 0))
+        typing.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        #expect(controller.window?.firstResponder === typing, "still in the message")
+        #expect(typing.selectedRange().location == 9, "on its second line")
+        typing.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        typing.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        #expect(controller.window?.firstResponder === controller.changesPanel.list)
+        #expect(field.stringValue == "Change b\n\nBecause.", "and the message is kept")
+    }
+
     @Test("With no message, or nothing staged, nothing is committed and why is said")
     func notCommitting() throws {
         let (controller, folder) = try window { try $0.write("a.txt", "a, changed\n") }

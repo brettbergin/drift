@@ -130,7 +130,7 @@ terminal split an editor.
 | `problem.list` | Show Problems...: a list of what language servers have found wrong in every file, the worst first in each; choosing one goes to it | `cmd+shift+m` |
 | `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
-| `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a line for a commit's message above. In the list the arrows move, Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
+| `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a field for a commit's message above, which grows with its lines. In the list the arrows move, Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |
 | `git.stage` | Stage: stage the file selected in the list of changes, or with the keyboard in the editor the file in front | |
 | `git.unstage` | Unstage: take that file back out of what is staged, leaving it as it is | |
 | `git.stage_all` | Stage All | |
@@ -140,7 +140,7 @@ terminal split an editor.
 | `git.previous_change` | Previous Change | `shift+f7` |
 | `git.stage_change` | Stage Change: stage the change the caret is in, which is the run of lines marked there and no other. The file has to be saved: git stages what is on disk | |
 | `git.discard_change` | Discard Change...: throw away the change the caret is in, putting its lines back as the index has them. Asks first: it cannot be undone | |
-| `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same | |
+| `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same; Option-Return starts its next line, for a message with a body under its first line | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `git.switch_branch` | Switch Branch...: list the other branches, here and on remotes; choosing one checks it out. A remote's branch is checked out as a branch here that follows it. git refuses if changes would be lost, and its reason is said | |
 | `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out | |
