@@ -923,6 +923,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         let view = EditorView(document: document, theme: theme)
         view.wrapsLines = wrapsLines
+        // A task's output in the colors it was printed in.
+        view.lineStyles = { [weak tab] number in tab?.outputStyles[number] }
         adopt(view)
         if document === tab.document { tab.holder = view }
         return view
@@ -1476,6 +1478,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private final class Running {
         let run: TaskRun
         var stopped = false
+        /// What the task has printed so far, read as a terminal would.
+        var reader = TerminalText()
         /// The window the task's tab is in, which it writes to; another
         /// one if the tab is moved.
         weak var owner: EditorWindowController?
@@ -1512,26 +1516,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             if let length = try? tab.document.info().length {
                 _ = try? tab.document.replace(TextRange(start: 0, end: length), with: "")
             }
+            tab.outputStyles = [:]
         } else {
             guard let document = try? EditorDocument.untitled(in: workspace.session) else { return }
             tab = open(document)
             tab.label = task.command
             tab.isScratch = true
         }
-        write("$ \(task.command)\n", to: tab)
+        let heading = "$ \(task.command)\n"
+        write(heading, to: tab)
         let run = TaskRun(command: task.command, folder: workspace.path(of: task.folder), shell: taskShell)
         let entry = Running(run)
         entry.owner = self
+        entry.reader.skip(heading)
         running[tab.id] = entry
         do {
             // Whichever window the tab is in by then.
             try run.start(
                 onOutput: { [weak entry, weak tab] text in
                     guard let entry, let tab, let owner = entry.owner, owner.running[tab.id] === entry else { return }
-                    owner.write(TaskRun.plain(text), to: tab)
+                    owner.writeOutput(entry.reader.take(text), to: tab)
                 },
                 onExit: { [weak entry, weak tab] status in
                     guard let entry, let tab, let owner = entry.owner, owner.running[tab.id] === entry else { return }
+                    owner.writeOutput(entry.reader.finish(), to: tab)
                     owner.running[tab.id] = nil
                     let ending = entry.stopped ? "stopped" : (status == 0 ? "finished" : "exit \(status)")
                     owner.write("\n[\(ending)]\n", to: tab)
@@ -1547,6 +1555,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func stop(_ entry: Running?) {
         entry?.stopped = true
         entry?.run.stop()
+    }
+
+    /// Adds what a task printed to the end of `tab`'s document, in its
+    /// styles.
+    private func writeOutput(_ output: (text: String, runs: [TerminalText.Run]), to tab: WindowTab) {
+        for run in output.runs {
+            tab.outputStyles[UInt64(run.line), default: []].append(run)
+        }
+        guard !output.text.isEmpty else { return }
+        write(output.text, to: tab)
     }
 
     /// Adds `text` to the end of `tab`'s document, and keeps the panes

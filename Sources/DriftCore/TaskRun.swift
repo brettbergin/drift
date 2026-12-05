@@ -78,10 +78,14 @@ public final class TaskRun: @unchecked Sendable {
         process.standardError = pipe
         process.standardInput = FileHandle.nullDevice
         var environment = ProcessInfo.processInfo.environment
-        // There is no terminal here: tools that ask are told so, and
-        // most then leave their colors out.
-        environment["TERM"] = "dumb"
-        environment["NO_COLOR"] = "1"
+        // There is no terminal here, but colors are shown (see
+        // `TerminalText`): tools that ask are told one that has them,
+        // and those that would leave them out of a pipe are asked not
+        // to. Cursor moves are left out of what is shown.
+        environment["TERM"] = "xterm-256color"
+        environment["NO_COLOR"] = nil
+        environment["CLICOLOR_FORCE"] = "1"
+        environment["FORCE_COLOR"] = "1"
         process.environment = environment
 
         // Read on a thread of its own until the pipe closes, which is

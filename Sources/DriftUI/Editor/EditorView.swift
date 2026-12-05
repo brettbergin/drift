@@ -51,6 +51,16 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     private var restTimer: Timer?
     /// How long the pointer rests before that is said, in seconds.
     static let restDelay: TimeInterval = 0.6
+    /// Styles of their own for stretches of lines, by line number: a
+    /// task's output, in the colors the program printed it in. Drawn
+    /// over the syntax colors.
+    public var lineStyles: ((UInt64) -> [TerminalText.Run]?)? {
+        didSet {
+            shaped.removeAll()
+            wrapped.removeAll()
+            needsDisplay = true
+        }
+    }
     /// Whether the view only shows its text: a preview. It moves,
     /// selects, copies, folds, and scrolls as ever; it takes no typing,
     /// deleting, pasting, or undoing, and draws no caret.
@@ -285,7 +295,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             wrappedSelected.removeAll(keepingCapacity: true)
             wrappedWidth = width
         }
-        let key = Self.hash(line)
+        let key = hash(line)
         if let cached = wrapped[key] { return cached }
         if wrapped.count > Self.cacheLimit { wrapped.removeAll(keepingCapacity: true) }
         let made = WrappedLine(attributed: colored(line), width: width)
@@ -704,29 +714,37 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
 
     /// A line's text and its colors, as one number: what a shaped line
     /// is kept under. The same text in other colors is another line.
-    private static func hash(_ line: DriftLine) -> UInt64 {
+    private func hash(_ line: DriftLine) -> UInt64 {
         var hash = Self.hash(UnsafeBufferPointer(start: line.text, count: Int(line.text_len)))
         for style in UnsafeBufferPointer(start: line.styles, count: Int(line.style_count)) {
             hash = (hash ^ UInt64(style.start)) &* 0x0000_0100_0000_01B3
             hash = (hash ^ UInt64(style.end)) &* 0x0000_0100_0000_01B3
             hash = (hash ^ UInt64(style.role)) &* 0x0000_0100_0000_01B3
         }
+        for run in lineStyles?(line.number) ?? [] {
+            hash = (hash ^ UInt64(run.start)) &* 0x0000_0100_0000_01B3
+            hash = (hash ^ UInt64(run.end)) &* 0x0000_0100_0000_01B3
+            hash = (hash ^ UInt64(bitPattern: Int64(run.style.hashValue))) &* 0x0000_0100_0000_01B3
+        }
         return hash
     }
 
     /// `line`'s text in the theme's font, each stretch of it in its
-    /// role's color. A role the theme has no color for is plain.
+    /// role's color, then in the styles `lineStyles` gives it. A role
+    /// the theme has no color for is plain.
     private func colored(_ line: DriftLine) -> NSAttributedString {
         let text = String(decoding: UnsafeBufferPointer(start: line.text, count: Int(line.text_len)), as: UTF8.self)
         let styles = UnsafeBufferPointer(start: line.styles, count: Int(line.style_count))
-        guard !styles.isEmpty, !theme.syntax.isEmpty else {
+        let runs = lineStyles?(line.number) ?? []
+        guard (!styles.isEmpty && !theme.syntax.isEmpty) || !runs.isEmpty else {
             return NSAttributedString(string: text, attributes: textAttributes(theme.text))
         }
         let attributed = NSMutableAttributedString(string: text, attributes: textAttributes(theme.text))
         let length = attributed.length
         let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
         let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
-        for style in styles {
+        // A theme with no syntax colors leaves every role plain.
+        for style in styles where !theme.syntax.isEmpty {
             let start = min(Int(style.start), length)
             let range = NSRange(location: start, length: min(Int(style.end), length) - start)
             guard range.length > 0, let role = SyntaxRole(number: Int(style.role)) else { continue }
@@ -739,11 +757,39 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                 attributed.addAttribute(fontKey, value: italicFont, range: range)
             }
         }
+        addStyles(runs, to: attributed)
         return attributed
     }
 
+    /// Draws stretches of `attributed` in `runs`' styles: a color from
+    /// the theme's sixteen, the 256, or exactly; bold; underlined. A
+    /// background is not drawn.
+    private func addStyles(_ runs: [TerminalText.Run], to attributed: NSMutableAttributedString) {
+        let length = attributed.length
+        for run in runs {
+            let start = min(run.start, length)
+            let range = NSRange(location: start, length: min(run.end, length) - start)
+            guard range.length > 0 else { continue }
+            if let color = run.style.foreground {
+                attributed.addAttribute(
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String),
+                    value: NSColor(color.rgb(theme.ansi)).cgColor, range: range
+                )
+            }
+            if run.style.bold {
+                attributed.addAttribute(NSAttributedString.Key(kCTFontAttributeName as String), value: boldFont, range: range)
+            }
+            if run.style.underline {
+                attributed.addAttribute(
+                    NSAttributedString.Key(kCTUnderlineStyleAttributeName as String),
+                    value: CTUnderlineStyle.single.rawValue, range: range
+                )
+            }
+        }
+    }
+
     private func shape(_ line: DriftLine) -> CTLine {
-        let key = Self.hash(line)
+        let key = hash(line)
         if let cached = shaped[key] { return cached }
         if shaped.count > Self.cacheLimit { shaped.removeAll(keepingCapacity: true) }
         let shapedLine = CTLineCreateWithAttributedString(colored(line))

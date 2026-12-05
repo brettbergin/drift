@@ -88,6 +88,9 @@ public struct EditorTheme {
     /// The color of each syntax role, by the role's number. A role
     /// with no entry is drawn as plain text.
     public var syntax: [NSColor] = []
+    /// The sixteen colors a program printing in color asks for by
+    /// number (the theme's palette): what a task's output is drawn in.
+    public var ansi: [DriftCore.RGBColor] = ThemeColors.ghosttyDefault.palette
     /// The status line under the editor.
     public var statusText: NSColor = Rice.subtext
     /// The line between the panes of a split window (Ghostty's
@@ -188,6 +191,7 @@ extension EditorTheme {
         // What is found on the theme's yellow, and each pin on another
         // of its sixteen colors, all faint enough to read through.
         if scheme.palette.count >= 16 {
+            ansi = Array(scheme.palette.prefix(16))
             foundMark = NSColor(scheme.palette[3]).withAlphaComponent(0.38)
             pinMarks = [6, 5, 2, 4, 1, 14, 13, 10].map { NSColor(scheme.palette[$0]).withAlphaComponent(0.38) }
             // What is wrong, in the theme's red, yellow, and blue, and

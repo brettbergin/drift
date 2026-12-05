@@ -86,6 +86,13 @@ struct TaskRunTests {
         #expect(!seen.output.contains("finished"))
     }
 
+    @Test("A command is told that colors are welcome, since they are shown")
+    @MainActor
+    func colorsWelcome() async throws {
+        let done = try await run("printf '%s %s %s %s' \"$TERM\" \"${NO_COLOR-unset}\" \"$CLICOLOR_FORCE\" \"$FORCE_COLOR\"")
+        #expect(done.output == "xterm-256color unset 1 1")
+    }
+
     @Test("Output in pieces is put together without breaking a character in two")
     func pieces() {
         var joiner = TaskRun.Joiner()
