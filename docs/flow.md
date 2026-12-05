@@ -26,7 +26,13 @@ The Flow menu (docs/keys.md has every command):
 - **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
   path. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to
-  it. The open path's lines have a dot in the margin.
+  it. Every line of the open path is marked in every file it passes
+  through: the line is tinted across in the color of what the step
+  is, with a dot in the margin, and the step the list is on is tinted
+  more strongly. A file of the path opened later is marked as it
+  opens, and the marks stay on their text as lines are typed above
+  them. They go when the path is closed, when the side is given to
+  something else or put away, and when the folder closes.
 - **Show Flow Graph** draws every path: a box for each function, the
   ones that hold a source along the top. A line is a call, a dashed
   line what is handed back, a dotted line a function written inside

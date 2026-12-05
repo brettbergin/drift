@@ -249,21 +249,66 @@ extension EditorWindowController {
         walkFlow(by: -1, atItsEnd: "The path starts here")
     }
 
-    /// Marks, in each pane, the lines of the open path's steps that are
-    /// in the pane's file. A line two steps are on is marked as the
-    /// first of them.
+    /// Marks the open path in every file it passes through: each
+    /// step's line, in each document of the window that is one of
+    /// those files, open now or opened later. The engine keeps where
+    /// each is (`FlowMarks`), so a mark stays on its text through
+    /// edits; each pane then shows its own document's, the line of the
+    /// step the list is on the stronger. Nothing is marked while the
+    /// flow panel is not shown, no path is open, or there is no
+    /// folder.
     func updateFlowMarks() {
         let list = flowPanel.list.flows
-        let steps = list.open.map { list.paths[$0].steps } ?? []
+        let marking = workspace != nil && !flowPanel.isHidden && list.open != nil
+        let state = FlowMarksState(path: marking ? list.open.map { list.paths[$0] } : nil, documents: tabs.map(\.id))
+        if state != flowMarksState {
+            flowMarksState = state
+            markFlow(marking ? list : FlowList())
+        }
         for view in editors {
-            var marks: [UInt64: Flow.StepKind] = [:]
-            if !steps.isEmpty, let workspace, let path = (try? view.document.info())?.path,
-               let inside = workspace.relativePath(of: path) {
-                for step in steps where step.file == inside && marks[step.at.line] == nil {
-                    marks[step.at.line] = step.kind
-                }
+            guard let marked = flowMarked[view.document.id],
+                  let listed: JSONValue = try? view.document.session.run(.marksList, JSONValue.object(["doc": .number(Double(view.document.id))]))
+            else {
+                if !view.flowMarks.isEmpty { view.flowMarks = [:] }
+                view.flowSelectedLine = nil
+                continue
             }
-            if view.flowMarks != marks { view.flowMarks = marks }
+            let shown = FlowMarks.shown(FlowMarks.placed(listed), wanted: FlowMarks.lines(of: list, in: marked.file))
+            if view.flowMarks != shown.kinds { view.flowMarks = shown.kinds }
+            view.flowSelectedLine = shown.selected
+        }
+    }
+
+    /// Asks the engine to keep, in each document of the window, the
+    /// lines of `list`'s open path that are in its file, in place of
+    /// what it kept before; and to keep none in a document whose file
+    /// the path does not touch. A document whose lines are the ones it
+    /// has already is left alone, so its marks stay where edits have
+    /// put them.
+    private func markFlow(_ list: FlowList) {
+        let open = Set(tabs.map(\.id))
+        flowMarked = flowMarked.filter { open.contains($0.key) }
+        for tab in tabs {
+            let document = tab.document
+            let info = try? document.info()
+            let file = info?.path.flatMap { workspace?.relativePath(of: $0) }
+            // What was found may be of a file that is shorter now.
+            let lines = file.map { file in
+                FlowMarks.lines(of: list, in: file).filter { $0.line < (info?.lines ?? 0) }.map { line in
+                    FlowMarks.Line(line: line.line, kind: line.kind, selected: false)
+                }
+            } ?? []
+            let had = flowMarked[document.id]
+            guard (had?.lines ?? []) != lines else { continue }
+            let asked: JSONValue = .object([
+                "doc": .number(Double(document.id)), "owner": .string(FlowMarks.owner), "marks": FlowMarks.marks(lines),
+            ])
+            do {
+                let _: JSONValue = try document.session.run(.marksSet, asked)
+                flowMarked[document.id] = lines.isEmpty ? nil : FlowMarked(file: file ?? "", lines: lines)
+            } catch {
+                flowMarked[document.id] = nil
+            }
         }
     }
 
@@ -408,4 +453,18 @@ extension EditorWindowController {
         flowGraphPanel?.close()
         flowGraphPanel = nil
     }
+}
+
+/// What the open path was last marked from: the path, if one was, and
+/// the documents the window had. Marked again when either changes.
+struct FlowMarksState: Equatable {
+    var path: Flow.Path?
+    var documents: [DocumentID]
+}
+
+/// What the engine keeps of the open path for a document: the file it
+/// is, from the folder's root, and the lines asked for.
+struct FlowMarked: Equatable {
+    var file: String
+    var lines: [FlowMarks.Line]
 }

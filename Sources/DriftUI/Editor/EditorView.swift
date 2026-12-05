@@ -1271,6 +1271,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                     context.setFillColor(theme.currentLine.cgColor)
                     context.fill(CGRect(x: 0, y: lineTop, width: bounds.width, height: lineHeight))
                 }
+                drawFlowLine(number, top: lineTop, height: lineHeight, in: context)
 
                 let label = numberLine(number, current: isCurrent)
                 let labelWidth = CGFloat(CTLineGetTypographicBounds(label, nil, nil, nil))
@@ -1386,6 +1387,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                     context.setFillColor(theme.currentLine.cgColor)
                     context.fill(CGRect(x: 0, y: lineTop, width: bounds.width, height: CGFloat(rows) * lineHeight))
                 }
+                drawFlowLine(number, top: lineTop, height: CGFloat(rows) * lineHeight, in: context)
 
                 let label = numberLine(number, current: isCurrent)
                 let labelWidth = CGFloat(CTLineGetTypographicBounds(label, nil, nil, nil))
@@ -1529,6 +1531,12 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         didSet { if flowMarks != oldValue { needsDisplay = true } }
     }
 
+    /// Which of `flowMarks` is the line of the step the flow list is
+    /// on: drawn more strongly than the rest. Nil if none in this file.
+    public var flowSelectedLine: UInt64? {
+        didSet { if flowSelectedLine != oldValue { needsDisplay = true } }
+    }
+
     /// The lines features have marked (`marks.set`), and what each
     /// mark is: a dot in the margin, with a note for the pointer. By
     /// line, counted from 0.
@@ -1570,6 +1578,21 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         guard let kind = flowMarks[line] else { return }
         context.setFillColor(FlowListView.color(for: kind, in: theme).cgColor)
         context.fillEllipse(in: flowMarkFrame(top: lineTop))
+    }
+
+    /// How strongly a step's line is tinted, across: the line of the
+    /// step the flow list is on, and any other.
+    static let flowLineTint: (selected: CGFloat, other: CGFloat) = (0.28, 0.1)
+
+    /// Tints the whole of a line that is a step of the flow path that
+    /// is open, in the color of what the step is: the step the list is
+    /// on more strongly, so that it stands out from the rest of the
+    /// path.
+    private func drawFlowLine(_ line: UInt64, top lineTop: CGFloat, height: CGFloat, in context: CGContext) {
+        guard let kind = flowMarks[line] else { return }
+        let strength = line == flowSelectedLine ? Self.flowLineTint.selected : Self.flowLineTint.other
+        context.setFillColor(FlowListView.color(for: kind, in: theme).withAlphaComponent(strength).cgColor)
+        context.fill(CGRect(x: 0, y: lineTop, width: bounds.width, height: height))
     }
 
     /// Draws, at the margin's outer edge, how a line stands against

@@ -237,6 +237,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public internal(set) var flowFound: Flow.Progress?
     /// How many looks this window has started.
     var flowLooks = 0
+    /// What the open path was last marked from (`updateFlowMarks`).
+    var flowMarksState: FlowMarksState?
+    /// For each document of the window, what the engine keeps of the
+    /// open path in it. None for a document it keeps nothing in.
+    var flowMarked: [DocumentID: FlowMarked] = [:]
     /// Whether what the look that is over found has been shown and
     /// said: it is said once.
     var flowShown = false
@@ -466,6 +471,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // As much wider as the look draws what is in it bigger.
         sidebarWidthNow?.constant = shows ? theme.scaled(width) : 0
         sidebarHandle.isHidden = !(shows && sideMode == .files)
+        // The open path is marked only while its panel is shown.
+        updateFlowMarks()
     }
 
     /// Makes the tree as wide as `width`, at the usual size of the side,

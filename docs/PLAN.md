@@ -2562,6 +2562,19 @@ Done since, of what the editor's use of flow owed:
   give the marks at its outer edge: nothing at the usual padding, a
   few points where there is little. A test holds the dot clear of a
   five-figure number at paddings from none to 24.
+- **The open path is marked in every file it passes through.** Each
+  step's line is tinted across in the color of what the step is, as
+  well as dotted in the margin, in every document of the window that
+  is one of the path's files, open then or opened later; the step the
+  list is on is tinted more strongly, and the strong tint moves with
+  the list. The engine keeps where each line is as it keeps a
+  feature's marks (`marks.set`, under `drift.flow`, a name no feature
+  can have), so a mark stays on its text through edits and through
+  the list moving. Which lines in which file, and which is the
+  stronger, is `FlowMarks`. The marks go when the path is closed, the
+  flow panel gives the side up or is put away, what was found is
+  forgotten, or the folder closes. Not looked at in the app: the
+  tests read the tint back from what a pane draws.
 
 Still owed by the engine's half:
 - **The engine does not ask a language server itself.** A look takes
