@@ -125,6 +125,33 @@ fn digest(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// A stamp of the file at `path`, from `root`: if it is in `unsaved`
+/// (text not saved, by path from the root), a digest of that text;
+/// otherwise its length and when it was last changed on disk, or that
+/// it is gone. Never 0, which stands for a file not searched.
+fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    match unsaved.get(path) {
+        Some(text) => {
+            hasher.write_u8(1);
+            hasher.write(text.as_bytes());
+        }
+        None => match fs::metadata(root.join(path)) {
+            Ok(meta) => {
+                hasher.write_u8(2);
+                hasher.write_u64(meta.len());
+                if let Ok(when) = meta.modified()
+                    && let Ok(since) = when.duration_since(std::time::UNIX_EPOCH)
+                {
+                    hasher.write_u128(since.as_nanos());
+                }
+            }
+            Err(_) => hasher.write_u8(3),
+        },
+    }
+    hasher.finish().max(1)
+}
+
 /// How the pattern is looked for.
 enum Matcher {
     /// Plain text, case and all.
@@ -556,6 +583,13 @@ impl Plan {
         found
     }
 
+    /// A stamp of the file at `path`, from `root`, as it is to be
+    /// searched: a digest of its text if it is in `unsaved`, else its
+    /// length and when it was last changed on disk.
+    fn stamp(&self, root: &Path, path: &str) -> u64 {
+        stamp(root, path, &self.unsaved)
+    }
+
     /// The matches in the file at `path`, from `root`. None if it has
     /// none, is not text, or cannot be read.
     /// With them, a digest of the text they were found in.
@@ -596,6 +630,10 @@ struct State {
     /// A digest of the text each file in `found` was searched as, in
     /// the same order.
     digests: Vec<u64>,
+    /// A stamp of each file of the search, in the order of its files,
+    /// as it was searched; 0 for one not searched. Made when the first
+    /// handful is in.
+    stamps: Vec<u64>,
     matches: usize,
     searched: usize,
     truncated: bool,
@@ -620,7 +658,8 @@ impl Shared {
             let last = (first + HANDFUL).min(self.files.len());
             let mut found = Vec::new();
             let mut searched = 0;
-            for path in &self.files[first..last] {
+            let mut stamps = Vec::new();
+            for (at, path) in (first..last).zip(&self.files[first..last]) {
                 if self.stop.load(Ordering::Relaxed) {
                     break;
                 }
@@ -628,10 +667,19 @@ impl Shared {
                     continue;
                 }
                 searched += 1;
+                // Stamped before it is read: a change while it is read
+                // shows as a change.
+                stamps.push((at, self.plan.stamp(&self.root, path)));
                 found.extend(self.plan.search(&self.root, path, self.plan.limit));
             }
             let mut state = self.state();
             state.searched += searched;
+            if state.stamps.is_empty() {
+                state.stamps = vec![0; self.files.len()];
+            }
+            for (at, stamp) in stamps {
+                state.stamps[at] = stamp;
+            }
             state.waiting.insert(handful, found);
             // Hand out every handful that is next in line.
             while !state.truncated {
@@ -693,7 +741,8 @@ impl Search {
     /// searched any more: changed on disk, gone, or, for those in
     /// `unsaved` (text not saved, by path from the root, as for a
     /// [`Query`]), changed in the editor. In the order they were found.
-    /// A file it found nothing in is not looked at again.
+    /// A file it found nothing in is left to
+    /// [`unmatched_changed`](Self::unmatched_changed).
     #[must_use]
     pub fn stale(&self, unsaved: &HashMap<String, String>) -> Vec<String> {
         let (paths, digests): (Vec<String>, Vec<u64>) = {
@@ -714,6 +763,33 @@ impl Search {
                 now != Some(*was)
             })
             .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// The files it searched and found nothing in that are not as they
+    /// were when it searched them: changed on disk (in length or in
+    /// when they were last written), gone, or, for those in `unsaved`
+    /// (text not saved, by path from the root, as for a [`Query`]),
+    /// changed in the editor. One of them may match now; the pattern is
+    /// not looked for again. In the order of the files. A file that went
+    /// from not saved to saved is named, though its text may be the same.
+    #[must_use]
+    pub fn unmatched_changed(&self, unsaved: &HashMap<String, String>) -> Vec<String> {
+        let (matched, stamps): (HashSet<String>, Vec<u64>) = {
+            let state = self.shared.state();
+            let matched = state.found.iter().map(|file| file.path.clone()).collect();
+            (matched, state.stamps.clone())
+        };
+        self.shared
+            .files
+            .iter()
+            .zip(stamps)
+            .filter(|(path, was)| {
+                *was != 0
+                    && !matched.contains(path.as_str())
+                    && stamp(&self.shared.root, path, unsaved) != *was
+            })
+            .map(|(path, _)| path.clone())
             .collect()
     }
 

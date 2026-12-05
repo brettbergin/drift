@@ -1539,6 +1539,10 @@ Done, each with tests written first:
 - Out-of-date results, in the engine: `search.stale` names the files a
   search found matches in whose text is not what it searched any more:
   changed on disk, gone, or (open and unsaved) changed in the editor.
+  Apart from them (`unmatched_changed`), it names the files the search
+  found nothing in that have changed since: by length and time written
+  on disk, gone, or changed in the editor. It keeps eight bytes a file
+  searched to tell, and does not look for the pattern again.
 
 Still owed:
 - **A replace across files is undone only in the engine.** The search
@@ -1556,9 +1560,10 @@ Still owed:
   line break in it puts in `\n` whatever the file has.
 - **Results go stale, and the panel does not say so.** The engine
   names the result files that have changed (`search.stale`), but the
-  panel does not ask it or offer to search again. A file the search
-  found nothing in and that matches now is not noticed. There is no
-  history of searches.
+  panel does not ask it or offer to search again. The engine also names
+  the files the search found nothing in that have changed
+  (`unmatched_changed`), any of which may match now, but the panel does
+  not ask for them either. There is no history of searches.
 - **The find bar searches a document of any size** for a pattern on
   one line: past 4 MB it looks through windows of whole lines, about
   4 MB each, on up to eight threads, without copying the text out
