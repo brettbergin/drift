@@ -39,6 +39,23 @@ struct DocumentFindTests {
         #expect(try document.session.highlights()[0] == SearchQuery(pattern: "two"))
     }
 
+    @Test("A find picks its matches out for its own scope, and ending it lets go of only that")
+    func scoped() throws {
+        let document = try document("one two one two one\n")
+        let session = document.session
+        try session.setHighlight(SearchQuery(pattern: "one"), slot: 0, scope: 8)
+        var find = DocumentFind()
+        find.scope = 9
+        find.pattern = "two"
+        find.update(in: document)
+        #expect(try session.highlights(scope: 9)[0] == SearchQuery(pattern: "two"))
+        #expect(try session.highlights(scope: 8)[0] == SearchQuery(pattern: "one"), "another scope keeps its own")
+        #expect(try session.highlights()[0] == nil)
+        find.end(in: session)
+        #expect(try session.highlights(scope: 9)[0] == nil)
+        #expect(try session.highlights(scope: 8)[0] == SearchQuery(pattern: "one"))
+    }
+
     @Test("Next and previous move through the matches, and go round")
     func stepping() throws {
         let document = try document("one two one two one\n")

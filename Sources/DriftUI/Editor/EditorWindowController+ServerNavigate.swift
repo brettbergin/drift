@@ -174,7 +174,7 @@ extension EditorWindowController {
         let asking = askServer(for: .references, patience: nil, then: { [weak self] places in
             guard let self else { return }
             search.show(places: places, of: name, by: server)
-            restoreHighlight()
+            restoreHighlight(preferringSearch: true)
             window?.makeFirstResponder(searchPanel.list)
         }, otherwise: { [weak self] in
             self?.searchForReferences(name)

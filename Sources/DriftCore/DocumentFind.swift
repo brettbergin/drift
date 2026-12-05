@@ -18,6 +18,11 @@ public struct DocumentFind: Equatable, Sendable {
     public var wholeWord = false
     /// What a match becomes when it is replaced.
     public var replacement = ""
+    /// Who is looking: the scope its matches are picked out for
+    /// (`EngineSession.setHighlight(_:slot:scope:)`). A window gives its
+    /// find bar its own, so that what one window finds does not change
+    /// what another shows.
+    public var scope: UInt64 = 0
     /// What the last find found. Nil before there has been one, and
     /// with nothing to look for.
     public private(set) var result: FindResult?
@@ -80,7 +85,7 @@ public struct DocumentFind: Equatable, Sendable {
     }
 
     /// The pattern or an option has changed: picks its matches out in
-    /// every document, and selects the first from where the selection
+    /// every document, for this find's scope, and selects the first from where the selection
     /// starts, so that a match stays put while its pattern grows.
     public mutating func update(in document: EditorDocument) {
         guard !pattern.isEmpty else {
@@ -93,7 +98,7 @@ public struct DocumentFind: Equatable, Sendable {
         }
         let query = query
         // A pattern that cannot be looked for picks nothing out.
-        if (try? document.session.setHighlight(query, slot: 0)) == nil {
+        if (try? document.session.setHighlight(query, slot: 0, scope: scope)) == nil {
             end(in: document.session)
         }
         ask { () throws(EngineError) in try document.find(query, incremental: true) }
@@ -136,9 +141,9 @@ public struct DocumentFind: Equatable, Sendable {
         return true
     }
 
-    /// Stops picking the matches out. What was typed is kept, so Find
-    /// Next still knows what to look for.
+    /// Stops picking the matches out, for this find's scope. What was
+    /// typed is kept, so Find Next still knows what to look for.
     public func end(in session: EngineSession) {
-        try? session.clearHighlight(slot: 0)
+        try? session.clearHighlight(slot: 0, scope: scope)
     }
 }

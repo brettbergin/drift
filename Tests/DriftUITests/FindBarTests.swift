@@ -45,8 +45,10 @@ struct FindBarTests {
         try controller.editorDocument.text(in: TextRange(start: 0, end: 10000))
     }
 
+    /// What `controller` picks out as being looked for: its own, which
+    /// no other window draws.
     private func found(_ controller: EditorWindowController) throws -> SearchQuery? {
-        try controller.editorDocument.session.highlights()[0]
+        try controller.editorDocument.session.highlights(scope: controller.highlightScope)[0]
     }
 
     @Test("A window starts with no find bar, and the panes reach down to the status line")
@@ -285,5 +287,64 @@ struct FindBarTests {
         controller.findNext(nil)
         #expect(bar.countLabel.stringValue == "1 of 1")
         #expect(try selection(controller) == TextRange(start: 0, end: 3))
+    }
+
+    // MARK: Each window its own
+
+    /// A window on a new document holding `text`, in `session`.
+    private func window(_ text: String, in session: EngineSession) throws -> EditorWindowController {
+        _ = NSApplication.shared
+        let controller = EditorWindowController(
+            document: try EditorDocument.untitled(in: session, text: text), contentSize: NSSize(width: 800, height: 400)
+        )
+        controller.grid.animation = .off
+        controller.askToSave = { _ in .discard }
+        controller.window?.layoutIfNeeded()
+        return controller
+    }
+
+    /// The kinds of mark on the first line of what `pane` draws, by
+    /// where each starts.
+    private func drawn(by pane: EditorView) -> [UInt32: UInt8] {
+        let document = pane.document
+        return document.session.withViewport(view: document.view, scope: pane.highlightScope, firstLine: 0, count: 1) { viewport in
+            let line = viewport.lines[0]
+            let marks = UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count))
+            return Dictionary(marks.map { ($0.start, $0.kind) }, uniquingKeysWith: { first, _ in first })
+        } ?? [:]
+    }
+
+    @Test("What one window finds does not change what another picks out, and putting one bar away leaves the other's")
+    func windowsApart() throws {
+        let session = try EngineSession()
+        let one = try window("one two one\n", in: session)
+        let two = try window("one two one\n", in: session)
+        one.showFind(nil)
+        type("one", into: one.findBar.field, of: one.findBar)
+        two.showFind(nil)
+        type("two", into: two.findBar.field, of: two.findBar)
+        #expect(try found(one) == SearchQuery(pattern: "one"), "the first window keeps its own")
+        #expect(try found(two) == SearchQuery(pattern: "two"))
+        // What each draws is its own.
+        #expect(drawn(by: one.editor) == [0: 1, 8: 1])
+        #expect(drawn(by: two.editor) == [4: 1])
+        two.hideFind(nil)
+        #expect(try found(two) == nil)
+        #expect(try found(one) == SearchQuery(pattern: "one"))
+        #expect(drawn(by: one.editor) == [0: 1, 8: 1])
+    }
+
+    @Test("Every pane of a window draws what that window looks for, a pane split off later too")
+    func panesOfAWindow() throws {
+        let controller = try window()
+        let other = try window()
+        #expect(controller.highlightScope != other.highlightScope, "each window has its own")
+        #expect(controller.highlightScope != 0, "and none is the one everything else draws")
+        let second = try #require(controller.split(toward: .right))
+        #expect(controller.editor.highlightScope == controller.highlightScope)
+        #expect(second.highlightScope == controller.highlightScope)
+        controller.showFind(nil)
+        type("two", into: controller.findBar.field, of: controller.findBar)
+        #expect(drawn(by: second) == [4: 1, 12: 1])
     }
 }

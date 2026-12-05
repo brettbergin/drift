@@ -231,14 +231,20 @@ extension Workspace {
 extension EngineSession {
     private struct Slot: Encodable {
         var slot: Int
+        var scope: UInt64
     }
 
     private struct Set: Encodable {
         var slot: Int
+        var scope: UInt64
         var pattern: String
         var regex: Bool
         var caseSensitive: Bool
         var wholeWord: Bool
+    }
+
+    private struct Scope: Encodable {
+        var scope: UInt64
     }
 
     private struct Listed: Decodable {
@@ -257,25 +263,28 @@ extension EngineSession {
     public static let pinSlots = 8
 
     /// Picks what `query` matches out in every document's text. Slot 0
-    /// is what is being looked for; slots 1 to `pinSlots` are pins,
-    /// each drawn in a color of its own.
-    public func setHighlight(_ query: SearchQuery, slot: Int) throws(EngineError) {
+    /// is what is being looked for, by `scope`, and is drawn only for
+    /// that scope (`withViewport(view:scope:)`): each window has one of
+    /// its own. Slots 1 to `pinSlots` are pins, each drawn in a color
+    /// of its own for every scope; a pin has no scope.
+    public func setHighlight(_ query: SearchQuery, slot: Int, scope: UInt64 = 0) throws(EngineError) {
         let _: Nothing = try run(
             .highlightSet,
             Set(
-                slot: slot, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
-                wholeWord: query.wholeWord
+                slot: slot, scope: scope, pattern: query.pattern, regex: query.regex,
+                caseSensitive: query.caseSensitive, wholeWord: query.wholeWord
             )
         )
     }
 
-    public func clearHighlight(slot: Int) throws(EngineError) {
-        let _: Nothing = try run(.highlightClear, Slot(slot: slot))
+    public func clearHighlight(slot: Int, scope: UInt64 = 0) throws(EngineError) {
+        let _: Nothing = try run(.highlightClear, Slot(slot: slot, scope: scope))
     }
 
-    /// What is picked out, by slot.
-    public func highlights() throws(EngineError) -> [Int: SearchQuery] {
-        let listed: Listed = try run(.highlightList)
+    /// What is picked out for `scope`, by slot: what it is looking
+    /// for, and the pins.
+    public func highlights(scope: UInt64 = 0) throws(EngineError) -> [Int: SearchQuery] {
+        let listed: Listed = try run(.highlightList, Scope(scope: scope))
         return Dictionary(uniqueKeysWithValues: listed.highlights.map { entry in
             (
                 entry.slot,

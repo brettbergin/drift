@@ -776,6 +776,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public static let resizeStep: CGFloat = 10
 
     private func adopt(_ pane: EditorView) {
+        pane.highlightScope = highlightScope
         pane.onChange = { [weak self] view in self?.paneChanged(view) }
         pane.onFocus = { [weak self] view in self?.paneTookFocus(view) }
         // Escape in the text puts the find bar away, and closes a
@@ -1905,7 +1906,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         closeAssist()
         // What this window was picking out is no longer wanted.
         search.stop()
-        if !findBar.isHidden || showsSearch { try? editorDocument.session.clearHighlight(slot: 0) }
+        try? editorDocument.session.clearHighlight(slot: 0, scope: highlightScope)
         // Closing a document closes every pane's view of it.
         for tab in tabs {
             try? tab.document.close()

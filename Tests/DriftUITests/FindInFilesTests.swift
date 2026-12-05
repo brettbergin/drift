@@ -47,6 +47,12 @@ struct FindInFilesTests {
         return controller
     }
 
+    /// What `controller` picks out as being looked for: its own, which
+    /// no other window draws.
+    private func lookedFor(_ controller: EditorWindowController) throws -> SearchQuery? {
+        try controller.editorDocument.session.highlights(scope: controller.highlightScope)[0]
+    }
+
     private func type(_ text: String, into field: NSTextField, of controller: EditorWindowController) {
         field.stringValue = text
         controller.searchPanel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
@@ -158,7 +164,7 @@ struct FindInFilesTests {
             "  1: fn needle() {}",
         ])
         #expect(controller.searchPanel.summaryLabel.stringValue == "4 results in 2 files")
-        #expect(try controller.editorDocument.session.highlights()[0] == SearchQuery(pattern: "needle"),
+        #expect(try lookedFor(controller) == SearchQuery(pattern: "needle"),
                 "and it is picked out in whatever is open")
     }
 
@@ -225,7 +231,7 @@ struct FindInFilesTests {
         type("", into: controller.searchPanel.field, of: controller)
         #expect(rows(controller).isEmpty)
         #expect(controller.searchPanel.summaryLabel.stringValue == "")
-        #expect(try controller.editorDocument.session.highlights()[0] == nil)
+        #expect(try lookedFor(controller) == nil)
     }
 
     @Test("Find in Files with something selected on one line looks for that")
@@ -247,12 +253,28 @@ struct FindInFilesTests {
         let controller = try window(on: folder)
         look(for: "needle", in: controller)
         controller.showFiles(nil)
-        #expect(try controller.editorDocument.session.highlights()[0] == nil)
+        #expect(try lookedFor(controller) == nil)
         // Back, it has what it had.
         controller.showFindInFiles(nil)
         #expect(controller.searchPanel.field.stringValue == "needle")
         #expect(rows(controller).count == 6)
-        #expect(try controller.editorDocument.session.highlights()[0] == SearchQuery(pattern: "needle"))
+        #expect(try lookedFor(controller) == SearchQuery(pattern: "needle"))
+    }
+
+    @Test("The find bar and the search panel each keep their own: the one used last is picked out, and putting it away brings back the other's")
+    func findBarAndPanel() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        controller.openFile("a.txt")
+        controller.showFind(nil)
+        controller.findBar.field.stringValue = "first"
+        controller.findBar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: controller.findBar.field))
+        look(for: "needle", in: controller)
+        #expect(try lookedFor(controller) == SearchQuery(pattern: "needle"), "the panel was typed in last")
+        controller.findNext(nil)
+        #expect(try lookedFor(controller) == SearchQuery(pattern: "first"), "stepping through the bar's matches is using the bar")
+        controller.hideFind(nil)
+        #expect(try lookedFor(controller) == SearchQuery(pattern: "needle"), "the panel's comes back")
     }
 
     // MARK: Going through the results

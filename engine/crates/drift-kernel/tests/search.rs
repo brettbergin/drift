@@ -433,6 +433,86 @@ fn several_things_can_be_marked_at_once_each_in_its_own_kind() {
     );
 }
 
+/// As [`marks`], for what is drawn for whoever is looking as `scope`.
+fn marks_for(engine: &Engine, scope: u64, view: u64, count: u32) -> Vec<Vec<(u32, u32, u8)>> {
+    let viewport = engine
+        .viewport_for(scope, view, 0, count)
+        .expect("a viewport");
+    viewport
+        .lines
+        .iter()
+        .map(|line| {
+            viewport
+                .marks(line)
+                .iter()
+                .map(|mark| (mark.start, mark.end, mark.kind))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn each_scope_looks_for_its_own_thing_and_the_pins_are_everyones() {
+    let mut engine = Engine::new();
+    let view = document(&mut engine, "alpha beta gamma\n");
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "scope": 7, "pattern": "alpha"}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "scope": 9, "pattern": "beta"}),
+    );
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 1, "pattern": "gamma"}),
+    );
+    let pin = (11, 16, MARK_FOUND + 1);
+    assert_eq!(
+        marks_for(&engine, 7, view, 1),
+        vec![vec![(0, 5, MARK_FOUND), pin]]
+    );
+    assert_eq!(
+        marks_for(&engine, 9, view, 1),
+        vec![vec![(6, 10, MARK_FOUND), pin]]
+    );
+    assert_eq!(
+        marks(&engine, view, 1),
+        vec![vec![pin]],
+        "scope 0 has looked for nothing"
+    );
+    assert_eq!(
+        run(&mut engine, "highlight.list", json!({"scope": 9})),
+        json!({"highlights": [
+            {"slot": 0, "pattern": "beta", "regex": false, "case_sensitive": false, "whole_word": false},
+            {"slot": 1, "pattern": "gamma", "regex": false, "case_sensitive": false, "whole_word": false},
+        ]})
+    );
+    // Letting go of one scope's leaves the other's alone.
+    run(
+        &mut engine,
+        "highlight.clear",
+        json!({"slot": 0, "scope": 7}),
+    );
+    assert_eq!(marks_for(&engine, 7, view, 1), vec![vec![pin]]);
+    assert_eq!(
+        marks_for(&engine, 9, view, 1),
+        vec![vec![(6, 10, MARK_FOUND), pin]]
+    );
+    // A pin is everyone's, so it has no scope.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "highlight.set",
+            json!({"slot": 2, "scope": 9, "pattern": "x"})
+        ),
+        "bad_arguments"
+    );
+}
+
 #[test]
 fn the_bracket_by_the_caret_is_still_marked_among_them() {
     let mut engine = Engine::new();

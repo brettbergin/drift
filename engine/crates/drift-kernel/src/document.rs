@@ -3,7 +3,7 @@
 //! UTF-16 units) and the byte offsets everything inside uses.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -409,7 +409,7 @@ impl Document {
     /// number `view` and its partner, whatever `highlights` picks out,
     /// each slot in a kind of its own, and what a language server found
     /// wrong, by how bad it is.
-    pub fn mark(&self, viewport: &mut Viewport, view: usize, highlights: &BTreeMap<u8, Highlight>) {
+    pub fn mark(&self, viewport: &mut Viewport, view: usize, highlights: &[(u8, &Highlight)]) {
         let mut marked: Vec<(Range<usize>, u8)> = Vec::new();
         if let Some((near, partner)) = self.caret_brackets(view) {
             marked.push((near..near + 1, MARK_BRACKET));

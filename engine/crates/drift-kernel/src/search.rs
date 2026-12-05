@@ -10,8 +10,9 @@
 //!   unsaved changes is left alone and named; one that is open and
 //!   unchanged is read again.
 //! - `highlight.set` picks text out in every document, in the lines a
-//!   viewport hands over. Slot 0 is what is being looked for; the slots
-//!   after it are pins, each drawn in a color of its own.
+//!   viewport hands over. Slot 0 is what is being looked for, by one
+//!   scope (a window, say) and drawn only for that scope; the slots
+//!   after it are pins, each drawn in a color of its own for everyone.
 //! - `find.next` and `find.replace` work in one document, through one
 //!   of its views.
 
@@ -300,48 +301,82 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
 #[derive(Deserialize)]
 struct SlotArgs {
     slot: u8,
+    #[serde(default)]
+    scope: u64,
 }
 
 #[derive(Deserialize)]
 struct HighlightArgs {
     slot: u8,
+    /// Who is looking, for slot 0: each window has its own.
+    #[serde(default)]
+    scope: u64,
     #[serde(flatten)]
     wanted: Wanted,
 }
 
-fn check(slot: u8) -> Result<(), CommandError> {
+#[derive(Deserialize)]
+struct ListArgs {
+    #[serde(default)]
+    scope: u64,
+}
+
+fn check(slot: u8, scope: u64) -> Result<(), CommandError> {
     if slot > MOST_PINS {
         return Err(CommandError::new(
             "bad_arguments",
             format!("slot: there are slots 0 to {MOST_PINS}; {slot} is not one"),
         ));
     }
+    if slot > 0 && scope != 0 {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "scope: a pin is picked out for everyone, so it has no scope",
+        ));
+    }
     Ok(())
 }
 
 /// Picks text out in every document: slot 0 is what is being looked
-/// for, and the slots after it are pins.
+/// for, by the scope that is looking, and the slots after it are pins,
+/// which every scope draws.
 fn highlight_set(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let HighlightArgs { slot, wanted } = parse(args)?;
-    check(slot)?;
+    let HighlightArgs {
+        slot,
+        scope,
+        wanted,
+    } = parse(args)?;
+    check(slot, scope)?;
     let pattern = wanted.compile()?;
-    engine
-        .highlights
-        .insert(slot, Highlight { wanted, pattern });
+    let highlight = Highlight { wanted, pattern };
+    if slot == 0 {
+        engine.looked_for.insert(scope, highlight);
+    } else {
+        engine.highlights.insert(slot, highlight);
+    }
     Ok(Value::Null)
 }
 
 fn highlight_clear(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let SlotArgs { slot } = parse(args)?;
-    check(slot)?;
-    engine.highlights.remove(&slot);
+    let SlotArgs { slot, scope } = parse(args)?;
+    check(slot, scope)?;
+    if slot == 0 {
+        engine.looked_for.remove(&scope);
+    } else {
+        engine.highlights.remove(&slot);
+    }
     Ok(Value::Null)
 }
 
-fn highlight_list(engine: &mut Engine, _args: Value) -> Result<Value, CommandError> {
+/// What a scope draws: what it is looking for, and the pins.
+fn highlight_list(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ListArgs { scope } = parse(args)?;
     let listed: Vec<Value> = engine
-        .highlights
-        .iter()
+        .looked_for
+        .get(&scope)
+        .map(|looked_for| (0, looked_for))
+        .into_iter()
+        .chain(engine.highlights.iter().map(|(slot, pin)| (*slot, pin)))
         .map(|(slot, highlight)| {
             json!({
                 "slot": slot,

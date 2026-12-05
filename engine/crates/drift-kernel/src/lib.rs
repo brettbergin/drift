@@ -141,8 +141,12 @@ pub struct Engine {
     /// The searches that are running or have run and not been let go
     /// of, each with the folder it is a search of.
     searches: BTreeMap<u64, (u64, Search)>,
-    /// What is picked out in every document's text, by slot.
+    /// The pins: what is picked out in every document's text, for
+    /// everyone, by slot (1 to 8).
     highlights: BTreeMap<u8, Highlight>,
+    /// What is being looked for (slot 0), by who is looking: each
+    /// window draws only its own.
+    looked_for: BTreeMap<u64, Highlight>,
     /// What each open folder's files define, by the folder's id. Made
     /// the first time it is asked for.
     symbols: BTreeMap<u64, symbols::SymbolIndex>,
@@ -175,6 +179,7 @@ impl Engine {
             workspaces: BTreeMap::new(),
             searches: BTreeMap::new(),
             highlights: BTreeMap::new(),
+            looked_for: BTreeMap::new(),
             symbols: BTreeMap::new(),
             lsp: lsp::Lsp::default(),
             git: git::GitWork::default(),
@@ -286,6 +291,21 @@ impl Engine {
             .then_some(viewport)
     }
 
+    /// As [`Engine::viewport`], for whoever is looking as `scope`: what
+    /// that scope looks for is marked in it, and no other scope's.
+    #[must_use]
+    pub fn viewport_for(
+        &self,
+        scope: u64,
+        view: u64,
+        first_line: u64,
+        count: u32,
+    ) -> Option<Viewport> {
+        let mut viewport = Viewport::default();
+        self.fill_viewport_for(scope, view, first_line, count, &mut viewport)
+            .then_some(viewport)
+    }
+
     /// An estimate of how many rows the document `view` shows takes when
     /// its lines are wrapped at `columns` characters, summed over blocks
     /// of `block` lines: what a scroll bar goes by, since the shell only
@@ -364,11 +384,31 @@ impl Engine {
         count: u32,
         viewport: &mut Viewport,
     ) -> bool {
+        self.fill_viewport_for(0, view, first_line, count, viewport)
+    }
+
+    /// As [`Engine::viewport_for`], into a viewport whose storage is
+    /// reused.
+    pub fn fill_viewport_for(
+        &self,
+        scope: u64,
+        view: u64,
+        first_line: u64,
+        count: u32,
+        viewport: &mut Viewport,
+    ) -> bool {
         match self.locate(view) {
             Some((document, view)) => {
                 viewport.fill(&document.buffer, view, first_line, count);
                 document.paint(viewport, &mut self.languages.borrow_mut());
-                document.mark(viewport, view, &self.highlights);
+                let highlights: Vec<(u8, &Highlight)> = self
+                    .looked_for
+                    .get(&scope)
+                    .map(|looked_for| (0, looked_for))
+                    .into_iter()
+                    .chain(self.highlights.iter().map(|(slot, pin)| (*slot, pin)))
+                    .collect();
+                document.mark(viewport, view, &highlights);
                 document.mark_folds(viewport, view);
                 document.mark_changes(viewport);
                 true

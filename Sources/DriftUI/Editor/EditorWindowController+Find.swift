@@ -6,8 +6,18 @@ import DriftCore
 // engine's; this says which document, and shows what came of it.
 
 extension EditorWindowController {
+    /// Whose search this window's panes draw: this window's own, so
+    /// that what one window looks for is not picked out in another.
+    /// The find bar and the search panel both look as this scope; the
+    /// one used last has it (`restoreHighlight`). It is never 0, which
+    /// is what everything else draws.
+    public var highlightScope: UInt64 {
+        UInt64(UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
+    }
+
     /// Has the bar tell this window what was typed and pressed in it.
     func wireFindBar() {
+        find.scope = highlightScope
         findBar.onChange = { [weak self] in self?.findChanged() }
         findBar.onStep = { [weak self] backward in self?.stepFind(backward: backward) }
         findBar.onReplace = { [weak self] all in self?.replaceFound(all: all) }
@@ -55,6 +65,9 @@ extension EditorWindowController {
         find.caseSensitive = findBar.caseButton.isOn
         find.wholeWord = findBar.wordButton.isOn
         find.update(in: editorDocument)
+        // Nothing to look for in the bar: the search panel's is picked
+        // out again, if it has one.
+        if find.pattern.isEmpty { restoreHighlight() }
         showFound()
     }
 
@@ -74,6 +87,11 @@ extension EditorWindowController {
             return
         }
         find.next(in: editorDocument, backward: backward)
+        // Stepping through the bar's matches is using the bar: what it
+        // looks for is what is picked out, over the search panel's.
+        if !findBar.isHidden, find.problem == nil {
+            try? editorDocument.session.setHighlight(find.query, slot: 0, scope: highlightScope)
+        }
         showFound()
     }
 
