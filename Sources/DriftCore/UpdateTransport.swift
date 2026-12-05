@@ -14,22 +14,81 @@ public struct URLSessionUpdateTransport: UpdateTransport {
     }
 
     public func fetch(_ request: UpdateRequest) async throws(UpdateError) -> Data {
+        try await fetch(request) { _ in }
+    }
+
+    public func fetch(_ request: UpdateRequest, progress: @escaping @Sendable (UpdateProgress) -> Void) async throws(UpdateError) -> Data {
         var urlRequest = URLRequest(url: request.url)
         for (name, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: name)
         }
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: urlRequest)
-        } catch {
-            throw .unreachable(error.localizedDescription)
+        let session = session
+        let watch = Watch()
+        let answer: Result<(Data, URLResponse), UpdateError> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let task = session.dataTask(with: urlRequest) { data, response, error in
+                    watch.stop()
+                    if let data, let response, error == nil {
+                        continuation.resume(returning: .success((data, response)))
+                    } else {
+                        continuation.resume(returning: .failure(.unreachable(error?.localizedDescription ?? "no answer")))
+                    }
+                }
+                // The task counts what has come; a length it was not
+                // told is -1, which `UpdateProgress` reads as unknown.
+                watch.start(task, observing: task.observe(\.countOfBytesReceived) { task, _ in
+                    progress(UpdateProgress(received: task.countOfBytesReceived, expected: task.countOfBytesExpectedToReceive))
+                })
+                task.resume()
+            }
+        } onCancel: {
+            watch.cancel()
         }
+        let (data, response) = try answer.get()
         // A file (the update tests) has no status.
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw .status(http.statusCode)
         }
+        // The count is not always looked at after the last of it came.
+        progress(UpdateProgress(received: Int64(data.count), expected: Int64(data.count)))
         return data
+    }
+}
+
+/// One request under way and the watch kept on how much of it has
+/// come, so that both can be let go when it ends.
+private final class Watch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionTask?
+    private var observation: NSKeyValueObservation?
+    private var cancelled = false
+
+    func start(_ task: URLSessionTask, observing observation: NSKeyValueObservation) {
+        let cancelled = lock.withLock {
+            self.task = task
+            self.observation = observation
+            return self.cancelled
+        }
+        if cancelled { task.cancel() }
+    }
+
+    func stop() {
+        let observation = lock.withLock { () -> NSKeyValueObservation? in
+            defer {
+                self.observation = nil
+                self.task = nil
+            }
+            return self.observation
+        }
+        observation?.invalidate()
+    }
+
+    func cancel() {
+        let task = lock.withLock { () -> URLSessionTask? in
+            cancelled = true
+            return self.task
+        }
+        task?.cancel()
     }
 }
 

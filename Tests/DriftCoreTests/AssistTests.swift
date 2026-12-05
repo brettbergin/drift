@@ -160,6 +160,45 @@ struct AssistTests {
         #expect(HoverText.pack(forFence: nil, among: packs) == nil)
     }
 
+    @Test("A fence is colored by the pack that answers to its name, in any case: cpp is the C pack's")
+    func fenceNamesOfPacks() {
+        let languages = [
+            LanguageNames(name: "c", names: ["c", "cpp", "c++", "cxx", "cc", "h"]),
+            LanguageNames(name: "python", names: ["python", "py3", "py", "python3"]),
+        ]
+        #expect(HoverText.pack(forFence: "cpp", among: languages) == "c")
+        #expect(HoverText.pack(forFence: "C++", among: languages) == "c")
+        #expect(HoverText.pack(forFence: "CPP", among: languages) == "c")
+        #expect(HoverText.pack(forFence: "c", among: languages) == "c")
+        #expect(HoverText.pack(forFence: "py3", among: languages) == "python")
+        #expect(HoverText.pack(forFence: "Python", among: languages) == "python")
+        // No pack answers to it, or no language named: plain.
+        #expect(HoverText.pack(forFence: "cobol", among: languages) == nil)
+        #expect(HoverText.pack(forFence: "", among: languages) == nil)
+        #expect(HoverText.pack(forFence: nil, among: languages) == nil)
+    }
+
+    @Test("A pack's own name comes before a name another pack answers to, and the first pack to answer wins")
+    func fenceNamesInOrder() {
+        let languages = [
+            LanguageNames(name: "c", names: ["c", "go", "h"]),
+            LanguageNames(name: "go", names: ["go", "golang"]),
+            LanguageNames(name: "objc", names: ["objc", "h"]),
+        ]
+        #expect(HoverText.pack(forFence: "go", among: languages) == "go")
+        #expect(HoverText.pack(forFence: "h", among: languages) == "c")
+        #expect(HoverText.pack(forFence: "golang", among: languages) == "go")
+    }
+
+    @Test("A pack that lists no names is still found by its own, and by the usual short names")
+    func fenceNamesNotListed() {
+        let languages = [LanguageNames(name: "python", names: []), LanguageNames(name: "rust", names: [])]
+        #expect(HoverText.pack(forFence: "python", among: languages) == "python")
+        #expect(HoverText.pack(forFence: "py", among: languages) == "python")
+        #expect(HoverText.pack(forFence: "rs", among: languages) == "rust")
+        #expect(HoverText.pack(forFence: "cpp", among: languages) == nil)
+    }
+
     // MARK: A signature
 
     private func help(_ signatures: [Servers.Signature], active: Int = 0, parameter: Int? = nil) -> Servers.SignatureHelp {

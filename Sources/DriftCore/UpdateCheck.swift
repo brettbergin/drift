@@ -113,6 +113,9 @@ public enum UpdateError: Error, Equatable, Sendable {
 /// test's answers from a table.
 public protocol UpdateTransport: Sendable {
     func fetch(_ request: UpdateRequest) async throws(UpdateError) -> Data
+    /// The same, saying how much has come as it comes. `progress` is
+    /// called off the main thread, any number of times, in order.
+    func fetch(_ request: UpdateRequest, progress: @escaping @Sendable (UpdateProgress) -> Void) async throws(UpdateError) -> Data
 }
 
 /// A release on offer: what its manifest says, and how to get its archive.
@@ -152,8 +155,11 @@ public struct UpdateClient: Sendable {
         }
     }
 
-    public func archive(of offer: UpdateOffer) async throws(UpdateError) -> Data {
-        try await transport.fetch(offer.archive)
+    /// The release's archive. `progress` hears how much of it has come.
+    public func archive(
+        of offer: UpdateOffer, progress: @escaping @Sendable (UpdateProgress) -> Void = { _ in }
+    ) async throws(UpdateError) -> Data {
+        try await transport.fetch(offer.archive, progress: progress)
     }
 
     private func parse(_ data: Data, allowFileURLs: Bool) throws(UpdateError) -> UpdateManifest {

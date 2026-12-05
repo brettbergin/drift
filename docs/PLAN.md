@@ -1325,6 +1325,16 @@ the cleanup of what an unfinished update leaves, the notice a window
 shows, the button, `updates.check`, and Check for Updates. The spike's
 command-line flags and its code are gone.
 
+Done since, with tests written first: **how much of the download has
+come**. The transport says how many bytes have come of how many, the
+model takes that in the order it was said and tells the window once a
+percent, and the button counts it ("Installing 0.2.0... 42%") over a
+bar two points thick, as wide as its words, that is as full. A
+download whose length the server did not give has no percent, and a
+bar with a piece going from end to end (still, in the middle, when
+the Mac is set to reduce motion). The tests answer from a table and
+from a file; nothing in them is downloaded or installed.
+
 Still owed, and all of it is yours to do or to say:
 - **A release key** (`make release-key`) and **a first release**
   (`make release`, `make publish`). Until then no build made the
@@ -1338,8 +1348,12 @@ Still owed, and all of it is yours to do or to say:
   ([releasing.md](releasing.md)). That has only met a scripted server.
 - **Not tried:** a download over https, GitHub's own answers, a token,
   Gatekeeper's quarantine on a downloaded build, another Mac.
-- **Not built:** a progress bar for the download (the button says
-  "Installing"), and skipping a version.
+- **Not built:** skipping a version. The sheet the button opens while
+  an update installs says only that it is installing: the bar and the
+  percent are on the button.
+- **Not looked at in the running app:** the bar. Its place, size, and
+  fill are held by tests; that it reads well under the button's words
+  has not been seen.
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
@@ -1407,6 +1421,10 @@ Done, each with tests written first:
   `[syntax]`, and says which roles slant under `[italic]`. The packs'
   snapshots changed where a parameter is declared or used, and
   nowhere else; each was read.
+- Code in a hover or in a completion's notes is slanted as the editor
+  slants it: whatever role the theme slants, a parameter unless
+  `[italic]` says otherwise, is in the same slant of the panel's code
+  font, and still its color.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
@@ -1415,8 +1433,6 @@ Still owed:
   the engine, each under the line it was folded under if that line is
   still there (the nearest, of several the same); a fold whose first
   line is gone or was blank is not folded again.
-- **Code in a hover or a completion's notes is colored but not
-  slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1893,8 +1909,10 @@ says otherwise:
 - **A hover's Markdown is drawn**, and so is a completion's: bold,
   italics, a heading, code in a line and fenced blocks in the
   editor's font, a block colored as its fence's language where a pack
-  is that language, and links to web pages, which open in the browser
-  when clicked.
+  is that language or answers to its name (the `names` the engine
+  lists for each pack, in any case: clangd's `cpp` is colored by the
+  C pack), and links to web pages, which open in the browser when
+  clicked.
 - **The selected completion's documentation is shown beside the
   list.** Where the list left it out and the server can say more, it
   is asked (`lsp.resolve_completion`, `completionItem/resolve`) when
@@ -2006,11 +2024,6 @@ Still owed by the editor's use of servers:
 - **Markdown is read a line at a time.** A paragraph's lines are not
   joined, a list is as it was written, there are no tables, and HTML
   is shown as it is but for a few entities.
-- **A hover's fence goes by the shell's own list of short names**,
-  so clangd's `cpp` is still drawn plain there. The engine now knows
-  every name a pack answers to (`aliases` in a pack; `cpp` is C) and
-  says them in `syntax.languages` as `names`; `Markdown.pack(forFence:)`
-  has yet to use them in place of its list.
 - **The list of servers is as it was when it was opened**: it does
   not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,
@@ -2265,6 +2278,28 @@ running app:
   the index cannot be found (git told to keep it elsewhere), every
   track fetches, as before. Finding the repository is still asked of
   git each time.
+- Tags and submodules, in a window. Git > Show Tags lists the tags
+  newest first (those of one moment by name, the higher number first),
+  each with its commit, its day, and what it says. New Tag... asks for
+  a name and makes the tag where the checkout is; its second row asks
+  what the tag is to say, which makes it annotated. Delete Tag... asks
+  first, by the engine's question. Check Out Tag... checks out the
+  tag's commit with no branch checked out: `git.switch` takes `detach`
+  for that. Push Tag... sends one tag. Show Submodules lists each
+  submodule's path and how it stands, and Update Submodules checks
+  out what is recorded in each, cloning those not there yet, asking
+  first if one has moved or has changes. Push Tag and Update
+  Submodules say that they run in the status line and are called off
+  by Stop Fetch, Pull, or Push, as a fetch is. `Git` (DriftCore) has
+  the calls: `tags`, `createTag`, `deleteTag`, `pushTag`, `checkOut`,
+  `submodules`, `updateSubmodules`. In the engine `git.tag_push` and
+  `git.submodule_update` now run as a fetch does, so they tell how far
+  they have got where git says and are called off by `git.cancel`.
+- Git > Stash Selected Files... lists the files that have changed;
+  choosing one picks it or takes it back out, and the list comes back
+  with what would be put away at its top. Choosing that asks what to
+  call it and stashes those files and no others (`git.stash` with
+  `paths`), a new file among them too.
 
 Still owed by the editor's use of git:
 - **The diff view is a window beside the editor's**, not a tab. Each
@@ -2276,9 +2311,12 @@ Still owed by the editor's use of git:
   each side, and nothing in the view takes what both sides started
   from, though the engine can (`take: base`). The view shows the file
   as it is on disk, not text typed since.
-- **Tags and submodules have nothing in a window**: no command lists,
-  makes, deletes, or pushes a tag, or lists or updates submodules, and
-  `Git` (DriftCore) has no calls for them. The engine has both.
+- **A tag is made only where the checkout is**, not on another commit
+  chosen from the log, and the tags are not drawn in a view of their
+  own. **One submodule cannot be updated alone** from a window (`Git`
+  can: `updateSubmodules` takes paths), a submodule is not opened as a
+  folder from the list. **Files to stash are picked one at a time**
+  from a list that is put up again, not ticked in one list.
 - **Staging from text not yet saved saves it**: there is no staging
   of the text in the window while the file on disk is left as it was,
   which would need the engine to stage text git has not got.
@@ -2327,11 +2365,6 @@ Still owed by the engine's half:
   do not yet print such names.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
-- **A stash of some files only** is in the engine (`git.stash` takes
-  `paths`, which is `git stash push -- paths`), but no menu item or
-  list in the editor asks for one yet.
-- **The editor does not yet use** tags or submodules: the engine has
-  them (section 7.8) and the shell has only their command names.
 - **A locked worktree** can be removed without unlocking it first:
   `git.worktree_remove` asks, saying why it was locked, and once told
   it was asked about removes it with `git worktree remove -f -f`. The
