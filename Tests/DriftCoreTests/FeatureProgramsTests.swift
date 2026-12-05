@@ -192,3 +192,103 @@ struct FeatureProgramsTests {
         #expect(failures.all.first?.why.contains("/no/such/program") == true, "\(failures.all)")
     }
 }
+
+/// The features folder is read again when it changes: what is new is
+/// started, what has gone is stopped, and what is run another way is
+/// run that way.
+@Suite("Features drift starts, as the folder changes")
+struct FeatureFolderChangesTests {
+    private let folder = URL(fileURLWithPath: "/tmp/drift-features-\(UUID().uuidString.prefix(8))")
+
+    private func feature(_ name: String, run: String = "start.sh", says: String = "started") throws {
+        let its = folder.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: its, withIntermediateDirectories: true)
+        try Data("echo \(says) >> ../\(name).starts; exec sleep 600\n".utf8).write(to: its.appendingPathComponent(run))
+        try Data("run = [\"/bin/sh\", \"\(run)\"]\n".utf8).write(to: its.appendingPathComponent("feature.toml"))
+    }
+
+    private func starts(_ name: String) -> [String] {
+        let text = (try? String(contentsOf: folder.appendingPathComponent("\(name).starts"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").map(String.init)
+    }
+
+    /// Waits until `holds`, for up to thirty seconds.
+    private func wait(_ what: String, until holds: () -> Bool) {
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if holds() { return }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        Issue.record("never came about: \(what)")
+    }
+
+    @Test("A feature put in the folder later is started, one taken out is stopped, and one left alone is left running")
+    func update() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try feature("first")
+        let features = FeatureFolder(directory: folder)
+        let runner = FeatureRunner(
+            programs: features.programs().programs, socket: "/tmp/drift-x/ctl.sock", environment: [:],
+            backoff: FeatureRunner.Backoff(first: 0.05, longest: 0.2, steady: 5), queue: DispatchQueue(label: "features")
+        )
+        defer { runner.stop() }
+        runner.start()
+        wait("the first to start") { starts("first").count == 1 }
+        let first = try #require(runner.processIDs["first"])
+
+        try feature("second")
+        runner.update(programs: features.programs().programs)
+        wait("the second to start") { starts("second").count == 1 }
+        #expect(runner.processIDs["first"] == first, "what was running is left running")
+        let second = try #require(runner.processIDs["second"])
+
+        // Read again with nothing changed: nothing is started again.
+        runner.update(programs: features.programs().programs)
+        #expect(runner.processIDs == ["first": first, "second": second])
+
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("first"))
+        runner.update(programs: features.programs().programs)
+        wait("the first to stop") { kill(first, 0) != 0 }
+        #expect(runner.processIDs == ["second": second])
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(starts("first").count == 1, "what was taken out is not started again")
+    }
+
+    @Test("A feature whose feature.toml says to run it another way is stopped and run that way")
+    func changedRun() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try feature("only")
+        let features = FeatureFolder(directory: folder)
+        let runner = FeatureRunner(
+            programs: features.programs().programs, socket: "/tmp/drift-x/ctl.sock", environment: [:],
+            backoff: FeatureRunner.Backoff(first: 0.05, longest: 0.2, steady: 5), queue: DispatchQueue(label: "features")
+        )
+        defer { runner.stop() }
+        runner.start()
+        wait("it to start") { starts("only").count == 1 }
+        let before = try #require(runner.processIDs["only"])
+
+        try feature("only", run: "other.sh", says: "another way")
+        runner.update(programs: features.programs().programs)
+        wait("it to be run the other way") { starts("only") == ["started", "another way"] }
+        wait("the old one to stop") { kill(before, 0) != 0 }
+        #expect(runner.processIDs["only"] != before)
+        #expect(runner.waits.isEmpty, "it was not waited on as one that stopped by itself is")
+    }
+
+    @Test("A folder that is watched says when a feature is put in it")
+    func watched() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Not there yet: making it is noticed too.
+        let features = FeatureFolder(directory: folder)
+        let seen = DispatchSemaphore(value: 0)
+        let watcher = features.watch(queue: DispatchQueue(label: "features.watch")) { seen.signal() }
+        defer { watcher?.stop() }
+        try #require(watcher != nil)
+        // The system takes a moment to start watching.
+        Thread.sleep(forTimeInterval: 0.5)
+        try feature("late")
+        #expect(seen.wait(timeout: .now() + 30) == .success)
+        #expect(features.programs().programs.map(\.name) == ["late"])
+    }
+}

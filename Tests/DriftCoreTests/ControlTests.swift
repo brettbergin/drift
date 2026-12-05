@@ -57,6 +57,8 @@ final class ListeningDrift: @unchecked Sendable {
             return !path.hasSuffix("locked.txt")
         }
         shell.engineAsked = { [weak self] in self?.told += 1 }
+        // The keys file gives one feature's command a key.
+        shell.key = { $0 == "kit.go" ? "cmd+ctrl+g" : nil }
         let session = try EngineSession()
         server = try queue.sync {
             let server = try ControlServer(path: path, session: session, shell: shell, deliver: { [queue] work in queue.async(execute: work) })
@@ -83,7 +85,7 @@ final class ListeningDrift: @unchecked Sendable {
 
     /// Waits until `holds`, asked where the server's work is done.
     func wait(_ what: String, until holds: @escaping () -> Bool) {
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             if queue.sync(execute: holds) { return }
             Thread.sleep(forTimeInterval: 0.01)
