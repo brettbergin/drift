@@ -92,6 +92,9 @@ public final class EngineSession {
         guard let result = response.result else {
             // A command with nothing to say answers null.
             if let nothing = Nothing() as? Result { return nothing }
+            // And to whoever takes any JSON, null is an answer: a
+            // program outside drift is told the command was done.
+            if let null = JSONValue.null as? Result { return null }
             throw .malformed("\(name) answered without a result")
         }
         return result
@@ -185,6 +188,7 @@ public typealias ViewID = UInt64
 /// Every engine command this shell calls. `EngineSessionTests` checks the
 /// list against what the engine registers, in both directions.
 public enum EngineCommand: String, CaseIterable, Sendable {
+    case commandsDescribe = "commands.describe"
     case commandsList = "commands.list"
     case cursorAdd = "cursor.add"
     case cursorAddVertically = "cursor.add_vertically"
@@ -460,6 +464,10 @@ public struct DocumentInfo: Decodable, Equatable, Sendable {
     public let cursors: Int
     public let caret: TextPosition
     public let selection: TextRange
+    /// The revision of the marks features have set in the document:
+    /// it moves when what `marks.list` would answer does. Nil for a
+    /// document that has never had a mark.
+    public var marks: UInt64? = nil
 }
 
 /// A command as the palette lists it.
