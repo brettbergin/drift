@@ -86,7 +86,12 @@ security add-generic-password -s com.brettbergin.drift.update-token -a github -w
 ```
 
 drift sends the token to `api.github.com` and nowhere else; it is
-dropped when GitHub redirects a download to its storage.
+dropped when GitHub redirects a download to its storage. GitHub answers
+a request with no token for a private repository as if it had no
+release, so with no token Check for Updates does not say "up to date":
+it says it found no release, and that a private repository needs this
+token. (`-w` with nothing after it asks for the token; `-w "$(gh auth
+token)"` uses the one `gh` is signed in with.)
 
 ## Not yet tried
 
