@@ -14,7 +14,8 @@
 //! would lose work that is in no commit (discarding changes, dropping a
 //! stash, deleting a branch whose commits are nowhere else, removing a
 //! worktree with changes in it, overwriting a remote's branch, taking
-//! one side of a conflict whole) does nothing unless it is told
+//! one side of a conflict whole, putting back a submodule that has
+//! moved or has changes of its own) does nothing unless it is told
 //! `"confirmed": true`. Without that its answer is a question,
 //! `{"confirm": {"message", "detail"}}`, that says what would be lost,
 //! for the shell to put to the person.
@@ -31,8 +32,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use drift_git::{
-    Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, changed,
-    graph,
+    Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, Submodule,
+    SubmoduleState, changed, graph,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1094,6 +1095,89 @@ fn git_worktrees(engine: &mut Engine, args: Value) -> Result<Value, CommandError
     })
 }
 
+/// Every submodule the repository records, with how each stands.
+fn git_submodules(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_read(workspace, |repo| {
+        said(&json!({"submodules": repo.submodules()?}))
+    })
+}
+
+#[derive(Deserialize)]
+struct SubmoduleUpdateArgs {
+    workspace: u64,
+    /// The submodules to update, by path: every one, if none.
+    #[serde(default)]
+    paths: Vec<String>,
+    /// Clone those not yet checked out.
+    #[serde(default)]
+    init: bool,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// The question to ask before updating `at_risk`, the submodules that
+/// have moved or have changes of their own; none if there are none.
+fn submodules_at_risk(at_risk: &[Submodule]) -> Option<Outcome> {
+    let first = at_risk.first()?;
+    let message = if at_risk.len() == 1 {
+        format!("Update the submodule {}?", first.path)
+    } else {
+        format!("Update {} submodules?", at_risk.len())
+    };
+    let said: Vec<String> = at_risk
+        .iter()
+        .map(|submodule| match submodule.state {
+            SubmoduleState::Moved => format!(
+                "{} has another commit checked out than the one recorded",
+                submodule.path
+            ),
+            _ => format!("{} has changes of its own", submodule.path),
+        })
+        .collect();
+    Some(ask(
+        message,
+        format!(
+            "{}. Each is put back at the commit recorded: commits made in one on no branch \
+             would then be on none, and git refuses to check out over changes it would lose.",
+            said.join("; ")
+        ),
+    ))
+}
+
+/// Checks out in each submodule the commit the repository records for
+/// it, cloning those not yet checked out if told to `init`. It may go
+/// to the network, so it is on the remote line. Asks first if one of
+/// them has moved to another commit or has changes of its own.
+fn git_submodule_update(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let SubmoduleUpdateArgs {
+        workspace,
+        paths,
+        init,
+        confirmed,
+    } = parse(args)?;
+    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+        if !confirmed {
+            let at_risk: Vec<Submodule> = repo
+                .submodules()?
+                .into_iter()
+                .filter(|submodule| paths.is_empty() || paths.contains(&submodule.path))
+                .filter(|submodule| {
+                    matches!(
+                        submodule.state,
+                        SubmoduleState::Moved | SubmoduleState::Changed
+                    )
+                })
+                .collect();
+            if let Some(question) = submodules_at_risk(&at_risk) {
+                return question;
+            }
+        }
+        repo.update_submodules(init, &borrowed(&paths))
+            .and_then(done)
+    })
+}
+
 #[derive(Deserialize)]
 struct WorktreeAddArgs {
     workspace: u64,
@@ -1498,6 +1582,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.status",
         title: "What Has Changed",
         run: git_status,
+    },
+    CommandSpec {
+        name: "git.submodule_update",
+        title: "Update Submodules",
+        run: git_submodule_update,
+    },
+    CommandSpec {
+        name: "git.submodules",
+        title: "List Submodules",
+        run: git_submodules,
     },
     CommandSpec {
         name: "git.switch",
