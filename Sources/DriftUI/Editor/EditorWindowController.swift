@@ -157,15 +157,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let fileTree = FileTreeView(theme: .standard)
     /// How wide the sidebar is, until its edge is dragged.
     public static let sidebarWidth: CGFloat = 240
-    /// The sidebar's edge, which drags to make the tree wider or
-    /// narrower. There only while the tree is.
+    /// The side's edge, which drags to make whatever is down the side
+    /// wider or narrower. There only while the side is.
     public let sidebarHandle = SidebarHandleView()
-    /// How wide the tree is, at the usual size of the side: as it was
-    /// dragged, or as the session had it.
-    private var treeWidth = sidebarWidth
-    /// How wide the tree was, as it is drawn, when a drag of its edge
-    /// started.
-    private var treeWidthAtDrag: CGFloat = 0
+    /// How wide each thing down the side is, at the usual size of the
+    /// side, where it was dragged or the session had it; one not here
+    /// is at its usual width (`usualWidth`).
+    private var sideWidths: [SideMode: CGFloat] = [:]
+    /// What was down the side when a drag of its edge started, and how
+    /// wide it was then, as it is drawn.
+    private var sideAtDrag: (mode: SideMode, width: CGFloat)?
 
     /// What is down the left side of a window on a folder.
     public enum SideMode: Sendable {
@@ -470,25 +471,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         changesPanel.isHidden = !(shows && sideMode == .changes)
         flowPanel.isHidden = !(shows && sideMode == .flows)
         featurePanel.isHidden = !(shows && sideMode == .feature)
-        let width: CGFloat = switch sideMode {
-        case .files: treeWidth
-        case .search: Self.searchWidth
-        case .changes: Self.changesWidth
-        case .flows: Self.flowWidth
-        case .feature: Self.featureWidth
-        }
         // As much wider as the look draws what is in it bigger.
-        sidebarWidthNow?.constant = shows ? theme.scaled(width) : 0
-        sidebarHandle.isHidden = !(shows && sideMode == .files)
+        sidebarWidthNow?.constant = shows ? theme.scaled(width(of: sideMode)) : 0
+        sidebarHandle.isHidden = !shows
         // The open path is marked only while its panel is shown.
         updateFlowMarks()
     }
 
-    /// Makes the tree as wide as `width`, at the usual size of the side,
-    /// within the bounds a sidebar may have.
-    private func setTreeWidth(_ width: CGFloat) {
+    /// How wide `mode` is down the side before its edge is dragged, at
+    /// the usual size of the side.
+    public static func usualWidth(_ mode: SideMode) -> CGFloat {
+        switch mode {
+        case .files: sidebarWidth
+        case .search: searchWidth
+        case .changes: changesWidth
+        case .flows: flowWidth
+        case .feature: featureWidth
+        }
+    }
+
+    /// How wide `mode` is down the side, at the usual size of the side.
+    private func width(of mode: SideMode) -> CGFloat {
+        sideWidths[mode] ?? Self.usualWidth(mode)
+    }
+
+    /// Makes `mode` as wide as `width` down the side, at the usual size
+    /// of the side, within the bounds a sidebar may have.
+    private func setWidth(_ width: CGFloat, of mode: SideMode) {
         let bounds = Session.Window.sidebarWidths
-        treeWidth = CGFloat(min(max(Double(width), bounds.lowerBound), bounds.upperBound))
+        let kept = CGFloat(min(max(Double(width), bounds.lowerBound), bounds.upperBound))
+        sideWidths[mode] = kept == Self.usualWidth(mode) ? nil : kept
         layOutSidebar()
     }
 
@@ -966,14 +978,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sidebarHandle.onBegin = { [weak self] in
             guard let self else { return }
             // This window's look now, not the one it was made with.
-            treeWidthAtDrag = self.theme.scaled(treeWidth)
+            sideAtDrag = (sideMode, self.theme.scaled(width(of: sideMode)))
         }
         sidebarHandle.onDrag = { [weak self] distance in
-            guard let self else { return }
+            guard let self, let start = sideAtDrag else { return }
             // Kept as wide as it would be at the usual size, so that it
             // grows with the text as the usual width does.
             let scale = self.theme.scale > 0 ? self.theme.scale : 1
-            setTreeWidth(((treeWidthAtDrag + distance) / scale).rounded())
+            setWidth(((start.width + distance) / scale).rounded(), of: start.mode)
             onStateChange?()
         }
         status.textColor = theme.statusText
@@ -2266,16 +2278,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    /// Records in `saved` which folders are open in the tree and how
-    /// wide it was dragged to, for a window on a folder.
+    /// Records in `saved` how wide each panel down the side was dragged
+    /// to, and which folders are open in the tree and how wide it was
+    /// dragged to, for a window on a folder.
     private func recordSide(in saved: inout Session.Window) {
+        let panels = Session.PanelWidths(
+            search: sideWidths[.search].map(Double.init), changes: sideWidths[.changes].map(Double.init),
+            flows: sideWidths[.flows].map(Double.init), feature: sideWidths[.feature].map(Double.init)
+        )
+        saved.panelWidths = panels.isEmpty ? nil : panels
         guard workspace != nil else { return }
         let open = treeOpenNow().open
         saved.treeOpen = open[0].isEmpty ? nil : open[0]
         if folders.count > 1 {
             saved.folders = zip(folders, open).map { Session.Folder(path: $0.root, treeOpen: $1) }
         }
-        saved.sidebarWidth = treeWidth == Self.sidebarWidth ? nil : Double(treeWidth)
+        saved.sidebarWidth = sideWidths[.files].map(Double.init)
         saved.search = search.saved
     }
 
@@ -2340,7 +2358,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             } else if let open = saved.treeOpen {
                 fileTree.tree.expand(open)
             }
-            if let width = saved.sidebarWidth, width.isFinite { setTreeWidth(CGFloat(width)) }
+            if let width = saved.sidebarWidth, width.isFinite { setWidth(CGFloat(width), of: .files) }
+        }
+        // A feature's panel needs no folder, so these come back with or
+        // without one.
+        if let widths = saved.panelWidths {
+            for (mode, width) in [(SideMode.search, widths.search), (.changes, widths.changes),
+                                  (.flows, widths.flows), (.feature, widths.feature)] {
+                if let width, width.isFinite { setWidth(CGFloat(width), of: mode) }
+            }
         }
 
         if let split = saved.split, restore(split, tabs: restored) { return }

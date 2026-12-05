@@ -1468,11 +1468,16 @@ Done, each with tests written first unless its commit says otherwise:
   document that was never saved.
 - A tab that no pane shows comes back with its caret, its scroll, and
   its folds where they were, when it is next shown.
-- The tree's edge drags, to make it wider or narrower (120 to 600
+- The side's edge drags, to make it wider or narrower (120 to 600
   points at the usual size, and bigger with the text as the usual
   width is), and the session keeps which folders were open in the
   tree and how wide it was dragged to. A folder that has gone since
   is left closed, and a width from outside is brought within bounds.
+  Each panel that takes the tree's place (search, changes, flows, a
+  feature's) drags the same way and keeps a width of its own, in the
+  session as `panelWidths`. The edge draws a thin line while the
+  pointer is on it or it is being dragged, so there is something to
+  aim at, and a press on it never moves the window.
 - Dragging tabs. A tab dragged along its bar goes in the gap it is
   let go at (`TabOrder` does the counting). Let go of over another
   drift window's tab bar, where its bar would be while it has one tab,

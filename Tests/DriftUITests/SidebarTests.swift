@@ -274,7 +274,7 @@ struct SidebarTests {
         #expect(controller.sessionWindow()?.sidebarWidth == 320)
     }
 
-    @Test("The handle goes with the tree: not there while the sidebar is put away or shows something else")
+    @Test("The handle goes with the side: there for every panel in it, gone while it is put away")
     func handleHidden() throws {
         let folder = try sample()
         let controller = try window(on: folder)
@@ -282,10 +282,96 @@ struct SidebarTests {
         #expect(controller.sidebarHandle.isHidden)
         controller.toggleSidebar(nil)
         #expect(!controller.sidebarHandle.isHidden)
-        controller.showSide(.search)
-        #expect(controller.sidebarHandle.isHidden)
-        controller.leaveSide(.search)
+        for mode in [EditorWindowController.SideMode.search, .changes, .flows] {
+            controller.showSide(mode)
+            controller.window?.layoutIfNeeded()
+            #expect(!controller.sidebarHandle.isHidden, "\(mode)")
+            #expect(abs(controller.sidebarHandle.frame.midX - controller.sidebar.frame.maxX) <= 4, "on the edge: \(mode)")
+            controller.leaveSide(mode)
+        }
         #expect(!controller.sidebarHandle.isHidden)
+    }
+
+    // MARK: The panels in the tree's place, each as wide as it was dragged
+
+    @Test("Each panel in the side drags wider or narrower, and keeps its own width")
+    func panelsDrag() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        controller.showSide(.search)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.searchPanel.frame.width == EditorWindowController.searchWidth)
+        try drag(controller, by: 80)
+        #expect(controller.searchPanel.frame.width == EditorWindowController.searchWidth + 80)
+        #expect(controller.grid.frame.minX >= controller.searchPanel.frame.maxX)
+        controller.showSide(.changes)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.changesPanel.frame.width == EditorWindowController.changesWidth, "its own, not the search's")
+        try drag(controller, by: -60)
+        #expect(controller.changesPanel.frame.width == EditorWindowController.changesWidth - 60)
+        controller.showSide(.flows)
+        controller.window?.layoutIfNeeded()
+        try drag(controller, by: 4000)
+        #expect(Double(controller.flowPanel.frame.width) == Session.Window.sidebarWidths.upperBound, "within bounds")
+        controller.showSide(.search)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.searchPanel.frame.width == EditorWindowController.searchWidth + 80, "as it was left")
+        controller.leaveSide(.search)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.sidebar.frame.width == EditorWindowController.sidebarWidth, "the tree's untouched")
+    }
+
+    @Test("A panel dragged wider grows with the text, as the tree does")
+    func panelDraggedAndScaled() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        controller.showSide(.changes)
+        controller.window?.layoutIfNeeded()
+        try drag(controller, by: 20)
+        controller.theme = controller.theme.withFontSize(controller.theme.font.pointSize * 1.5)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.changesPanel.frame.width == (EditorWindowController.changesWidth + 20) * 1.5)
+        #expect(controller.sessionWindow()?.panelWidths == Session.PanelWidths(changes: Double(EditorWindowController.changesWidth + 20)))
+    }
+
+    @Test("The session keeps each panel's dragged width, and says nothing of one at its usual width")
+    func sessionKeepsPanels() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        #expect(controller.sessionWindow()?.panelWidths == nil)
+        var changes = 0
+        controller.onStateChange = { changes += 1 }
+        controller.showSide(.search)
+        controller.window?.layoutIfNeeded()
+        let shown = changes
+        try drag(controller, by: 40)
+        #expect(changes > shown, "a drag is a change to the session")
+        controller.showSide(.flows)
+        controller.window?.layoutIfNeeded()
+        try drag(controller, by: -30)
+        let saved = try #require(controller.sessionWindow())
+        #expect(saved.panelWidths == Session.PanelWidths(
+            search: Double(EditorWindowController.searchWidth + 40), flows: Double(EditorWindowController.flowWidth - 30)
+        ))
+        #expect(saved.sidebarWidth == nil, "the tree was not dragged")
+    }
+
+    @Test("A window brought back has each panel as wide as it was, within bounds")
+    func restoringPanels() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        var saved = Session.Window(folder: folder.path, frame: Session.Frame(x: 100, y: 100, width: 900, height: 500))
+        saved.panelWidths = Session.PanelWidths(search: 410, changes: 5)
+        controller.restore(saved)
+        controller.showSide(.search)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.searchPanel.frame.width == 410)
+        controller.showSide(.changes)
+        controller.window?.layoutIfNeeded()
+        #expect(Double(controller.changesPanel.frame.width) == Session.Window.sidebarWidths.lowerBound)
+        controller.showSide(.flows)
+        controller.window?.layoutIfNeeded()
+        #expect(controller.flowPanel.frame.width == EditorWindowController.flowWidth, "one not said is at its usual width")
     }
 
     @Test("A window with no folder has no handle")
