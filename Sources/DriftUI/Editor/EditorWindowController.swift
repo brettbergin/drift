@@ -208,6 +208,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// What features' status items say, as the status line last showed
     /// them.
     var featureStatusesShown: [String] = []
+    /// How many times this window has asked the engine to list a
+    /// document's marks: for a test to see that it asks only when it
+    /// has to.
+    var featureMarksListed = 0
 
     /// The look through the folder that is under way, or the last
     /// that was.
@@ -445,19 +449,37 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         for tab in tabs where reloaded.contains(tab.id) {
             tab.info = (try? tab.document.info()) ?? tab.info
             tab.askedAboutDiskChange = false
+            control?.documentReloaded(tab.id, path: tab.path)
         }
         refresh()
     }
 
-    /// The engine did something a program outside drift asked of it,
-    /// to any document or none: every view takes in what its document
-    /// holds now, without being moved, and the title, the tabs, and
-    /// the status line are brought up to date.
-    public func engineWasAskedFromOutside() {
-        for views in paneViews.values {
-            for view in views.values { view.documentChangedInAnotherView() }
+    /// The engine did something a program outside drift asked of it
+    /// that may have changed what is shown: the views of what it may
+    /// have changed take in what their documents hold now, without
+    /// being moved, and the title, the tabs, and the status line are
+    /// brought up to date. A window that shows none of it does
+    /// nothing: a program that asks a hundred things a second of one
+    /// document costs the other windows nothing.
+    public func engineWasAskedFromOutside(_ changed: Control.Changed = .everything) {
+        let only: DocumentID?
+        switch changed {
+        case .everything:
+            only = nil
+        case let .document(id):
+            guard tabs.contains(where: { $0.id == id }) else { return }
+            only = id
+        case let .view(asked):
+            // A view of one of this window's documents: a tab's own,
+            // or a split's.
+            let shown = paneViews.values.lazy.flatMap(\.values).first { $0.document.view == asked }?.document.id
+            guard let id = shown ?? tabs.first(where: { $0.document.view == asked })?.id else { return }
+            only = id
         }
-        for tab in tabs { tab.info = (try? tab.document.info()) ?? tab.info }
+        for views in paneViews.values {
+            for (id, view) in views where only == nil || id == only { view.documentChangedInAnotherView() }
+        }
+        for tab in tabs where only == nil || tab.id == only { tab.info = (try? tab.document.info()) ?? tab.info }
         refresh()
     }
 
@@ -1411,7 +1433,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         control?.caretMoved(in: editorDocument.id, path: info.path, line: info.caret.line, column: info.caret.column)
         // Whichever file a pane shows now has its own steps marked.
         updateFlowMarks()
-        updateFeatureMarks()
+        updateFeatureMarks(knowing: info)
         // A file that was only being looked at, once typed in, is open
         // to stay.
         if info.dirty { currentTab.isPreview = false }
@@ -2185,6 +2207,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         do {
             try editorDocument.reload()
             currentTab.askedAboutDiskChange = false
+            control?.documentReloaded(editorDocument.id, path: currentTab.path)
             for pane in editors where pane !== editor && pane.document.id == editorDocument.id {
                 pane.documentChangedInAnotherView()
             }
