@@ -1790,7 +1790,12 @@ impl Engine {
             .iter()
             .position(|running| running.id == server)
         {
-            Some(index) if asked.what != What::Execute => {
+            // Nothing is copied for a server that counts as the editor
+            // does.
+            Some(index)
+                if asked.what != What::Execute
+                    && self.lsp.servers[index].encoding() != Encoding::Utf16 =>
+            {
                 recounted = self.lsp_recounted(index, value.clone(), asked.about.as_deref(), true);
                 &recounted
             }
@@ -1913,7 +1918,13 @@ impl Engine {
         // Where each thing is, counted the editor's way; what is handed
         // back to the server is its own words, counted its way.
         let said = params;
-        let params = &self.lsp_recounted(index, params.clone(), None, true);
+        let recounted;
+        let params = if self.lsp.servers[index].encoding() == Encoding::Utf16 {
+            params
+        } else {
+            recounted = self.lsp_recounted(index, params.clone(), None, true);
+            &recounted
+        };
         let Some(published) = read::published(params) else {
             return;
         };

@@ -141,9 +141,18 @@ fn a_column_inside_a_character_is_the_characters_start_and_one_past_the_line_is_
     assert_eq!(column(&text, 0, 2, Encoding::Utf16, Encoding::Utf32), 1);
     // Past the end of the line is its end: not the next line.
     for from in EVERY {
-        assert_eq!(column(&text, 0, 99, from, Encoding::Utf8), 6, "{from:?}");
-        assert_eq!(column(&text, 0, 99, from, Encoding::Utf16), 4, "{from:?}");
-        assert_eq!(column(&text, 0, 99, from, Encoding::Utf32), 3, "{from:?}");
+        for (to, end) in [
+            (Encoding::Utf8, 6),
+            (Encoding::Utf16, 4),
+            (Encoding::Utf32, 3),
+        ] {
+            if from != to {
+                assert_eq!(column(&text, 0, 99, from, to), end, "{from:?} to {to:?}");
+            }
+        }
+        // Counted the same way both times, a column is given back as
+        // it was, whatever it is: nothing is read to do it.
+        assert_eq!(column(&text, 0, 99, from, from), 99, "{from:?}");
     }
     // A line there is none of leaves a column as it was.
     assert_eq!(column(&text, 7, 5, Encoding::Utf8, Encoding::Utf16), 5);

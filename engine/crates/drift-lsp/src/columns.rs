@@ -29,7 +29,8 @@ use crate::sync::Encoding;
 /// A column inside a character is taken as the character's start, and
 /// one past the end of the line as its end, which is before whatever
 /// ends the line. Where `text` has no such line the column is given
-/// back as it was.
+/// back as it was, as it is when `from` and `to` are the same: nothing
+/// is read to count a column the way it is already counted.
 #[must_use]
 pub fn column(text: &Rope, line: u64, column: u64, from: Encoding, to: Encoding) -> u64 {
     if from == to {
