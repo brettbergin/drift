@@ -13,8 +13,10 @@
 //! such trees and repairs the join, so a split followed by concats always
 //! ends in a valid tree.
 
+use std::io;
 use std::ops::{Add, Range};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 /// Most bytes in a leaf.
 pub const MAX_LEAF: usize = 1024;
@@ -259,6 +261,156 @@ fn build_from(
             .min(8)
     };
     leaves(&ends, threads, &to_text).map(join)
+}
+
+/// How much of a file each thread reads at a time when building a tree
+/// straight from it.
+const READ_CHUNK: usize = 1 << 20;
+
+/// A tree holding the `len` bytes that `read_at` reads, or None if they are
+/// not UTF-8 or `accept` refuses a piece of their text.
+///
+/// The bytes are never all in memory at once outside the tree: from 4 MB
+/// up the file is shared out in runs, one to a thread, and each thread
+/// reads its run a chunk at a time, checks each leaf's worth, and builds
+/// it. `read_at(offset, buffer)` reads at `offset` into `buffer` and says
+/// how many bytes it read, as a positioned read on a file does; reading
+/// none before `len` is reached is an `UnexpectedEof` error. Any error
+/// stops every thread and is passed on.
+pub fn read_utf8(
+    len: usize,
+    read_at: &(impl Fn(u64, &mut [u8]) -> io::Result<usize> + Sync),
+    accept: &(impl Fn(&str) -> bool + Sync),
+) -> io::Result<Option<Arc<Node>>> {
+    if len == 0 {
+        return Ok(Some(Node::empty()));
+    }
+    let threads = if len < PARALLEL_FROM {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8)
+    };
+    // Where each run starts: evenly spaced, then moved back to the start of
+    // a character, which takes the few bytes before the spot.
+    let mut starts = vec![0];
+    for run in 1..threads {
+        let at = len * run / threads;
+        let mut probe = [0u8; 4];
+        read_fully(read_at, at - 3, &mut probe)?;
+        starts.push(at - 3 + floor_utf8_boundary(&probe, 3));
+    }
+    starts.push(len);
+    let stop = AtomicBool::new(false);
+    let runs: Vec<io::Result<Option<Vec<Arc<Node>>>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = starts
+            .windows(2)
+            .map(|run| {
+                let (start, end, stop) = (run[0], run[1], &stop);
+                scope.spawn(move || {
+                    let read = read_run(read_at, start..end, accept, stop);
+                    if !matches!(read, Ok(Some(_))) {
+                        stop.store(true, AtomicOrdering::Relaxed);
+                    }
+                    read
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok(read) => read,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    });
+    let mut all = Vec::with_capacity(len / MAX_LEAF + 1);
+    let mut refused = false;
+    for run in runs {
+        match run? {
+            Some(leaves) => all.extend(leaves),
+            None => refused = true,
+        }
+    }
+    Ok((!refused).then(|| join(all)))
+}
+
+/// The leaves of the bytes in `run`, read a chunk at a time and cut as
+/// [`leaf_ends`] cuts, so every leaf is a whole one, the run's last
+/// included. None if a leaf is not UTF-8, `accept` refuses it, or another
+/// run has stopped.
+fn read_run(
+    read_at: &impl Fn(u64, &mut [u8]) -> io::Result<usize>,
+    run: Range<usize>,
+    accept: &impl Fn(&str) -> bool,
+    stop: &AtomicBool,
+) -> io::Result<Option<Vec<Arc<Node>>>> {
+    let mut leaves = Vec::with_capacity((run.end - run.start) / MAX_LEAF + 1);
+    // The bytes from `held_from` on that have been read and not yet built.
+    let mut held: Vec<u8> = Vec::with_capacity(READ_CHUNK + 2 * MAX_LEAF);
+    let mut held_from = run.start;
+    let mut start = run.start;
+    while start < run.end {
+        if stop.load(AtomicOrdering::Relaxed) {
+            return Ok(None);
+        }
+        let left = run.end - start;
+        let wanted = if left <= MAX_LEAF {
+            left
+        } else if left < MAX_LEAF + MIN_LEAF + 4 {
+            left / 2
+        } else {
+            MAX_LEAF
+        };
+        // The cut, and the byte at it, which says whether it is between
+        // characters. The run's own end always is.
+        let needed = (start + wanted + 1).min(run.end);
+        if held_from + held.len() < needed {
+            held.drain(..start - held_from);
+            held_from = start;
+            let target = (start + READ_CHUNK).max(needed).min(run.end);
+            while held_from + held.len() < target {
+                let filled = held.len();
+                held.resize(target - held_from, 0);
+                let read = read_at((held_from + filled) as u64, &mut held[filled..])?;
+                held.truncate(filled + read);
+                if read == 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+            }
+        }
+        let end = if start + wanted == run.end {
+            run.end
+        } else {
+            held_from + floor_utf8_boundary(&held[..needed - held_from], start + wanted - held_from)
+        };
+        let Ok(text) = String::from_utf8(held[start - held_from..end - held_from].to_vec()) else {
+            return Ok(None);
+        };
+        if !accept(&text) {
+            return Ok(None);
+        }
+        leaves.push(Node::leaf(text));
+        start = end;
+    }
+    Ok(Some(leaves))
+}
+
+/// Fills `into` from `offset`, or fails.
+fn read_fully(
+    read_at: &impl Fn(u64, &mut [u8]) -> io::Result<usize>,
+    offset: usize,
+    into: &mut [u8],
+) -> io::Result<()> {
+    let mut filled = 0;
+    while filled < into.len() {
+        match read_at((offset + filled) as u64, &mut into[filled..])? {
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            read => filled += read,
+        }
+    }
+    Ok(())
 }
 
 /// Where each leaf of `bytes` ends: as full as possible, with the last two

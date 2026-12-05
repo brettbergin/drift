@@ -1,0 +1,70 @@
+# What flow needs to know of Bash: what a function and a call are,
+# where a stranger's data comes in, and where it must not reach
+# unchecked. docs/flow.md says how a catalog is read.
+#
+# A call is a command, by its name: `eval`, `read`, `deploy`.
+
+functions = '''
+(function_definition name: (word) @name) @function
+'''
+
+calls = '''
+(command name: (command_name) @callee) @call
+'''
+
+# Where data comes in.
+
+[[source]]
+name = "Command line"
+kind = "argv"
+# `$1`, `${2}`, `$@`, `$*`. In a function these are what it was
+# handed, which is most often the script's own; they are taken as a
+# source there too.
+query = '''
+(simple_expansion
+  [(variable_name) (special_variable_name)] @name
+  (#match? @name "^([0-9]+|@|\\*)$")) @source
+(expansion
+  [(variable_name) (special_variable_name)] @name
+  (#match? @name "^([0-9]+|@|\\*)$")) @source
+'''
+
+[[source]]
+name = "What is typed"
+kind = "input"
+symbols = ["read"]
+
+# Where it must not reach unchecked.
+
+[[sink]]
+name = "Code evaluation"
+kind = "eval"
+symbols = ["eval", "source", "."]
+
+[[sink]]
+name = "Command execution"
+kind = "command"
+# A shell handed a string to run: `bash -c "$cmd"`.
+query = '''
+(command
+  name: (command_name) @shell
+  argument: (word) @flag
+  (#any-of? @shell "sh" "bash" "zsh" "dash" "ksh")
+  (#eq? @flag "-c")) @sink
+'''
+
+[[sink]]
+name = "SQL execution"
+kind = "sql"
+query = '''
+(command
+  name: (command_name) @client
+  argument: (word) @flag
+  (#any-of? @client "psql" "mysql" "sqlite3")
+  (#any-of? @flag "-c" "-e")) @sink
+'''
+
+[[sink]]
+name = "Outbound request"
+kind = "outbound"
+symbols = ["curl", "wget"]

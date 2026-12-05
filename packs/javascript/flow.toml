@@ -31,6 +31,33 @@ calls = '''
 (new_expression constructor: (_) @callee) @call
 '''
 
+# What a file takes from another: the module as @module, the name taken
+# from it, if one is, as @name, and the name it goes by, if another,
+# as @local. A call to a name imported from a file of the folder is to
+# that file's function; one imported from a package, to none.
+imports = '''
+(import_statement
+  (import_clause (named_imports (import_specifier name: (_) @name alias: (identifier)? @local)))
+  source: (string (string_fragment) @module))
+(import_statement
+  (import_clause [(identifier) @local (namespace_import (identifier) @local)])
+  source: (string (string_fragment) @module))
+(variable_declarator
+  name: (identifier) @local
+  value: (call_expression
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
+(variable_declarator
+  name: (object_pattern
+    [(shorthand_property_identifier_pattern) @name
+     (pair_pattern key: (property_identifier) @name value: (identifier) @local)])
+  value: (call_expression
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
+'''
+
 # Where data comes in.
 
 [[source]]

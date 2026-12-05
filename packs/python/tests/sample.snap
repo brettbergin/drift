@@ -21,8 +21,8 @@ class Greeter:
     def greet(self, name: str) -> Optional[str]:
     ^^^ keyword
         ^^^^^ function
-              ^^^^ variable
-                    ^^^^ variable
+              ^^^^ parameter
+                    ^^^^ parameter
                           ^^^ type
                                ^^ operator
                                   ^^^^^^^^ type
@@ -31,7 +31,7 @@ class Greeter:
         ^^^^^^^^^^^ comment
         if name is None:
         ^^ keyword
-           ^^^^ variable
+           ^^^^ parameter
                 ^^ operator
                    ^^^^ constant
             return None
@@ -41,7 +41,7 @@ class Greeter:
         ^^^^^^ keyword
                ^^^^^^^^ string
                        ^ operator
-                        ^^^^ variable
+                        ^^^^ parameter
                             ^ operator
                              ^^ escape
                                ^ string
@@ -62,13 +62,13 @@ print(len("x"), 3.14, True)
 def scale(value, MAX_SIZE):
 ^^^ keyword
     ^^^^^ function
-          ^^^^^ variable
-                 ^^^^^^^^ variable
+          ^^^^^ parameter
+                 ^^^^^^^^ parameter
     return value * MAX_SIZE
     ^^^^^^ keyword
-           ^^^^^ variable
+           ^^^^^ parameter
                  ^ operator
-                   ^^^^^^^^ variable
+                   ^^^^^^^^ parameter
 
 print(MAX_SIZE)
 ^^^^^ function

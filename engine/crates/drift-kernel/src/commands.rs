@@ -325,6 +325,69 @@ fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     Ok(info)
 }
 
+#[derive(Deserialize)]
+struct MovedArgs {
+    from: String,
+    to: String,
+}
+
+/// A file or a folder was moved, from `from` to `to`, by whoever says
+/// so: every document that was open on it, or on something in it, is
+/// now open on where that went. Nothing is read or written; what was
+/// typed and not saved is still there, and still not saved. Answers
+/// with the documents that followed.
+fn doc_moved(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let MovedArgs { from, to } = parse(args)?;
+    // Documents are known by their files' real paths. What moved is no
+    // longer at `from` to be asked, so its folder is.
+    let real = |path: &str| {
+        let path = Path::new(path);
+        fs::canonicalize(path).unwrap_or_else(|_| {
+            match (
+                path.parent()
+                    .and_then(|folder| fs::canonicalize(folder).ok()),
+                path.file_name(),
+            ) {
+                (Some(folder), Some(name)) => folder.join(name),
+                _ => path.to_path_buf(),
+            }
+        })
+    };
+    let (from, to) = (real(&from), real(&to));
+    let mut followed: Vec<(u64, PathBuf)> = Vec::new();
+    for document in engine.documents.values_mut() {
+        let Some(file) = document.file.as_mut() else {
+            continue;
+        };
+        // The file itself, or one in the folder: `strip_prefix` goes
+        // by whole names, so `src` is not the start of `srcs`.
+        let Ok(rest) = file.path.strip_prefix(&from) else {
+            continue;
+        };
+        let before = file.path.clone();
+        file.path = if rest.as_os_str().is_empty() {
+            to.clone()
+        } else {
+            to.join(rest)
+        };
+        // What git's index had of the old path says nothing of this
+        // one until the shell asks again.
+        document.tracked = None;
+        followed.push((document.id, before));
+    }
+    followed.sort_unstable_by_key(|(id, _)| *id);
+    for (id, before) in &followed {
+        // Its name may have changed, and with it what it is.
+        engine.with_languages(*id, |document, languages| {
+            document.detect_language(languages);
+        })?;
+        // Another name is another document, to a server.
+        engine.lsp_saved(*id, Some(before));
+    }
+    let documents: Vec<u64> = followed.into_iter().map(|(id, _)| id).collect();
+    Ok(json!({"documents": documents}))
+}
+
 fn doc_reload(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
     let (document, view) = engine.target(&target)?;
@@ -1134,6 +1197,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "doc.info",
         title: "Document Information",
         run: doc_info,
+    },
+    CommandSpec {
+        name: "doc.moved",
+        title: "File Was Moved",
+        run: doc_moved,
     },
     CommandSpec {
         name: "doc.new",

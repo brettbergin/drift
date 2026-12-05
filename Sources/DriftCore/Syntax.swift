@@ -97,12 +97,16 @@ extension EditorDocument {
 }
 
 /// What `~/.config/drift/theme.toml` says: colors for roles, over the
-/// ones the Ghostty theme gives them.
+/// ones the Ghostty theme gives them, and which roles are slanted.
 ///
 ///     [syntax]
 ///     keyword = "#ff79c6"     # a color
 ///     comment = 8             # one of the terminal's sixteen
 ///     string = "foreground"
+///
+///     [italic]
+///     parameter = false       # upright
+///     comment = true          # slanted
 ///
 /// A mistake is reported with its line and changes nothing else.
 /// docs/theme.md lists the roles, and a test holds it to `SyntaxRole`.
@@ -121,6 +125,15 @@ public struct ThemeOverrides: Equatable, Sendable {
     /// Where each role named in the file takes its color from.
     public var syntax: [SyntaxRole: ColorSource] = [:]
 
+    /// Whether each role named under `[italic]` is slanted.
+    public var italic: [SyntaxRole: Bool] = [:]
+
+    /// Whether `role` is drawn slanted: what the file says, or failing
+    /// that what the role is by itself.
+    public func isItalic(_ role: SyntaxRole) -> Bool {
+        italic[role] ?? role.isItalic
+    }
+
     /// What is wrong with the file, in the order of its lines.
     public private(set) var diagnostics: [Diagnostic] = []
 
@@ -132,13 +145,22 @@ public struct ThemeOverrides: Equatable, Sendable {
         guard let file else { return }
         var problems = file.diagnostics.map { Diagnostic(line: $0.line, message: $0.message) }
         for entry in file.entries {
-            guard entry.path.hasPrefix("syntax.") else {
+            let slant = entry.path.hasPrefix("italic.")
+            guard slant || entry.path.hasPrefix("syntax.") else {
                 problems.append(Diagnostic(line: entry.line, message: "there is nothing named \(entry.path) to set"))
                 continue
             }
-            let name = String(entry.path.dropFirst("syntax.".count))
+            let name = String(entry.path.dropFirst((slant ? "italic." : "syntax.").count))
             guard let role = SyntaxRole(rawValue: name) else {
                 problems.append(Diagnostic(line: entry.line, message: "there is no role named \(name)"))
+                continue
+            }
+            if slant {
+                if case let .boolean(whether) = entry.value {
+                    italic[role] = whether
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "\(entry.path) is true or false"))
+                }
                 continue
             }
             guard let source = Self.source(entry.value) else {
@@ -166,9 +188,13 @@ public struct ThemeOverrides: Equatable, Sendable {
 
 extension ThemeColors {
     /// The color of `role`: what `overrides` gives it, or failing that
-    /// what the theme does.
+    /// what the theme does. A parameter given no color of its own has
+    /// the one a variable was given.
     public func color(for role: SyntaxRole, overrides: ThemeOverrides) -> RGBColor {
-        color(overrides.syntax[role] ?? role.source)
+        if role == .parameter, overrides.syntax[.parameter] == nil {
+            return color(for: .variable, overrides: overrides)
+        }
+        return color(overrides.syntax[role] ?? role.source)
     }
 }
 
