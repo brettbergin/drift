@@ -639,7 +639,9 @@ fn conflicts_are_settled_one_at_a_time_and_the_file_is_staged_when_none_are_left
     let (ours, gits) = twins(merge_that_stops_twice);
     let expected = with_line(&with_line(&twenty(), 2, "ours 2"), 19, "theirs 19");
 
-    ours.repo().resolve_region("a.txt", 0, Take::Ours).unwrap();
+    ours.repo()
+        .resolve_region("a.txt", 0, None, Take::Ours)
+        .unwrap();
     let left = ours.repo().conflicts("a.txt").unwrap();
     assert_eq!(left.regions.len(), 1, "the other is as it was");
     assert_eq!(left.regions[0].theirs, ["theirs 19\n"]);
@@ -653,11 +655,11 @@ fn conflicts_are_settled_one_at_a_time_and_the_file_is_staged_when_none_are_left
 
     // What was the second is now the first.
     assert!(matches!(
-        ours.repo().resolve_region("a.txt", 1, Take::Ours),
+        ours.repo().resolve_region("a.txt", 1, None, Take::Ours),
         Err(Error::Refused(_))
     ));
     ours.repo()
-        .resolve_region("a.txt", 0, Take::Theirs)
+        .resolve_region("a.txt", 0, None, Take::Theirs)
         .unwrap();
     assert_eq!(ours.read("a.txt"), expected);
     assert!(!conflicted(&ours));
@@ -682,8 +684,12 @@ fn both_sides_can_be_taken_and_with_diff3_the_base() {
     );
     assert!(found.regions[0].base_label.is_some());
 
-    ours.repo().resolve_region("a.txt", 0, Take::Base).unwrap();
-    ours.repo().resolve_region("a.txt", 0, Take::Both).unwrap();
+    ours.repo()
+        .resolve_region("a.txt", 0, None, Take::Base)
+        .unwrap();
+    ours.repo()
+        .resolve_region("a.txt", 0, None, Take::Both)
+        .unwrap();
     let expected = with_line(&twenty(), 19, "ours 19\ntheirs 19");
     assert_eq!(ours.read("a.txt"), expected);
     gits.write("a.txt", &expected);
@@ -695,7 +701,7 @@ fn both_sides_can_be_taken_and_with_diff3_the_base() {
     merge_that_stops_twice(&fixture);
     let was = fixture.read("a.txt");
     assert!(matches!(
-        fixture.repo().resolve_region("a.txt", 0, Take::Base),
+        fixture.repo().resolve_region("a.txt", 0, None, Take::Base),
         Err(Error::Refused(_))
     ));
     assert_eq!(fixture.read("a.txt"), was);
@@ -711,11 +717,11 @@ fn a_marker_size_the_attributes_set_is_the_one_read() {
     assert_eq!(found.regions.len(), 2);
     fixture
         .repo()
-        .resolve_region("a.txt", 1, Take::Ours)
+        .resolve_region("a.txt", 1, None, Take::Ours)
         .unwrap();
     fixture
         .repo()
-        .resolve_region("a.txt", 0, Take::Ours)
+        .resolve_region("a.txt", 0, None, Take::Ours)
         .unwrap();
     assert_eq!(
         fixture.read("a.txt"),
@@ -741,10 +747,58 @@ fn line_endings_of_crlf_are_kept() {
     assert_eq!(found.regions[0].theirs, ["theirs 2\r\n"]);
     fixture
         .repo()
-        .resolve_region("a.txt", 0, Take::Theirs)
+        .resolve_region("a.txt", 0, None, Take::Theirs)
         .unwrap();
     assert_eq!(
         fs::read(fixture.root().join("a.txt")).unwrap(),
         crlf(with_line(&twenty(), 2, "theirs 2")).into_bytes()
+    );
+}
+
+#[test]
+fn a_block_named_by_a_key_that_no_longer_matches_is_refused_and_nothing_changes() {
+    let fixture = Fixture::new();
+    merge_that_stops_twice(&fixture);
+    let read = fixture.repo().conflicts("a.txt").unwrap();
+    let (first, second) = (&read.regions[0], &read.regions[1]);
+    assert_ne!(first.key, second.key, "each block has a key of its own");
+    assert_eq!(
+        fixture.repo().conflicts("a.txt").unwrap().regions[0].key,
+        first.key,
+        "and the same block read again has the same key"
+    );
+
+    // Someone settles the first block in the file after it was read:
+    // what was the second is now numbered 0.
+    let text = fixture.read("a.txt");
+    let start = text.find("<<<<<<<").unwrap();
+    let end = text.find(">>>>>>> side\n").unwrap() + ">>>>>>> side\n".len();
+    let edited = format!("{}ours 2\n{}", &text[..start], &text[end..]);
+    fixture.write("a.txt", &edited);
+
+    assert!(matches!(
+        fixture
+            .repo()
+            .resolve_region("a.txt", 0, Some(&first.key), Take::Theirs),
+        Err(Error::Refused(_))
+    ));
+    assert_eq!(fixture.read("a.txt"), edited, "nothing was settled");
+
+    // Its own key still names it, at the number it has now... no: its
+    // line moved, so its key changed too, and the old one is refused.
+    assert!(matches!(
+        fixture
+            .repo()
+            .resolve_region("a.txt", 0, Some(&second.key), Take::Theirs),
+        Err(Error::Refused(_))
+    ));
+    let now = fixture.repo().conflicts("a.txt").unwrap();
+    fixture
+        .repo()
+        .resolve_region("a.txt", 0, Some(&now.regions[0].key), Take::Theirs)
+        .unwrap();
+    assert_eq!(
+        fixture.read("a.txt"),
+        with_line(&with_line(&twenty(), 2, "ours 2"), 19, "theirs 19")
     );
 }

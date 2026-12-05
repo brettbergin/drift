@@ -1587,6 +1587,10 @@ struct ResolveRegionArgs {
     path: String,
     /// Which block, from 0, as `git.conflicts` lists them now.
     region: usize,
+    /// The block's key, as `git.conflicts` gave it: if the file has
+    /// changed so that block `region` is no longer that block, nothing
+    /// is done and nothing is asked.
+    key: String,
     /// `ours`, `theirs`, `both`, or `base`.
     take: String,
     #[serde(default)]
@@ -1616,6 +1620,7 @@ fn git_resolve_region(engine: &mut Engine, args: Value) -> Result<Value, Command
         workspace,
         path,
         region,
+        key,
         take,
         confirmed,
     } = parse(args)?;
@@ -1633,12 +1638,20 @@ fn git_resolve_region(engine: &mut Engine, args: Value) -> Result<Value, Command
     };
     engine.git_do(workspace, move |repo| {
         if confirmed || take == Take::Both {
-            return repo.resolve_region(&path, region, take).and_then(done);
+            return repo
+                .resolve_region(&path, region, Some(&key), take)
+                .and_then(done);
         }
         let conflicts = repo.conflicts(&path)?;
-        let Some(block) = conflicts.regions.get(region) else {
+        let Some(block) = conflicts
+            .regions
+            .get(region)
+            .filter(|block| block.key == key)
+        else {
             // Refused in drift-git's own words.
-            return repo.resolve_region(&path, region, take).and_then(done);
+            return repo
+                .resolve_region(&path, region, Some(&key), take)
+                .and_then(done);
         };
         let number = region + 1;
         let (message, lost) = match take {

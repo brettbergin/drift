@@ -31,6 +31,14 @@ pub struct Conflicts {
 /// One block git marked, as it is in the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Region {
+    /// What names this block and no other: made from its bytes, markers
+    /// and all, and the line it starts on. Read again, the same block
+    /// in the same place has the same key; if the file has changed so
+    /// that a block is not what it was or not where it was, its key is
+    /// another. [`crate::Repo::resolve_region`] refuses a key that no
+    /// longer matches, so a block is never settled by a number that has
+    /// come to mean another.
+    pub key: String,
     /// The line its `<<<<<<<` is on, from 0.
     pub start_line: usize,
     /// The line its `>>>>>>>` is on, from 0: the block is every line
@@ -124,6 +132,18 @@ fn span(all: &[(usize, &[u8])], from: usize, to: usize, end: usize) -> Range<usi
     start..stop
 }
 
+/// A block's key: FNV-1a, 64 bits, of the line it starts on and its
+/// bytes, as sixteen hex digits. Not to keep anything secret; only to
+/// tell one block from another, and the same block from a changed one.
+fn key(start_line: usize, block: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in (start_line as u64).to_le_bytes().iter().chain(block) {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
 /// Every block in `text` whose markers are `size` long.
 pub(crate) fn blocks(text: &[u8], size: usize) -> Vec<Block> {
     #[derive(Clone, Copy)]
@@ -177,12 +197,13 @@ pub(crate) fn blocks(text: &[u8], size: usize) -> Vec<Block> {
                 if let Some(theirs_label) = marker(line, b'>', size) {
                     let ours_end = base_at.unwrap_or(theirs_at);
                     let end = text.len();
+                    let whole = span(&all, open, number + 1, end);
                     found.push(Block {
-                        whole: span(&all, open, number + 1, end),
                         ours: span(&all, open + 1, ours_end, end),
                         base: base_at.map(|at| span(&all, at + 1, theirs_at, end)),
                         theirs: span(&all, theirs_at + 1, number, end),
                         region: Region {
+                            key: key(open, &text[whole.clone()]),
                             start_line: open,
                             end_line: number,
                             ours_label: ours_label.clone(),
@@ -192,6 +213,7 @@ pub(crate) fn blocks(text: &[u8], size: usize) -> Vec<Block> {
                             base: base_at.map(|at| texts(&all[at + 1..theirs_at])),
                             theirs: texts(&all[theirs_at + 1..number]),
                         },
+                        whole,
                     });
                     state = In::Text;
                 } else if marker(line, b'=', size).is_some() || marker(line, b'|', size).is_some() {
@@ -259,6 +281,7 @@ bottom\n";
             found.regions,
             vec![
                 Region {
+                    key: found.regions[0].key.clone(),
                     start_line: 1,
                     end_line: 6,
                     ours_label: "HEAD".into(),
@@ -269,6 +292,7 @@ bottom\n";
                     theirs: vec!["theirs 1\n".into()],
                 },
                 Region {
+                    key: found.regions[1].key.clone(),
                     start_line: 8,
                     end_line: 11,
                     ours_label: "HEAD".into(),
@@ -326,6 +350,28 @@ bottom\n";
             settle(text.as_bytes(), MARKER_SIZE, 0, Take::Both).unwrap(),
             b"a\r\nb\r\nend"
         );
+    }
+
+    #[test]
+    fn a_key_changes_with_the_block_and_where_it_is_and_with_nothing_else() {
+        let keys = |text: &str| -> Vec<String> {
+            parse(text.as_bytes(), MARKER_SIZE)
+                .regions
+                .into_iter()
+                .map(|region| region.key)
+                .collect()
+        };
+        let two = keys(TWO);
+        assert_eq!(two.len(), 2);
+        assert_ne!(two[0], two[1]);
+        assert_eq!(keys(TWO), two, "the same text, the same keys");
+        // Text after a block leaves its key alone.
+        assert_eq!(keys(&format!("{TWO}more\n"))[1], two[1]);
+        // A line in it changed, or a line put above it, changes it.
+        assert_ne!(keys(&TWO.replace("ours 1", "ours one"))[0], two[0]);
+        assert_ne!(keys(&format!("new\n{TWO}"))[0], two[0]);
+        // So does a change outside a block that moves the next one.
+        assert_ne!(keys(&TWO.replace("middle\n", "middle\nmore\n"))[1], two[1]);
     }
 
     #[test]
