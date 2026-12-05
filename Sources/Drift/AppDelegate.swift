@@ -78,6 +78,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// The features drift starts from its features folder, while it
     /// listens. Nil until it listens and knows where tools are.
     private var featureRunner: FeatureRunner?
+    /// Says when the features folder changes, while drift runs what
+    /// is in it.
+    private var featuresWatcher: DirectoryWatcher?
+    /// What has been said to be wrong with the features folder and
+    /// with features' settings: each is said once.
+    private var featureProblemsSaid: Set<String> = []
     /// Where the person's shell looks for programs, once it has said:
     /// where a feature's program is looked for.
     private var toolFolders: [String]?
@@ -349,6 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private func reloadSettings() {
         let location = DriftConfigLocation.locate()
         let settings = Settings(file: location.readConfig())
+        // A feature's settings are in the same file, and are its own
+        // to be told of.
+        useFeatureSettings()
         guard settings != self.settings else { return }
         for diagnostic in settings.diagnostics {
             DriftLog.problem("\(location.config.path):\(diagnostic.line): \(diagnostic.message)", category: "config")
@@ -398,6 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             shell.engineAsked = { [weak self] in
                 for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside() }
             }
+            shell.key = { [weak self] id in self?.keymap?.key(for: id)?.description }
             do {
                 let server = try ControlServer(path: Control.socketPath(), session: session, shell: shell)
                 server.features.onChange = { [weak self] in self?.featuresChanged() }
@@ -407,6 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 featuresMenu = menu
                 for editor in editors { editor.control = server }
                 DriftLog.note("listening for programs on the socket", category: "control")
+                useFeatureSettings()
                 startFeatures()
             } catch {
                 // Another drift may have it: this one goes on without.
@@ -417,6 +428,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             // any panel a window showed; and the features drift started.
             featureRunner?.stop()
             featureRunner = nil
+            featuresWatcher?.stop()
+            featuresWatcher = nil
             server.stop()
             control = nil
             featuresMenu = nil
@@ -432,8 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         guard featureRunner == nil, let control, knowsWhereToolsAre else { return }
         let folder = FeatureFolder.locate()
         let found = folder.programs()
-        for problem in found.problems { featureDidNotStart(problem.name, problem.message) }
-        guard !found.programs.isEmpty else { return }
+        sayFeatureProblems(found.problems)
         var environment = ProcessInfo.processInfo.environment
         if let toolFolders { environment["PATH"] = toolFolders.joined(separator: ":") }
         let runner = FeatureRunner(programs: found.programs, socket: control.path, environment: environment)
@@ -442,7 +454,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         featureRunner = runner
         runner.start()
-        DriftLog.note("starting \(found.programs.count) feature(s) from \(folder.directory.path)", category: "control")
+        // A feature put in the folder later is started then, and one
+        // taken out is stopped.
+        featuresWatcher = folder.watch { [weak self] in
+            MainActor.assumeIsolated { self?.rereadFeatures() }
+        }
+        if !found.programs.isEmpty {
+            DriftLog.note("starting \(found.programs.count) feature(s) from \(folder.directory.path)", category: "control")
+        }
+    }
+
+    /// Reads the features folder again: it has changed. What is new
+    /// in it is started, what has gone from it is stopped, and each
+    /// feature's settings are what its feature.toml says now.
+    private func rereadFeatures() {
+        guard let featureRunner else { return }
+        let found = FeatureFolder.locate().programs()
+        sayFeatureProblems(found.problems)
+        featureRunner.update(programs: found.programs)
+        useFeatureSettings()
+    }
+
+    /// Says what is wrong with the features folder: each thing once.
+    private func sayFeatureProblems(_ problems: [FeatureFolder.Problem]) {
+        for problem in problems where featureProblemsSaid.insert("\(problem.name): \(problem.message)").inserted {
+            featureDidNotStart(problem.name, problem.message)
+        }
+    }
+
+    /// Works out each feature's settings, from what its feature.toml
+    /// declares and what the settings file gives in its place, and has
+    /// the control channel tell the features whose settings changed.
+    private func useFeatureSettings() {
+        guard let control else { return }
+        let location = DriftConfigLocation.locate()
+        let resolved = FeatureSettings.resolve(programs: FeatureFolder.locate().programs().programs, file: location.readConfig())
+        for problem in resolved.problems {
+            let said = "\(location.config.path):\(problem.line): \(problem.message)"
+            if featureProblemsSaid.insert(said).inserted { DriftLog.problem(said, category: "config") }
+        }
+        control.setFeatureSettings(resolved.settings)
     }
 
     /// Says, in the log and the status line, that a feature did not
@@ -953,6 +1004,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             keepsSession = true
             if let folder = promoted.workspace?.root { noteRecent(folder, folder: true) }
             scheduleSessionSave()
+        }
+        // And one whose file's folder already has a window joins it.
+        controller.windowOnFolder = { [weak self, weak controller] path in
+            self?.editors.first { $0 !== controller && !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
+        }
+        // A file one window renamed or moved may be a tab of another.
+        controller.treeFiles.onMoved = { [weak self, weak controller] documents in
+            for other in self?.editors ?? [] where other !== controller {
+                other.documentsWereMoved(documents)
+            }
         }
         reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label

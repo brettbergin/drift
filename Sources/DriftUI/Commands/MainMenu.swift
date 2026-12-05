@@ -64,6 +64,14 @@ public enum MainMenu {
             ShellCommand("file.open_recent", "Open Recent...", #selector(EditorWindowController.showOpenRecent(_:)), "ctrl+r"),
             ShellCommand("file.open_in_full_window", "Open in Full Window", #selector(EditorWindowController.openInFullWindow(_:)), "cmd+return"),
             nil,
+            // The tree's: what is selected there, which is the file
+            // being looked at. No keys, since in the tree F2 and
+            // Cmd+Delete are its own (FileTreeView).
+            ShellCommand("tree.new_file", "New File in Folder", #selector(EditorWindowController.newFileInTree(_:))),
+            ShellCommand("tree.new_folder", "New Folder", #selector(EditorWindowController.newFolderInTree(_:))),
+            ShellCommand("tree.rename", "Rename File...", #selector(EditorWindowController.renameInTree(_:))),
+            ShellCommand("tree.trash", "Move to Trash", #selector(EditorWindowController.moveToTrashInTree(_:))),
+            nil,
             ShellCommand("file.save", "Save", #selector(EditorWindowController.saveDocument(_:)), "cmd+s"),
             ShellCommand("file.save_as", "Save As...", #selector(EditorWindowController.saveDocumentAs(_:)), "cmd+shift+s"),
             ShellCommand("file.revert", "Revert to Saved", #selector(EditorWindowController.revertDocumentToSaved(_:))),

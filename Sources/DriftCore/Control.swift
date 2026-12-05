@@ -189,6 +189,9 @@ public struct ControlShell {
     public var run: (String, @escaping () -> Void) -> Ran
     /// Show a feature's panel.
     public var showPanel: (String) -> Void
+    /// The key the keys file gives a feature's command, by its id, as
+    /// that file writes one. Nil if it gives it none.
+    public var key: (String) -> String? = { _ in nil }
 
     public init(
         say: @escaping (String) -> Void, commands: @escaping () -> [Command], run: @escaping (String, @escaping () -> Void) -> Ran,
@@ -220,20 +223,79 @@ public final class Features {
         case list
         /// Text, to read.
         case text
+        /// Rows under rows, each of which can be opened, closed, and
+        /// chosen.
+        case tree
+        /// Rows of cells under named columns, each of which can be
+        /// chosen.
+        case table
+        /// Fields to fill in, and a button that sends what they hold.
+        case form
+
+        /// The kinds, as a refusal names them.
+        static let named = "\"list\", \"text\", \"tree\", \"table\", or \"form\""
     }
 
-    /// A row of a list.
+    /// A row of a list, a tree, or a table.
     public struct Item: Equatable, Sendable {
         /// What the feature knows the row by.
         public var id: String
         public var title: String
         public var detail: String
+        /// A tree's: the rows under this one, and whether they show
+        /// before a person opens or closes it.
+        public var children: [Item]
+        public var open: Bool
+        /// A table's: what the row says under each column.
+        public var cells: [String]
 
-        public init(id: String, title: String, detail: String) {
+        public init(id: String, title: String, detail: String, children: [Item] = [], open: Bool = false, cells: [String] = []) {
             self.id = id
             self.title = title
             self.detail = detail
+            self.children = children
+            self.open = open
+            self.cells = cells
         }
+    }
+
+    /// A field of a form.
+    public struct Field: Equatable, Sendable {
+        /// What a field holds.
+        public enum Kind: String, Equatable, Sendable {
+            /// A line of text.
+            case text
+            /// Yes or no.
+            case check
+            /// One of a few words.
+            case choice
+        }
+
+        /// What the feature knows the field by, and what its value is
+        /// sent under.
+        public var id: String
+        /// What a person reads beside it.
+        public var label: String
+        public var kind: Kind
+        /// What it holds before a person changes it: true or false for
+        /// a check, and words for the others.
+        public var value: JSONValue
+        /// What a choice is between.
+        public var options: [String]
+
+        public init(id: String, label: String, kind: Kind, value: JSONValue, options: [String] = []) {
+            self.id = id
+            self.label = label
+            self.kind = kind
+            self.value = value
+            self.options = options
+        }
+    }
+
+    /// What a feature has its status item say.
+    public struct Status: Equatable, Sendable {
+        public var feature: String
+        public var text: String
     }
 
     /// A panel a feature added, and what it shows now.
@@ -244,6 +306,20 @@ public final class Features {
         public var kind: Kind
         public var items: [Item] = []
         public var text = ""
+        /// A table's: what each column is called.
+        public var columns: [String] = []
+        /// A form's: its fields, and what its button says.
+        public var fields: [Field] = []
+        public var submit = "Submit"
+
+        public init(id: String, title: String, feature: String, kind: Kind, items: [Item] = [], text: String = "") {
+            self.id = id
+            self.title = title
+            self.feature = feature
+            self.kind = kind
+            self.items = items
+            self.text = text
+        }
     }
 
     private struct Feature {
@@ -251,6 +327,8 @@ public final class Features {
         var connection: ControlSocket.Connection
         var commands: [Command]
         var panels: [Panel]
+        /// What its status item says. Nothing is no item.
+        var status = ""
     }
 
     private var features: [String: Feature] = [:]
@@ -269,6 +347,21 @@ public final class Features {
     /// Every panel features have added, in order of name.
     public var panels: [Panel] {
         features.values.flatMap(\.panels).sorted { $0.id < $1.id }
+    }
+
+    /// What each feature's status item says, in order of the features'
+    /// names. A feature that says nothing has none.
+    public var statuses: [Status] {
+        features.filter { !$0.value.status.isEmpty }.map { Status(feature: $0.key, text: $0.value.status) }
+            .sorted { $0.feature < $1.feature }
+    }
+
+    /// The names of the features there are.
+    public var ids: Set<String> { Set(features.keys) }
+
+    /// The connection that added the feature called `id`.
+    func owner(ofFeature id: String) -> ControlSocket.Connection? {
+        features[id]?.connection
     }
 
     /// The panel called `id`.
@@ -334,7 +427,7 @@ public final class Features {
                 return .failure(Self.wrong("the panel \(panel) has no \"title\""))
             }
             guard let kind = described["kind"]?.string.flatMap(Kind.init(rawValue:)) else {
-                return .failure(Self.wrong("the panel \(panel) has a \"kind\": \"list\" or \"text\""))
+                return .failure(Self.wrong("the panel \(panel) has a \"kind\": \(Kind.named)"))
             }
             guard !panels.contains(where: { $0.id == panel }) else {
                 return .failure(Self.wrong("the panel \(panel) is there twice"))
@@ -343,13 +436,14 @@ public final class Features {
             // still the kind of panel it was.
             var made = Panel(id: panel, title: title, feature: id, kind: kind)
             if let was = features[id]?.panels.first(where: { $0.id == panel && $0.kind == kind }) {
-                made.items = was.items
-                made.text = was.text
+                made = was
+                made.title = title
             }
             panels.append(made)
         }
         features[id] = Feature(
-            title: args["title"]?.string ?? id, connection: connection, commands: commands, panels: panels
+            title: args["title"]?.string ?? id, connection: connection, commands: commands, panels: panels,
+            status: features[id]?.status ?? ""
         )
         onChange?()
         return .success(.object([
@@ -383,7 +477,8 @@ public final class Features {
         guard features[feature]?.connection == connection else {
             return .failure(Control.Failure("not_yours", "the panel \(id) is another program's"))
         }
-        switch features[feature]?.panels[index].kind {
+        guard var panel = features[feature]?.panels[index] else { return .success(.object([:])) }
+        switch panel.kind {
         case .list:
             guard let described = args["items"]?.array else {
                 return .failure(Self.wrong("\(id) is a list: it is given \"items\""))
@@ -396,18 +491,162 @@ public final class Features {
                 // An item with no id is known by its place.
                 items.append(Item(id: item["id"]?.string ?? String(place), title: title, detail: item["detail"]?.string ?? ""))
             }
-            features[feature]?.panels[index].items = items
+            panel.items = items
         case .text:
             guard let text = args["text"]?.string else {
                 return .failure(Self.wrong("\(id) is text: it is given \"text\""))
             }
-            features[feature]?.panels[index].text = text
-        case nil:
-            break
+            panel.text = text
+        case .tree:
+            guard let described = args["items"]?.array else {
+                return .failure(Self.wrong("\(id) is a tree: it is given \"items\", each with any \"children\""))
+            }
+            guard let items = Self.branches(described, under: "", depth: 0) else {
+                return .failure(Self.wrong("an item of \(id) has a \"title\", and its \"children\" are items"))
+            }
+            panel.items = items
+        case .table:
+            guard let columns = args["columns"]?.array?.map(\.string), !columns.isEmpty, !columns.contains(nil) else {
+                return .failure(Self.wrong("\(id) is a table: it is given \"columns\", the name of each"))
+            }
+            guard let described = args["rows"]?.array else {
+                return .failure(Self.wrong("\(id) is a table: it is given \"rows\", each with its \"cells\""))
+            }
+            var rows: [Item] = []
+            for (place, row) in described.enumerated() {
+                guard let cells = row["cells"]?.array?.map(\.string), !cells.contains(nil), cells.count <= columns.count else {
+                    return .failure(Self.wrong("a row of \(id) has \"cells\": words, no more of them than there are columns"))
+                }
+                // A row that says less than there are columns says
+                // nothing under the rest.
+                let said = cells.compactMap { $0 } + Array(repeating: "", count: columns.count - cells.count)
+                rows.append(Item(id: row["id"]?.string ?? String(place), title: said.first ?? "", detail: "", cells: said))
+            }
+            panel.columns = columns.compactMap { $0 }
+            panel.items = rows
+        case .form:
+            guard let described = args["fields"]?.array else {
+                return .failure(Self.wrong("\(id) is a form: it is given \"fields\""))
+            }
+            var fields: [Field] = []
+            for field in described {
+                switch Self.field(field, of: id) {
+                case let .success(field):
+                    guard !fields.contains(where: { $0.id == field.id }) else {
+                        return .failure(Self.wrong("the field \(field.id) of \(id) is there twice"))
+                    }
+                    fields.append(field)
+                case let .failure(why): return .failure(why)
+                }
+            }
+            if let submit = args["submit"] {
+                guard let title = submit.string, !title.isEmpty else {
+                    return .failure(Self.wrong("what the button of \(id) says: \"submit\", some words"))
+                }
+                panel.submit = title
+            }
+            panel.fields = fields
         }
+        features[feature]?.panels[index] = panel
         onChange?()
         return .success(.object([:]))
     }
+
+    /// How deep a tree may go: deeper is not read.
+    static let deepest = 32
+
+    /// A tree's items as `described`, each known by its id or, with
+    /// none, by its place under `path` ("0", "0.2", "0.2.1"). Nil if
+    /// one has no title, or its children are not items.
+    private static func branches(_ described: [JSONValue], under path: String, depth: Int) -> [Item]? {
+        guard depth < deepest else { return nil }
+        var items: [Item] = []
+        for (place, item) in described.enumerated() {
+            guard let title = item["title"]?.string else { return nil }
+            let here = path.isEmpty ? String(place) : "\(path).\(place)"
+            var children: [Item] = []
+            if let under = item["children"] {
+                guard let under = under.array, let read = branches(under, under: here, depth: depth + 1) else { return nil }
+                children = read
+            }
+            var open = false
+            if let wanted = item["open"] {
+                guard case let .bool(wanted) = wanted else { return nil }
+                open = wanted
+            }
+            items.append(Item(
+                id: item["id"]?.string ?? here, title: title, detail: item["detail"]?.string ?? "", children: children, open: open
+            ))
+        }
+        return items
+    }
+
+    /// A form's field as `described`, or what is wrong with it.
+    private static func field(_ described: JSONValue, of panel: String) -> Result<Field, Control.Failure> {
+        guard let id = described["id"]?.string, isName(id) else {
+            return .failure(wrong("a field of \(panel) has an \"id\": small letters, digits, - and _, starting with a letter"))
+        }
+        var kind = Field.Kind.text
+        if let named = described["kind"] {
+            guard let known = named.string.flatMap(Field.Kind.init(rawValue:)) else {
+                return .failure(wrong("the field \(id) of \(panel) has a \"kind\": \"text\", \"check\", or \"choice\""))
+            }
+            kind = known
+        }
+        var options: [String] = []
+        var value: JSONValue
+        switch kind {
+        case .text:
+            value = .string("")
+            if let given = described["value"] {
+                guard case .string = given else { return .failure(wrong("the field \(id) of \(panel) is text: its \"value\" is words")) }
+                value = given
+            }
+        case .check:
+            value = .bool(false)
+            if let given = described["value"] {
+                guard case .bool = given else { return .failure(wrong("the field \(id) of \(panel) is a check: its \"value\" is true or false")) }
+                value = given
+            }
+        case .choice:
+            let said = described["options"]?.array?.map(\.string) ?? []
+            options = said.compactMap { $0 }
+            guard let first = options.first, options.count == said.count else {
+                return .failure(wrong("the field \(id) of \(panel) is a choice: it has \"options\", the words to choose between"))
+            }
+            value = .string(first)
+            if let given = described["value"] {
+                guard let chosen = given.string, options.contains(chosen) else {
+                    return .failure(wrong("the field \(id) of \(panel) is a choice: its \"value\" is one of its \"options\""))
+                }
+                value = given
+            }
+        }
+        return .success(Field(id: id, label: described["label"]?.string ?? id, kind: kind, value: value, options: options))
+    }
+
+    /// Makes a feature's status item say `args["text"]`. Saying nothing
+    /// takes the item away.
+    func setStatus(_ args: JSONValue, for connection: ControlSocket.Connection) -> Result<JSONValue, Control.Failure> {
+        guard let id = args["feature"]?.string else { return .failure(Self.wrong("whose status item: \"feature\"")) }
+        guard let text = args["text"]?.string else { return .failure(Self.wrong("what it says: \"text\", which may be empty")) }
+        guard let held = features[id] else {
+            return .failure(Control.Failure("no_such_feature", "there is no feature called \(id)"))
+        }
+        guard held.connection == connection else {
+            return .failure(Control.Failure("not_yours", "the feature \(id) is another program's"))
+        }
+        // One line, and not a long one: it sits beside what drift says.
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let said = String(line.prefix(Self.longestStatus))
+        guard held.status != said else { return .success(.object([:])) }
+        features[id]?.status = said
+        onChange?()
+        return .success(.object([:]))
+    }
+
+    /// The most a status item says: the rest is cut.
+    public static let longestStatus = 60
 
     /// Takes away what every program added: drift has stopped
     /// listening to them.
@@ -453,6 +692,11 @@ public final class ControlServer {
     private var waiting: [Int: Waiting] = [:]
     /// What each connection has asked to be told of.
     private var subscriptions: [ControlSocket.Connection: Set<String>] = [:]
+    /// The documents each feature has marked lines of.
+    private var marked: [String: Set<DocumentID>] = [:]
+    /// Each feature's settings, by its name: what its feature.toml
+    /// declares, with what the settings file gives in its place.
+    public private(set) var featureSettings: [String: [String: JSONValue]] = [:]
 
     /// Where the caret is in a document, as it was last said or is
     /// waiting to be.
@@ -509,6 +753,7 @@ public final class ControlServer {
         waiting = [:]
         subscriptions = [:]
         features.closedAll()
+        unmarkTheGone()
     }
 
     private func send(_ line: Data, to connection: ControlSocket.Connection) {
@@ -547,6 +792,83 @@ public final class ControlServer {
             answer(waiter.request, .failure(why), to: waiter.asker)
         }
         features.closed(connection)
+        unmarkTheGone()
+    }
+
+    // MARK: Marks
+
+    /// Whether any feature has marked a line of any document: a window
+    /// asks the engine where the marks are only while one has.
+    public var hasMarks: Bool { !marked.isEmpty }
+
+    /// Makes a feature's marks in a document the ones `args` gives.
+    /// The engine keeps them, under the feature's name.
+    private func setMarks(_ args: JSONValue, from connection: ControlSocket.Connection) -> Result<JSONValue, Control.Failure> {
+        guard let feature = args["feature"]?.string else {
+            return .failure(Control.Failure("bad_arguments", "whose marks: \"feature\""))
+        }
+        guard let owner = features.owner(ofFeature: feature) else {
+            return .failure(Control.Failure("no_such_feature", "there is no feature called \(feature)"))
+        }
+        guard owner == connection else {
+            return .failure(Control.Failure("not_yours", "the feature \(feature) is another program's"))
+        }
+        guard let number = args["doc"]?.number, let doc = DocumentID(exactly: number) else {
+            return .failure(Control.Failure("bad_arguments", "which document: \"doc\", its number"))
+        }
+        let marks = args["marks"] ?? .array([])
+        let asked: JSONValue = .object(["doc": .number(number), "owner": .string(feature), "marks": marks])
+        let result: JSONValue
+        do {
+            result = try session.run(.marksSet, asked)
+        } catch let .command(code, message) {
+            return .failure(Control.Failure(code, message))
+        } catch {
+            return .failure(Control.Failure("engine", "\(error)"))
+        }
+        if marks.array?.isEmpty == false {
+            marked[feature, default: []].insert(doc)
+        } else {
+            marked[feature]?.remove(doc)
+            if marked[feature]?.isEmpty == true { marked[feature] = nil }
+        }
+        shell.engineAsked()
+        return .success(result)
+    }
+
+    /// Takes away the marks of every feature that has gone. A document
+    /// that has closed since has none to take.
+    private func unmarkTheGone() {
+        let there = features.ids
+        let gone = marked.keys.filter { !there.contains($0) }
+        guard !gone.isEmpty else { return }
+        for feature in gone {
+            for doc in marked[feature] ?? [] {
+                let none: JSONValue = .object(["doc": .number(Double(doc)), "owner": .string(feature), "marks": .array([])])
+                do {
+                    let _: JSONValue = try session.run(.marksSet, none)
+                } catch {
+                    // The document has closed, and its marks with it.
+                }
+            }
+            marked[feature] = nil
+        }
+        shell.engineAsked()
+    }
+
+    // MARK: Settings
+
+    /// Takes `settings` as each feature's settings, by its name, and
+    /// tells every feature there is whose settings are not what they
+    /// were.
+    public func setFeatureSettings(_ settings: [String: [String: JSONValue]]) {
+        let before = featureSettings
+        featureSettings = settings
+        for feature in features.ids.sorted() where (before[feature] ?? [:]) != (settings[feature] ?? [:]) {
+            guard let owner = features.owner(ofFeature: feature) else { continue }
+            let told: [String: JSONValue] = ["feature": .string(feature), "settings": .object(settings[feature] ?? [:])]
+            send(Control.event("settings.changed", told), to: owner)
+        }
     }
 
     /// Runs a menu command or a feature's for `app.run`, and answers
@@ -697,9 +1019,21 @@ public final class ControlServer {
         let args = request.args
         switch request.cmd {
         case "feature.register":
-            return features.register(args, for: connection)
+            // It is told its settings with the answer: what it is to
+            // go by from the start.
+            return features.register(args, for: connection).map { registered in
+                guard case var .object(told) = registered, let id = args["id"]?.string else { return registered }
+                told["settings"] = .object(featureSettings[id] ?? [:])
+                return .object(told)
+            }
         case "feature.unregister":
-            return features.unregister(args, for: connection)
+            let outcome = features.unregister(args, for: connection)
+            unmarkTheGone()
+            return outcome
+        case "status.set":
+            return features.setStatus(args, for: connection)
+        case "marks.set":
+            return setMarks(args, from: connection)
         case "panel.set":
             return features.setPanel(args, for: connection)
         case "command.done":
@@ -756,7 +1090,11 @@ public final class ControlServer {
                 return .object(described)
             }
             let added = features.commands.map { command -> JSONValue in
-                .object(["id": .string(command.id), "title": .string(command.title), "feature": .string(command.feature)])
+                var described: [String: JSONValue] = [
+                    "id": .string(command.id), "title": .string(command.title), "feature": .string(command.feature),
+                ]
+                if let key = shell.key(command.id) { described["key"] = .string(key) }
+                return .object(described)
             }
             return .success(.object(["commands": .array(ours + added)]))
         default:
@@ -797,6 +1135,16 @@ public final class ControlServer {
     public func choose(_ item: String, in panel: String) -> Bool {
         guard let owner = features.owner(ofPanel: panel) else { return false }
         send(Control.event("panel.chosen", ["panel": .string(panel), "item": .string(item)]), to: owner)
+        return true
+    }
+
+    /// Tells the program that added the form `panel` that it was
+    /// submitted, holding `values`: each field's, by its id. Whether
+    /// there is such a panel.
+    @discardableResult
+    public func submit(_ values: [String: JSONValue], in panel: String) -> Bool {
+        guard let owner = features.owner(ofPanel: panel) else { return false }
+        send(Control.event("panel.submitted", ["panel": .string(panel), "values": .object(values)]), to: owner)
         return true
     }
 }

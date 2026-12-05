@@ -111,8 +111,45 @@ pub enum Resolved {
         /// Whether they are in the file the call is in.
         same_file: bool,
     },
+    /// By import: the function called is one of `candidates` of the
+    /// name imported, in the file the import names.
+    Import {
+        /// How many functions of the name that file has.
+        candidates: usize,
+    },
     /// By where it is written: one function is inside the other.
     Written,
+    /// By a language server: the function called is one of
+    /// `candidates` the server said the call reaches.
+    Server {
+        /// How many functions the server said it may reach.
+        candidates: usize,
+    },
+}
+
+/// A place in a file a language server named. Lines count from 0, and
+/// columns are in UTF-16 units, as in [`Place`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Spot {
+    /// The file, by the path it has among those looked through.
+    pub file: String,
+    /// Its line.
+    pub line: u32,
+    /// Its column.
+    pub column: u32,
+}
+
+/// What a language server said a call reaches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    /// Where the call is: somewhere in what it calls (the name, for
+    /// `db.run`, `run`).
+    pub at: Spot,
+    /// The name of the function it reaches. None for a call the server
+    /// says reaches nothing in the folder, as does one to a file not
+    /// looked through: a library's. A call no answer is about is
+    /// worked out by name.
+    pub to: Option<Spot>,
 }
 
 /// One step of a path.
@@ -177,13 +214,16 @@ impl Found {
 }
 
 /// How far a hop is trusted: a call to a function of the right name in
-/// the calling file, one to a function elsewhere, one function written
-/// inside another; and what handing back is trusted less than handing
-/// on by.
+/// the calling file, one to a function elsewhere, one to a function of
+/// the file a name is imported from, one function written inside
+/// another; and what handing back is trusted less than handing on by.
 const IN_THE_FILE: f32 = 0.8;
+const IMPORTED: f32 = 0.9;
 const ELSEWHERE: f32 = 0.6;
 const WRITTEN_INSIDE: f32 = 0.9;
 const HANDED_BACK: f32 = 0.7;
+/// How far a call a language server worked out is trusted.
+const BY_THE_SERVER: f32 = 0.95;
 
 /// A place data can be: a function of a file, or the top of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -204,8 +244,9 @@ struct Target {
 /// The name a callee ends in, if it ends in one: `run` of
 /// `self.db.run`. None for what is called but is not a name.
 fn last_name(callee: &str) -> Option<&str> {
+    // `db.run`, and Rust's `db::run`, are both `run`.
     let name = callee
-        .rsplit('.')
+        .rsplit(['.', ':'])
         .next()?
         .trim()
         .trim_end_matches(['?', '!']);
@@ -217,6 +258,104 @@ fn last_name(callee: &str) -> Option<&str> {
     named.then_some(name)
 }
 
+/// Where a name a file imports is from.
+struct Bound<'a> {
+    /// The files of the folder the module is: none if it is from
+    /// outside the folder.
+    files: Vec<usize>,
+    /// The name it has there. None if it is the module itself.
+    name: Option<&'a str>,
+}
+
+/// The folder a path is in: empty for the top.
+fn folder(path: &str) -> &str {
+    path.rfind('/').map_or("", |slash| &path[..slash])
+}
+
+/// `path`, which is `folder`'s `relative`, with `.` and `..` gone.
+/// None if it goes above the top.
+fn joined(folder: &str, relative: &str) -> Option<String> {
+    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The files of `paths` that `module`, imported in the file at `from`,
+/// is: by the way `family` names modules. None if that cannot be told
+/// (a family whose imports are not known, a name a build tool makes
+/// up); empty if it is outside the folder.
+fn modules(
+    family: &str,
+    from: &str,
+    module: &str,
+    paths: &HashMap<&str, usize>,
+) -> Option<Vec<usize>> {
+    let file = |path: &str| paths.get(path).copied();
+    match family {
+        "python" => {
+            let dots = module.len() - module.trim_start_matches('.').len();
+            let dotted = module[dots..].replace('.', "/");
+            let as_file = |path: &str| {
+                let package = joined(path, "__init__.py")?;
+                file(&format!("{path}.py")).or_else(|| file(&package))
+            };
+            if dots > 0 {
+                // From the importing file's package, or one above it.
+                let mut base = folder(from).to_string();
+                for _ in 1..dots {
+                    base = joined(&base, "..").unwrap_or_default();
+                }
+                let path = joined(&base, &dotted)?;
+                return Some(as_file(&path).into_iter().collect());
+            }
+            // Beside the importing file, from the top, or anywhere a
+            // path could be made to start.
+            if let Some(found) = joined(folder(from), &dotted)
+                .and_then(|path| as_file(&path))
+                .or_else(|| as_file(&dotted))
+            {
+                return Some(vec![found]);
+            }
+            let ends = [format!("/{dotted}.py"), format!("/{dotted}/__init__.py")];
+            let mut found: Vec<usize> = paths
+                .iter()
+                .filter(|(path, _)| ends.iter().any(|end| path.ends_with(end.as_str())))
+                .map(|(_, file)| *file)
+                .collect();
+            found.sort_unstable();
+            Some(found)
+        }
+        "javascript" => {
+            if !module.starts_with("./") && !module.starts_with("../") && module != "." {
+                // A package, unless a build tool says what it is.
+                let made_up = ["@/", "~/", "#", "/"]
+                    .iter()
+                    .any(|start| module.starts_with(start));
+                return (!made_up).then(Vec::new);
+            }
+            let Some(path) = joined(folder(from), module) else {
+                return Some(Vec::new());
+            };
+            let ends = ["", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs"];
+            let found = ends
+                .iter()
+                .map(|end| format!("{path}{end}"))
+                .chain(ends[1..].iter().map(|end| format!("{path}/index{end}")))
+                .find_map(|path| file(&path));
+            Some(found.into_iter().collect())
+        }
+        _ => None,
+    }
+}
+
 /// Everything read, laid out for looking through.
 struct Map<'a> {
     files: &'a [File],
@@ -225,6 +364,9 @@ struct Map<'a> {
     outer: Vec<Vec<Option<usize>>>,
     /// The functions of each name, in each family.
     named: HashMap<(&'a str, &'a str), Vec<Node>>,
+    /// For each file, where each name it imports is from, where that
+    /// can be told.
+    bound: Vec<HashMap<&'a str, Bound<'a>>>,
     /// For each node, the calls written in it and in no function
     /// inside it; and its sinks, the same.
     calls: HashMap<Node, Vec<usize>>,
@@ -235,6 +377,19 @@ struct Map<'a> {
     /// is written in, which of its file's calls it is, and how it was
     /// worked out.
     callers: HashMap<Node, Vec<(Node, usize, Target)>>,
+    /// For the calls a language server answered for, by their file and
+    /// bytes, the functions it said they reach.
+    known: HashMap<(usize, usize, usize), Vec<Node>>,
+}
+
+/// Whether `spot` is in `place`: on or after its start, before its end.
+fn holds(place: &Place, spot: &Spot) -> bool {
+    let (at, start, end) = (
+        (spot.line, spot.column),
+        (place.line, place.column),
+        (place.end_line, place.end_column),
+    );
+    start <= at && (at < end || start == end)
 }
 
 /// The function of `functions` that `bytes` is inside and that is
@@ -260,15 +415,17 @@ fn innermost(
 }
 
 impl<'a> Map<'a> {
-    fn new(files: &'a [File], bounds: &Bounds) -> Self {
+    fn new(files: &'a [File], bounds: &Bounds, known: &[Known]) -> Self {
         let mut map = Self {
             files,
             outer: Vec::new(),
             named: HashMap::new(),
+            bound: Vec::new(),
             calls: HashMap::new(),
             sinks: HashMap::new(),
             inner: HashMap::new(),
             callers: HashMap::new(),
+            known: HashMap::new(),
         };
         for (file, read) in files.iter().enumerate() {
             let functions = &read.facts.functions;
@@ -304,6 +461,77 @@ impl<'a> Map<'a> {
                     .push(index);
             }
         }
+        let paths: HashMap<&str, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(file, read)| (read.path.as_str(), file))
+            .collect();
+        for read in files {
+            let mut bound = HashMap::new();
+            for import in &read.facts.imports {
+                let module = |module: &str| modules(&read.family, &read.path, module, &paths);
+                // What is taken from a package may be a module of it.
+                let inner = import.name.as_deref().and_then(|name| {
+                    let dot = if import.module.ends_with('.') {
+                        ""
+                    } else {
+                        "."
+                    };
+                    let files = module(&format!("{}{dot}{name}", import.module))?;
+                    (read.family == "python" && !files.is_empty()).then_some(files)
+                });
+                let bound_to = match inner {
+                    Some(files) => Some(Bound { files, name: None }),
+                    None => module(&import.module).map(|files| Bound {
+                        files,
+                        name: import.name.as_deref(),
+                    }),
+                };
+                if let Some(to) = bound_to {
+                    bound.insert(import.local.as_str(), to);
+                }
+            }
+            map.bound.push(bound);
+        }
+        // What a server said, on the calls and the functions it is
+        // about. A call it answered for reaches what it said and no
+        // more: none, if that is in no file looked through.
+        let file_of = |path: &str| files.iter().position(|read| read.path == path);
+        for answer in known {
+            let Some(file) = file_of(&answer.at.file) else {
+                continue;
+            };
+            let Some(call) = files[file]
+                .facts
+                .calls
+                .iter()
+                .filter(|call| holds(&call.at, &answer.at))
+                .min_by_key(|call| call.bytes.len())
+            else {
+                continue;
+            };
+            let reached = map
+                .known
+                .entry((file, call.bytes.start, call.bytes.end))
+                .or_default();
+            let to = answer.to.as_ref().and_then(|to| {
+                let file = file_of(&to.file)?;
+                let function = files[file]
+                    .facts
+                    .functions
+                    .iter()
+                    .position(|function| holds(&function.at, to))?;
+                Some(Node {
+                    file,
+                    function: Some(function),
+                })
+            });
+            if let Some(to) = to
+                && !reached.contains(&to)
+            {
+                reached.push(to);
+            }
+        }
         // Who may call whom, the other way round.
         let mut callers: HashMap<Node, Vec<(Node, usize, Target)>> = HashMap::new();
         for (file, read) in files.iter().enumerate() {
@@ -325,13 +553,33 @@ impl<'a> Map<'a> {
     }
 
     /// The functions the call `call`, written in file `file`, may be
-    /// to: those of the name it ends in. One in the calling file is
-    /// taken to be the one meant; failing that, each one there is,
-    /// unless there are too many for the name to say anything.
+    /// to. Of a name the file imports, or a module's (`m.run`), those
+    /// of the name in the file it is imported from, and none if it is
+    /// from outside the folder. Otherwise those of the name it ends in:
+    /// one in the calling file is taken to be the one meant; failing
+    /// that, each one there is, unless there are too many for the name
+    /// to say anything.
     fn targets(&self, file: usize, call: &Call, bounds: &Bounds) -> Vec<Target> {
+        if let Some(reached) = self.known.get(&(file, call.bytes.start, call.bytes.end)) {
+            let resolved = Resolved::Server {
+                candidates: reached.len(),
+            };
+            let confidence = BY_THE_SERVER / reached.len().max(1) as f32;
+            return reached
+                .iter()
+                .map(|&node| Target {
+                    node,
+                    resolved,
+                    confidence,
+                })
+                .collect();
+        }
         let Some(name) = last_name(&call.callee) else {
             return Vec::new();
         };
+        if let Some(targets) = self.imported(file, &call.callee, name, bounds) {
+            return targets;
+        }
         let Some(all) = self.named.get(&(self.files[file].family.as_str(), name)) else {
             return Vec::new();
         };
@@ -361,6 +609,69 @@ impl<'a> Map<'a> {
                 confidence,
             })
             .collect()
+    }
+
+    /// The functions a call to `callee`, which ends in `name`, is to
+    /// by what file `file` imports. None if no import says, or the file
+    /// it names has no function of the name (it may hand on another's).
+    fn imported(
+        &self,
+        file: usize,
+        callee: &str,
+        name: &str,
+        bounds: &Bounds,
+    ) -> Option<Vec<Target>> {
+        let callee: String = callee
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        let callee = callee.replace("?.", ".").replace("!.", ".");
+        let bound = &self.bound[file];
+        let (files, called) = match callee
+            .strip_suffix(name)
+            .and_then(|rest| rest.strip_suffix('.'))
+        {
+            // A module's: `m.run`.
+            Some(module) => match bound.get(module) {
+                Some(Bound { files, name: None }) => (files, name),
+                _ => return None,
+            },
+            // A name: `run`, or a module called as a function.
+            None => {
+                let to = bound.get(name)?;
+                (&to.files, to.name.unwrap_or(name))
+            }
+        };
+        if files.is_empty() {
+            return Some(Vec::new());
+        }
+        let meant: Vec<Node> = self
+            .named
+            .get(&(self.files[file].family.as_str(), called))?
+            .iter()
+            .copied()
+            .filter(|node| files.contains(&node.file))
+            .collect();
+        if meant.is_empty() {
+            return None;
+        }
+        if meant.len() > bounds.ambiguity {
+            return Some(Vec::new());
+        }
+        let resolved = Resolved::Import {
+            candidates: meant.len(),
+        };
+        let confidence = IMPORTED / meant.len() as f32;
+        Some(
+            meant
+                .into_iter()
+                .map(|node| Target {
+                    node,
+                    resolved,
+                    confidence,
+                })
+                .collect(),
+        )
     }
 
     fn function(&self, node: Node) -> Option<&'a Function> {
@@ -418,7 +729,64 @@ struct Step {
 /// path never goes through one function twice.
 #[must_use]
 pub fn paths(files: &[File], bounds: &Bounds) -> Found {
-    let map = Map::new(files, bounds);
+    paths_with(files, bounds, &[])
+}
+
+/// The paths, as [`paths`] finds them, with the calls `known` is about
+/// taken to reach what a language server said they do.
+#[must_use]
+pub fn paths_with(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
+    let tied = files.iter().any(|read| {
+        read.facts
+            .sources
+            .iter()
+            .chain(&read.facts.sinks)
+            .any(|site| site.defined.is_some())
+    });
+    if !tied {
+        return search(files, bounds, known);
+    }
+    // A place a rule tied to one definition found is one only where
+    // its call is worked out to be to that definition.
+    let map = Map::new(files, bounds, known);
+    let to_it = |file: usize, site: &Site| -> bool {
+        let Some(defined) = &site.defined else {
+            return true;
+        };
+        let Some(call) = files[file]
+            .facts
+            .calls
+            .iter()
+            .find(|call| call.bytes == site.bytes)
+        else {
+            return false;
+        };
+        map.targets(file, call, bounds).iter().any(|target| {
+            let read = &files[target.node.file];
+            read.path == defined.file
+                && target
+                    .node
+                    .function
+                    .is_some_and(|function| read.facts.functions[function].at.line == defined.line)
+        })
+    };
+    let kept: Vec<File> = files
+        .iter()
+        .enumerate()
+        .map(|(file, read)| {
+            let mut read = read.clone();
+            read.facts.sources.retain(|site| to_it(file, site));
+            read.facts.sinks.retain(|site| to_it(file, site));
+            read
+        })
+        .collect();
+    search(&kept, bounds, known)
+}
+
+/// The paths through `files`, as [`paths_with`] finds them, every
+/// place in them a source or a sink.
+fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
+    let map = Map::new(files, bounds, known);
     let mut found: Vec<Path> = Vec::new();
     let mut truncated = false;
     let mut taken = 0_usize;
