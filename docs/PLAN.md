@@ -2386,6 +2386,44 @@ Done since, each with tests written first:
   `feature_gone` if it goes first). `"wait": false` is the old
   answer on handing over. `make feature`'s feature says when it is
   done.
+- **Every command is described** (`commands.describe`, over the
+  socket and from `drift ctl`): what it takes, each parameter with
+  its kind and whether it is needed; what it gives, in words; the
+  permission a feature needs to send it; and what a window must take
+  in again after it. The engine's 168 are in `drift-kernel`'s
+  `describe.rs`, written beside the commands and held to them by
+  tests: a command with no description fails, and each parameter
+  described is put to its command, left out and of the wrong kind,
+  to see that it is read as described. `docs/commands.md` is the
+  descriptions written out, and a test fails when it is not. The
+  shell's fifteen are described in the same shape, and a test reads
+  the server's source for a case that has none.
+- **A window takes in only what a program could have changed.** A
+  command that only reads has no window do anything; one that names
+  a document or a view has the windows that show it take that
+  document in; the rest have every window take in everything, as all
+  once did. Timed in a test on four windows of three tabs, a hundred
+  commands cost the windows' thread 252 ms and 163 ms in two runs
+  when each had everything taken in, 35 ms and 25 ms when each named
+  one document, and nothing when each only read.
+- **A feature has permissions** (`read`, `edit`, `files`, `git`,
+  `run`), which its `feature.toml` lists. drift gives each feature it
+  starts a token in `DRIFT_TOKEN`; the feature gives it back
+  (`connection.identify`), and from then on a command outside its
+  permissions is refused `not_allowed`, saying what it needs and what
+  it has, with nothing done. A `feature.toml` that says nothing of
+  permissions allows everything, as before. A program that gives no
+  token does as it always could, unless `control.require_token` is
+  set, when it is refused everything; the user's own token is kept
+  beside the socket, for the user alone, and `drift ctl` gives it.
+  `docs/extending.md` says what this does not keep out, which is any
+  program that means harm.
+- **`app.run` stops waiting on a feature** after half a minute, or
+  the `timeout` the call gives, and answers `timed_out`. The feature
+  is not stopped.
+- **A command with nothing to say is answered `null`** over the
+  socket. It was answered as refused, with the command done: found
+  by the test of what windows take in.
 
 - **Trees, tables, and forms are panel kinds** (`Features.Kind`,
   `FeatureList`, `FeatureListView`). A tree's items have `children`
@@ -2463,19 +2501,24 @@ Still owed:
   panels**: that a document was opened, saved, or closed, and where
   the caret came to rest. Not that text was typed, the selection
   changed, or git's state did; it can ask, and is not told.
-- **Whoever can open the socket can do anything drift can**: there is
-  no permission narrower than being the user. A command that would
-  lose work answers with its question first, and a program can
-  answer it itself.
-- **A feature that never says its command is done** keeps whoever ran
-  it with `app.run` waiting until it goes; nothing times it out but
-  `drift ctl`'s minute.
-- **The engine's commands are described nowhere but in the engine**:
-  `commands.list` gives their names and titles, and what each takes
-  is read from `engine/crates/drift-kernel`. There is no schema.
-- **After every engine command from outside, every window takes in
-  every document again**: a program that asks a hundred things a
-  second makes drift do that a hundred times. It has not been timed.
+- **Permissions hold a feature that keeps to them and no other
+  program.** A feature runs as the user: it can do without drift
+  what drift refuses it, read the user's token, or give none.
+  Nobody is asked before a `feature.toml` is believed, a file that
+  says nothing of permissions allows everything, and there is none
+  narrower than the five: not one folder, not one document. A
+  command that would lose work answers with its question first, and
+  a program can answer it itself.
+- **What a command gives is described in words.** Its parameters are
+  held to the command by tests; its result is not, and a parameter a
+  command reads that is not needed and not described is seen by no
+  test.
+- **A command that does not name its document has every window take
+  everything in**: git's, a search's replacing, a pin. And
+  `git.poll` and `lsp.poll` hand each event over once, so a program
+  that polls takes what a window was waiting for.
+- **A menu command run with `app.run` is not timed out**, only a
+  feature's; and a feature whose command timed out is not told.
 - **That a connection from another user is refused has no test**: a
   test cannot be another user.
 - **In-repo features** (a `features/` folder of crates behind a
