@@ -134,7 +134,10 @@ fn a_server_with_no_settings_is_told_there_are_none_and_nothing_more() {
 
 #[test]
 fn a_server_is_told_its_settings_when_it_starts_and_when_they_change() {
-    let project = Project::new(&asking(json!([{"section": "demo.lint.level"}])), &[("a.demo", A)]);
+    let project = Project::new(
+        &asking(json!([{"section": "demo.lint.level"}])),
+        &[("a.demo", A)],
+    );
     let mut engine = project.engine();
     configure(&project, &mut engine, MINE);
     let (_, view) = project.open(&mut engine, "a.demo");
@@ -169,7 +172,11 @@ fn a_server_is_told_its_settings_when_it_starts_and_when_they_change() {
     );
 
     // It says something else: the server is told all of it again.
-    configure(&project, &mut engine, &MINE.replace("level = 3", "level = 4"));
+    configure(
+        &project,
+        &mut engine,
+        &MINE.replace("level = 3", "level = 4"),
+    );
     let told = project.sent_of(&mut engine, "workspace/didChangeConfiguration", 2);
     assert_eq!(told.len(), 2, "{told:?}");
     assert_eq!(told[1]["params"]["settings"]["demo"]["lint"]["level"], 4);
@@ -206,7 +213,10 @@ fn a_folders_own_settings_are_laid_over_yours() {
 
 #[test]
 fn a_folders_settings_apply_with_no_settings_file_of_your_own() {
-    let project = Project::new(&asking(json!([{"section": "demo.lint.level"}])), &[("a.demo", A)]);
+    let project = Project::new(
+        &asking(json!([{"section": "demo.lint.level"}])),
+        &[("a.demo", A)],
+    );
     write_folders(&project, "[servers.fake.settings.demo.lint]\nlevel = 9\n");
     let mut engine = project.engine();
     project.open(&mut engine, "a.demo");
@@ -238,11 +248,18 @@ fn saving_a_folders_settings_tells_its_servers() {
         "cursor.set",
         json!({"view": view, "line": 1, "column": 9}),
     );
-    run(&mut engine, "edit.insert", json!({"view": view, "text": "2"}));
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "2"}),
+    );
     run(&mut engine, "doc.save", json!({"doc": info["id"]}));
     let told = project.sent_of(&mut engine, "workspace/didChangeConfiguration", 2);
     assert_eq!(told.len(), 2, "{told:?}");
-    assert_eq!(told[1]["params"]["settings"], json!({"demo": {"level": 12}}));
+    assert_eq!(
+        told[1]["params"]["settings"],
+        json!({"demo": {"level": 12}})
+    );
 }
 
 /// Your settings file, starting the server named `fake` from another
@@ -301,7 +318,11 @@ fn a_server_that_is_running_is_started_again_when_how_it_is_started_changes() {
     );
     assert_eq!(project.sent_of(&mut engine, "shutdown", 1).len(), 1);
     let status = run(&mut engine, "lsp.status", json!({}));
-    assert_eq!(status["servers"].as_array().map(Vec::len), Some(1), "{status}");
+    assert_eq!(
+        status["servers"].as_array().map(Vec::len),
+        Some(1),
+        "{status}"
+    );
 
     // And the pack's own again, when your settings no longer say.
     configure(&project, &mut engine, "");

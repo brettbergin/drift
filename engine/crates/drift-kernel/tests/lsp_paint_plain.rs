@@ -55,7 +55,9 @@ fn what_a_server_says_a_name_is_colors_text_that_has_no_grammar() {
     // `run` as a function and `job` as a class on line 0; `job` as a
     // class and `go` as a function on line 1.
     let project = Project::new(
-        &tokens(json!([0, 0, 3, 0, 0, 0, 4, 3, 2, 0, 1, 0, 3, 2, 0, 0, 4, 2, 0, 0])),
+        &tokens(json!([
+            0, 0, 3, 0, 0, 0, 4, 3, 2, 0, 1, 0, 3, 2, 0, 0, 4, 2, 0, 0
+        ])),
         &[("a.demo", CODE)],
     );
     let mut engine = project.engine();
@@ -75,10 +77,7 @@ fn what_a_server_says_a_name_is_colors_text_that_has_no_grammar() {
 
 #[test]
 fn a_names_color_on_text_with_no_grammar_stays_on_it_as_text_is_typed() {
-    let project = Project::new(
-        &tokens(json!([0, 0, 3, 0, 0])),
-        &[("a.demo", CODE)],
-    );
+    let project = Project::new(&tokens(json!([0, 0, 3, 0, 0])), &[("a.demo", CODE)]);
     let mut engine = project.engine();
     let (_, view) = project.open(&mut engine, "a.demo");
     events_until(&mut engine, |event| event["type"] == "tokens");
@@ -87,12 +86,18 @@ fn a_names_color_on_text_with_no_grammar_stays_on_it_as_text_is_typed() {
         "cursor.set",
         json!({"view": view, "line": 0, "column": 0}),
     );
-    run(&mut engine, "edit.insert", json!({"view": view, "text": "  "}));
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "  "}),
+    );
     // Not yet asked again: the color is where the name now is.
     assert_eq!(role_of(&engine, view, 0, "run"), Some("function"));
     let line = colors(&engine, view, 0);
     assert!(
-        !line.iter().any(|(text, role)| text == "  " && *role == "function"),
+        !line
+            .iter()
+            .any(|(text, role)| text == "  " && *role == "function"),
         "{line:?}"
     );
 }

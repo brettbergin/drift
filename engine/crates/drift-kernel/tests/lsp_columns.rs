@@ -372,7 +372,10 @@ fn an_edit_a_server_asks_for_is_made_where_it_meant() {
     let mut engine = project.engine();
     let (doc, _) = project.open(&mut engine, "a.demo");
     events_until(&mut engine, |event| event["type"] == "edited");
-    assert_eq!(text_of(&mut engine, doc), "let 😀é = wörld;\nuse wörld you;\n");
+    assert_eq!(
+        text_of(&mut engine, doc),
+        "let 😀é = wörld;\nuse wörld you;\n"
+    );
 }
 
 #[test]
@@ -560,10 +563,7 @@ fn a_names_color_is_put_on_the_text_the_server_meant() {
     let (_, view) = project.open(&mut engine, "a.demo");
     events_until(&mut engine, |event| event["type"] == "tokens");
     let first = colors(&engine, view, 0);
-    assert!(
-        first.contains(&("😀é".to_owned(), "function")),
-        "{first:?}"
-    );
+    assert!(first.contains(&("😀é".to_owned(), "function")), "{first:?}");
     assert!(first.contains(&("wörld".to_owned(), "type")), "{first:?}");
     let second = colors(&engine, view, 1);
     assert!(second.contains(&("wörld".to_owned(), "type")), "{second:?}");

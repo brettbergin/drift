@@ -34,3 +34,39 @@ numbers, booleans, and arrays.
 | `languages.servers` | Whether drift starts the language servers its packs name, for the files of a folder a window is on. With `false` none is started and those running are let go; going to a definition and finding references still work, from drift's own index of names. drift never fetches a server: one that is not installed is named in the status line with the command to get it. | `true` |
 | `control.socket` | Whether drift listens on its socket, `~/Library/Application Support/drift/ctl.sock`, for programs that drive it and add to it: `drift ctl`, and features ([extending.md](extending.md)). Only you can open the socket. With `false` drift stops listening and lets go of every program that was connected, and what they had added goes. | `true` |
 | `editor.soft_wrap` | Whether a window wraps lines too long for its panes. A window you open starts this way; View > Soft Wrap then switches that window alone, and a window that comes back from your last session comes back as it was. | `false` |
+
+## Language servers
+
+A language server has a table of its own, under the name its language's
+pack gives it (`packs/<language>/language.toml`; Project > Show
+Language Servers... lists the ones that are running by that name):
+
+```toml
+[servers.clangd]
+command = ["clangd", "--offset-encoding=utf-8", "--background-index"]
+
+[servers.pyright.settings.python.analysis]
+typeCheckingMode = "strict"
+```
+
+- `command` is how the server is started, instead of how its pack
+  says: the program, then what it is started with. The program is
+  looked for where a pack's is, in the project and then on your search
+  path. A server that is running when you save another `command` for it
+  is let go and started that way, with the files it had been shown.
+- `settings` is the server's own to read, and whatever tables and keys
+  it documents go under it. The server is told all of it when it
+  starts and again whenever you save a change to it
+  (`workspace/didChangeConfiguration`), and when it asks for a part of
+  it by name (`workspace/configuration`, a section such as
+  `python.analysis`) it is answered with that part. A server with no
+  settings is told there are none.
+- A folder can have settings of its own, in `.drift/servers.toml`,
+  written the same way (`[servers.<name>.settings]`). They are laid
+  over yours a setting at a time for the servers of that folder, and
+  reach a running server when you save the file in drift. A folder's
+  file cannot say how a server is started: a `command` in it is
+  ignored, and said to have been in the status line, so that opening
+  someone else's folder does not choose what is run on your machine.
+- These are not in the table above: they have no value of their own
+  without the file.

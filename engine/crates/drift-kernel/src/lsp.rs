@@ -1784,7 +1784,12 @@ impl Engine {
         let server = asked.server;
         // Every place in it, counted the editor's way from here on.
         let recounted;
-        let value = match self.lsp.servers.iter().position(|running| running.id == server) {
+        let value = match self
+            .lsp
+            .servers
+            .iter()
+            .position(|running| running.id == server)
+        {
             Some(index) if asked.what != What::Execute => {
                 recounted = self.lsp_recounted(index, value.clone(), asked.about.as_deref(), true);
                 &recounted
@@ -2253,9 +2258,14 @@ fn lsp_resolve_completion(engine: &mut Engine, args: Value) -> Result<Value, Com
         ));
     }
     let client_id = asked.client.request(What::ResolveCompletion.method(), item);
-    Ok(engine
-        .lsp
-        .asked(server, client_id, What::ResolveCompletion, None, None, about))
+    Ok(engine.lsp.asked(
+        server,
+        client_id,
+        What::ResolveCompletion,
+        None,
+        None,
+        about,
+    ))
 }
 
 fn lsp_incoming_calls(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {

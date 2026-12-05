@@ -1605,6 +1605,56 @@ says otherwise:
   language needs that is missing, with how to get it. Choosing a
   server starts that one again.
 
+Done since as well, each with tests written first unless it says
+otherwise:
+- **Columns are counted the way a server chose.** drift offers UTF-16,
+  then UTF-8, then UTF-32. A server that takes UTF-16 is spoken to as
+  before, and nothing is counted again. For one that chose bytes or
+  characters, every place sent to it (a caret, a selection, a function
+  handed back to a call hierarchy) is counted its way, and every place
+  it answers with is counted the editor's way before anything reads
+  it: a hover's stretch, definitions and uses and links, what is
+  wrong and what that points to, the changes of a rename, a format, a
+  quick fix and an edit the server asks for, a completion's stretch
+  and its other changes, callers and the places they call from, and
+  the tokens that color names. A place is counted against the text of
+  the file it is in: an open document's, or the file's on disk, read
+  once for an answer. What is the server's own (what is wrong, handed
+  back when a fix is asked for; a completion handed back to be
+  resolved; a command's arguments) goes back as it came. Something
+  asked before the server has said how it counts is kept and sent once
+  it has; a real clangd found that, when it was first sent a place
+  counted the wrong way. A test counts every place on random lines of
+  one-, two-, three-, and four-byte letters all three ways and back,
+  and another does the same through every shape of answer; a third
+  starts clangd counting in bytes and gets the same places as when it
+  counts in UTF-16. `lsp.status` says how each server counts.
+- **A server has settings.** `[servers.<name>]` in config.toml holds
+  how to start it (`command`, in place of its pack's) and its own
+  settings (`settings`), and a folder's `.drift/servers.toml` lays
+  settings over those, a setting at a time. A server is told all of
+  them when it starts and when they change, and answered with the part
+  it asks for. Saving config.toml tells the servers at once, and
+  starts one again that is now to be started another way; saving a
+  folder's file in drift tells that folder's. A folder's file cannot
+  say how a server is started: it is ignored there, and said to have
+  been. [config.md](config.md) says how to write them.
+- **Text with no grammar is colored by its server.** What a server
+  says the names are goes over the colors any text gets, as it goes
+  over a grammar's.
+- **A server's Markdown is read a block at a time.** A paragraph
+  written over several lines is one line, which the panel wraps, unless
+  a line ends in two spaces or a backslash; a list's items are a line
+  each behind a bullet or their number, set in under their words where
+  they wrap and further for a list inside a list; a table is set in
+  columns in the editor's font, each to the side its column says, with
+  its heading bold.
+- **Show Language Servers follows the servers** while it is up: one
+  that starts, dies, or is started again says so in the list, with what
+  was typed still narrowing it and what was selected still selected.
+- **sourcekit-lsp is asked for uses and callers**, in a package built
+  first so that its index is there.
+
 Looked at in the running app, with pyright and clangd: a Python file
 opened on its own was served by pyright rooted at its project's
 folder; its hover showed the signature as colored Python, prose in
@@ -1635,31 +1685,38 @@ Still owed by the client:
   check`, the tests say they were skipped and pass; nothing runs them
   on a schedule, so a server's next release is not tried until someone
   does this again.
-- **sourcekit-lsp was asked only for a definition.** Its uses and
-  callers come from an index a build writes, which no test waits for.
-- **Columns are counted in UTF-16 only.** It is all drift offers a
-  server, since the editor counts that way and every position a
-  server gives is read as UTF-16. Offering UTF-8, which some servers
-  prefer, needs every position in every answer read in what was
-  agreed; what is sent on a change already can be.
+- **sourcekit-lsp's index is only what a build wrote.** Its uses and
+  callers are tested in a package built before the server starts
+  (`swift build`, given five minutes; skipped, saying so, where it
+  cannot be made). Nothing builds a package for you: in one that was
+  never built, sourcekit-lsp answers from whatever it indexes by
+  itself, which is not tried.
+- **A signature's parameter is found by UTF-16 offsets** whatever was
+  agreed, as the protocol words it. The label is one line of code,
+  and a server that counted those offsets in bytes would have the
+  wrong stretch picked out where the label holds wide letters.
+- **A place is counted against the text as it is when the answer
+  comes**, not as it was when the question was sent. For a server that
+  counts as the editor does this changes nothing; for one that does
+  not, an answer about a line edited meanwhile can be a letter or two
+  off until it is asked again.
 - **An edit that makes, renames, or deletes a file is refused**, and
   says so.
-- **Text with no grammar gets no semantic colors**, only text a pack's
-  grammar already colors.
-- **drift keeps no settings for servers.** One that asks for its
-  configuration is told there is none.
+- **A server's settings cannot be seen or changed in drift**, only in
+  the two files; a mistake in a folder's file is said in the status
+  line and not with its line; and a server is not told of a folder's
+  file changed outside drift until its own settings file is read
+  again.
 
 Still owed by the editor's use of servers:
 - **A file a window on a folder opens from outside it gets no
   server**: a system header a definition led to would start one of its
   own over a folder that is no project.
-- **Markdown is read a line at a time.** A paragraph's lines are not
-  joined, a list is as it was written, there are no tables, and HTML
-  is shown as it is but for a few entities.
+- **Markdown's HTML is shown as it is** but for a few entities; a
+  quote's `>` is text; a table wider than the panel wraps, row by row;
+  and a number that starts a line is taken to start a list.
 - **A fence whose language no pack is, is drawn plain**: clangd's
   `cpp` among them, though the C pack would color most of it.
-- **The list of servers is as it was when it was opened**: it does
-  not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,
   and of what they do only the errors, hover, definition, completion,
   and a completion's documentation.

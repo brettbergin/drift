@@ -267,8 +267,10 @@ fn every_place_in_an_answer_is_counted_again_by_the_text_of_the_file_it_is_in() 
             ("file:///other.txt", Stretch::random(&mut random)),
             ("file:///third.txt", Stretch::random(&mut random)),
         ];
-        let known: HashMap<&str, Rope> =
-            files.iter().map(|(uri, file)| (*uri, file.text())).collect();
+        let known: HashMap<&str, Rope> = files
+            .iter()
+            .map(|(uri, file)| (*uri, file.text()))
+            .collect();
         for from in EVERY {
             for to in EVERY {
                 let mut asked: Vec<String> = Vec::new();
@@ -309,7 +311,13 @@ fn what_is_the_servers_own_is_left_as_it_was() {
         "arguments": [place],
     });
     let mut texts = Texts::new(|_: &str| Some(text.clone()));
-    recount(&mut answer, None, Encoding::Utf8, Encoding::Utf16, &mut texts);
+    recount(
+        &mut answer,
+        None,
+        Encoding::Utf8,
+        Encoding::Utf16,
+        &mut texts,
+    );
     let moved = json!({"line": 0, "character": 6});
     assert_eq!(answer["range"], json!({"start": moved, "end": moved}));
     assert_eq!(answer["data"]["position"], place);
@@ -322,6 +330,12 @@ fn a_place_in_a_file_that_cannot_be_read_is_left_as_it_was() {
     let place = json!({"line": 3, "character": 9});
     let mut answer = json!([{"uri": "file:///gone", "range": {"start": place, "end": place}}]);
     let mut texts = Texts::new(|_: &str| None);
-    recount(&mut answer, None, Encoding::Utf8, Encoding::Utf16, &mut texts);
+    recount(
+        &mut answer,
+        None,
+        Encoding::Utf8,
+        Encoding::Utf16,
+        &mut texts,
+    );
     assert_eq!(answer[0]["range"]["start"], place);
 }

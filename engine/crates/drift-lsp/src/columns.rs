@@ -84,9 +84,12 @@ pub fn column(text: &Rope, line: u64, column: u64, from: Encoding, to: Encoding)
     counted as u64
 }
 
+/// What finds the text of the file at an address, if it can be had.
+type Find<'a> = Box<dyn FnMut(&str) -> Option<Rope> + 'a>;
+
 /// The texts of the files an answer names places in, each found once.
 pub struct Texts<'a> {
-    find: Box<dyn FnMut(&str) -> Option<Rope> + 'a>,
+    find: Find<'a>,
     found: HashMap<String, Option<Rope>>,
 }
 
