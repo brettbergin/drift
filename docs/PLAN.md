@@ -1200,10 +1200,15 @@ Done, each with tests written first:
   folds what is indented under it, and a closing brace on a line of
   its own stays in view. Where indentation says nothing, a pack names
   what folds in `queries/folds.scm`: a Markdown section, a TOML table.
+- Folds in the session: each pane's, and each tab's that no pane
+  shows, are kept as the lines they were under and folded again when
+  the window comes back. A line past the end of the file, or one that
+  no longer starts anything, is passed over.
 
 Still owed:
-- **Folds are not kept.** A session does not record them, and a file
-  read again from disk comes back unfolded.
+- **Folds are kept only as the outermost ones.** Folds inside a fold
+  are not in the session, so unfolding one that came back shows what
+  is in it unfolded. A file read again from disk comes back unfolded.
 - **Fold on what is already folded does nothing**; it does not go on
   to fold what is around it.
 - **`locals` queries** (telling a parameter from any other name by
@@ -1241,15 +1246,20 @@ Done, each with tests written first unless its commit says otherwise:
 - Open Recent (Control+R), and the session: a window comes back on
   its folder with its tabs, the tab each pane showed, and every
   document that was never saved.
+- A tab that no pane shows comes back with its caret, its scroll, and
+  its folds where they were, when it is next shown.
+- The tree's edge drags, to make it wider or narrower (120 to 600
+  points at the usual size, and bigger with the text as the usual
+  width is), and the session keeps which folders were open in the
+  tree and how wide it was dragged to. A folder that has gone since
+  is left closed, and a width from outside is brought within bounds.
 
 Still owed:
 - **Detectors declared by packs.** Each kind of project is a detector
   written in Rust; a pack cannot add one.
 - **The tree only opens files.** No new file, rename, move, or delete
-  from it, and nothing can be dragged. Which folders were open in it
-  is not in the session, and its width is fixed.
-- **Tabs cannot be dragged** to reorder them or to another window, and
-  a tab that is not showing in any pane comes back at its top.
+  from it, and nothing can be dragged into or out of it.
+- **Tabs cannot be dragged** to reorder them or to another window.
 - **A task cannot be typed to** (its input is nothing), its colors are
   taken out rather than shown, and it starts as slowly as your shell
   logs in.
@@ -1295,10 +1305,10 @@ Done, each with tests written first:
   search panel what that is looking for, stays picked out in every
   file in a color of its own, eight at once. Each has a chip in the
   status line; clicking it lets go of the pin.
-
-Still owed:
-- **Pins do not outlive the app.** The session does not record them,
-  nor which of the tree and the search panel a window showed.
+- Pins outlive the app: the session keeps them, and they come back in
+  the slots they had. It keeps which of the tree, the search panel,
+  and the changes a window on a folder showed down its side, too. What
+  the search panel was asking for is not kept, so it comes back empty.
 - **One thing is looked for at a time, in the whole app.** The find
   bar and the search panel, in any window, share one highlight: the
   one typed in last has it.
@@ -1377,11 +1387,14 @@ trips; against real Python and TypeScript servers, go to definition,
 references, and call hierarchy work in fixture projects; with no server
 the symbol index still answers.
 
-Built, with the second clause of the exit unmet (the real Python and
-TypeScript servers, below). Built first: the symbol index, and the
+Built to its exit. The second clause, the real Python and TypeScript
+servers, was met on 2026-12-04 with both installed into a folder of
+their own for the run (below). Built first: the symbol index, and the
 commands that go by it alone (`go.definition`, F12 or a click with Command held;
 `go.references`, Shift+F12; `go.symbol_in_folder`, Cmd+Opt+O;
-`go.back` and `go.forward`, Ctrl+- and Ctrl+Shift+-). The last clause
+`go.back` and `go.forward`, Ctrl+- and Ctrl+Shift+-). Each window's
+jump list is kept in the session, so Back goes where it went before
+drift quit. The last clause
 of the exit is met: with no server the index answers. Looked at in the
 running app on a folder of a Python, a Rust, and a TypeScript file:
 the list of the folder's symbols narrowed as typed, Go to Definition
@@ -1397,7 +1410,12 @@ tokens; and so do the things a server asks of its client. Against the
 real servers this Mac has: clangd went to a definition, listed four
 uses, named both callers of a function, said what a name is, renamed a
 function in four places, and reported an undeclared name at its line
-and column; sourcekit-lsp went to a definition.
+and column; sourcekit-lsp went to a definition. pyright and
+typescript-language-server, each installed for the run, did what
+clangd did: went to a definition, listed four uses, named the caller
+of a function, said what a name is, offered a name after three of its
+letters, renamed a function in four places, and reported an
+undeclared name at its line and column.
 
 Built, in the editor (section 7.6): a window on a folder starts the
 servers its files' packs name. What one finds wrong is underlined,
@@ -1443,12 +1461,27 @@ was taller with bigger words, and the folders had given way to a mark
 at its start.
 
 Still owed by the client:
-- **Python and TypeScript, which the exit names, have never run.**
-  Neither server is on this Mac, and drift does not fetch servers. The
-  tests are written (`tests/lsp_real.rs`) and say they were skipped,
-  with the command to install each: `npm install -g pyright` and
-  `npm install -g typescript-language-server typescript`. Until they
-  run, that clause of the exit is not met.
+- **Python and TypeScript run only where their servers are
+  installed.** They ran on 2026-12-04, on this Mac, against pyright
+  1.1.414 and typescript-language-server 6.1.0 with TypeScript 6.0.3,
+  installed into a folder outside the repository rather than globally:
+
+  ```sh
+  npm install --prefix ~/lsp-servers pyright typescript-language-server typescript@6
+  make grammars
+  PATH=~/lsp-servers/node_modules/.bin:$PATH \
+    cargo test --manifest-path engine/Cargo.toml -p drift-kernel --test lsp_real
+  ```
+
+  All of `tests/lsp_real.rs` passed: definition, references, and
+  incoming calls, as the exit asks, and hover, completion, rename, and
+  diagnostics, for each. TypeScript 7, which `npm install typescript`
+  now gives, has no `tsserver.js`, and typescript-language-server
+  will not start beside it, so the packs' install command names
+  TypeScript 6. Without the servers on the search path, as in `make
+  check`, the tests say they were skipped and pass; nothing runs them
+  on a schedule, so a server's next release is not tried until someone
+  does this again.
 - **sourcekit-lsp was asked only for a definition.** Its uses and
   callers come from an index a build writes, which no test waits for.
 - **The whole text is sent on every change.** For a megabyte that is a
@@ -1486,7 +1519,9 @@ Still owed by the half that needs no server:
   The bar cannot be put away.
 - **A place does not follow edits.** Back goes to the line a jump was
   made from by its number; lines added above it since move what is
-  there.
+  there. The jump list is in the session, so the same is true of a
+  file changed between runs. Only places in files are kept: a place in
+  a document that was never saved is not.
 - **The list of symbols does not refill while the folder is still
   being read.** It asks again when you type, as the file finder does.
 - **The index is never measured.** `make bench` does not hold it to a
