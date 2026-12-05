@@ -48,6 +48,24 @@ pub struct Branch {
     pub subject: String,
 }
 
+/// A tag: a name kept on one commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Tag {
+    /// Its name: `v1.0`.
+    pub name: String,
+    /// The commit it is on. For an annotated tag, the commit its tag
+    /// object points at, not the object.
+    pub commit: String,
+    /// Whether it is an object of its own, with a message and who made
+    /// it, rather than a name and nothing more.
+    pub annotated: bool,
+    /// For an annotated tag, the first line of its message.
+    pub message: Option<String>,
+    /// When it was made, for an annotated tag; for one that is not,
+    /// when its commit was. In seconds since 1970.
+    pub time: i64,
+}
+
 /// Changes put away.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Stash {
@@ -212,6 +230,15 @@ fn text(printed: &[u8]) -> String {
 
 fn refused<T>(why: &str) -> Done<T> {
     Err(Error::Refused(why.to_string()))
+}
+
+/// Refuses a tag name git would read as an option, before git is
+/// asked.
+fn tag_name(name: &str) -> Done {
+    if name.is_empty() || name.starts_with('-') {
+        return refused(&format!("{name:?} is not the name of a tag"));
+    }
+    Ok(())
 }
 
 /// What git is told so that a diff is written the one way drift reads,
@@ -770,6 +797,102 @@ impl Repo {
             .trim()
             .parse()
             .map_err(|_| Error::Unreadable("a count of commits".to_string()))
+    }
+
+    // Tags.
+
+    /// Every tag, in order of name.
+    pub fn tags(&self) -> Done<Vec<Tag>> {
+        let printed = self.run(&[
+            "for-each-ref",
+            "--format=%(refname)%1f%(objecttype)%1f%(objectname)%1f%(*objectname)%1f%(taggerdate:unix)%1f%(committerdate:unix)%1f%(*committerdate:unix)%1f%(contents:subject)",
+            "refs/tags",
+        ])?;
+        Ok(text(&printed)
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split(log::PART);
+                let name = parts.next()?.strip_prefix("refs/tags/")?.to_string();
+                let annotated = parts.next()? == "tag";
+                let (object, peeled) = (parts.next()?, parts.next()?);
+                let (tagged, committed, peeled_committed) =
+                    (parts.next()?, parts.next()?, parts.next()?);
+                let subject = parts.next().unwrap_or("");
+                let when = |time: &str| time.parse().unwrap_or(0);
+                Some(if annotated {
+                    Tag {
+                        name,
+                        commit: peeled.to_string(),
+                        annotated,
+                        message: Some(subject.to_string()),
+                        time: when(if tagged.is_empty() {
+                            peeled_committed
+                        } else {
+                            tagged
+                        }),
+                    }
+                } else {
+                    Tag {
+                        name,
+                        commit: object.to_string(),
+                        annotated,
+                        message: None,
+                        time: when(committed),
+                    }
+                })
+            })
+            .collect())
+    }
+
+    /// Makes the tag `name` on `target`, or where the checkout is:
+    /// annotated, saying `message`, if there is one, and otherwise a
+    /// name and nothing more. git refuses a name that is taken.
+    pub fn create_tag(&self, name: &str, target: Option<&str>, message: Option<&str>) -> Done {
+        tag_name(name)?;
+        if let Some(target) = target
+            && (target.is_empty() || target.starts_with('-'))
+        {
+            return refused(&format!("{target} is not the name of a commit"));
+        }
+        let mut args = vec!["tag"];
+        if let Some(message) = message {
+            args.extend(["-a", "-m", message]);
+        }
+        args.push(name);
+        args.extend(target);
+        self.run(&args).map(drop)
+    }
+
+    /// Deletes the tag `name`, here only. An annotated tag's object,
+    /// and its message, are gone for good; the commit it was on is not.
+    pub fn delete_tag(&self, name: &str) -> Done {
+        tag_name(name)?;
+        self.run(&["tag", "-d", name]).map(drop)
+    }
+
+    /// Pushes the tag `name` to the remote the checked-out branch
+    /// follows, or if it follows none, to `origin`, or to the only
+    /// remote there is.
+    pub fn push_tag(&self, name: &str) -> Done {
+        tag_name(name)?;
+        let remotes = text(&self.run(&["remote"])?);
+        let followed = match self.status()?.head.branch {
+            Some(branch) => self
+                .run(&["config", "--get", &format!("branch.{branch}.remote")])
+                .map(|printed| text(&printed).trim().to_string())
+                .ok(),
+            None => None,
+        };
+        let Some(remote) = followed
+            .as_deref()
+            .and_then(|followed| remotes.lines().find(|remote| *remote == followed))
+            .or_else(|| remotes.lines().find(|remote| *remote == "origin"))
+            .or_else(|| remotes.lines().next())
+        else {
+            return refused("this repository has no remote to push to");
+        };
+        self.run(&["push", "-q", remote, &format!("refs/tags/{name}")])
+            .map(drop)
     }
 
     // Stashes.
