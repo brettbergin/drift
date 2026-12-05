@@ -32,9 +32,10 @@ use std::time::{Duration, Instant};
 
 use drift_buffer::{Buffer, IndentStyle, file};
 use drift_lsp::client::{Client, Event, RpcError, State, initialize_params};
+use drift_lsp::columns::{self, Texts};
 use drift_lsp::read::{self, Diagnostic, Location, Severity, Span, TextEdit, WorkspaceEdit};
 use drift_lsp::sync::{Encoding, Kind, Synced};
-use drift_lsp::uri::file_uri;
+use drift_lsp::uri::{file_uri, uri_path};
 use drift_rope::Rope;
 use drift_syntax::Role;
 use serde::{Deserialize, Serialize};
@@ -256,6 +257,9 @@ struct Asked {
     /// The text it was asked about, for an answer that is only good
     /// for that text.
     at: Option<(u64, u64)>,
+    /// The file it was asked about, as the server names it: where a
+    /// place in the answer is, unless the answer says otherwise.
+    about: Option<String>,
 }
 
 /// A server a pack names whose program was looked for and not found.
@@ -398,6 +402,11 @@ impl Server {
         );
     }
 
+    /// How it counts columns: what was agreed when it was introduced.
+    fn encoding(&self) -> Encoding {
+        Encoding::negotiated(self.client.capabilities())
+    }
+
     /// Whether it gives what every name in a document is, all at once.
     fn gives_tokens(&self) -> bool {
         let gives = &self.client.capabilities()["semanticTokensProvider"];
@@ -475,6 +484,8 @@ struct Listed {
     request: u64,
     server: u64,
     items: Vec<Value>,
+    /// The file it was asked about, as the server names it.
+    about: Option<String>,
 }
 
 impl Default for Lsp {
@@ -588,6 +599,7 @@ impl Lsp {
         what: What,
         doc: Option<u64>,
         at: Option<(u64, u64)>,
+        about: Option<String>,
     ) -> Value {
         self.last_request += 1;
         self.requests.insert(
@@ -599,6 +611,7 @@ impl Lsp {
                 doc,
                 since: Instant::now(),
                 at,
+                about,
             },
         );
         json!({"request": self.last_request})
@@ -1163,6 +1176,7 @@ impl Engine {
                     What::Tokens,
                     Some(id),
                     Some(document.text_stamp()),
+                    None,
                 );
             }
         }
@@ -1288,6 +1302,7 @@ impl Engine {
                                 request,
                                 server: asked.server,
                                 items: read::completion_sources(&value),
+                                about: asked.about.clone(),
                             });
                         }
                         answer["result"] = self.lsp_result(&asked, &value);
@@ -1323,14 +1338,71 @@ impl Engine {
             return;
         }
         let legend = &server.client.capabilities()["semanticTokensProvider"]["legend"];
-        let tokens = read::semantic_tokens(answer, legend);
+        let mut tokens = read::semantic_tokens(answer, legend);
         if tokens.len() > MOST_TOKENS {
             return;
+        }
+        // Where each is and how long, counted the editor's way.
+        let counted = server.encoding();
+        if counted != Encoding::Utf16 {
+            let text = document.buffer.text();
+            for token in &mut tokens {
+                let recounted = |column: u64| {
+                    columns::column(text, token.line, column, counted, Encoding::Utf16)
+                };
+                let (start, end) = (
+                    recounted(token.column),
+                    recounted(token.column.saturating_add(token.length)),
+                );
+                token.column = start;
+                token.length = end.saturating_sub(start);
+            }
         }
         document.set_tokens(&tokens);
         self.lsp
             .events
             .push_back(json!({"type": "tokens", "doc": id}));
+    }
+
+    /// `value`, which holds places, with each column counted again:
+    /// the editor's way, if `from_server` (it is something server
+    /// number `index` said), and the server's way if not (it is to be
+    /// sent to it). A place is in the file `value` says it is in, or in
+    /// the one at `about`; an open file's text is as it is in the
+    /// editor, and another's as it is on disk. Nothing is read for a
+    /// server that counts as the editor does.
+    fn lsp_recounted(
+        &self,
+        index: usize,
+        mut value: Value,
+        about: Option<&str>,
+        from_server: bool,
+    ) -> Value {
+        let counted = self.lsp.servers[index].encoding();
+        if counted == Encoding::Utf16 {
+            return value;
+        }
+        let (from, to) = if from_server {
+            (counted, Encoding::Utf16)
+        } else {
+            (Encoding::Utf16, counted)
+        };
+        let mut texts = Texts::new(|uri: &str| {
+            let path = uri_path(uri)?;
+            let open = self
+                .documents
+                .values()
+                .find(|document| document.path() == Some(path.as_path()))
+                .map(|document| document.buffer.text().clone());
+            open.or_else(|| {
+                file::load(&path)
+                    .ok()
+                    .filter(|loaded| !loaded.is_binary)
+                    .map(|loaded| loaded.text)
+            })
+        });
+        columns::recount(&mut value, about, from, to, &mut texts);
+        value
     }
 
     /// `places`, each with the line it is on, to show: as the text is
@@ -1373,6 +1445,15 @@ impl Engine {
     /// What a server answered, in drift's shape for what was asked.
     fn lsp_result(&mut self, asked: &Asked, value: &Value) -> Value {
         let server = asked.server;
+        // Every place in it, counted the editor's way from here on.
+        let recounted;
+        let value = match self.lsp.servers.iter().position(|running| running.id == server) {
+            Some(index) if asked.what != What::Execute => {
+                recounted = self.lsp_recounted(index, value.clone(), asked.about.as_deref(), true);
+                &recounted
+            }
+            _ => value,
+        };
         let whose = |described: Value| {
             let mut described = described;
             described["server"] = json!(server);
@@ -1487,6 +1568,10 @@ impl Engine {
 
     /// Server number `index` has said what is wrong with a file.
     fn lsp_published(&mut self, index: usize, params: &Value) {
+        // Where each thing is, counted the editor's way; what is handed
+        // back to the server is its own words, counted its way.
+        let said = params;
+        let params = &self.lsp_recounted(index, params.clone(), None, true);
         let Some(published) = read::published(params) else {
             return;
         };
@@ -1494,9 +1579,10 @@ impl Engine {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|raw| {
+            .zip(said["diagnostics"].as_array().into_iter().flatten())
+            .filter_map(|(read, raw)| {
                 Some(Found {
-                    diagnostic: read::diagnostic(raw)?,
+                    diagnostic: read::diagnostic(read)?,
                     raw: raw.clone(),
                 })
             })
@@ -1561,7 +1647,8 @@ impl Engine {
                 Ok(json!([{"uri": file_uri(root), "name": name}]))
             }
             "workspace/applyEdit" => {
-                let applied = self.lsp_apply(&read::workspace_edit(&params["edit"]));
+                let edit = self.lsp_recounted(index, params["edit"].clone(), None, true);
+                let applied = self.lsp_apply(&read::workspace_edit(&edit));
                 self.lsp.events.push_back(json!({
                     "type": "edited",
                     "changed": applied.changed,
@@ -1662,6 +1749,22 @@ fn ask(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandErr
         .get(&id)
         .map(|shown| shown.uri.clone())
         .unwrap_or_default();
+    // Each place, counted the way the server counts.
+    let counted = server.encoding();
+    let (line, column, from, to) = match engine.documents.get(&id) {
+        Some(document) if counted != Encoding::Utf16 => {
+            let text = document.buffer.text();
+            let recounted = |(line, column): (u64, u64)| {
+                (
+                    line,
+                    columns::column(text, line, column, Encoding::Utf16, counted),
+                )
+            };
+            let (line, column) = recounted((line, column));
+            (line, column, recounted(from), recounted(to))
+        }
+        _ => (line, column, from, to),
+    };
     let mut params = json!({
         "textDocument": {"uri": uri},
         "position": {"line": line, "character": column},
@@ -1693,10 +1796,16 @@ fn ask(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandErr
         }
         _ => {}
     }
-    let client_id = server.client.request(what.method(), params);
+    let client_id = server.client.request(what.method(), params.clone());
     let server_id = server.id;
+    let uri = params["textDocument"]["uri"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let at = (what == What::Format).then_some(stamp);
-    Ok(engine.lsp.asked(server_id, client_id, what, Some(id), at))
+    Ok(engine
+        .lsp
+        .asked(server_id, client_id, what, Some(id), at, Some(uri)))
 }
 
 fn lsp_hover(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -1774,8 +1883,19 @@ fn calls(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandE
             format!("{} cannot do that", asked.name),
         ));
     }
-    let client_id = asked.client.request(what.method(), json!({"item": item}));
-    Ok(engine.lsp.asked(server, client_id, what, None, None))
+    // The function, counted the server's way again: as it gave it.
+    let about = item["uri"].as_str().map(str::to_owned);
+    let index = engine
+        .lsp
+        .servers
+        .iter()
+        .position(|running| running.id == server)
+        .unwrap_or_default();
+    let item = engine.lsp_recounted(index, item, None, false);
+    let client_id = engine.lsp.servers[index]
+        .client
+        .request(what.method(), json!({"item": item}));
+    Ok(engine.lsp.asked(server, client_id, what, None, None, about))
 }
 
 #[derive(Deserialize)]
@@ -1801,6 +1921,7 @@ fn lsp_resolve_completion(engine: &mut Engine, args: Value) -> Result<Value, Com
             format!("{request} is not the last list of completions"),
         ));
     };
+    let about = listed.about.clone();
     let (server, item) = match listed.items.get(index) {
         Some(item) => (listed.server, item.clone()),
         None => {
@@ -1820,7 +1941,7 @@ fn lsp_resolve_completion(engine: &mut Engine, args: Value) -> Result<Value, Com
     let client_id = asked.client.request(What::ResolveCompletion.method(), item);
     Ok(engine
         .lsp
-        .asked(server, client_id, What::ResolveCompletion, None, None))
+        .asked(server, client_id, What::ResolveCompletion, None, None, about))
 }
 
 fn lsp_incoming_calls(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -1854,7 +1975,7 @@ fn lsp_execute(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     let client_id = asked.client.request(What::Execute.method(), params);
     Ok(engine
         .lsp
-        .asked(server, client_id, What::Execute, None, None))
+        .asked(server, client_id, What::Execute, None, None, None))
 }
 
 /// What has happened since the last time: answers, what is wrong,

@@ -31,10 +31,13 @@ pub enum Encoding {
 }
 
 impl Encoding {
-    /// What drift offers a server, best first. Only UTF-16: it is how
-    /// the editor counts, and every position a server gives is read as
-    /// UTF-16 too.
-    pub const OFFERED: &[Encoding] = &[Encoding::Utf16];
+    /// What drift offers a server, best first. UTF-16 is how the
+    /// editor counts, so a server that can count that way is asked to
+    /// and nothing needs counting again; one that cannot, or would
+    /// rather not, chooses bytes or characters, and every place sent
+    /// to it and answered by it is counted again
+    /// ([`crate::columns`]).
+    pub const OFFERED: &[Encoding] = &[Encoding::Utf16, Encoding::Utf8, Encoding::Utf32];
 
     /// What the protocol calls it.
     #[must_use]
