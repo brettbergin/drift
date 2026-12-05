@@ -17,7 +17,11 @@ The Flow menu (docs/keys.md has every command):
 - **Find Flows** looks through the folder and lists what it finds
   down the side. One path is open at a time, its steps under it:
   source at the top, sink at the bottom, each with how it was worked
-  out and its line of code.
+  out and its line of code. Once a folder has been looked through,
+  it is looked through again by itself when a file under it changes
+  or is saved: a second after the last change, once for however much
+  changes together, so what is listed is as the folder is. The path
+  that is open stays open.
 - **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
   path. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to
@@ -45,12 +49,36 @@ file. Data moves from one place to another in three ways:
 A path is a source, some of those hops, and a sink in the place they
 end at. Each hop says how it was worked out and how far to trust it.
 
-- **A call is resolved by name.** `self.db.run(q)` is a call to `run`.
-  A function called `run` in the calling file is taken to be the one
-  meant. Failing that, every function of that name in a language of
-  the same family is a candidate, and the hop says "one of 3". More
-  than four, and the name says too little: the call is not followed.
-  No language server is asked yet.
+- **A call is worked out three ways, the surest first**, and the hop
+  says which it was.
+  - **By a language server.** Where a server that is running for the
+    folder says it knows call hierarchies, it is asked what each
+    function that makes calls calls. A call it places is to where it
+    says, and one it places outside what was read is not followed.
+    What it does not place, does not know, or is too long saying is
+    left to the next two. Nothing waits on it: it is asked between
+    one `flow.poll` and the next, is given the time a server is given
+    to answer and at most ten seconds in all, and is asked about at
+    most two thousand functions. A file the editor has not open is
+    shown to it for the asking and taken back after.
+  - **By what the calling file imports.** `db.run(q)` after `import
+    db` is a call to the `run` of `db.py`, whatever else is called
+    `run`. Python: `import x`, `import x.y as z`, `from x import y as
+    z`, relative imports, and a name a package's `__init__.py` hands
+    on. JavaScript, TypeScript, and TSX: `import` in each of its
+    forms, `require` with and without `{ }`, a module's default, and
+    a name exported as another. A module is looked for among the
+    folder's files: Python's from the importing file's folder and
+    each above it, Node's from the importing file's folder, and a
+    package (`require('express')`) is not in the folder. Where the
+    module is not found, or has nothing of the name, the call is
+    matched by name.
+  - **By name.** `self.db.run(q)` is a call to `run`. A function
+    called `run` in the calling file is taken to be the one meant.
+    Failing that, every function of that name in a language of the
+    same family is a candidate, and the hop says "one of 3". More
+    than four, and the name says too little: the call is not
+    followed.
 - **Order inside a function is kept to.** Nothing is followed inside a
   function, but a sink or a call written wholly before the source is
   not reached by it, nor is one written inside the source's own
@@ -63,11 +91,13 @@ end at. Each hop says how it was worked out and how far to trust it.
 - **Languages of one family call each other.** JavaScript,
   TypeScript, and TSX are one family; Python is another.
 
-Trust is a number from 0 to 1: 0.8 for a call to a function in the
-calling file, 0.6 for one elsewhere, divided by the number of
-candidates; 0.9 for a function written inside another; and a hop that
-hands back is trusted 0.7 as much as the call it goes back up. A
-path's trust is its hops' multiplied.
+Trust is a number from 0 to 1: 0.95 for a call a language server
+placed; 0.9 for one to what the calling file imports, 0.8 for one to
+a function of the name in the calling file, and 0.6 for one
+elsewhere, each divided by the number of candidates; 0.9 for a
+function written inside another; and a hop that hands back is trusted
+0.7 as much as the call it goes back up. A path's trust is its hops'
+multiplied.
 
 ## Bounds
 
@@ -79,7 +109,14 @@ path's trust is its hops' multiplied.
 | `limit`     | 500   | Paths kept in all                                      |
 
 A look that stops at a bound says so (`truncated`). A file over 2 MB
-is not read.
+is not read. A script with no ending to its name is read by what its
+first line says runs it (`#!/usr/bin/env python3`).
+
+What a look finds in each file is kept for the look after it: a file
+whose text is as it was is not parsed again, and everything is read
+again when the rules change. Files are read on up to eight threads.
+`make bench` holds a look to limits over twelve thousand made-up
+files: 4 s for the first, 1.2 s for one after it.
 
 ## A pack's catalog: flow.toml
 
@@ -96,6 +133,18 @@ functions = '''
 calls = '''
 (call function: (_) @callee) @call
 '''
+
+# What a file imports: the module as @module, and what the file
+# calls what it has from it: all of the module as @namespace, its
+# default as @default, one name of it as @name (called @local here,
+# if it is given another name).
+imports = '''
+(import_statement name: (dotted_name) @module @namespace)
+(import_from_statement module_name: (_) @module name: (dotted_name) @name)
+'''
+
+# How a module's name finds its file: "python" or "node".
+modules = "python"
 
 [[source]]
 name = "Flask request data"   # what a report calls it
@@ -118,6 +167,12 @@ symbols = ["*.execute", "sqlalchemy.text"]
 - `functions` and `calls` are tree-sitter queries over the pack's
   grammar. A function several patterns find is one function, with a
   name if any of them gives it one.
+- `imports`, `exports`, and `modules` are what lets a call be
+  followed to what its file imports; a catalog without them has its
+  calls matched by name. `exports` is a query for what a file hands
+  out under a name that is not the one it is written under: its
+  default as `@default`, and what is written `@local` and handed out
+  as `@name`, each a function or the name of one.
 - A rule finds its places by a `query` (each place is what it captures
   as `@source`, or `@sink`), by `symbols`, or by both.
 - `symbols` are names of things whose calls are the places. A name is
@@ -163,7 +218,7 @@ rest of the file as it is written.
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
 | `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
-| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, paths, truncated, problems}`: `paths` is empty until it is done |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, asked, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `asked` is how many functions a language server was asked about |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
 | `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`)    | `{path, changed}` |
@@ -204,7 +259,9 @@ engine. `function` is the function's name, `""` for one with no name,
 and `null` for the top of a file; `function_at` is where its name is,
 or all of it if it has none, and `null` for the top of a file. That,
 not the name, is what tells one function from another. A hop's `kind` is `calls`,
-`returns`, or `encloses`; its `resolved.how` is `name` or `written`.
+`returns`, or `encloses`; its `resolved.how` is `server`, `import`
+(with `candidates`), `name` (with `candidates` and `same_file`), or
+`written`.
 
 ## Written out
 
@@ -214,16 +271,19 @@ not the name, is what tells one function from another. A hop's `kind` is `calls`
   as its code flow and a rule for each kind of sink (`flow/sql`).
   Lines and columns count from 1 there, and columns are said to be
   UTF-16 units. Paths are relative to the folder, which is given as
-  `SRCROOT`. It has not been checked against the SARIF schema by a
-  validator.
+  `SRCROOT`. A test holds it to the SARIF 2.1.0 schema as OASIS
+  publishes it (`engine/crates/drift-flow/tests/schemas`).
 
 ## What it does not do
 
 - It does not follow values, so it cannot tell a checked value from
   an unchecked one. There is no catalog of sanitizers.
-- It does not ask a language server who calls whom.
-- It does not read imports: a name is matched wherever it is defined.
+- It asks a language server only about functions, never about a call
+  written at the top of a file, and only a server that is already
+  running: it starts none.
+- It does not follow `export ... from`, a class that is imported and
+  then called on (`User.create()`), or a module found through a path
+  the program sets up as it runs (`sys.path`, a bundler's aliases):
+  those calls are matched by name.
 - It does not follow data through a variable at the top of a file, a
   field of an object, or a callback handed to another function.
-- A script with no extension is not read, whatever its first line
-  says.

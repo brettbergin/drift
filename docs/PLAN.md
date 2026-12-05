@@ -603,18 +603,30 @@ it):
   what is written wholly before the data is there is not reached. A
   path goes back up before it goes down, never after, and by default
   once.
-- **Every edge is resolved by name**, from the functions the catalogs'
-  own queries find, not from the symbol index: a function of the name
-  in the calling file is the one meant, and failing that each one
-  there is, the hop saying "one of 3". More than four of a name and
-  the call is not followed. Each hop carries how it was resolved and a
-  trust from 0 to 1; a path's is its hops' multiplied.
+- **An edge is resolved three ways, the surest first.** A language
+  server that is running for the folder and knows call hierarchies is
+  asked what each function calls, between one `flow.poll` and the
+  next, and a call it places is to where it says. Failing that, a
+  call of what the calling file imports is to the function the import
+  names: a catalog says what a file imports and hands out, as
+  queries, and how a module's name finds its file. Failing that, by
+  name, from the functions the catalogs' own queries find, not from
+  the symbol index: a function of the name in the calling file is the
+  one meant, and else each one there is, the hop saying "one of 3".
+  More than four of a name and the call is not followed. Each hop
+  carries how it was resolved and a trust from 0 to 1; a path's is
+  its hops' multiplied.
+- **What a look finds in a file is kept** for the look after it, by
+  the file's text, and files are read several at a time: a look with
+  nothing changed parses nothing. A script with no ending to its name
+  is read by its first line.
 - **The search is bounded**: eight hops, the three shortest paths from
   one source to one sink, five hundred paths, two hundred thousand
   steps. A look that stops at a bound says so.
 - **Paths are written out** as a report in Markdown, and as SARIF
   2.1.0: a result for each path at its sink, the path as its code
-  flow, a rule for each kind of sink.
+  flow, a rule for each kind of sink. A test holds the SARIF to the
+  standard's own schema.
 - **`drift-syntax` runs a query that is not one of a pack's four**
   (`Language::pattern`, `Syntax::find`): what a catalog's queries are
   run by.
@@ -625,7 +637,9 @@ As built, in the editor (a Flow menu; `docs/keys.md` has each command):
   down the side, in the tree's place (`FlowPanelView`). The look runs
   in the engine; the window asks ten times a second how it is getting
   on, says so, and says what was found once, when it is done. A
-  problem with the rules is said before the count.
+  problem with the rules is said before the count. A folder that has
+  been looked through is looked through again by itself a second
+  after a file under it last changed or was saved (`FlowRefresh`).
 - **The list is the stepper.** A path is a row: what it is called,
   and under that how long it is and how far to trust it. One path at
   a time is open, with its steps under it, source at the top and sink
@@ -1884,9 +1898,38 @@ the size of its graph. Marking a name and writing out were not tried
 there, the fixtures being files this repository keeps; tests do
 both.
 
+Done since, in the editor:
+- **What is listed is as the folder is.** A change under the folder,
+  or a save, looks again: a second after the last change, once for
+  however much changes together, never while a look is under way, and
+  at most ten seconds after the first change. The path that is open
+  stays open, and a look nobody asked for says what it found only if
+  that is not what was found before.
+
+Done since, in the engine:
+- **A language server is asked who calls whom**, before imports and
+  names, where one is running for the folder and knows call
+  hierarchies. Tested against the scripted server.
+- **Imports are read**, for Python, JavaScript, TypeScript, and TSX,
+  and a call of what a file imports is to the function the import
+  names. Two fixture apps in which several functions share a name and
+  only the imports say which is called, every path listed.
+- **Files are read several at a time, and a file that has not changed
+  is not read again.** `make bench` holds a look to limits over
+  twelve thousand made-up files (9,000 Python, 3,000 JavaScript, 47
+  MB): the first look, 4 s; a look after it, with nothing changed or
+  with one file changed, 1.2 s. Before, each took 4.1 s; now the
+  first takes about 1.0 s and one after it about 0.2 s.
+- **A script with no ending to its name is read**, by what its first
+  line says runs it.
+- **The SARIF is held to the SARIF 2.1.0 schema**, vendored as OASIS
+  publishes it. No JSON Schema library was taken on: the schema uses
+  a dozen words, and the test checks each itself and refuses a schema
+  that uses another.
+
 Still owed by the editor's use of flow:
-- **A look is made when it is asked for**, not when a file changes:
-  what is listed is as the folder was.
+- **A change that is typed and not saved** does not make the list
+  again: a look reads it as it is in the editor, when a look is made.
 - **The graph is of every path at once**: it does not pick out the
   one that is open, and a hop's line cannot be chosen.
 - **A mark cannot be taken back from a window**, and a rule cannot be
@@ -1898,23 +1941,26 @@ Still owed by the editor's use of flow:
   file of many thousand lines.
 
 Still owed by the engine's half:
-- **No language server is asked who calls whom.** Every edge is by
-  name. The plan has call hierarchy first and names second.
-- **Names are matched without reading imports**, so a call is to
-  every function of its name in the family, up to four.
+- **A server is asked about every function that makes a call**, up to
+  two thousand, not only those a path could go through; it is asked
+  what a function calls and never who calls it; and one that is not
+  running is not started. It has been tried against the scripted
+  server only, not a real one.
+- **An import that does not name a file of the folder falls back to
+  the name**: `export ... from`, a class imported and then called on,
+  a module found through `sys.path` or a bundler's aliases. So
+  `subprocess.run` is still a call to a `run` of the folder's, if
+  there is one.
 - **Calls are found by the catalog's own queries, not from the symbol
   index**, which keeps what files define and not what they call. So
   a folder is parsed once for the index and again for a look.
-- **Files are read one at a time**, and all again for every look:
-  nothing is kept from the look before. It has not been timed on a
-  large folder.
+- **Every file is still read from disk for every look**, to see
+  whether its text has changed; what is kept goes when the folder is
+  closed; and the bench's folder is made up, and warm.
 - **Only Python, JavaScript, TypeScript, and TSX have catalogs.**
 - **A fix that checks a value is not seen**: there is no value
   tracking and no catalog of sanitizers, which the plan has as
   "later". The fixed fixture apps take the call away.
-- **The SARIF has not been through a validator.** Its shape is tested
-  field by field against the standard as I read it.
-- **A script with no extension is not read.**
 
 **M10 - Open the extension API.**
 `make feature` scaffolder and `docs/extending.md` are finished; the
