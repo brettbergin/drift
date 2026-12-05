@@ -12,7 +12,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 use ignore::{Match, WalkBuilder};
 
 use crate::find::{Ranked, rank};
-use crate::profile::{Profile, profile};
+use crate::profile::{Detector, Profile, profile};
 use crate::search::{self, Query, Replaced, Restored, Search, Written};
 
 /// The most files a workspace lists. A folder with more (someone
@@ -349,11 +349,18 @@ impl Workspace {
     /// folders under it, as far as the files gathered so far say.
     #[must_use]
     pub fn profile(&self) -> Profile {
+        self.profile_with(&[])
+    }
+
+    /// [`Workspace::profile`], with the kinds of project `detectors`
+    /// declare as well as those read in code.
+    #[must_use]
+    pub fn profile_with(&self, detectors: &[Detector]) -> Profile {
         let (files, indexing) = {
             let listing = self.shared.listing();
             (listing.files.clone(), listing.gathering)
         };
-        profile(&self.root, &files, indexing)
+        profile(&self.root, &files, indexing, detectors)
     }
 
     /// Starts a search of the folder's files, as far as they have been

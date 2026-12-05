@@ -482,3 +482,19 @@ fn a_folder_that_is_not_open_has_no_index() {
         .expect_err("no such folder");
     assert_eq!(refused.code, "no_such_workspace");
 }
+
+#[test]
+fn a_script_with_no_extension_is_read_by_its_shebang_line() {
+    let tree = Tree::new(&[
+        (
+            "bin/deploy",
+            "#!/usr/bin/env python3\n\ndef ship():\n    pass\n",
+        ),
+        ("notes", "def ship(): is words here\n"),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    assert_eq!(
+        definitions(&mut engine, workspace, "ship"),
+        vec![place("bin/deploy", 2, 4)]
+    );
+}

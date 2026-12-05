@@ -111,6 +111,9 @@ pub struct Pack {
     pub types: Types,
     /// The language servers that can serve it.
     pub lsp: Lsp,
+    /// The kinds of project it declares: what marks one, and what one
+    /// can run.
+    pub projects: Vec<ProjectKind>,
     /// Its grammar. A pack without one still names its files and
     /// comments; its text gets the generic colors.
     pub grammar: Option<Grammar>,
@@ -165,6 +168,90 @@ pub struct Queries {
     pub locals: Vec<String>,
 }
 
+/// A kind of project a pack declares, as `[[project]]`:
+///
+/// ```toml
+/// [[project]]
+/// kind = "cmake"
+/// markers = ["CMakeLists.txt"]
+/// runtime = [".cmake-version"]
+/// environment = ["build"]
+/// tasks = [
+///   { name = "build", command = "cmake -B build && cmake --build build" },
+///   { name = "test", command = "ctest --test-dir build", when = ["CTestTestfile.cmake"] },
+/// ]
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectKind {
+    /// The kind it is: `cmake`.
+    pub kind: String,
+    /// File names, any one of which in a folder makes it such a
+    /// project.
+    pub markers: Vec<String>,
+    /// What manages its packages.
+    #[serde(default)]
+    pub manager: Option<String>,
+    /// Files whose first line says the interpreter or toolchain it asks
+    /// for, the first there first.
+    #[serde(default)]
+    pub runtime: Vec<String>,
+    /// Folders that are its own environment, the first there first.
+    #[serde(default)]
+    pub environment: Vec<String>,
+    /// What it can run.
+    #[serde(default)]
+    pub tasks: Vec<ProjectTask>,
+}
+
+/// A task a [`ProjectKind`] offers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectTask {
+    /// What it is called.
+    pub name: String,
+    /// The command line, run in the project's folder.
+    pub command: String,
+    /// Files, one of which must be in the folder for it to be offered;
+    /// none for always.
+    #[serde(default)]
+    pub when: Vec<String>,
+}
+
+impl ProjectKind {
+    /// What is wrong with it, if anything.
+    fn problem(&self) -> Option<String> {
+        let kind = &self.kind;
+        if kind.trim().is_empty() {
+            return Some("project: a kind has no name".to_string());
+        }
+        if self.markers.is_empty() {
+            return Some(format!("project: {kind} has no marker files"));
+        }
+        let names = self
+            .markers
+            .iter()
+            .chain(&self.runtime)
+            .chain(&self.environment)
+            .chain(self.tasks.iter().flat_map(|task| &task.when));
+        for name in names {
+            if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+                return Some(format!(
+                    "project: {kind} names {name:?}, which is not a file's name in the project's folder"
+                ));
+            }
+        }
+        for task in &self.tasks {
+            if task.name.trim().is_empty() || task.command.trim().is_empty() {
+                return Some(format!(
+                    "project: {kind} has a task with no name or no command"
+                ));
+            }
+        }
+        None
+    }
+}
+
 /// How to tell a file is in a language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detect {
@@ -213,6 +300,8 @@ struct PackFile {
     types: TypesFile,
     #[serde(default)]
     lsp: LspFile,
+    #[serde(default)]
+    project: Vec<ProjectKind>,
     grammar: Option<GrammarFile>,
 }
 
@@ -425,6 +514,9 @@ impl Pack {
             language_id,
             servers,
         };
+        if let Some(problem) = file.project.iter().find_map(ProjectKind::problem) {
+            return Err(problem);
+        }
         Ok(Self {
             title,
             hidden: file.hidden,
@@ -467,6 +559,7 @@ impl Pack {
             },
             types,
             lsp,
+            projects: file.project,
             grammar: file.grammar.map(|grammar| Grammar {
                 symbol: grammar
                     .symbol
@@ -667,9 +760,46 @@ impl Packs {
         })
     }
 
+    /// The language of the file at `path`, going by its name, and
+    /// for a name with no extension that no pack knows (a script:
+    /// `bin/deploy`) by how it begins, which `start` is asked for (see
+    /// [`read_start`]). A name with an extension no pack knows is not
+    /// looked into, so a folder of such files is not read for this.
+    pub fn detect_file(
+        &self,
+        path: &Path,
+        start: impl FnOnce() -> Option<String>,
+    ) -> Option<&Pack> {
+        if let Some(pack) = self.detect(Some(path), "") {
+            return Some(pack);
+        }
+        let name = path.file_name()?.to_str()?;
+        if name.trim_start_matches('.').contains('.') {
+            return None;
+        }
+        self.detect(Some(path), &start()?)
+    }
+
     fn find(&self, matches: impl Fn(&Detect) -> bool) -> Option<&Pack> {
         self.packs.iter().find(|pack| matches(&pack.detect))
     }
+}
+
+/// How much of a file's start tells its language.
+pub const START_BYTES: usize = 512;
+
+/// The first [`START_BYTES`] of the file at `path`, as text, for
+/// [`Packs::detect_file`]. None if it cannot be read.
+#[must_use]
+pub fn read_start(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(START_BYTES);
+    fs::File::open(path)
+        .ok()?
+        .take(START_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The program a `#!` line runs: the name of what it names, or of what

@@ -195,7 +195,7 @@ fn run_pass(
     let mut work: Vec<(&String, Arc<Language>)> = Vec::new();
     for file in files {
         let name = file.rsplit('/').next().unwrap_or(file);
-        let language = match by_name.get(name) {
+        let mut language = match by_name.get(name) {
             Some(language) => language.clone(),
             None => {
                 let pack = languages
@@ -207,6 +207,18 @@ fn run_pass(
                 language
             }
         };
+        // A name with no extension that no pack knows (a script) goes by
+        // how its own file begins.
+        if language.is_none()
+            && let Some(pack) = languages
+                .packs()
+                .detect_file(Path::new(name), || {
+                    drift_syntax::read_start(&root.join(file))
+                })
+                .map(|pack| pack.name.clone())
+        {
+            language = languages.get(&pack);
+        }
         if let Some(language) = language {
             work.push((file, language));
         }

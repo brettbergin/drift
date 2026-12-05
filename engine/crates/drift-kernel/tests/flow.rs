@@ -652,3 +652,29 @@ fn a_mark_tied_to_one_definition_is_only_of_calls_to_it() {
         "bad_arguments"
     );
 }
+
+#[test]
+fn a_script_with_no_extension_is_read_by_its_shebang_line() {
+    let tree = Tree::new(&[
+        (
+            "bin/deploy",
+            "#!/usr/bin/env python3\nimport os\nimport sys\n\n\ndef main():\n    os.system(sys.argv[1])\n",
+        ),
+        (
+            "bin/notes",
+            "os.system(sys.argv[1]) is a line of words here\n",
+        ),
+        ("LICENSE", "MIT\n"),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let found = looked(&mut engine, workspace, json!({}));
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(found["files"], 1, "the script, and not the words");
+    assert_eq!(
+        told(&found),
+        [[
+            "bin/deploy:6 Command line",
+            "bin/deploy:6 Command execution"
+        ]]
+    );
+}
