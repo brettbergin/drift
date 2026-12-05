@@ -35,9 +35,10 @@
 //! turn; its answer is then a refusal, `{"code": "cancelled"}`.
 
 use std::collections::{HashMap, VecDeque};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -108,7 +109,7 @@ enum Answer {
         /// The document.
         doc: u64,
         /// The index's text.
-        base: Option<String>,
+        base: Option<Arc<String>>,
     },
     /// A document's text was compared with what the index holds.
     Lines {
@@ -147,6 +148,86 @@ struct Done {
     outcome: Outcome,
 }
 
+/// How git's index file stood when it was looked at: its size, when
+/// it was last written, and (where there is one) which file on the disk
+/// it is. git writes a new index in place of the old one each time it
+/// changes it, so any change to the index changes this.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    file: u64,
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    /// How the file at `path` stands, if it can be read.
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let (file, changed) = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ino(), (meta.ctime(), meta.ctime_nsec()))
+        };
+        #[cfg(not(unix))]
+        let (file, changed) = (0, (0, 0));
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            file,
+            changed,
+        })
+    }
+}
+
+/// The most files whose index text is kept at once. Past that, all of
+/// it is let go and fetched again as it is asked for.
+const BASES_KEPT: usize = 256;
+
+/// What the index held of files when last fetched, by the file, with
+/// how the index file stood just before.
+#[derive(Default)]
+struct Bases {
+    held: HashMap<PathBuf, (Stamp, Option<Arc<String>>)>,
+}
+
+impl Bases {
+    /// What the index holds of `file`, if it was fetched while the
+    /// index stood as it does now.
+    fn get(&self, file: &Path, now: Stamp) -> Option<Option<Arc<String>>> {
+        self.held
+            .get(file)
+            .filter(|(then, _)| *then == now)
+            .map(|(_, base)| base.clone())
+    }
+
+    /// Keeps what the index held of `file`, fetched after the index
+    /// was seen to stand as `then`.
+    fn keep(&mut self, file: PathBuf, then: Stamp, base: Option<Arc<String>>) {
+        if self.held.len() >= BASES_KEPT && !self.held.contains_key(&file) {
+            self.held.clear();
+        }
+        self.held.insert(file, (then, base));
+    }
+}
+
+/// Where the index file of the worktree at `root` is: in its `.git`
+/// folder, or, for a worktree or submodule whose `.git` is a file, in
+/// the folder that file names. None if that cannot be told, or if git
+/// is told to keep its index somewhere else.
+fn index_file(root: &Path) -> Option<PathBuf> {
+    if std::env::var_os("GIT_INDEX_FILE").is_some() || std::env::var_os("GIT_DIR").is_some() {
+        return None;
+    }
+    let dot = root.join(".git");
+    if fs::metadata(&dot).ok()?.is_dir() {
+        return Some(dot.join("index"));
+    }
+    let said = fs::read_to_string(&dot).ok()?;
+    let folder = said.lines().next()?.strip_prefix("gitdir:")?.trim();
+    Some(root.join(folder).join("index"))
+}
+
 /// Which line of work something joins.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Lane {
@@ -176,6 +257,10 @@ pub(crate) struct GitWork {
     let_go: HashMap<u64, u64>,
     /// How many times the index's text of a file has been kept.
     last_serial: u64,
+    /// What the index held of files when last fetched, so that a file
+    /// is not fetched again while the index has not moved. Shared with
+    /// the threads that fetch.
+    bases: Arc<Mutex<Bases>>,
     /// A thread for each line of work of each repository, by the
     /// folder it was asked about.
     lines: HashMap<(PathBuf, Lane), Sender<Task>>,
@@ -232,6 +317,7 @@ impl Default for GitWork {
             last_request: 0,
             let_go: HashMap::new(),
             last_serial: 0,
+            bases: Arc::default(),
             lines: HashMap::new(),
             finished,
             finish,
@@ -455,7 +541,7 @@ impl Engine {
                     let serial = self.git.last_serial;
                     document.tracked = base.map(|base| Tracked {
                         serial,
-                        base: Arc::new(base),
+                        base,
                         changes: Vec::new(),
                         at: None,
                         comparing: false,
@@ -1699,27 +1785,50 @@ struct TrackArgs {
 /// Has the engine keep what the index holds of an open document's
 /// file, and from then on mark the document's lines with how they
 /// stand against it. Asked again, it looks at the index again: for
-/// when something has been staged or committed. Answers whether the
-/// index has the file at all.
+/// when something has been staged or committed. If the index file has
+/// not changed since the file was last fetched, what was fetched then
+/// is used, and git is not asked. Answers whether the index has the
+/// file at all.
 fn git_track(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let TrackArgs { workspace, doc } = parse(args)?;
     let path = engine.document_mut(doc)?.path().map(Path::to_path_buf);
+    let bases = Arc::clone(&engine.git.bases);
+    // Where git is told to look for its index, it is not looked at
+    // here, and every file is fetched.
+    let elsewhere = engine
+        .git
+        .env
+        .iter()
+        .any(|(key, _)| key == "GIT_INDEX_FILE" || key == "GIT_DIR");
     engine.git_read(workspace, move |repo| {
         // A document in no file, or in one that is not the
         // repository's, is in no index.
-        let inside = path
-            .as_deref()
-            .and_then(|path| path.strip_prefix(repo.root()).ok())
-            .map(|inside| inside.to_string_lossy().into_owned());
-        let base = match inside {
-            None => None,
-            Some(inside) => match repo.blob(&format!(":{inside}")) {
-                Ok(held) => Some(String::from_utf8_lossy(&held).into_owned()),
-                // git knows no such file.
-                Err(Error::Failed(_)) => None,
-                Err(other) => return Err(other),
-            },
+        let Some((path, inside)) = path.and_then(|path| {
+            let inside = path.strip_prefix(repo.root()).ok()?;
+            let inside = inside.to_string_lossy().into_owned();
+            Some((path, inside))
+        }) else {
+            return Ok(Answer::Base { doc, base: None });
         };
+        // How the index stands before anything is fetched: if it
+        // moves while the file is fetched, it will not stand so next
+        // time, and the file is fetched again.
+        let stamp = index_file(repo.root())
+            .filter(|_| !elsewhere)
+            .and_then(|index| Stamp::of(&index));
+        let held = stamp.and_then(|stamp| bases.lock().ok()?.get(&path, stamp));
+        if let Some(base) = held {
+            return Ok(Answer::Base { doc, base });
+        }
+        let base = match repo.blob(&format!(":{inside}")) {
+            Ok(held) => Some(Arc::new(String::from_utf8_lossy(&held).into_owned())),
+            // git knows no such file.
+            Err(Error::Failed(_)) => None,
+            Err(other) => return Err(other),
+        };
+        if let (Some(stamp), Ok(mut bases)) = (stamp, bases.lock()) {
+            bases.keep(path, stamp, base.clone());
+        }
         Ok(Answer::Base { doc, base })
     })
 }
@@ -2063,3 +2172,62 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: git_worktrees,
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stamp(len: u64) -> Stamp {
+        Stamp {
+            len,
+            modified: None,
+            file: 1,
+            changed: (0, 0),
+        }
+    }
+
+    #[test]
+    fn what_was_fetched_is_used_only_while_the_index_stands_as_it_did() {
+        let mut bases = Bases::default();
+        let file = PathBuf::from("/repo/f.txt");
+        bases.keep(file.clone(), stamp(1), Some(Arc::new("held".into())));
+        assert_eq!(
+            bases
+                .get(&file, stamp(1))
+                .flatten()
+                .as_deref()
+                .map(String::as_str),
+            Some("held")
+        );
+        assert!(bases.get(&file, stamp(2)).is_none());
+        assert!(bases.get(Path::new("/repo/other.txt"), stamp(1)).is_none());
+        // A file the index does not have is kept as that.
+        bases.keep(file.clone(), stamp(2), None);
+        assert_eq!(bases.get(&file, stamp(2)), Some(None));
+    }
+
+    #[test]
+    fn no_more_than_so_many_files_are_kept() {
+        let mut bases = Bases::default();
+        for at in 0..=BASES_KEPT {
+            bases.keep(PathBuf::from(format!("/repo/{at}")), stamp(1), None);
+        }
+        assert!(bases.held.len() <= BASES_KEPT);
+    }
+
+    #[test]
+    fn the_index_of_a_worktree_whose_git_is_a_file_is_where_that_file_says() {
+        let root = std::env::temp_dir().join(format!("drift-index-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".git"), "gitdir: /elsewhere/.git/worktrees/w\n").unwrap();
+        assert_eq!(
+            index_file(&root),
+            Some(PathBuf::from("/elsewhere/.git/worktrees/w/index"))
+        );
+        fs::remove_file(root.join(".git")).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        assert_eq!(index_file(&root), Some(root.join(".git/index")));
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

@@ -455,7 +455,8 @@ As built so far, the half that needs no server:
 - The index is in the kernel (`symbols.*`). Each file a pack can read
   is parsed with the pack's grammar and asked what it defines, as a
   document's outline is, on threads of its own; a file that has not
-  changed since it was last asked is not asked again, and what is open
+  changed since it was last asked is not asked again; one over 2 MB is
+  asked after the rest, and one over 16 MB not at all; and what is open
   and unsaved answers for its own file. Answers come from the last
   pass that finished, so a name is found a moment late and never half
   found.
@@ -1556,9 +1557,14 @@ Still owed:
   panel does not ask it or offer to search again. A file the search
   found nothing in and that matches now is not noticed. There is no
   history of searches.
-- **A document over 64 MB is not searched by the find bar**, which
-  says so: finding copies the text out whole. The search of a folder
-  has no such limit.
+- **The find bar searches a document of any size** for a pattern on
+  one line: past 4 MB it looks through windows of whole lines, about
+  4 MB each, on up to eight threads, without copying the text out
+  whole (a 1.1 GB log: 110 to 150 ms a find on a 4-core Linux machine
+  in the cloud, not yet timed on this Mac). A pattern that may run
+  across lines (it has `\n` in it), or a regular expression with `\A`
+  or `\z`, still copies the text out whole, so over 64 MB it is still
+  refused as too large, and the find bar says so.
 - **Not tried:** a real checkout of a gigabyte in the app (the search
   is measured on a made-up one, by itself), a cold disk, and a list
   of twenty thousand results, which is where a search stops.
@@ -1821,7 +1827,10 @@ Still owed by the half that needs no server:
   being read.** It asks again when you type, as the file finder does.
 - **The index is never measured.** `make bench` does not hold it to a
   limit, and nothing says how long a large folder takes.
-- **A file over 2 MB defines nothing**, as far as the index knows.
+- **A file over 16 MB defines nothing**, as far as the index knows.
+  One over 2 MB is asked after the rest, so that it does not hold
+  them up: what the smaller files define can be found while it is
+  read, and it keeps what it said before until it has been.
 
 **M8 - Git and worktrees.** Section 7.8.
 Exit: in scripted fixture repos, status, staging by hunk, commit, branch,
@@ -2027,6 +2036,17 @@ running app:
 - A window on a folder inside a repository, or on a worktree, watches
   the repository's own files too, so a commit made in a terminal shows
   without the window coming to the front.
+- What the index holds of an open file is fetched from git only when
+  the index has changed since it was last fetched. The engine
+  (`git.track`) keeps what it fetched of each file with how git's
+  index file stood just before (its size, when it was written, and
+  which file it is on the disk; git writes a new one each time), and
+  answers from that while the index file stands the same. Staging or
+  committing, in drift or in a terminal, writes a new index, so the
+  next track fetches again. At most 256 files are kept at once. Where
+  the index cannot be found (git told to keep it elsewhere), every
+  track fetches, as before. Finding the repository is still asked of
+  git each time.
 
 Still owed by the editor's use of git:
 - **The diff view is a window beside the editor's**, not a tab. Each
@@ -2057,9 +2077,6 @@ Still owed by the engine's half:
   pairs compared** (32 lines gone and 32 come): a longer run is paired
   in order. Any two lines with a word in common may be paired, however
   little that is.
-- **What the index holds of a file is fetched again for every open
-  file** each time a window asks how the repository stands, changed
-  or not.
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
@@ -2070,28 +2087,11 @@ Still owed by the engine's half:
   that each reads back as made, with the patches written from it. The
   randomness is seeded and learns nothing from what it covers, which
   is less than the fuzzing section 10 asks for.
-<<<<<<< HEAD
-||||||| 9b3ec1a
-- **A conflict can only be settled whole**, one side or the other.
-- **Some lines of a hunk at a file's last line**, where that line has
-  no line ending, may make a patch git refuses.
-=======
-- **Some lines of a hunk at a file's last line**, where that line has
-  no line ending, may make a patch git refuses.
->>>>>>> origin/main
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is not there.
-<<<<<<< HEAD
 - **The editor does not yet use** tags or submodules: the engine has
   them (section 7.8) and the shell has only their command names.
-||||||| 9b3ec1a
-- **Submodules, tags, and a stash of some files only** are not there.
-=======
-- **The editor does not yet use** progress, `git.cancel`, conflict
-  blocks, tags, or submodules: the engine has them (section 7.8) and
-  the shell has only their command names.
->>>>>>> origin/main
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.
@@ -2267,15 +2267,66 @@ Done since, each with tests written first:
   answer on handing over. `make feature`'s feature says when it is
   done.
 
+- **Trees, tables, and forms are panel kinds** (`Features.Kind`,
+  `FeatureList`, `FeatureListView`). A tree's items have `children`
+  and may say they are `open`; a person opens and closes rows with
+  the arrows or a click, and that outlasts the feature setting the
+  tree again. A table has `columns` and `rows` of `cells`. A form has
+  `fields` (text, check, choice) drawn as the system's own controls
+  and a button; pressing it sends the feature `panel.submitted` with
+  what each field holds, and what a person typed outlasts the feature
+  setting the form again.
+- **A status item** (`status.set`): a few words of a feature's at the
+  end of every window's status line, gone when it says nothing or
+  goes.
+- **Marks** (`marks.set`, and the engine's `marks.set` and
+  `marks.list` in `drift-kernel/src/marks.rs`): a coloured dot in the
+  margin of a line, with a note the pointer is told. Each is a
+  tracked range over its line's text (layer 3), so it follows edits
+  and undo; a window asks where they are after each change, and only
+  while some feature has marks. They are a feature's by its name, and
+  go when it goes.
+- **Settings**: `[settings]` in a feature's `feature.toml` declares
+  them with defaults, `[features.<id>]` in config.toml gives a
+  person's values, and `FeatureSettings.resolve` lays one over the
+  other, leaving out and reporting what is not the default's kind or
+  not declared. The feature is told them in the answer to
+  `feature.register` and by `settings.changed` when they change.
+- **The features folder is read again when it changes**
+  (`FeatureFolder.watch`, `FeatureRunner.update`): a feature put in
+  is started, one taken out is stopped, one run another way is run
+  that way, and one that is as it was is left running.
+- **A feature's command is listed with its key** in `app.commands`,
+  when keys.toml gives it one.
+- **`make feature`'s feature shows each**: its items as a tree and a
+  table, a form that adds one, a status item that counts what is
+  left, a mark on a saved file until its item is done, and two
+  settings.
+
 Still owed:
-- **The features folder is read once**, when drift starts listening:
-  a feature put there later waits for the next drift, and one taken
-  away goes on running until drift quits.
-- **Panels are lists and text.** Tree, table, diff, graph, and form
-  are not kinds. A feature cannot draw in the editor: no marks, no
-  highlights of its own, no text between lines, no status item.
+- **Diff and graph are not panel kinds.** A table's columns cannot be
+  sorted or sized by a person; a form has text, checks, and choices
+  and no other field.
+- **A feature draws marks in the editor and nothing else**: no
+  highlights of its own, no text between lines. A mark cannot be
+  clicked, and neither can a status item. A line two features marked
+  shows one dot; a line that is a step of the open flow path shows
+  that and not a feature's mark.
+- **Marks are asked for after every change** to a window while any
+  feature has marks: one engine command for each pane. The engine now
+  says when nothing moved (an edit's answer carries the marks'
+  revision as `marks`, and `marks.list` takes `since`), but the window
+  does not use it yet. It has not been timed with thousands of marks.
+- **A file read again from disk keeps its marks** in the engine, each
+  on its text or its line, but the window is not asked to draw them
+  again and the feature is not told that some moved or went.
 - **A feature cannot give its command a default key**, only
-  `keys.toml` can; and a feature has no settings.
+  `keys.toml` can.
+- **A feature drift does not start declares no settings drift can
+  read**: it is told what `[features.<id>]` holds, unchecked.
+- **The features folder is watched with everything under it**: a
+  feature that writes files in its own folder has the folder read
+  again each time, which changes nothing but is work.
 - **A feature is told four things besides its own commands and
   panels**: that a document was opened, saved, or closed, and where
   the caret came to rest. Not that text was typed, the selection

@@ -482,3 +482,22 @@ fn a_folder_that_is_not_open_has_no_index() {
         .expect_err("no such folder");
     assert_eq!(refused.code, "no_such_workspace");
 }
+
+#[test]
+fn a_large_file_is_asked_what_it_defines_after_the_rest() {
+    // Over 2 MB: once, a file this size defined nothing.
+    let filler = "x = 1\n".repeat(400_000);
+    let lines = 400_000;
+    let large = format!("{filler}def far_down():\n    pass\n");
+    assert!(large.len() > 2 * 1024 * 1024);
+    let tree = Tree::new(&[("big.py", &large), ("small.py", "def near():\n    pass\n")]);
+    let (mut engine, workspace) = tree.open();
+    assert_eq!(
+        definitions(&mut engine, workspace, "far_down"),
+        vec![place("big.py", lines, 4)]
+    );
+    assert_eq!(
+        definitions(&mut engine, workspace, "near"),
+        vec![place("small.py", 0, 4)]
+    );
+}

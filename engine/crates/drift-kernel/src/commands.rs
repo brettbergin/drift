@@ -268,6 +268,9 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         problems: Vec::new(),
         token_roles: Vec::new(),
         tracked: None,
+        marks: Vec::new(),
+        marks_revision: 0,
+        marks_lines: Vec::new(),
     };
     document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
@@ -401,6 +404,7 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
         return Err(CommandError::new("no_path", "this document is not a file"));
     };
     let loaded = file::load(&path).map_err(|error| io_error(&error))?;
+    let marks = document.marks_before_reload();
     // Every view keeps its caret near where it was.
     let carets: Vec<usize> = (0..document.buffer.view_count())
         .map(|view| document.selections(view).primary().head)
@@ -420,6 +424,9 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
     document.generation += 1;
     document.problems.clear();
     document.token_roles.clear();
+    // Marks are someone's, not the file's: each stays on its text if
+    // that is still there.
+    document.marks_after_reload(marks);
     if let Some(syntax) = document.syntax.get_mut() {
         syntax.restart(&mut document.buffer);
     }

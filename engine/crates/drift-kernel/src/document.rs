@@ -86,6 +86,16 @@ pub struct Document {
     /// stands against it, once the engine has been asked to keep that
     /// (`git.track`).
     pub tracked: Option<crate::git::Tracked>,
+    /// What programs outside the engine have marked, one for each of
+    /// the buffer's tracked ranges of that layer (`marks.set`).
+    pub marks: Vec<crate::marks::Mark>,
+    /// Which list of marks this is: it moves each time what
+    /// `marks.list` would answer changes, so a window can tell that
+    /// nothing did without asking again. 0 while there never were any.
+    pub marks_revision: u64,
+    /// The line each mark was on when the revision was last worked out,
+    /// in the order of the marks.
+    pub marks_lines: Vec<usize>,
 }
 
 /// `base` with `over` laid on top: where the two disagree about a
@@ -171,6 +181,9 @@ impl Document {
             problems: Vec::new(),
             token_roles: Vec::new(),
             tracked: None,
+            marks: Vec::new(),
+            marks_revision: 0,
+            marks_lines: Vec::new(),
         }
     }
 
@@ -630,7 +643,7 @@ impl Document {
         let text = self.buffer.text();
         let selections = self.selections(view);
         let primary = selections.primary();
-        json!({
+        let mut answer = json!({
             "view": self.views.get(view),
             "changed": changed,
             "revision": self.buffer.revision(),
@@ -640,7 +653,11 @@ impl Document {
             "caret": self.position(primary.head),
             "selection": {"start": text.byte_to_utf16(primary.start()), "end": text.byte_to_utf16(primary.end())},
             "hidden": hidden,
-        })
+        });
+        if self.marks_revision > 0 {
+            answer["marks"] = json!(self.marks_revision());
+        }
+        answer
     }
 
     /// Everything about the document the shell shows around the text,
@@ -665,7 +682,7 @@ impl Document {
             IndentStyle::Tabs => (true, 4),
             IndentStyle::Spaces(width) => (false, width),
         };
-        json!({
+        let mut answer = json!({
             "id": self.id,
             "view": self.views.get(view),
             "path": self.path().map(|path| path.to_string_lossy().into_owned()),
@@ -695,6 +712,10 @@ impl Document {
             "cursors": selections.len(),
             "caret": self.position(primary.head),
             "selection": {"start": text.byte_to_utf16(primary.start()), "end": text.byte_to_utf16(primary.end())},
-        })
+        });
+        if self.marks_revision > 0 {
+            answer["marks"] = json!(self.marks_revision);
+        }
+        answer
     }
 }

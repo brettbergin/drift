@@ -419,3 +419,99 @@ fn a_document_let_go_of_loses_its_marks_and_is_not_tracked_again_by_what_was_out
     let refused = engine.run("git.untrack", json!({"doc": 999})).unwrap_err();
     assert_eq!(refused.code, "no_such_document");
 }
+
+/// A git that writes down what it is asked, a line to a run, in `log`,
+/// and then does it as the real git would.
+#[cfg(unix)]
+fn git_that_writes_down(fixture: &Fixture, log: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let real = String::from_utf8(
+        std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let wrapper = fixture.top.join("git-that-writes-down");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real.trim()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    wrapper
+}
+
+/// How many times git has been asked for what a file is in the index.
+#[cfg(unix)]
+fn fetches(log: &std::path::Path) -> usize {
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains(" cat-file "))
+        .count()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_tracked_again_with_the_index_as_it_was_is_not_fetched_again() {
+    let fixture = Fixture::new();
+    fixture.write("f.txt", &with_line(&twenty(), 2, "line two"));
+    let (mut engine, workspace) = fixture.engine();
+    let log = fixture.top.join("asked.log");
+    let program = git_that_writes_down(&fixture, &log);
+    run(&mut engine, "git.configure", json!({"program": program}));
+    let doc = tracked(&fixture, &mut engine, workspace, "f.txt");
+    assert_eq!(fetches(&log), 1);
+
+    // Asked again, as a window does each time it looks at how the
+    // repository stands: the index has not moved, so git is not asked.
+    for _ in 0..3 {
+        let answer = ask(
+            &mut engine,
+            "git.track",
+            json!({"workspace": workspace, "doc": doc}),
+        );
+        assert_eq!(answer, json!({"tracked": true}));
+    }
+    compared(&mut engine, doc);
+    assert_eq!(fetches(&log), 1);
+    assert_eq!(
+        changes(&mut engine, doc),
+        vec![change("modified", 1, 1, 1, 1)]
+    );
+
+    // Staged, the index has moved: what it now holds is fetched.
+    ask(
+        &mut engine,
+        "git.stage",
+        json!({"workspace": workspace, "paths": ["f.txt"]}),
+    );
+    ask(
+        &mut engine,
+        "git.track",
+        json!({"workspace": workspace, "doc": doc}),
+    );
+    compared(&mut engine, doc);
+    assert_eq!(fetches(&log), 2);
+    assert_eq!(changes(&mut engine, doc), vec![]);
+
+    // And so when the index is moved by git run outside drift.
+    fixture.git(&["reset", "-q", "f.txt"]);
+    ask(
+        &mut engine,
+        "git.track",
+        json!({"workspace": workspace, "doc": doc}),
+    );
+    compared(&mut engine, doc);
+    assert_eq!(fetches(&log), 3);
+    assert_eq!(
+        changes(&mut engine, doc),
+        vec![change("modified", 1, 1, 1, 1)]
+    );
+}
