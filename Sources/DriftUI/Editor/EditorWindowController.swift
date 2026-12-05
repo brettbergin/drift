@@ -226,6 +226,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// folder (`Git.repositoryFolders`), and which folders those are.
     var repositoryWatcher: DirectoryWatcher?
     var repositoryWatched: [String] = []
+    /// The worktree the folder is in, as git last said, if it is in
+    /// one other than the repository's own folder: kept when git can
+    /// no longer say, so that the window knows when it is removed.
+    var worktreeRoot: String?
     /// Whether git has been asked how the repository stands and has
     /// not said yet; and whether it is to be asked again when it has.
     var isAskingGitStatus = false
@@ -437,7 +441,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Reads the folder again: something in it has changed.
     public func reloadFolder() {
-        guard let workspace else { return }
+        guard let workspace, !closesIfWorktreeIsGone() else { return }
         fileTree.tree.reload()
         // One gathering at a time: a build writes thousands of files,
         // and each change would start another.
@@ -2219,6 +2223,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     // MARK: Changes made by something else
 
     public func windowDidBecomeKey(_: Notification) {
+        if closesIfWorktreeIsGone() { return }
         // What was done to the repository while the window was away:
         // in a terminal, as like as not.
         refreshGit()

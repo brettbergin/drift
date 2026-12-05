@@ -104,6 +104,7 @@ extension EditorWindowController {
         case let .success(status):
             gitStatus = status.repository ? status : nil
             watchRepository(status.repository ? status.root : nil)
+            worktreeRoot = status.repository && Git.isWorktree(status.root) ? status.root : nil
             changesPanel.show(status)
             fileTree.marks = TreeMarks(gitStatus, folder: workspace?.root ?? "")
             // The index may have moved: what each open file is

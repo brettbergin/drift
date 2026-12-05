@@ -313,9 +313,21 @@ struct GitWorktreesWindowTests {
         let toLock = try choices(controller) { $0.lockWorktree(nil) }
         #expect(toLock.map(\.title) == ["repo-side"], "the repository's own folder cannot be locked")
         try #require(toLock.count == 1)
+        // Choosing one asks why; nothing need be said.
+        controller.gitNaming = nil
         toLock[0].run()
         try settle(controller)
+        #expect(controller.isShowingPalette, "the question is put")
+        controller.dismissPalette()
+        let why = try #require(controller.gitNaming)
+        #expect(why.results.map(\.item.title) == ["Lock repo-side"])
+        #expect(why.results.map(\.item.detail) == ["with no reason given"])
+        why.query = " on a stick "
+        #expect(why.results.map(\.item.title) == ["Lock repo-side, saying \"on a stick\""])
+        why.results.first?.item.run()
+        try settle(controller)
         #expect(try isLocked())
+        #expect(try folder.git("worktree", "list", "--porcelain").contains("\nlocked on a stick"), "the reason is kept")
         #expect(controller.statusText.hasPrefix("Locked repo-side   "), "\(controller.statusText)")
         #expect(try choices(controller) { $0.lockWorktree(nil) }.isEmpty, "it is locked already")
         #expect(controller.statusText.hasPrefix("There is no worktree to lock   "), "\(controller.statusText)")
@@ -328,12 +340,54 @@ struct GitWorktreesWindowTests {
 
         let toUnlock = try choices(controller) { $0.unlockWorktree(nil) }
         #expect(toUnlock.map(\.title) == ["repo-side"])
-        #expect(toUnlock.map(\.detail) == ["side, locked   first"])
+        #expect(toUnlock.map(\.detail) == ["side, locked: on a stick   first"])
         try #require(toUnlock.count == 1)
         toUnlock[0].run()
         try settle(controller)
         #expect(!(try isLocked()))
         #expect(controller.statusText.hasPrefix("Unlocked repo-side   "), "\(controller.statusText)")
+    }
+
+    // MARK: A worktree that is removed
+
+    @Test("A window on a worktree that is removed closes, as soon as its folder is seen to be gone")
+    func removedUnderAWindow() async throws {
+        let (controller, folder) = try window(on: "side") { folder in
+            try add(folder, "side")
+        }
+        var closed = false
+        controller.onClose = { _ in closed = true }
+        // In a terminal, or from another window: only the folder going
+        // tells this one.
+        try folder.git("worktree", "remove", beside(folder, "side"))
+        let deadline = Date().addingTimeInterval(60)
+        while !closed, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(closed, "a window to a worktree, and the worktree is gone")
+    }
+
+    @Test("One with unsaved text stays open and says its folder is gone, so that nothing typed is lost")
+    func removedUnderAWindowWithUnsavedText() throws {
+        let (controller, folder) = try window(on: "side") { folder in
+            try add(folder, "side")
+        }
+        var closed = false
+        controller.onClose = { _ in closed = true }
+        controller.openFile("a.txt")
+        controller.editor.insertText("typed ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try folder.git("worktree", "remove", "--force", beside(folder, "side"))
+        controller.reloadFolder()
+        #expect(!closed)
+        #expect(
+            controller.statusText.hasPrefix("This worktree's folder is gone: save what is open somewhere else   "),
+            "\(controller.statusText)"
+        )
+        #expect(try controller.editorDocument.text(in: TextRange(start: 0, end: 100)) == "typed a\n")
+        // Saved elsewhere, it closes the next time it looks.
+        _ = try controller.editorDocument.save(to: folder.top.appendingPathComponent("kept.txt").path)
+        controller.reloadFolder()
+        #expect(closed)
     }
 
     // MARK: Without a repository

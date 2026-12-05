@@ -1375,6 +1375,15 @@ extension Git {
         return kept
     }
 
+    /// Whether `root`, the top of a checkout, is a worktree other than
+    /// the repository's own folder: its `.git` is a file naming the
+    /// folder its own files are in, not that folder.
+    public static func isWorktree(_ root: String) -> Bool {
+        var isFolder: ObjCBool = false
+        let dotGit = (root as NSString).appendingPathComponent(".git")
+        return FileManager.default.fileExists(atPath: dotGit, isDirectory: &isFolder) && !isFolder.boolValue
+    }
+
     /// `path` as a whole path: as it is if it is one, else from `base`.
     private static func resolved(_ path: String, from base: String) -> String {
         let whole = path.hasPrefix("/") ? path : (base as NSString).appendingPathComponent(path)

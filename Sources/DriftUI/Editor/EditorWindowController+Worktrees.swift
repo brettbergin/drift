@@ -153,18 +153,33 @@ extension EditorWindowController {
     }
 
     /// Lists the worktrees that are not locked, but for the
-    /// repository's own, which cannot be; choosing one locks it.
+    /// repository's own, which cannot be; choosing one asks why, and
+    /// locks it.
     @objc public func lockWorktree(_: Any?) {
         withWorktrees { window, worktrees, workspace in
             let rows = worktrees.dropFirst().filter { $0.locked == nil }.map { worktree in
-                Self.row(worktree) { [weak window] in
-                    window?.doGit("Locked \(worktree.name)") { git, done in
-                        try git.lockWorktree(at: worktree.path, reason: nil, in: workspace, then: done)
-                    }
-                }
+                Self.row(worktree) { [weak window] in window?.askWhyToLock(worktree, in: workspace) }
             }
             window.choose(rows, placeholder: "Lock a worktree", none: "There is no worktree to lock")
         }
+    }
+
+    /// Puts the question Lock Worktree asks: why, which git keeps with
+    /// the lock and the list of worktrees shows. Nothing need be said.
+    private func askWhyToLock(_ worktree: Git.Worktree, in workspace: Workspace) {
+        let model = PaletteModel { [weak self] typed in
+            let reason = typed.trimmingCharacters(in: .whitespaces)
+            let item = PaletteItem(
+                title: reason.isEmpty ? "Lock \(worktree.name)" : "Lock \(worktree.name), saying \"\(reason)\"",
+                detail: reason.isEmpty ? "with no reason given" : ""
+            ) {
+                self?.doGit("Locked \(worktree.name)") { git, done in
+                    try git.lockWorktree(at: worktree.path, reason: reason.isEmpty ? nil : reason, in: workspace, then: done)
+                }
+            }
+            return [PaletteModel.Result(item: item, positions: [])]
+        }
+        askForWords(model, placeholder: "Say why \(worktree.name) is locked, or nothing")
     }
 
     /// Lists the worktrees that are locked; choosing one unlocks it.
@@ -193,6 +208,22 @@ extension EditorWindowController {
         panel.directoryURL = URL(fileURLWithPath: (suggested as NSString).deletingLastPathComponent)
         guard panel.runModal() == .OK else { return nil }
         return panel.url?.path
+    }
+
+    /// Closes the window if the worktree its folder is in has been
+    /// removed: there is one window to a worktree, and this one's is
+    /// gone. Not if anything open in it has unsaved text, which would
+    /// be lost: it stays, and says so, until that has been saved
+    /// somewhere else. Whether its worktree is gone.
+    func closesIfWorktreeIsGone() -> Bool {
+        guard worktreeRoot != nil, let workspace, !FileManager.default.fileExists(atPath: workspace.root) else { return false }
+        let unsaved = tabs.contains { tab in !tab.isScratch && (try? tab.document.info())?.dirty == true }
+        if unsaved {
+            say("This worktree's folder is gone: save what is open somewhere else")
+        } else {
+            window?.close()
+        }
+        return true
     }
 
     /// Forgets the worktrees whose folders are gone.
