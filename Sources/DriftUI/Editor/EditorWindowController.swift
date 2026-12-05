@@ -245,8 +245,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var gitNaming: PaletteModel?
     /// Whether it has been said that there is no git.
     var toldNoGit = false
-    /// Whether this window asks git anything.
-    public var usesGit = true
+    /// Whether this window asks git anything (`git.enabled`).
+    public var usesGit = true {
+        didSet { if usesGit != oldValue { gitWasTurned() } }
+    }
     /// Puts a question to the person before something that cannot be
     /// undone, and says whether they agreed. A test answers for them.
     lazy var confirmGit: (Git.Question) -> Bool = { [weak self] question in

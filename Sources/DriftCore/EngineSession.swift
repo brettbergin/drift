@@ -272,6 +272,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case gitUnstageAll = "git.unstage_all"
     case gitUnstageHunk = "git.unstage_hunk"
     case gitUnstageLines = "git.unstage_lines"
+    case gitUntrack = "git.untrack"
     case gitWait = "git.wait"
     case gitWorktreeAdd = "git.worktree_add"
     case gitWorktreeLock = "git.worktree_lock"

@@ -98,6 +98,8 @@ extension EditorWindowController {
 
     private func gitStatusAnswered(_ answer: Result<Git.Status, Git.Failure>) {
         isAskingGitStatus = false
+        // Turned off while it was out: what it says is not wanted.
+        guard usesGit else { return }
         switch answer {
         case let .success(status):
             gitStatus = status.repository ? status : nil
@@ -266,6 +268,29 @@ extension EditorWindowController {
                 if confirmGit(question) { discard(change, of: path, in: workspace, at: line, confirmed: true) }
             }
         }
+    }
+
+    /// git has been turned on or off (`git.enabled`). Off, the window
+    /// forgets what it showed of its repository: where the checkout
+    /// is, the changes, the marks in the tree and beside the lines, and
+    /// git's views. On, it asks again.
+    func gitWasTurned() {
+        guard !usesGit else {
+            toldNoGit = false
+            refreshGit()
+            return
+        }
+        stopHearingGit()
+        for tab in tabs { try? git.untrack(tab.document) }
+        gitSeenRevision = [:]
+        gitStatus = nil
+        isAskingGitStatus = false
+        wantsGitStatusAgain = false
+        changesPanel.show(nil)
+        changesPanel.summaryLabel.stringValue = "git is turned off in the settings"
+        fileTree.marks = TreeMarks()
+        redrawEditors()
+        refresh()
     }
 
     func stopHearingGit() {

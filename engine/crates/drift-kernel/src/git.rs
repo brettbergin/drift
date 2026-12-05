@@ -159,6 +159,10 @@ pub(crate) struct GitWork {
     /// The git that was found, once it has been looked for.
     found: Option<Option<Git>>,
     last_request: u64,
+    /// The documents let go of (`git.untrack`), each with the last
+    /// request there was then: what the index holds of one, fetched
+    /// for a request made before it was let go of, is not kept.
+    let_go: HashMap<u64, u64>,
     /// How many times the index's text of a file has been kept.
     last_serial: u64,
     /// A thread for each line of work of each repository, by the
@@ -179,6 +183,7 @@ impl Default for GitWork {
             env: Vec::new(),
             found: None,
             last_request: 0,
+            let_go: HashMap::new(),
             last_serial: 0,
             lines: HashMap::new(),
             finished,
@@ -338,7 +343,12 @@ impl Engine {
                 self.git
                     .events
                     .push_back(answer(json!({"tracked": base.is_some()})));
-                if let Some(document) = self.documents.get_mut(&doc) {
+                let let_go = self
+                    .git
+                    .let_go
+                    .get(&doc)
+                    .is_some_and(|last| done.request <= *last);
+                if let Some(document) = self.documents.get_mut(&doc).filter(|_| !let_go) {
                     self.git.last_serial += 1;
                     let serial = self.git.last_serial;
                     document.tracked = base.map(|base| Tracked {
@@ -1293,6 +1303,18 @@ struct DocArgs {
     doc: u64,
 }
 
+/// Lets go of what the index holds of an open document's file: its
+/// lines are no longer marked or compared, until it is tracked again.
+/// What was asked for it before is not kept when it comes. For when
+/// git is turned off.
+fn git_untrack(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { doc } = parse(args)?;
+    engine.document_mut(doc)?.tracked = None;
+    let last = engine.git.last_request;
+    engine.git.let_go.insert(doc, last);
+    Ok(json!({}))
+}
+
 /// The runs of an open document's lines that are not as the index has
 /// them, as last compared; and whether that was of the text as it is
 /// now. Answers at once: comparing is not done here.
@@ -1528,6 +1550,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.unstage_lines",
         title: "Unstage Lines",
         run: git_unstage_lines,
+    },
+    CommandSpec {
+        name: "git.untrack",
+        title: "Stop Comparing a Document with the Index",
+        run: git_untrack,
     },
     CommandSpec {
         name: "git.wait",

@@ -284,6 +284,43 @@ struct GitWindowTests {
         #expect(!session.git.hasWork)
     }
 
+    @Test("Turning git off forgets what the window showed of its repository and asks no more; turning it on brings it back")
+    func turnedOffAndOn() throws {
+        let (controller, folder) = try window { folder in
+            try folder.write("a.txt", "a, changed\n")
+        }
+        controller.openFile("a.txt")
+        try settle(controller)
+        controller.showChanges(nil)
+        #expect(try controller.git.lines(of: controller.editorDocument).tracked)
+        #expect(!controller.fileTree.marks.isEmpty)
+        #expect(controller.statusText.hasSuffix("   main, 1 changed"), "\(controller.statusText)")
+        let stage = NSMenuItem(title: "", action: #selector(EditorWindowController.stageSelection(_:)), keyEquivalent: "")
+        #expect(controller.validateMenuItem(stage))
+
+        controller.usesGit = false
+        #expect(controller.gitStatus == nil)
+        #expect(!controller.statusText.contains("main"), "\(controller.statusText)")
+        #expect(controller.changesPanel.list.changes.rows.isEmpty)
+        #expect(controller.changesPanel.summaryLabel.stringValue == "git is turned off in the settings")
+        #expect(controller.fileTree.marks.isEmpty)
+        #expect(try !controller.git.lines(of: controller.editorDocument).tracked, "the margin is not marked")
+        #expect(!controller.validateMenuItem(stage))
+        let before = controller.gitStatusAskings
+        controller.reloadFolder()
+        controller.refreshGit()
+        #expect(controller.gitAsked.isEmpty, "git is asked nothing")
+        #expect(controller.gitStatusAskings == before)
+
+        try folder.write("b.txt", "b, changed\n")
+        controller.usesGit = true
+        try settle(controller)
+        #expect(controller.statusText.hasSuffix("   main, 2 changed"), "\(controller.statusText)")
+        #expect(controller.changesPanel.list.changes.rows.count == 2)
+        #expect(try controller.git.lines(of: controller.editorDocument).tracked)
+        #expect(controller.validateMenuItem(stage))
+    }
+
     // MARK: What has changed
 
     private func severalChanges(_ folder: RepoFolder) throws {

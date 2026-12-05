@@ -772,6 +772,16 @@ public final class Git {
         )
     }
 
+    /// Lets go of what the index holds of `document`'s file: its lines
+    /// are no longer marked, until it is tracked again. What was asked
+    /// for it before is not kept when it comes. Answers at once.
+    public func untrack(_ document: EditorDocument) throws(EngineError) {
+        struct Doc: Encodable {
+            var doc: DocumentID
+        }
+        let _: Nothing = try session.run(.gitUntrack, Doc(doc: document.id))
+    }
+
     /// How `document`'s lines stand against the index, as last
     /// compared. Answers at once.
     public func lines(of document: EditorDocument) throws(EngineError) -> LineChanges {
