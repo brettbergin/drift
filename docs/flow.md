@@ -25,9 +25,21 @@ The Flow menu (docs/keys.md has every command):
 - **Show Flow Graph** draws every path: a box for each function, the
   ones that hold a source along the top. A line is a call, a dashed
   line what is handed back, a dotted line a function written inside
-  another. Choosing a box goes to its function.
+  another. The path the list is on is picked out and the rest
+  dimmed, and the step the list is at is in the caret's color: a box
+  for a source or a sink, a line for a hop. Choosing a box goes to
+  its function; choosing a line selects the hop that makes it and
+  shows its line in the editor; the arrows step along the path.
 - **Mark as a Source**, **Mark as a Sink** take the name at the
-  caret. **What Flow Looks For** lists the rules in force.
+  caret, wherever it is defined. **Mark This Definition as a Source**
+  and **as a Sink** ask for a mark of the one thing of that name the
+  folder's index says is meant, and say whether that is what was
+  made (see below). **Remove a Mark** lists what is marked and takes
+  one back.
+- **What Flow Looks For** lists the rules in force, and under them
+  the rules that are switched off. Choosing a rule switches it off,
+  or on, by its name: in every language that has a rule of that
+  name.
 - **Write Out as a Report**, **Write Out as SARIF** open what was
   found as a document, to be saved wherever it is wanted.
 
@@ -157,6 +169,23 @@ query = "(call function: (identifier) @f (#eq? @f \"take\")) @source"
 A rule of the same name as a pack's takes its place. `flow.mark` adds
 a rule that makes calls of a name sources or sinks, and leaves the
 rest of the file as it is written.
+
+The editor changes the file in two more ways, as text, and likewise
+leaves the rest as it is written, comments and all (`FlowRules` in
+`Sources/DriftCore/FlowRules.swift`). Taking a mark back takes out
+the rule that marking made, which it knows by its `kind = "marked"`,
+with the blank line that set it off. Switching a rule off puts its
+name in `disable`, after the last name there and laid out as they
+are, and switching it on takes it out; a file with no `disable` is
+given one above its first rule. A `disable` that is not a list of
+names is not written over.
+
+A mark of one definition is asked for with `flow.mark`'s `defined`,
+`{file, line}`: the file, from the folder's root, and the line,
+counted from 0, where the thing is defined. An engine that makes
+such a mark answers `defined: true`. This one does not yet: calls
+are told apart by name alone, so it ignores `defined`, marks the
+name, and the editor says that it did.
 
 ## Commands
 

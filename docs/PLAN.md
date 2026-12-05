@@ -1887,15 +1887,51 @@ both.
 Still owed by the editor's use of flow:
 - **A look is made when it is asked for**, not when a file changes:
   what is listed is as the folder was.
-- **The graph is of every path at once**: it does not pick out the
-  one that is open, and a hop's line cannot be chosen.
-- **A mark cannot be taken back from a window**, and a rule cannot be
-  switched off from the list of rules: both are edits to
-  `.drift/flow.toml`.
-- **A mark is of a name**, wherever it is called, not of the one
-  symbol the caret was on.
-- **The dot in the margin** shares it with the line's number in a
-  file of many thousand lines.
+- **A mark of one definition is asked for and not yet made.** Mark
+  This Definition finds the one thing the name at the caret is, by
+  the folder's index of names, and asks `flow.mark` for a mark of it
+  (`defined`: its file and line). The engine tells calls apart by
+  name alone, so it marks the name, and the editor says so. What is
+  left is the engine's: a rule that is of one definition, a call
+  matched to it only where the call is worked out to be of that
+  definition, and `defined: true` in the answer. The editor's side
+  needs nothing more: it says "the one in db.py" once that is
+  answered, and Remove a Mark knows any rule of the kind `marked`.
+- **A rule that is switched off is listed by its name alone**, not
+  with its language and kind: the engine lists the rules in force,
+  and the names switched off are read from the file.
+- **The folder's rules are changed on disk.** A `.drift/flow.toml`
+  that is open in a tab and not saved is not what is changed, by
+  marking or by these.
+
+Done since, of what the editor's use of flow owed:
+- **The graph picks out the path the list is on.** Its boxes and
+  lines are drawn strongly and the rest dimmed, and the step the list
+  is at is in the caret's color, a box for a source or a sink and a
+  line for a hop. Clicking a line selects the hop that makes it, of
+  the path that is picked out if it has one there and of the first
+  that has if not, opens that path in the list, and shows the hop's
+  line in the editor. In the graph the arrows step along the path
+  and Escape gives the editor the keyboard. `FlowGraph` keeps each
+  path's way through it and the hops that make each line.
+- **A mark is taken back from a window, and a rule switched off and
+  on from the list of rules.** Remove a Mark lists what is marked;
+  choosing a rule in What Flow Looks For switches it off, and the
+  rules switched off are listed under those in force, to switch on.
+  Both change `.drift/flow.toml` as text (`FlowRules`): the rule that
+  marking made is taken out, or one name put in or taken out of
+  `disable`, and every comment, the order, and the spacing of the
+  rest stay as written; a `disable` laid out a name to a line stays
+  so. A look is made again, and the list of rules comes back as it
+  now is. Drift's own TOML reader does not write and does not read
+  arrays of tables, so this is not built on it: it finds where the
+  tables start, minding a query's brackets inside a string that goes
+  on over lines, and reads only a rule's own keys and `disable`.
+- **The dot in the margin has room of its own.** The margin is wider
+  by what the padding and the space before the numbers do not already
+  give the marks at its outer edge: nothing at the usual padding, a
+  few points where there is little. A test holds the dot clear of a
+  five-figure number at paddings from none to 24.
 
 Still owed by the engine's half:
 - **No language server is asked who calls whom.** Every edge is by

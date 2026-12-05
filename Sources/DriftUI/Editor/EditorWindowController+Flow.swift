@@ -21,7 +21,10 @@ extension EditorWindowController {
             guard let self else { return }
             window?.makeFirstResponder(editor)
         }
-        list.onChange = { [weak self] in self?.updateFlowMarks() }
+        list.onChange = { [weak self] in
+            self?.updateFlowMarks()
+            self?.updateFlowGraphPick()
+        }
     }
 
     // MARK: Looking
@@ -126,6 +129,13 @@ extension EditorWindowController {
         flowTimer = nil
         try? flowLook?.cancel()
         closeFlowGraph()
+    }
+
+    /// Looks again, if a look has been made: for when the rules that
+    /// were looked by have changed, so that what was found is no
+    /// longer what there is to find.
+    func lookAgainForFlows() {
+        if flowLook != nil { lookForFlows() }
     }
 
     // MARK: Walking a path
@@ -242,23 +252,28 @@ extension EditorWindowController {
     }
 
     /// What What Flow Looks For lists: every rule in force, language
-    /// by language, its sources and then its sinks.
+    /// by language, its sources and then its sinks; and under them the
+    /// rules that are switched off. Choosing a rule switches it off,
+    /// or on.
     func flowCatalogItems() -> [PaletteItem] {
         guard let workspace, let catalog = try? workspace.flowCatalog() else { return [] }
         func items(_ rules: [Flow.Rule], _ what: String, in language: Flow.Language) -> [PaletteItem] {
             rules.map { rule in
                 let detail = [language.pack, what, rule.kind, rule.framework].compactMap(\.self).joined(separator: "   ")
+                // Choosing a rule switches it off.
                 return PaletteItem(title: rule.name, detail: detail) { [weak self] in
-                    self?.say("\(rule.name): a \(what) of the kind \(rule.kind), in \(language.pack)")
+                    self?.switchFlowRule(rule.name, off: true)
                 }
             }
         }
-        return catalog.languages.flatMap { language in
+        let inForce = catalog.languages.flatMap { language in
             items(language.sources, "source", in: language) + items(language.sinks, "sink", in: language)
         }
+        return inForce + flowRulesOffItems()
     }
 
-    /// Lists the sources and sinks that are looked for in this folder.
+    /// Lists the sources and sinks that are looked for in this folder,
+    /// to switch one off or on.
     @objc public func showFlowCatalog(_: Any?) {
         guard workspace != nil else { return }
         showList(flowCatalogItems(), placeholder: "What flow looks for", emptyMessage: "No language here has a catalog")
@@ -308,6 +323,7 @@ extension EditorWindowController {
             panel.setFrameTopLeftPoint(NSPoint(x: window.frame.maxX - panel.frame.width - 24, y: window.frame.maxY - 64))
         }
         flowGraphPanel = panel
+        wireFlowGraph(canvas)
         panel.orderFront(nil)
     }
 
