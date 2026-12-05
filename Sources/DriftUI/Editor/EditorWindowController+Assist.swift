@@ -99,10 +99,11 @@ extension EditorWindowController {
     }
 
     /// What a server wrote, Markdown or not, as a panel draws it: a
-    /// fenced block colored as its language if a pack is that language.
+    /// fenced block colored as its language if a pack is that language
+    /// or answers to its name.
     func drawn(_ text: String, markdown: Bool) -> NSAttributedString {
         let session = editorDocument.session
-        let packs = ((try? session.languages()) ?? []).map(\.name)
+        let packs = (try? session.languageNames()) ?? []
         return TipStyle.attributed(
             HoverText.styled(text, markdown: markdown), markdown: markdown, theme: theme
         ) { language, code in

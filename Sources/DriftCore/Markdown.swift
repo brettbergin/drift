@@ -430,4 +430,15 @@ extension HoverText {
         if packs.contains(name) { return name }
         return fenceNames[name].flatMap { packs.contains($0) ? $0 : nil }
     }
+
+    /// The same, among packs that say what else each answers to (an
+    /// alias, an extension, a modeline's name), in any case: `cpp` is
+    /// the C pack's. A pack's own name comes first, then the first
+    /// pack that answers to the name, then the usual short names.
+    public static func pack(forFence language: String?, among languages: [LanguageNames]) -> String? {
+        guard let name = language?.lowercased(), !name.isEmpty else { return nil }
+        if let own = languages.first(where: { $0.name.lowercased() == name }) { return own.name }
+        if let answers = languages.first(where: { $0.names.contains { $0.lowercased() == name } }) { return answers.name }
+        return pack(forFence: name, among: languages.map(\.name))
+    }
 }

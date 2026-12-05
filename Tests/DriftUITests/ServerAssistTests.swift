@@ -184,6 +184,24 @@ struct ServerAssistTests {
         #expect(!slants(drawn, at: 15), "prose")
     }
 
+    @Test("A fence named for what a pack answers to is colored by that pack: cpp in a hover, by the C pack")
+    func hoverFenceByAlias() throws {
+        let (controller, _) = try window(
+            capabilities: "{\"hoverProvider\": true}",
+            replies: hovering("{\"contents\": {\"kind\": \"markdown\", \"value\": \"```cpp\\nreturn 1;\\n```\"}}"),
+            languages: ["c"]
+        )
+        controller.showHover(nil)
+        try answered(controller)
+        let shown = try #require(controller.tip.attributedText)
+        #expect(shown.string == "return 1;")
+        #expect(color(shown, at: 0) == controller.theme.syntax[SyntaxRole.keyword.number], "return is a keyword")
+        #expect(color(shown, at: 7) == controller.theme.syntax[SyntaxRole.number.number])
+        // As the same code under its own name is.
+        #expect(controller.drawn("```cpp\nreturn 1;\n```", markdown: true) == controller.drawn("```c\nreturn 1;\n```", markdown: true))
+        #expect(controller.drawn("```C++\nreturn 1;\n```", markdown: true) == controller.drawn("```c\nreturn 1;\n```", markdown: true))
+    }
+
     @Test("A fence in a language no pack is, is the editor's font in the text's own color")
     func hoverPlainBlock() throws {
         let (controller, _) = try window(
