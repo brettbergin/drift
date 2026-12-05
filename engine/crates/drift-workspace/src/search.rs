@@ -63,6 +63,11 @@ pub struct Query {
     pub unsaved: HashMap<String, String>,
     /// The most matches to find. 0 is the usual limit.
     pub limit: usize,
+    /// In a replace, what is left as it is, by its file's path from
+    /// the root: the whole file, for None, or the matches that start
+    /// at these places, each a line counted from 0 and where on it in
+    /// UTF-16 units, as a [`Hit`] says where it is.
+    pub left_out: HashMap<String, Option<Vec<(usize, usize)>>>,
 }
 
 /// One match.
@@ -145,6 +150,8 @@ pub(crate) struct Plan {
     only: Option<Override>,
     unsaved: HashMap<String, String>,
     limit: usize,
+    /// What a replace leaves as it is ([`Query::left_out`]).
+    left_out: HashMap<String, Option<Vec<(usize, usize)>>>,
 }
 
 /// Part of a word, for telling a whole word from a piece of one.
@@ -378,6 +385,7 @@ impl Plan {
                 .map(|replacement| (replacement.into_bytes(), query.regex)),
             only,
             unsaved: query.unsaved,
+            left_out: query.left_out,
             limit: if query.limit == 0 {
                 USUAL_LIMIT
             } else {
@@ -404,15 +412,31 @@ impl Plan {
         Some(String::from_utf8_lossy(&becomes).into_owned())
     }
 
-    /// `text`, a file's bytes, with every match replaced, and how many
-    /// there were. None if there were none, or no replacement was asked
-    /// for.
-    fn rewritten(&self, text: &[u8]) -> Option<(Vec<u8>, usize)> {
+    /// `text` with every match replaced, and how many there were; but
+    /// not the matches that start at one of the places in `left_out`,
+    /// which stay as they are. None if nothing was replaced.
+    fn rewritten(&self, text: &[u8], left_out: &[(usize, usize)]) -> Option<(Vec<u8>, usize)> {
         let (replacement, expands) = self.replacement.as_ref()?;
         let mut becomes = Vec::with_capacity(text.len());
         let (mut copied_to, mut count) = (0, 0);
+        // As `hits` counts them: the line the last match was on, where
+        // it starts, and how far the lines have been counted. Only a
+        // file with something left out pays for the counting.
+        let (mut line, mut line_start, mut counted_to) = (0_usize, 0_usize, 0_usize);
         while let Some((start, end)) = self.pattern.next(text, copied_to) {
             becomes.extend_from_slice(&text[copied_to..start]);
+            copied_to = end;
+            if !left_out.is_empty() {
+                for newline in memchr::memchr_iter(b'\n', &text[counted_to..start]) {
+                    line += 1;
+                    line_start = counted_to + newline + 1;
+                }
+                counted_to = start;
+                if left_out.contains(&(line, units(&text[line_start..start]))) {
+                    becomes.extend_from_slice(&text[start..end]);
+                    continue;
+                }
+            }
             self.pattern.replace(
                 text,
                 start,
@@ -421,7 +445,6 @@ impl Plan {
                 *expands,
                 &mut becomes,
             );
-            copied_to = end;
             count += 1;
         }
         becomes.extend_from_slice(&text[copied_to..]);
@@ -704,7 +727,15 @@ pub(crate) fn replace(
         if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
             continue;
         }
-        let Some((becomes, count)) = plan.read(root, path).and_then(|text| plan.rewritten(&text))
+        // Left out whole, or only where some of its matches are.
+        let left_out = match plan.left_out.get(path) {
+            Some(None) => continue,
+            Some(Some(places)) => places.as_slice(),
+            None => &[],
+        };
+        let Some((becomes, count)) = plan
+            .read(root, path)
+            .and_then(|text| plan.rewritten(&text, left_out))
         else {
             continue;
         };

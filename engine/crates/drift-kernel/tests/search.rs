@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use drift_kernel::{Engine, MARK_BRACKET, MARK_FOUND};
+use drift_kernel::{Engine, MARK_BRACKET, MARK_FOUND, MARK_KEPT};
 use serde_json::{Value, json};
 
 fn run(engine: &mut Engine, name: &str, args: Value) -> Value {
@@ -345,6 +345,33 @@ fn replacing_can_be_kept_to_some_of_the_files() {
         "bad_arguments",
         "a replace says what to put in"
     );
+}
+
+#[test]
+fn a_replace_can_leave_out_a_file_or_some_of_its_matches() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({
+            "workspace": workspace, "pattern": "needle", "replacement": "pin",
+            "leave_out": [
+                {"path": "src/b.rs"},
+                {"path": "a.txt", "hits": [{"line": 2, "column": 0}]},
+            ],
+        }),
+    );
+    assert_eq!(done["files"], json!(["a.txt"]));
+    assert_eq!(done["replacements"], json!(2));
+    assert_eq!(
+        done["skipped"],
+        json!([]),
+        "left out is not a file that could not be changed"
+    );
+    assert_eq!(tree.read("a.txt"), "first pin\nnothing\nNeedle and pin\n");
+    assert_eq!(tree.read("src/b.rs"), "fn needle() {}\n");
 }
 
 // MARK: Picked out on screen
@@ -880,7 +907,7 @@ fn a_find_can_be_kept_to_what_was_selected_and_that_follows_the_edits() {
     );
     assert_eq!(
         marks(&engine, view, 3),
-        vec![vec![], vec![(0, 3, MARK_FOUND)], vec![]]
+        vec![vec![], vec![(0, 3, MARK_FOUND), (0, 5, MARK_KEPT)], vec![]]
     );
     assert_eq!(marks(&engine, other, 1), vec![vec![]]);
     // Let go of, nothing is kept, and a find kept to it finds nothing.
@@ -898,6 +925,69 @@ fn a_find_can_be_kept_to_what_was_selected_and_that_follows_the_edits() {
         json!({"view": view, "pattern": "one", "within": true}),
     );
     assert_eq!(none["count"], json!(0));
+}
+
+#[test]
+fn what_a_find_is_kept_to_is_marked_and_the_mark_follows_the_edits() {
+    let mut engine = Engine::new();
+    let opened = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "one two\none two\n\none two\n"}),
+    );
+    let view = opened["view"].as_u64().unwrap();
+    let other = run(&mut engine, "view.open", json!({"view": view}))["view"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(marks(&engine, view, 4), vec![vec![]; 4]);
+    // From the middle of the first line to the middle of the last.
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 4}),
+    );
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 3, "column": 3, "extend": true}),
+    );
+    run(
+        &mut engine,
+        "find.within",
+        json!({"view": view, "keep": true}),
+    );
+    // With nothing looked for yet, and on each line as much as is
+    // kept of it; a line with nothing on it has nothing to mark.
+    let kept = vec![
+        vec![(4, 7, MARK_KEPT)],
+        vec![(0, 7, MARK_KEPT)],
+        vec![],
+        vec![(0, 3, MARK_KEPT)],
+    ];
+    assert_eq!(marks(&engine, view, 4), kept);
+    assert_eq!(
+        marks(&engine, other, 4),
+        kept,
+        "every view of the document shows it"
+    );
+    // Typing inside what is kept makes it longer.
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 3}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "!!"}),
+    );
+    assert_eq!(marks(&engine, view, 2)[1], vec![(0, 9, MARK_KEPT)]);
+    run(
+        &mut engine,
+        "find.within",
+        json!({"view": view, "keep": false}),
+    );
+    assert_eq!(marks(&engine, view, 4), vec![vec![]; 4]);
 }
 
 #[test]

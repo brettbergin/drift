@@ -45,7 +45,7 @@ pub use syntax::PARSE_NOW_BYTES;
 pub use viewport::{
     CHANGE_ADDED, CHANGE_MODIFIED, CHANGE_NONE, CHANGE_REMOVED, FOLD_CAN, FOLD_FOLDED, FOLD_NONE,
     LineCaret, LineMark, LineSpan, LineStyle, MARK_BRACKET, MARK_ERROR, MARK_FOUND, MARK_HINT,
-    MARK_INFO, MARK_WARNING, MAX_LINE_BYTES, ViewLine, Viewport,
+    MARK_INFO, MARK_KEPT, MARK_WARNING, MAX_LINE_BYTES, ViewLine, Viewport,
 };
 
 /// The engine's version as `MAJOR.MINOR.PATCH`.

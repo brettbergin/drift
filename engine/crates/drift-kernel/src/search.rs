@@ -104,6 +104,28 @@ struct ReplaceArgs {
     /// The files to change, by their paths from the root. All that
     /// match, when left out.
     files: Option<Vec<String>>,
+    /// What to leave as it is: whole files, and matches by where they
+    /// start.
+    #[serde(default)]
+    leave_out: Vec<LeftOut>,
+}
+
+/// A file a replace leaves as it is, or some of its matches.
+#[derive(Deserialize)]
+struct LeftOut {
+    /// The file, by its path from the root.
+    path: String,
+    /// The matches to leave, by where each starts as a search said.
+    /// The whole file, when left out.
+    hits: Option<Vec<Place>>,
+}
+
+/// Where a match starts: its line, counted from 0, and where on it in
+/// UTF-16 units.
+#[derive(Deserialize)]
+struct Place {
+    line: usize,
+    column: usize,
 }
 
 #[derive(Deserialize)]
@@ -167,6 +189,7 @@ fn search_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         replacement,
         unsaved,
         limit,
+        ..Query::default()
     };
     let search = engine
         .workspace(workspace)?
@@ -264,6 +287,7 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
         exclude,
         replacement,
         files,
+        leave_out,
     } = parse(args)?;
     // A file open with unsaved changes is not written under them; one
     // open and unchanged is read again afterwards.
@@ -284,6 +308,15 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
         include,
         exclude,
         replacement: Some(replacement),
+        left_out: leave_out
+            .into_iter()
+            .map(|left| {
+                let places = left
+                    .hits
+                    .map(|hits| hits.iter().map(|hit| (hit.line, hit.column)).collect());
+                (left.path, places)
+            })
+            .collect(),
         ..Query::default()
     };
     let done = engine
