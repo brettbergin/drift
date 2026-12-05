@@ -195,6 +195,7 @@ terminal split an editor.
 | `window.zoom` | Zoom | |
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |
 | `tab.previous` | Show Previous Tab | `cmd+shift+[` |
+| `tab.to_new_window` | Move Tab to New Window: the tab that is showing becomes a window of its own, on the same folder, with what was typed in it, its undo, and a task still running in it. Off while the window has one tab. Dragging a tab off the bar and letting go anywhere but on a tab bar does the same, where it was let go | |
 
 ## In the tree
 

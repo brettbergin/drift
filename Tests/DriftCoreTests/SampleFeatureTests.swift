@@ -195,12 +195,26 @@ struct ControlCommandLineTests {
             process.executableURL = repository.appendingPathComponent("Scripts/drift")
             process.arguments = words
             process.environment = ["DRIFT_APP": app.path, "PATH": "/usr/bin:/bin"]
-            let (output, complaint) = (Pipe(), Pipe())
+            // Into files, not pipes: a pipe is only at its end once
+            // every program holding it has let go, and a program that
+            // another test started meanwhile (a language server, say)
+            // can have been handed it and keep it for as long as it
+            // runs, which left this waiting for good.
+            let outputFile = folder.appendingPathComponent("said-\(UUID().uuidString)")
+            let complaintFile = folder.appendingPathComponent("complained-\(UUID().uuidString)")
+            for file in [outputFile, complaintFile] { try Data().write(to: file) }
+            let (output, complaint) = (
+                try FileHandle(forWritingTo: outputFile), try FileHandle(forWritingTo: complaintFile)
+            )
+            defer {
+                try? output.close()
+                try? complaint.close()
+            }
             process.standardOutput = output
             process.standardError = complaint
             try process.run()
-            let said = output.fileHandleForReading.readDataToEndOfFile() + complaint.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
+            let said = try Data(contentsOf: outputFile) + Data(contentsOf: complaintFile)
             return (process.terminationStatus, String(decoding: said, as: UTF8.self))
         }
 

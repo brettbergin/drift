@@ -716,6 +716,25 @@ const ALL: &[Described] = &[
         result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
     },
     Described {
+        name: "doc.loading",
+        about: "How the reading of a document's file is getting on, for a large file that `doc.open` opened with only its first lines. The asking that finds the file read puts the whole text in place of the first lines, with every view's cursors where they were; nothing else does. A document that was never loading answers that it is not.",
+        access: "read",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "Whether the file is still `loading`; how many bytes have been `read` of its `total` (each `null` when nothing is being read); `done`, true the once, when this asking took the whole text in; `failed`, why the file could not be read, or `null` (the document then keeps its first lines and cannot be changed or saved until `doc.reload`); and `info`, the document as `doc.info` gives it.",
+    },
+    Described {
         name: "doc.moved",
         about: "A file or a folder was moved, by whoever says so: every document that was open on it, or on something in it, is now open on where that went. Nothing is read or written.",
         access: "files",
@@ -746,8 +765,15 @@ const ALL: &[Described] = &[
         about: "Opens a file as a document in the engine. It is in no window: `app.open` is what shows a file to a person.",
         access: "files",
         changes: "everything",
-        params: &[req("path", STRING, "The file to open, by its path.")],
-        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+        params: &[
+            req("path", STRING, "The file to open, by its path."),
+            opt(
+                "behind_from",
+                NUMBER,
+                "The size in bytes from which the file is opened with only its first lines while the rest is read. Left out, 32 MB.",
+            ),
+        ],
+        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`. A file of 32 MB or more answers at once with only its first lines and with `loading`, how many bytes have been `read` of its `total`: until `doc.loading` says the file is read, the document cannot be changed, and `doc.save` and `doc.reload` fail as `loading`.",
     },
     Described {
         name: "doc.reload",
