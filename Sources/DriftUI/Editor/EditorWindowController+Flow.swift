@@ -252,7 +252,7 @@ extension EditorWindowController {
     }
 
     /// What What Flow Looks For lists: every rule in force, language
-    /// by language, its sources and then its sinks; and under them the
+    /// by language, its sources and then its sinks; and over them the
     /// rules that are switched off. Choosing a rule switches it off,
     /// or on.
     func flowCatalogItems() -> [PaletteItem] {
@@ -269,14 +269,16 @@ extension EditorWindowController {
         let inForce = catalog.languages.flatMap { language in
             items(language.sources, "source", in: language) + items(language.sinks, "sink", in: language)
         }
-        return inForce + flowRulesOffItems()
+        // What is switched off first: it is what is come back for,
+        // and the rules in force are many.
+        return flowRulesOffItems() + inForce
     }
 
     /// Lists the sources and sinks that are looked for in this folder,
     /// to switch one off or on.
     @objc public func showFlowCatalog(_: Any?) {
         guard workspace != nil else { return }
-        showList(flowCatalogItems(), placeholder: "What flow looks for", emptyMessage: "No language here has a catalog")
+        showList(flowCatalogItems(), placeholder: "What flow looks for: Return switches a rule off, or on", emptyMessage: "No language here has a catalog")
     }
 
     // MARK: The graph

@@ -84,7 +84,7 @@ extension EditorWindowController {
 
     // MARK: Switching a rule off and on
 
-    /// What What Flow Looks For lists under the rules in force: each
+    /// What What Flow Looks For lists over the rules in force: each
     /// rule the folder's own rules switch off. Choosing one switches
     /// it on. A rule is switched off by its name, in every language
     /// that has one of that name, so it is listed once.

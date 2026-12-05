@@ -1917,7 +1917,7 @@ Done since, of what the editor's use of flow owed:
 - **A mark is taken back from a window, and a rule switched off and
   on from the list of rules.** Remove a Mark lists what is marked;
   choosing a rule in What Flow Looks For switches it off, and the
-  rules switched off are listed under those in force, to switch on.
+  rules switched off are listed over those in force, to switch on.
   Both change `.drift/flow.toml` as text (`FlowRules`): the rule that
   marking made is taken out, or one name put in or taken out of
   `disable`, and every comment, the order, and the spacing of the

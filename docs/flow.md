@@ -36,7 +36,7 @@ The Flow menu (docs/keys.md has every command):
   folder's index says is meant, and say whether that is what was
   made (see below). **Remove a Mark** lists what is marked and takes
   one back.
-- **What Flow Looks For** lists the rules in force, and under them
+- **What Flow Looks For** lists the rules in force, and over them
   the rules that are switched off. Choosing a rule switches it off,
   or on, by its name: in every language that has a rule of that
   name.
