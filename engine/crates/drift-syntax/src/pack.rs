@@ -144,6 +144,10 @@ pub struct Server {
     /// The command a person would run to get it. drift does not run
     /// it; it shows it when the program is not found.
     pub install: Option<String>,
+    /// The settings drift keeps for it (`settings`): given to it as
+    /// its options when it starts, and by section when it asks for its
+    /// configuration. Null when the pack keeps none.
+    pub settings: serde_json::Value,
 }
 
 /// The files a pack's queries are read from, each list in order. A name
@@ -322,6 +326,7 @@ struct ServerFile {
     name: String,
     command: Vec<String>,
     install: Option<String>,
+    settings: Option<serde_json::Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -534,6 +539,7 @@ impl Pack {
                 name: server.name,
                 command: server.command,
                 install: server.install,
+                settings: server.settings.unwrap_or_default(),
             });
         }
         let lsp = Lsp {
