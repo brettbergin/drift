@@ -2052,6 +2052,21 @@ running app:
   the index cannot be found (git told to keep it elsewhere), every
   track fetches, as before. Finding the repository is still asked of
   git each time.
+- Tags and submodules, in a window. Git > Show Tags lists the tags
+  newest first (those of one moment by name, the higher number first),
+  each with its commit, its day, and what it says. New Tag... asks for
+  a name and makes the tag where the checkout is; its second row asks
+  what the tag is to say, which makes it annotated. Delete Tag... asks
+  first, by the engine's question. Check Out Tag... checks out the
+  tag's commit with no branch checked out: `git.switch` takes `detach`
+  for that. Push Tag... sends one tag. Show Submodules lists each
+  submodule's path and how it stands, and Update Submodules checks
+  out what is recorded in each, cloning those not there yet, asking
+  first if one has moved or has changes. Push Tag and Update
+  Submodules say that they run in the status line and are called off
+  by Stop Fetch, Pull, or Push, as a fetch is. `Git` (DriftCore) has
+  the calls: `tags`, `createTag`, `deleteTag`, `pushTag`, `checkOut`,
+  `submodules`, `updateSubmodules`.
 
 Still owed by the editor's use of git:
 - **The diff view is a window beside the editor's**, not a tab. Each
@@ -2063,9 +2078,12 @@ Still owed by the editor's use of git:
   each side, and nothing in the view takes what both sides started
   from, though the engine can (`take: base`). The view shows the file
   as it is on disk, not text typed since.
-- **Tags and submodules have nothing in a window**: no command lists,
-  makes, deletes, or pushes a tag, or lists or updates submodules, and
-  `Git` (DriftCore) has no calls for them. The engine has both.
+- **A tag is made only where the checkout is**, not on another commit
+  chosen from the log, and the tags are not drawn in a view of their
+  own. **One submodule cannot be updated alone** from a window (`Git`
+  can: `updateSubmodules` takes paths), a submodule is not opened as a
+  folder from the list, and git says nothing of how far an update has
+  got (it is run quietly), so the status line says only that it runs.
 - **Staging from text not yet saved saves it**: there is no staging
   of the text in the window while the file on disk is left as it was,
   which would need the engine to stage text git has not got.
@@ -2095,8 +2113,6 @@ Still owed by the engine's half:
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is not there.
-- **The editor does not yet use** tags or submodules: the engine has
-  them (section 7.8) and the shell has only their command names.
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.

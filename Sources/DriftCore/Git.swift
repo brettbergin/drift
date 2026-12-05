@@ -721,7 +721,7 @@ public final class Git {
     /// Asks, and has `then` called with the answer read as a `T` when
     /// it comes.
     @discardableResult
-    private func ask<T>(
+    func ask<T>(
         _ command: EngineCommand, _ arguments: some Encodable, read: @escaping (JSONValue) throws -> T,
         then: @escaping (Result<T, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
@@ -741,7 +741,7 @@ public final class Git {
 
     /// Asks for something done that says nothing back.
     @discardableResult
-    private func tell(
+    func tell(
         _ command: EngineCommand, _ arguments: some Encodable, then: @escaping (Result<Void, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         try ask(command, arguments, read: { _ in }, then: then)
@@ -749,7 +749,7 @@ public final class Git {
 
     /// Asks for something that may have to be asked about first.
     @discardableResult
-    private func askFirst(
+    func askFirst(
         _ command: EngineCommand, _ arguments: some Encodable, then: @escaping (Result<Asked, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         try ask(command, arguments, read: { value in
@@ -772,7 +772,7 @@ public final class Git {
         let _: Nothing = try session.run(.gitConfigure, Configure(path: path, program: program, env: environment))
     }
 
-    private struct In: Encodable {
+    struct In: Encodable {
         var workspace: UInt64
     }
 
