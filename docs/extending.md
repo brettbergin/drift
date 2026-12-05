@@ -48,6 +48,7 @@ outright). Each folder in it with a `feature.toml` is a feature, and
 ```toml
 id = "todo"
 run = ["python3", "todo.py"]
+permissions = ["read"]
 
 [settings]
 item = "Item"
@@ -58,6 +59,10 @@ mark_saved = true
   drift listens and the search path your login shell has, once drift
   is listening and has asked your shell where your tools are. A
   folder with no `feature.toml` is passed over.
+- **`permissions` says what it may ask of drift**, and `DRIFT_TOKEN`
+  is the token it gives to be known by: see
+  [Permissions](#permissions). A word there that is no permission is
+  a reason not to start it, and is said as the others below are.
 - **It is started again if it stops.** One that had run for ten
   seconds or more is started again at once; one that stops sooner
   waits a second, then two, then four, up to a minute, for as long as
@@ -89,6 +94,7 @@ drift ctl app.run '{"command": "file.save"}'
 drift ctl app.run '{"command": "todo.add", "wait": false}'
 drift ctl edit.insert '{"doc": 12, "text": "written from outside"}'
 drift ctl commands.list
+drift ctl commands.describe '{"command": "edit.insert"}'
 ```
 
 The word after `ctl` is a command and the one after that its
@@ -116,9 +122,12 @@ drift listening.
 
 - **It is yours alone.** The file can be opened by nobody else, and a
   connection from another user is closed unread.
-- **Whoever can connect can do what you can do in drift**, which
-  includes writing files and talking to git. There is no finer
-  permission than that. A command that would lose work still answers
+- **Whoever can connect, and gives no token, can do what you can do
+  in drift**, which includes writing files and talking to git. A
+  feature drift started is held to what its `feature.toml` allows,
+  and `control.require_token` has drift listen to nobody who gives no
+  token: see [Permissions](#permissions), which also says what
+  neither keeps out. A command that would lose work still answers
   with its question first (see below), but a program can answer the
   question itself.
 - **One drift has it.** A second drift started while one is listening
@@ -172,17 +181,38 @@ added goes.
 ## Commands
 
 **Any command the engine has can be sent**: the ones the menus, the
-keys, and the tests use. `drift ctl commands.list` lists them. They
-are named `doc.*`, `edit.*`, `cursor.*`, `find.*`, `fold.*`,
-`mark.*`, `workspace.*`, `search.*`, `symbols.*`, `syntax.*`, `lsp.*`,
-`git.*`, `flow.*`, and take and give what they take and give inside
-drift.
+keys, and the tests use. They are named `doc.*`, `edit.*`,
+`cursor.*`, `find.*`, `fold.*`, `mark.*`, `workspace.*`, `search.*`,
+`symbols.*`, `syntax.*`, `lsp.*`, `git.*`, `flow.*`, and take and
+give what they take and give inside drift.
+
+**What each takes and gives is in [commands.md](commands.md)**, and
+drift says the same as data: `drift ctl commands.describe` answers
+with every command, the engine's and the shell's, each with what it
+is `about`, its `params` (a `name`, a `type`, whether it is
+`required`, and what it is), its `result` in words, the `access` a
+feature needs to send it, and what it `changes`. `{"command":
+"edit.insert"}` asks about one. The engine's descriptions are held to
+its commands by tests: a command with no description fails one, and
+each parameter described is put to its command to see that it is
+read, and as the kind it is said to be. What a command gives is
+described in words, and no test reads those.
 
 - A command names what it acts on by number: a document (`doc`), a
   folder (`workspace`), a look. `app.windows` gives the numbers of
   what the windows show, under the same names. A number is good for
   as long as drift runs.
-- What a program changes shows in the windows at once.
+- What a program changes shows in the windows at once, and only the
+  windows it could have changed do anything. A command that only
+  reads (`changes` is `nothing`) has no window do anything; one that
+  names a document or a view (`document`) has the windows that show
+  that document take it in again; the rest (`everything`) have every
+  window take in every document, as every command once did. Timed on
+  four windows of three tabs each, a hundred commands cost 252 ms of
+  the windows' thread when each had every window take everything in,
+  35 ms when each named one document, and nothing when each only
+  read: at a hundred commands a second, a quarter of every second
+  before, and a thirtieth or none now.
 - `git.*`, `lsp.*`, `search.*`, `symbols.*`, and `flow.*` commands
   that take time answer with a number, and their answer is asked for
   with the matching `*.poll`. Nothing waits; do not use `*.wait`,
@@ -202,8 +232,10 @@ These are the shell's:
 | `app.open`     | `path`    | Opens a file as a tab of the window in front, or a folder in a window on it, as the `drift` launcher does. The path starts at `/`. `no_such_file` if nothing is there; `not_opened` if drift could not open what is, which it also says in the window, as when a person asks |
 | `app.say`      | `text`    | Says it in the status line of the window in front, until the caret next moves |
 | `app.commands` |           | `{commands}`: every menu command (`id`, `title`, and `key` if it has one, as [keys.toml](keys.md) writes keys) and every command a feature added (`id`, `title`, `feature`, and `key` if keys.toml gives it one) |
-| `app.run`      | `command`, and if wanted `wait` | Runs a menu command, or a feature's, in the window in front, as choosing it from the menu would, and is answered when it is done. A menu command is done when what it does has been done: one that puts up a sheet, when the sheet is up; one that ends drift is never answered, and the connection closes. A feature's command is done when the feature says so (`command.done`), and the answer is the `result` it gives; `feature_gone` if it goes first. With `"wait": false` it is answered as soon as the command is handed over. `no_such_command` if there is none; `not_now` if it has nothing to act on. `drift ctl` waits a minute for an answer |
+| `app.run`      | `command`, and if wanted `wait` and `timeout` | Runs a menu command, or a feature's, in the window in front, as choosing it from the menu would, and is answered when it is done. A menu command is done when what it does has been done: one that puts up a sheet, when the sheet is up; one that ends drift is never answered, and the connection closes. A feature's command is done when the feature says so (`command.done`), and the answer is the `result` it gives; `feature_gone` if it goes first, and `timed_out` if it has not said so in `timeout` seconds, which is 30 unless the call says. The feature is not stopped: it may be at it still. With `"wait": false` it is answered as soon as the command is handed over. `no_such_command` if there is none; `not_now` if it has nothing to act on. `drift ctl` waits a minute for an answer, or five seconds longer than the `timeout` it was given |
 | `events.subscribe` | `events` | Says what this connection is to be told of, from the list under [Events](#events): it replaces what it asked before, and `[]` is nothing. `{events}`: what it will be told of |
+| `commands.describe` | if wanted `command` | `{commands}`: what every command takes and gives, the engine's and these, or the one named (see above) |
+| `connection.identify` | `token` | Says which program this is, by the token it was started with (`DRIFT_TOKEN`). `{name, permissions}`: who drift takes it to be and what it is allowed; `bad_token` if drift gave no such token. See [Permissions](#permissions) |
 
 And these add to drift:
 
@@ -247,7 +279,77 @@ And these add to drift:
   do, by sending requests of its own; when it has done it, it sends
   `command.done` with the `run` it was given, so that a program that
   ran the command knows it is done. A feature that never says so
-  keeps that program waiting until it goes.
+  keeps that program waiting half a minute, or as long as its
+  `"timeout"` says, and then it is answered `timed_out`.
+
+## Permissions
+
+A feature drift starts says what it may ask of drift, in its
+`feature.toml`:
+
+```toml
+permissions = ["read", "edit"]
+```
+
+| Permission | Lets it |
+|------------|---------|
+| `read`  | Ask what drift holds: documents and their text, cursors, windows, folders and their files' names, searches, outlines, what git and the language servers say; and be told of events |
+| `edit`  | Change open documents: their text, cursors, selections, folds, and what is picked out in them |
+| `files` | Read and write files through drift: open, save, reload, replace in files, apply a server's edit, open a folder |
+| `git`   | Change a repository: stage, commit, switch, stash, pull, push, discard |
+| `run`   | Have programs run: any menu command (`app.run`), a language server, and where git, servers, and packs are looked for |
+
+- **Every command needs one of them, or none.** Which is its `access`
+  in [commands.md](commands.md) and in `commands.describe`. A
+  feature's own commands, panels, status item (`status.set`) and
+  marks (`marks.set`), `command.done`, `app.say`,
+  `commands.describe`, and `connection.identify` need none
+  (`always`).
+- **drift knows a feature by its token.** Each time drift starts a
+  feature it makes a token for it and puts it in the feature's
+  environment as `DRIFT_TOKEN`. The feature sends it first:
+  `{"cmd": "connection.identify", "args": {"token": "..."}}`. From
+  then on that connection is that feature, with its permissions, and
+  a command outside them is refused and nothing is done:
+  `not_allowed: the feature todo is not allowed edit.insert: it needs
+  "edit", and the permissions in its feature.toml allow read`.
+- **`permissions = []` allows a feature only what is its own.** A
+  `feature.toml` that does not say `permissions` at all allows it
+  everything, as every feature was allowed before there were any:
+  say it. `make feature` writes `permissions = ["read"]`.
+- **`drift ctl` gives a token too**: the one in `DRIFT_TOKEN` if it
+  has one, so a feature that runs `drift ctl` has the feature's
+  permissions; otherwise yours, which drift keeps in `ctl.token`
+  beside its socket, readable by you alone, and which allows
+  everything.
+- **A program that gives no token is not held to anything**, unless
+  `control.require_token = true` in [config.toml](config.md). Then a
+  connection is refused everything but `connection.identify`
+  (`token_needed`) until it has given a token drift made.
+
+What this is for is a feature that does only what it said it would:
+one that says `read` cannot, by a mistake of its own or by being
+handed text that tells it to, write a file or push a branch through
+drift. What it does not do:
+
+- **It does not hold a program that means harm.** A feature is a
+  program run as you. It can write your files and run git without
+  drift, and nothing here stops it. It can also read `ctl.token`,
+  which is yours, and be you; or leave its token out and, without
+  `control.require_token`, be nobody, who is refused nothing.
+  Permissions say what a feature that keeps to them can do through
+  drift, not what a program on your Mac can do.
+- **`feature.toml` is the feature's own word.** drift does not ask
+  you before it believes it. Read it, as you would read the program.
+- **`read` reads a great deal**: every open document, saved or not,
+  and the names of the files in every open folder.
+- **`run` is as good as all of them**: a menu command can save,
+  commit, and push.
+- **`git.poll` and `lsp.poll` need only `read`**, and what they hand
+  over they hand over once: a program that polls takes answers a
+  window was waiting for. Do not poll from a feature.
+- **A program that answers a command's question for it** (`"confirmed":
+  true`) is not asked twice: a feature with `git` can discard work.
 
 ## Panels
 
@@ -405,6 +507,9 @@ these are what the windows do.
 - **Four events.** Not that text was typed, that the selection
   changed, or that git's state did. It can ask (`app.windows`,
   `doc.info`, `git.status`), but it is not told.
+- **No asking the person** whether a feature may have what its
+  `feature.toml` says it may, and no permission narrower than the
+  five: not one folder, not one document.
 - **One panel to a window**, in the side. A feature cannot have a
   window of its own.
 - **In-repo features** as section 6 of the plan first drew them (a

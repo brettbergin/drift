@@ -47,8 +47,11 @@ mark_saved = false
   `handle` into what you want.
 - `test___MODULE__.py`: its tests, against a stand-in for drift.
   `python3 -m unittest test___MODULE__.py`
-- `feature.toml`: what it is, how drift runs it (`run`), and its
-  settings (`[settings]`).
+- `feature.toml`: what it is, how drift runs it (`run`), its settings
+  (`[settings]`), and what it may ask of drift when drift starts it
+  (`permissions`): a command outside them is refused `not_allowed`.
+  Add to the list what your feature comes to need: `edit` to change
+  documents, `files` to open and save, `git`, `run`.
 
 `docs/extending.md` in drift's repository lists what a feature can ask
 of drift and what drift tells it. `drift ctl <command>` asks the same

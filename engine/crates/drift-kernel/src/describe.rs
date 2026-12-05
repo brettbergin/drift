@@ -1,0 +1,3778 @@
+//! What every command takes and gives, as data: `commands.describe`.
+//!
+//! A description is written here, beside the commands and not made from
+//! them, so `tests/describe.rs` holds the two together. A command with
+//! no description fails there; so does a description of a command that
+//! is not there; and every parameter described is put to its command to
+//! see that it is read, and read as the kind it is said to be. A
+//! parameter a command reads and nothing here names is the one thing
+//! those tests cannot see, unless the command needs it.
+//!
+//! Besides what a command takes and gives, a description says two
+//! things the shell acts on when a program outside drift sends the
+//! command (`docs/extending.md`):
+//!
+//! - `access`: what a feature must be allowed in order to send it.
+//!   `read` asks what drift holds; `edit` changes open documents, their
+//!   cursors and what is picked out in them; `files` reads and writes
+//!   files and folders; `git` changes a repository; `run` has other
+//!   programs run, or says where they are looked for. `always` is
+//!   refused to nobody.
+//! - `changes`: what a window may have to take in again afterwards.
+//!   `nothing`, the `document` the command named, or `everything`.
+//!   Where there is doubt it is `everything`, which costs time and
+//!   never shows a window something stale.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::commands::parse;
+use crate::{CommandError, CommandSpec, Engine};
+
+const NUMBER: &str = "number";
+const STRING: &str = "string";
+const BOOLEAN: &str = "boolean";
+const ARRAY: &str = "array";
+const OBJECT: &str = "object";
+const ANY: &str = "any";
+
+/// Something a command takes.
+struct Param {
+    name: &'static str,
+    kind: &'static str,
+    required: bool,
+    about: &'static str,
+    /// The only values it may have, if they are a few words.
+    one_of: &'static [&'static str],
+    /// What an array holds, if they are all of one kind.
+    items: &'static str,
+    /// What an object holds, or each object of an array.
+    fields: &'static [Param],
+}
+
+/// A parameter a command cannot do without.
+const fn req(name: &'static str, kind: &'static str, about: &'static str) -> Param {
+    Param {
+        name,
+        kind,
+        required: true,
+        about,
+        one_of: &[],
+        items: "",
+        fields: &[],
+    }
+}
+
+/// A parameter that may be left out.
+const fn opt(name: &'static str, kind: &'static str, about: &'static str) -> Param {
+    Param {
+        required: false,
+        ..req(name, kind, about)
+    }
+}
+
+impl Param {
+    const fn one_of(mut self, values: &'static [&'static str]) -> Self {
+        self.one_of = values;
+        self
+    }
+
+    const fn items(mut self, kind: &'static str) -> Self {
+        self.items = kind;
+        self
+    }
+
+    /// An array of objects, each with these fields.
+    const fn of(mut self, fields: &'static [Param]) -> Self {
+        self.items = OBJECT;
+        self.fields = fields;
+        self
+    }
+
+    const fn fields(mut self, fields: &'static [Param]) -> Self {
+        self.fields = fields;
+        self
+    }
+
+    fn described(&self) -> Value {
+        let mut described = json!({
+            "name": self.name,
+            "type": self.kind,
+            "required": self.required,
+            "about": self.about,
+        });
+        if !self.one_of.is_empty() {
+            described["one_of"] = json!(self.one_of);
+        }
+        if !self.items.is_empty() {
+            described["items"] = json!(self.items);
+        }
+        if !self.fields.is_empty() {
+            described["fields"] = self.fields.iter().map(Param::described).collect();
+        }
+        described
+    }
+}
+
+/// A place in a document.
+const PLACE: &[Param] = &[
+    req("line", NUMBER, "The line, from 0."),
+    req("column", NUMBER, "The column, in UTF-16 units from 0."),
+];
+
+/// A cursor, as `cursor.list` writes one.
+const CURSOR: &[Param] = &[
+    req(
+        "anchor",
+        OBJECT,
+        "Where the selection starts: a `line` and a `column`.",
+    )
+    .fields(PLACE),
+    req(
+        "head",
+        OBJECT,
+        "Where the caret is: a `line` and a `column`.",
+    )
+    .fields(PLACE),
+];
+
+/// A mark, as `marks.set` takes one.
+const MARK: &[Param] = &[
+    req("line", NUMBER, "The line to mark, from 0."),
+    opt("note", STRING, "What the mark says."),
+    opt("color", STRING, "Its colour. Blue when left out.")
+        .one_of(&["blue", "green", "yellow", "orange", "red", "purple", "gray"]),
+];
+
+/// What a language server said a call reaches, as `flow.start` takes it.
+const CALL: &[Param] = &[
+    req("path", STRING, "The file the call is in, by its whole path or its path from the folder's root."),
+    req("line", NUMBER, "The line of the call, from 0."),
+    req("column", NUMBER, "The column of the call."),
+    opt("to", OBJECT, "The function it reaches: a `path`, a `line`, and a `column`. Null for nothing in the folder.").fields(SPOT),
+];
+
+/// A place a server named.
+const SPOT: &[Param] = &[
+    req(
+        "path",
+        STRING,
+        "The file, by its whole path or its path from the folder's root.",
+    ),
+    req("line", NUMBER, "The line, from 0."),
+    req("column", NUMBER, "The column."),
+];
+
+/// An edit across files, as a server's answer is handed over.
+const EDIT: &[Param] = &[
+    req(
+        "files",
+        ARRAY,
+        "The files that change, each with its `path` and its `edits`.",
+    )
+    .items(OBJECT),
+    opt(
+        "operations",
+        ARRAY,
+        "The files it makes, renames, or deletes, each with its `kind` and its `path`.",
+    )
+    .items(OBJECT),
+    opt(
+        "unsupported",
+        ARRAY,
+        "What the server asked for that drift does not do, in words.",
+    )
+    .items(STRING),
+];
+
+/// A command, described.
+struct Described {
+    name: &'static str,
+    about: &'static str,
+    access: &'static str,
+    changes: &'static str,
+    params: &'static [Param],
+    result: &'static str,
+}
+
+impl Described {
+    fn described(&self, title: &str) -> Value {
+        json!({
+            "name": self.name,
+            "title": title,
+            "about": self.about,
+            "access": self.access,
+            "changes": self.changes,
+            "params": self.params.iter().map(Param::described).collect::<Vec<Value>>(),
+            "result": self.result,
+        })
+    }
+}
+
+fn of(name: &str) -> Option<&'static Described> {
+    ALL.iter().find(|described| described.name == name)
+}
+
+/// A command as it is described; or, for one registered with no
+/// description (a test's, never a built-in one: `tests/describe.rs`),
+/// as little as can be said, and as much care as can be taken.
+fn describe(command: &CommandSpec) -> Value {
+    match of(command.name) {
+        Some(described) => described.described(command.title),
+        None => json!({
+            "name": command.name,
+            "title": command.title,
+            "about": "",
+            "access": "run",
+            "changes": "everything",
+            "params": [],
+            "result": "",
+        }),
+    }
+}
+
+#[derive(Deserialize)]
+struct DescribeArgs {
+    /// The one command to describe. Every command when left out.
+    command: Option<String>,
+}
+
+fn commands_describe(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DescribeArgs { command } = parse(args)?;
+    let commands: Vec<Value> = match command {
+        None => engine.commands().map(describe).collect(),
+        Some(name) => {
+            let Some(found) = engine.commands().find(|command| command.name == name) else {
+                return Err(CommandError::new(
+                    "unknown_command",
+                    format!("there is no command named {name:?}"),
+                ));
+            };
+            vec![describe(found)]
+        }
+    };
+    Ok(json!({"commands": commands}))
+}
+
+pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
+    name: "commands.describe",
+    title: "Describe Commands",
+    run: commands_describe,
+}];
+
+/// A row of a table of parameters.
+fn row(param: &Param, inside: &str) -> String {
+    let mut kind = param.kind.to_owned();
+    if !param.items.is_empty() {
+        kind = format!("array of {}", param.items);
+    }
+    let mut about = param.about.to_owned();
+    if !param.one_of.is_empty() {
+        let values: Vec<String> = param
+            .one_of
+            .iter()
+            .map(|value| format!("`{value}`"))
+            .collect();
+        about = format!("{about} One of {}.", values.join(", "));
+    }
+    let mut rows = format!(
+        "| `{inside}{}` | {kind} | {} | {} |\n",
+        param.name,
+        if param.required { "yes" } else { "" },
+        about.replace('|', "\\|"),
+    );
+    for field in param.fields {
+        rows.push_str(&row(field, &format!("{inside}{}.", param.name)));
+    }
+    rows
+}
+
+/// `docs/commands.md`: every description, written out for a person.
+#[must_use]
+pub fn commands_document() -> String {
+    let engine = Engine::new();
+    let mut text = String::from(
+        "# The engine's commands\n\n\
+         What each command of the engine takes and gives. This file is written\n\
+         by the engine from the same descriptions `commands.describe` answers\n\
+         with (`drift ctl commands.describe`), and a test fails when the two\n\
+         differ: do not edit it by hand. To write it again:\n\n\
+         ```\n\
+         DRIFT_WRITE_DOCS=1 cargo test --manifest-path engine/Cargo.toml -p drift-kernel --test describe\n\
+         ```\n\n\
+         How to send one is in [extending.md](extending.md), with the commands\n\
+         that are the shell's (`app.*`, `feature.*`, `panel.*`). There too is\n\
+         what **Access** means for a feature: what it must be allowed in order\n\
+         to send the command. **Changes** is what drift's windows take in\n\
+         again after a program outside drift has sent it.\n\n\
+         Numbers that are places count from 0. A `line` and a `column` are a\n\
+         line and a UTF-16 column in it; a `start` and an `end` are UTF-16\n\
+         offsets into the whole text.\n",
+    );
+    let mut family = "";
+    for command in engine.commands() {
+        let Some(described) = of(command.name) else {
+            continue;
+        };
+        let its = command.name.split('.').next().unwrap_or("");
+        if its != family {
+            family = its;
+            text.push_str(&format!("\n## {family}\n"));
+        }
+        text.push_str(&format!(
+            "\n### `{}`\n\n{}: {}\n\n- Access: `{}`\n- Changes: {}\n- Gives: {}\n",
+            described.name,
+            command.title,
+            described.about,
+            described.access,
+            described.changes,
+            described.result,
+        ));
+        if described.params.is_empty() {
+            text.push_str("- Takes: nothing\n");
+        } else {
+            text.push_str("\n| Takes | Kind | Needed | What it is |\n|---|---|---|---|\n");
+            for param in described.params {
+                text.push_str(&row(param, ""));
+            }
+        }
+    }
+    text
+}
+
+/// Every command's description, in order of name.
+const ALL: &[Described] = &[
+    Described {
+        name: "commands.describe",
+        about: "What each command takes and gives, as data: every command, or the one named.",
+        access: "always",
+        changes: "nothing",
+        params: &[opt(
+            "command",
+            STRING,
+            "The one command to describe. Every command when left out.",
+        )],
+        result: "`{commands}`: each a `name`, a `title`, what it is `about`, the `access` it needs, what it `changes`, its `params` (each a `name`, a `type`, whether it is `required`, what it is `about`, and where they apply `one_of`, `items` and `fields`), and its `result` in words.",
+    },
+    Described {
+        name: "commands.list",
+        about: "Every command the engine has, by name, with its title.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "A list of `{name, title}`, in order of name.",
+    },
+    Described {
+        name: "cursor.add",
+        about: "Adds a cursor at a place, beside the ones the view has.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("line", NUMBER, "The line, from 0."),
+            req("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt(
+                "extend",
+                BOOLEAN,
+                "Whether what is selected grows to there, as with Shift held.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.add_vertically",
+        about: "Adds a cursor on the line above or below each cursor.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "direction",
+                NUMBER,
+                "Below for a number above 0, above for one below it.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.keep_primary",
+        about: "Lets go of every cursor but the main one.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.list",
+        about: "Every cursor of a view, in the order of the text: where each is anchored, where its caret is, and which one the view follows.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "`{primary, cursors}`: each cursor an `anchor` and a `head`, each of those a `line` and a `column`; and which of them the view follows.",
+    },
+    Described {
+        name: "cursor.matching_bracket",
+        about: "Each cursor that is by a bracket goes to just before that bracket's partner, and lets go of what it had selected.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.move",
+        about: "Moves every cursor of a view: by a character, a word, a line, a page, or to an end.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("motion", STRING, "Where the cursors go.").one_of(&[
+                "left",
+                "right",
+                "word_left",
+                "word_right",
+                "line_start",
+                "line_end",
+                "up",
+                "down",
+                "page_up",
+                "page_down",
+                "document_start",
+                "document_end",
+            ]),
+            opt(
+                "extend",
+                BOOLEAN,
+                "Whether what is selected grows to there, as with Shift held.",
+            ),
+            opt(
+                "lines",
+                NUMBER,
+                "For `page_up` and `page_down`: how many lines a page is.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.select_all",
+        about: "Selects the whole text.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.select_line",
+        about: "Selects the whole line a place is on.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("line", NUMBER, "The line, from 0."),
+            req("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt(
+                "extend",
+                BOOLEAN,
+                "Whether what is selected grows to there, as with Shift held.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.select_next_occurrence",
+        about: "Selects the word at the main cursor; or, with something selected, adds a cursor at the next place that text is.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.select_word",
+        about: "Selects the word at a place.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("line", NUMBER, "The line, from 0."),
+            req("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt(
+                "extend",
+                BOOLEAN,
+                "Whether what is selected grows to there, as with Shift held.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.set",
+        about: "Puts the one cursor at a place; or, extending, selects from where it was to there.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("line", NUMBER, "The line, from 0."),
+            req("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt(
+                "extend",
+                BOOLEAN,
+                "Whether what is selected grows to there, as with Shift held.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.set_all",
+        about: "Puts every cursor of a view where the caller says, in place of the cursors it had. They may come in any order; ones that overlap become one.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "cursors",
+                ARRAY,
+                "The cursors, each an `anchor` and a `head`, as `cursor.list` gives them.",
+            )
+            .of(CURSOR),
+            opt("primary", NUMBER, "Which of `cursors` the view follows."),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "cursor.set_range",
+        about: "Selects a range of the text, and nothing else.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "start",
+                NUMBER,
+                "Where the range starts, as a UTF-16 offset into the whole text.",
+            ),
+            req(
+                "end",
+                NUMBER,
+                "Where the range ends, as a UTF-16 offset into the whole text.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "doc.close",
+        about: "Closes a document and its views. What was not saved is gone: it is the caller's to ask first.",
+        access: "edit",
+        changes: "everything",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "doc.info",
+        about: "Everything about a document that is shown around its text.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+    },
+    Described {
+        name: "doc.moved",
+        about: "A file or a folder was moved, by whoever says so: every document that was open on it, or on something in it, is now open on where that went. Nothing is read or written.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req("from", STRING, "Where it was, by its path."),
+            req("to", STRING, "Where it is now, by its path."),
+        ],
+        result: "`{documents}`: the numbers of the documents that followed.",
+    },
+    Described {
+        name: "doc.new",
+        about: "A new document with no file, in the engine and in no window. Given `text`, it starts with that text, which counts as unsaved. Given `like`, it is in the language a file of that name would be.",
+        access: "edit",
+        changes: "everything",
+        params: &[
+            opt("text", STRING, "Text for the document to start with."),
+            opt(
+                "like",
+                STRING,
+                "The name of a file the text is to be taken as the text of, for its language: a path or just a name. The document still has no file.",
+            ),
+        ],
+        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+    },
+    Described {
+        name: "doc.open",
+        about: "Opens a file as a document in the engine. It is in no window: `app.open` is what shows a file to a person.",
+        access: "files",
+        changes: "everything",
+        params: &[req("path", STRING, "The file to open, by its path.")],
+        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+    },
+    Described {
+        name: "doc.reload",
+        about: "Reads a document's file again, in place of its text.",
+        access: "files",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+    },
+    Described {
+        name: "doc.save",
+        about: "Writes a document to its file, or to another, which becomes its file.",
+        access: "files",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "path",
+                STRING,
+                "Where to save it. Left out, the file it has.",
+            ),
+        ],
+        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+    },
+    Described {
+        name: "doc.selected_text",
+        about: "The text each cursor of a view has selected.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "A list of strings, one for each cursor in the order of the text.",
+    },
+    Described {
+        name: "doc.set_language",
+        about: "Puts a document in a language whatever its file is called, or with no language named, back to what its file says.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "language",
+                STRING,
+                "The language, by its pack's name. Left out, the language its file's name says.",
+            ),
+        ],
+        result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+    },
+    Described {
+        name: "doc.text",
+        about: "The text of a range of a document.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "start",
+                NUMBER,
+                "Where the range starts, as a UTF-16 offset into the whole text.",
+            ),
+            req(
+                "end",
+                NUMBER,
+                "Where the range ends, as a UTF-16 offset into the whole text.",
+            ),
+        ],
+        result: "The text, a string.",
+    },
+    Described {
+        name: "edit.begin_group",
+        about: "Starts a run of edits that one undo takes back together.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.delete",
+        about: "Deletes what each cursor has selected; or, with nothing selected, a character, a word, or to an end of the line.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("what", STRING, "How much to delete, from each cursor.").one_of(&[
+                "backward",
+                "forward",
+                "word_backward",
+                "word_forward",
+                "to_line_start",
+                "to_line_end",
+            ]),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.delete_to",
+        about: "Deletes from each caret to the place named for it: what the shell does for the start or end of a row of a wrapped line.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "to",
+                ARRAY,
+                "Where each cursor's deletion stops, in the order of `cursor.list`.",
+            )
+            .of(PLACE),
+            req(
+                "direction",
+                STRING,
+                "Which way a caret already at its place deletes a character.",
+            )
+            .one_of(&["backward", "forward"]),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.end_group",
+        about: "Ends a run of edits that one undo takes back together.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.indent",
+        about: "Indents the lines the cursors are on by a level.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.insert",
+        about: "Types text at every cursor.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "text",
+                STRING,
+                "What to put at every cursor, in place of what each has selected.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.newline",
+        about: "Return: a new line under the one each cursor left, indented as the document's language would have it.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.outdent",
+        about: "Takes a level of indentation off the lines the cursors are on.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.paste",
+        about: "Pastes text at every cursor.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "text",
+                STRING,
+                "What to paste. Text of as many lines as there are cursors goes a line to each.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.redo",
+        about: "Does again the last change that was undone.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.replace",
+        about: "Puts text in place of a range of a document, wherever the cursors are.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "start",
+                NUMBER,
+                "Where the range starts, as a UTF-16 offset into the whole text.",
+            ),
+            req(
+                "end",
+                NUMBER,
+                "Where the range ends, as a UTF-16 offset into the whole text.",
+            ),
+            req("text", STRING, "What to put in place of the range."),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.toggle_comment",
+        about: "Comments out the lines the cursors are on, or brings them back, in the way the document's language writes a comment. Text in no language has no comment to toggle.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "edit.undo",
+        about: "Takes back the last change.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "find.next",
+        about: "Selects the next match of a pattern in a document, after the selection or before it, going round at the ends.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("pattern", STRING, "What to look for."),
+            opt(
+                "regex",
+                BOOLEAN,
+                "Whether `pattern` is a regular expression and not plain text.",
+            ),
+            opt("case_sensitive", BOOLEAN, "Whether capitals matter."),
+            opt("whole_word", BOOLEAN, "Whether only whole words match."),
+            opt("backward", BOOLEAN, "Toward the start of the text."),
+            opt(
+                "incremental",
+                BOOLEAN,
+                "Whether the pattern is still being typed: the match is looked for from where the selection starts, so that it stays put while it grows, and not from where it ends.",
+            ),
+            opt(
+                "within",
+                BOOLEAN,
+                "Only in what the find is kept to (`find.within`).",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds. And whether a match was `found`, whether looking went round an end (`wrapped`), the `count` of matches, and the `index` of the one selected, from 1.",
+    },
+    Described {
+        name: "find.replace",
+        about: "Replaces the selected match with something else and selects the next one; or, with `all`, replaces every match in the document in one step. With no match selected it only finds the next.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("pattern", STRING, "What to look for."),
+            opt(
+                "regex",
+                BOOLEAN,
+                "Whether `pattern` is a regular expression and not plain text.",
+            ),
+            opt("case_sensitive", BOOLEAN, "Whether capitals matter."),
+            opt("whole_word", BOOLEAN, "Whether only whole words match."),
+            req("replacement", STRING, "What to put in place of each match."),
+            opt(
+                "all",
+                BOOLEAN,
+                "Every match in the document, in one step to undo.",
+            ),
+            opt(
+                "within",
+                BOOLEAN,
+                "Only in what the find is kept to (`find.within`).",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds. And how many were `replaced`, with what `find.next` says of the match selected next.",
+    },
+    Described {
+        name: "find.within",
+        about: "Keeps the finds in a document to what is selected through one of its views, from now on and through the edits to come; or lets go of that.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req(
+                "keep",
+                BOOLEAN,
+                "Keep finds to what is selected now; or, false, let go of that.",
+            ),
+        ],
+        result: "`{stretches}`: how many stretches of text the finds are kept to.",
+    },
+    Described {
+        name: "flow.cancel",
+        about: "Calls a look off and forgets it.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "flow",
+            NUMBER,
+            "The look, by the number `flow.start` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "flow.catalog",
+        about: "What is looked for in a folder: for each language that has a catalog, its sources and sinks, with the folder's own rules over the pack's.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{languages, problems}`: for each language its `sources` and `sinks`, and what is wrong with the folder's own rules.",
+    },
+    Described {
+        name: "flow.export",
+        about: "What a look found, written out.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "flow",
+                NUMBER,
+                "The look, by the number `flow.start` gave it.",
+            ),
+            req("format", STRING, "`markdown` or `sarif`."),
+        ],
+        result: "`{text}`: the report, as Markdown or as SARIF.",
+    },
+    Described {
+        name: "flow.mark",
+        about: "Adds a rule to a folder's own that makes calls of a name sources, or sinks.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "name",
+                STRING,
+                "The name whose calls are to be sources, or sinks.",
+            ),
+            req("as", STRING, "`source` or `sink`."),
+        ],
+        result: "`{path, changed}`: the rules file, and whether it was changed.",
+    },
+    Described {
+        name: "flow.poll",
+        about: "How a look is getting on; and, once it is done, what it found.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "flow",
+            NUMBER,
+            "The look, by the number `flow.start` gave it.",
+        )],
+        result: "Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, the `paths` found, whether they were `truncated`, and `problems`.",
+    },
+    Described {
+        name: "flow.start",
+        about: "Sets a look through a folder going. Whatever look that folder had is called off.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt("depth", NUMBER, "The most hops a path may have."),
+            opt(
+                "returns",
+                NUMBER,
+                "The most of them that may go back to a caller.",
+            ),
+            opt(
+                "each",
+                NUMBER,
+                "The most paths kept from one source to one sink.",
+            ),
+            opt("limit", NUMBER, "The most paths kept in all."),
+            opt("calls", ARRAY, "What a language server said calls reach, to follow besides what drift reads for itself.").of(CALL),
+        ],
+        result: "`{flow, listing}`: the look's number, and whether the folder was still being listed.",
+    },
+    Described {
+        name: "flow.wait",
+        about: "Does not answer until a look is over. For tests: it holds every window up while it waits.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "flow",
+            NUMBER,
+            "The look, by the number `flow.start` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "fold.all",
+        about: "Folds everything that can be, at every depth: opening one fold then shows the folds inside it.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "fold.at",
+        about: "Folds what a line starts, or the innermost thing it is in; or, if that is folded already, the innermost thing around it that is not.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "fold.none",
+        about: "Shows every line.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "fold.open",
+        about: "Shows what is folded under a line; or, for a line that is itself folded away, shows it.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "fold.toggle",
+        about: "What a click in a line's margin does: unfolds what is folded under the line, or else folds what the line starts.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("line", NUMBER, "The line clicked beside, from 0."),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "git.blame",
+        about: "Which commit each line of a file is from.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            opt(
+                "doc",
+                NUMBER,
+                "The open document to lay to commits as it is now, saved or not, in place of the file as it is on disk.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{lines}`: for each line, the commit it is from.",
+    },
+    Described {
+        name: "git.branch_create",
+        about: "Makes a branch, and checks it out if asked.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("name", STRING, "The branch's name."),
+            opt(
+                "base",
+                STRING,
+                "The commit or branch to start a new branch from.",
+            ),
+            opt("switch", BOOLEAN, "Check a new branch out once it is made."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.branch_delete",
+        about: "Deletes a branch. Asks first if it has commits that are nowhere else.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("name", STRING, "The branch's name."),
+            opt(
+                "base",
+                STRING,
+                "The commit or branch to start a new branch from.",
+            ),
+            opt("switch", BOOLEAN, "Check a new branch out once it is made."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.branch_rename",
+        about: "Gives a branch another name.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("from", STRING, "What the branch is called now."),
+            req("to", STRING, "What it is to be called."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.branches",
+        about: "The branches, local and remote.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{branches}`.",
+    },
+    Described {
+        name: "git.cancel",
+        about: "Calls off a fetch, a pull, or a push, running or waiting its turn. The request's own answer, when it comes, is a refusal that says it was called off.",
+        access: "git",
+        changes: "nothing",
+        params: &[
+            req("request", NUMBER, "The request, by the number its command answered with."),
+        ],
+        result: "`{cancelled}`: whether there was one to call off. Answers at once.",
+    },
+    Described {
+        name: "git.commit",
+        about: "Commits what is staged. Its answer is the commit. Amending with an empty message keeps the message the last commit had.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("message", STRING, "The commit's message."),
+            opt("amend", BOOLEAN, "Put it in place of the last commit."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the commit that was made.",
+    },
+    Described {
+        name: "git.configure",
+        about: "Says where git is, or is to be looked for.",
+        access: "run",
+        changes: "everything",
+        params: &[
+            opt(
+                "path",
+                ARRAY,
+                "The folders to look for git in, before the search path.",
+            )
+            .items(STRING),
+            opt("program", STRING, "The program to run, wherever it is."),
+            opt(
+                "env",
+                OBJECT,
+                "What every run of git is also told. For tests, which keep a person's own settings out of what they make.",
+            ),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "git.conflicts",
+        about: "The blocks git marked in a file it could not merge.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("path", STRING, "The file, by its path from the repository's root."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{regions}`: each with its `start_line` and `end_line` from 0, the labels of its sides (`ours_label`, `base_label`, `theirs_label`), and each side's lines (`ours`, `base`, `theirs`).",
+    },
+    Described {
+        name: "git.diff",
+        about: "The changes to a file: what is not staged, what is, or what a commit did.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            opt(
+                "staged",
+                BOOLEAN,
+                "What is staged, rather than what is not.",
+            ),
+            opt(
+                "commit",
+                STRING,
+                "What this commit did to the file, rather than what has changed since the last.",
+            ),
+            opt(
+                "from",
+                STRING,
+                "What the file was called before the commit, if it renamed it.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the file's hunks, each with its lines.",
+    },
+    Described {
+        name: "git.discard",
+        about: "Throws away what is not staged of some files. Asks first.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "paths",
+                ARRAY,
+                "The files, by their paths from the repository's root.",
+            )
+            .items(STRING),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.discard_hunk",
+        about: "Throws away one hunk of what is not staged of a file. Asks first.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            req("hunk", NUMBER, "Which hunk of the file's changes, from 0."),
+            opt(
+                "lines",
+                ARRAY,
+                "Which lines of the hunk, counting every one of its lines from 0.",
+            )
+            .items(NUMBER),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.discard_lines",
+        about: "Throws away some lines of a hunk of what is not staged of a file. Asks first.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            req("hunk", NUMBER, "Which hunk of the file's changes, from 0."),
+            opt(
+                "lines",
+                ARRAY,
+                "Which lines of the hunk, counting every one of its lines from 0.",
+            )
+            .items(NUMBER),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.fetch",
+        about: "Fetches from the remote.",
+        access: "git",
+        changes: "everything",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.lines",
+        about: "The runs of an open document's lines that are not as the index has them, as last compared; and whether that was of the text as it is now. Answers at once.",
+        access: "read",
+        changes: "nothing",
+        params: &[req("doc", NUMBER, "The open document, by its number.")],
+        result: "`{tracked, current, changes}`: whether the document is tracked, whether the comparison is of the text as it is now, and the runs of changed lines.",
+    },
+    Described {
+        name: "git.log",
+        about: "The log, and where each of its commits goes in a drawing of it.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt("count", NUMBER, "How many to give at most."),
+            opt("skip", NUMBER, "How many of the newest to pass over."),
+            opt(
+                "all",
+                BOOLEAN,
+                "Of every branch, not only the one checked out.",
+            ),
+            opt("path", STRING, "Only the commits that changed this file."),
+            opt("waiting", ARRAY, "The commit each column of the graph was waiting for under the last commit of the page before: what that page answered as `waiting`. Each a hash, or null."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{graph, waiting, commits}`: `waiting` is what the next page is to be asked with.",
+    },
+    Described {
+        name: "git.poll",
+        about: "What has happened since events were last asked for: answers, and repositories that may have changed. An event is handed over once: a program that asks takes them from the window that would have.",
+        access: "read",
+        changes: "everything",
+        params: &[],
+        result: "`{events, busy}`: each event an answer (`type: \"answer\"`, `request`, and `result` or `error`) or a change (`type: \"changed\"`, `workspace`); and whether a comparison is still going on.",
+    },
+    Described {
+        name: "git.pull",
+        about: "Pulls the branch that is checked out.",
+        access: "git",
+        changes: "everything",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.push",
+        about: "Pushes the branch that is checked out. Asks first if told to overwrite.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt(
+                "force",
+                BOOLEAN,
+                "Overwrite what the remote has, if it is still what was last seen there. There is no overwriting without that check.",
+            ),
+            opt(
+                "set_upstream",
+                BOOLEAN,
+                "Push to a branch of the same name, and follow it.",
+            ),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.reflog",
+        about: "Where the checkout has been, newest first.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt("count", NUMBER, "How many to give at most."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{entries}`.",
+    },
+    Described {
+        name: "git.resolve",
+        about: "Settles a conflict by taking one side of it whole. Asks first.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file in conflict, by its path from the repository's root.",
+            ),
+            req("side", STRING, "`ours` or `theirs`."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.resolve_region",
+        about: "Settles one block of a conflict with one side's lines, both, or the lines both started from. Asks first unless it is both. Once no block is left in a file git has as unmerged, the file is staged.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("path", STRING, "The file in conflict, by its path from the repository's root."),
+            req("region", NUMBER, "Which block, from 0, as `git.conflicts` lists them now."),
+            req("key", STRING, "The block's key, as `git.conflicts` gave it: if the file has changed so that block `region` is no longer that block, nothing is done and nothing is asked."),
+            req("take", STRING, "`ours`, `theirs`, `both`, or `base`."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.show",
+        about: "A commit: itself as the log lists it, its whole message, and the files it changed.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "commit",
+                STRING,
+                "The commit, by its hash or any name git knows it by.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the commit, its whole message, and the files it changed.",
+    },
+    Described {
+        name: "git.stage",
+        about: "Stages files.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "paths",
+                ARRAY,
+                "The files, by their paths from the repository's root.",
+            )
+            .items(STRING),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.stage_all",
+        about: "Stages everything that has changed.",
+        access: "git",
+        changes: "everything",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.stage_hunk",
+        about: "Stages one hunk of a file's changes.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            req("hunk", NUMBER, "Which hunk of the file's changes, from 0."),
+            opt(
+                "lines",
+                ARRAY,
+                "Which lines of the hunk, counting every one of its lines from 0.",
+            )
+            .items(NUMBER),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.stage_lines",
+        about: "Stages some lines of a hunk.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            req("hunk", NUMBER, "Which hunk of the file's changes, from 0."),
+            opt(
+                "lines",
+                ARRAY,
+                "Which lines of the hunk, counting every one of its lines from 0.",
+            )
+            .items(NUMBER),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.stash",
+        about: "Puts away what has changed. Says whether there was anything.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt("message", STRING, "What to say of it."),
+            opt(
+                "untracked",
+                BOOLEAN,
+                "Put away the files git does not know too.",
+            ),
+            opt("paths", ARRAY, "Put away only what has changed in these files, by their paths from the repository's top. Everything when none or left out.").items(STRING),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{stashed}`: whether there was anything to put away.",
+    },
+    Described {
+        name: "git.stash_apply",
+        about: "Brings back what a stash holds, and keeps the stash.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("index", NUMBER, "Which stash, the newest 0."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.stash_drop",
+        about: "Lets a stash go. Asks first.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("index", NUMBER, "Which stash, the newest 0."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.stash_pop",
+        about: "Brings back what a stash holds, and lets the stash go.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("index", NUMBER, "Which stash, the newest 0."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.stashes",
+        about: "The stashes, newest first.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{stashes}`.",
+    },
+    Described {
+        name: "git.status",
+        about: "Where the checkout is and what has changed in it. A folder that is in no repository answers `{\"repository\": false}`.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the branch, how it stands against its remote, and the files that have changed; or `{repository: false}`.",
+    },
+    Described {
+        name: "git.submodule_update",
+        about: "Checks out in each submodule the commit the repository records for it, cloning those not yet checked out if told to. It may go to the network. Asks first if one of them has moved to another commit or has changes of its own.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            opt("paths", ARRAY, "The submodules to update, by path: every one, if none.").items(STRING),
+            opt("init", BOOLEAN, "Clone those not yet checked out."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.submodules",
+        about: "Every submodule the repository records, with how each stands.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{submodules}`.",
+    },
+    Described {
+        name: "git.switch",
+        about: "Checks a branch out.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("name", STRING, "The branch's name."),
+            opt(
+                "base",
+                STRING,
+                "The commit or branch to start a new branch from.",
+            ),
+            opt("switch", BOOLEAN, "Check a new branch out once it is made."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.tag_create",
+        about: "Makes a tag: on a commit or branch, or on what is checked out; annotated if it is given a message.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("name", STRING, "The tag's name."),
+            opt("target", STRING, "The commit or branch to put a new tag on."),
+            opt("message", STRING, "What a new tag says, which makes it annotated."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.tag_delete",
+        about: "Deletes a tag, here only. Asks first, saying which commit it is on.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("name", STRING, "The tag's name."),
+            opt("target", STRING, "The commit or branch to put a new tag on."),
+            opt("message", STRING, "What a new tag says, which makes it annotated."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.tag_push",
+        about: "Pushes one tag to the remote the branch follows, or `origin`.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("name", STRING, "The tag's name."),
+            opt("target", STRING, "The commit or branch to put a new tag on."),
+            opt("message", STRING, "What a new tag says, which makes it annotated."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.tags",
+        about: "The tags, each with the commit it is on.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{tags}`.",
+    },
+    Described {
+        name: "git.track",
+        about: "Has the engine keep what the index holds of an open document's file, and from then on mark the document's lines with how they stand against it.",
+        access: "read",
+        changes: "document",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("doc", NUMBER, "The open document, by its number."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{tracked}`: whether git knows the file.",
+    },
+    Described {
+        name: "git.unstage",
+        about: "Takes files out of what is staged.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "paths",
+                ARRAY,
+                "The files, by their paths from the repository's root.",
+            )
+            .items(STRING),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.unstage_all",
+        about: "Takes everything out of what is staged.",
+        access: "git",
+        changes: "everything",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.unstage_hunk",
+        about: "Takes one hunk out of what is staged.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            req("hunk", NUMBER, "Which hunk of the file's changes, from 0."),
+            opt(
+                "lines",
+                ARRAY,
+                "Which lines of the hunk, counting every one of its lines from 0.",
+            )
+            .items(NUMBER),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.unstage_lines",
+        about: "Takes some lines of a hunk out of what is staged.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "path",
+                STRING,
+                "The file, by its path from the repository's root.",
+            ),
+            req("hunk", NUMBER, "Which hunk of the file's changes, from 0."),
+            opt(
+                "lines",
+                ARRAY,
+                "Which lines of the hunk, counting every one of its lines from 0.",
+            )
+            .items(NUMBER),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.untrack",
+        about: "Lets go of what the index holds of an open document's file: its lines are no longer marked or compared, until it is tracked again.",
+        access: "read",
+        changes: "document",
+        params: &[req("doc", NUMBER, "The open document, by its number.")],
+        result: "`{}`.",
+    },
+    Described {
+        name: "git.wait",
+        about: "Does not answer until a request has been answered, or something has happened, or the time is up. For tests: it holds every window up while it waits.",
+        access: "read",
+        changes: "everything",
+        params: &[
+            opt(
+                "request",
+                NUMBER,
+                "The request to wait for. Without one, anything.",
+            ),
+            opt(
+                "lines",
+                NUMBER,
+                "A document, by its number, to wait for a comparison of.",
+            ),
+            opt(
+                "timeout_ms",
+                NUMBER,
+                "How long to wait at most, in milliseconds.",
+            ),
+        ],
+        result: "What `git.poll` gives.",
+    },
+    Described {
+        name: "git.worktree_add",
+        about: "Makes a worktree: on a new `branch` (from `base`), of an `existing` branch, or of a commit `detached`. One of the three.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("path", STRING, "The folder to make it in."),
+            opt("branch", STRING, "A new branch to make for it."),
+            opt("base", STRING, "Where to start that branch from."),
+            opt(
+                "existing",
+                STRING,
+                "A branch there already is, to check out in it.",
+            ),
+            opt("detached", STRING, "A commit to check out in it by itself."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.worktree_lock",
+        about: "Locks a worktree, so that it is not pruned.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("path", STRING, "The worktree's folder."),
+            opt("reason", STRING, "Why it is being locked."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.worktree_prune",
+        about: "Forgets the worktrees whose folders have gone.",
+        access: "git",
+        changes: "everything",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.worktree_remove",
+        about: "Removes a worktree's folder. Asks first if work in it would be lost, or if it is locked.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("path", STRING, "The worktree's folder."),
+            opt("reason", STRING, "Why it is being locked."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.worktree_unlock",
+        about: "Unlocks a worktree.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("path", STRING, "The worktree's folder."),
+            opt("reason", STRING, "Why it is being locked."),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.worktrees",
+        about: "The repository's worktrees.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{worktrees}`.",
+    },
+    Described {
+        name: "highlight.clear",
+        about: "Stops picking out what a slot picked out.",
+        access: "edit",
+        changes: "everything",
+        params: &[
+            req(
+                "slot",
+                NUMBER,
+                "Which highlight: 0 is what is being looked for, 1 and up are pins.",
+            ),
+            opt(
+                "scope",
+                NUMBER,
+                "Who is looking: a number of the caller's own, a window's. 0 when left out.",
+            ),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "highlight.list",
+        about: "What a scope draws: what it is looking for, and the pins.",
+        access: "read",
+        changes: "nothing",
+        params: &[opt(
+            "scope",
+            NUMBER,
+            "Who is looking: a number of the caller's own, a window's. 0 when left out.",
+        )],
+        result: "`{highlights}`: each with its `slot` and what it looks for.",
+    },
+    Described {
+        name: "highlight.set",
+        about: "Picks text out in every document: slot 0 is what is being looked for, by the scope that is looking, and the slots after it are pins, which every scope draws.",
+        access: "edit",
+        changes: "everything",
+        params: &[
+            req(
+                "slot",
+                NUMBER,
+                "Which highlight: 0 is what is being looked for, 1 and up are pins.",
+            ),
+            opt(
+                "scope",
+                NUMBER,
+                "Who is looking, for slot 0: each window has its own.",
+            ),
+            opt(
+                "within",
+                NUMBER,
+                "A document: only in it, in what its find is kept to.",
+            ),
+            req("pattern", STRING, "What to look for."),
+            opt(
+                "regex",
+                BOOLEAN,
+                "Whether `pattern` is a regular expression and not plain text.",
+            ),
+            opt("case_sensitive", BOOLEAN, "Whether capitals matter."),
+            opt("whole_word", BOOLEAN, "Whether only whole words match."),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "lsp.apply",
+        about: "Makes an edit across files: what a rename answered with, or a code action holds.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "edit",
+                OBJECT,
+                "The edit, as the answer to `lsp.rename` or a code action holds it.",
+            )
+            .fields(EDIT),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`.",
+    },
+    Described {
+        name: "lsp.call_hierarchy",
+        about: "Asks the document's server for the function at a place, to ask who calls it and whom it calls.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.cancel",
+        about: "Calls a request off. There will be no answer.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "request",
+            NUMBER,
+            "The request, by the number its command answered with.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "lsp.code_actions",
+        about: "Asks the document's server what can be done at a place: fixes and refactorings.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.completion",
+        about: "Asks the document's server what could be typed at a place.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.configure",
+        about: "Says where language servers are looked for, and how long one is given to answer.",
+        access: "run",
+        changes: "everything",
+        params: &[
+            opt(
+                "path",
+                ARRAY,
+                "The folders to look for servers' programs in, after a project's own.",
+            )
+            .items(STRING),
+            opt(
+                "timeout_ms",
+                NUMBER,
+                "How long a server is given to answer.",
+            ),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "lsp.definition",
+        about: "Asks the document's server where the name at a place is defined.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.diagnostics",
+        about: "What is wrong with a document, where its text is now.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "`{diagnostics}`: what is wrong with the document, where its text is now.",
+    },
+    Described {
+        name: "lsp.execute",
+        about: "Has a server run one of its own commands: what a code action that is a command asks for.",
+        access: "run",
+        changes: "everything",
+        params: &[
+            req(
+                "server",
+                NUMBER,
+                "The server, by its number in `lsp.status`.",
+            ),
+            req("command", STRING, "The server's command, by its name."),
+            opt(
+                "arguments",
+                ANY,
+                "What the server's command takes, as the code action gave it.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.format",
+        about: "Asks for the document to be laid out as its language's formatter would. The answer is made to the text when it comes, as one step, unless more has been typed by then.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.hover",
+        about: "Asks the document's server what it knows of the name at a place.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.implementation",
+        about: "Asks the document's server where the name at a place is implemented.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.incoming_calls",
+        about: "Asks a server who calls a function `lsp.call_hierarchy` gave.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "server",
+                NUMBER,
+                "The server, by its number in `lsp.status`.",
+            ),
+            req("item", ANY, "The function, as the server gave it (`raw`)."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.open",
+        about: "Shows a document to the server for its language, starting one if need be.",
+        access: "run",
+        changes: "everything",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "The server shown the document, with its number, name, and state; or the one that is missing, with how to get it; or `null` where the language has none.",
+    },
+    Described {
+        name: "lsp.outgoing_calls",
+        about: "Asks a server whom a function `lsp.call_hierarchy` gave calls.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "server",
+                NUMBER,
+                "The server, by its number in `lsp.status`.",
+            ),
+            req("item", ANY, "The function, as the server gave it (`raw`)."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.poll",
+        about: "What has happened since the last time: answers, what is wrong, servers starting and failing, what they say. An event is handed over once: a program that asks takes them from the window that would have.",
+        access: "read",
+        changes: "everything",
+        params: &[],
+        result: "`{events}`: each with a `type`; an answer has the `request` it answers.",
+    },
+    Described {
+        name: "lsp.problems",
+        about: "What is wrong, in every file a server has said anything about.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "`{files}`: each a `path`, its count of `errors` and `warnings`, and its `diagnostics`.",
+    },
+    Described {
+        name: "lsp.references",
+        about: "Asks the document's server where the name at a place is used.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.rename",
+        about: "Asks what a rename would change. It changes nothing: the answer is the edit, for `lsp.apply`.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "What to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.resolve_completion",
+        about: "Asks the server of the last list of completions for more about one of them: its documentation, which a server may leave out of a list.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "request",
+                NUMBER,
+                "The request the list of completions answered.",
+            ),
+            req(
+                "index",
+                NUMBER,
+                "Which of its items, in the order it listed them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.restart",
+        about: "Lets a server go and starts it again, with what it had been shown.",
+        access: "run",
+        changes: "everything",
+        params: &[opt(
+            "server",
+            NUMBER,
+            "The server, by its number in `lsp.status`.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "lsp.signature_help",
+        about: "Asks the document's server what the call at a place takes.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.status",
+        about: "The servers that have been started, and the ones that are missing.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "`{servers, missing}`.",
+    },
+    Described {
+        name: "lsp.stop",
+        about: "Lets a server go, or all of them.",
+        access: "run",
+        changes: "everything",
+        params: &[opt(
+            "server",
+            NUMBER,
+            "The server, by its number in `lsp.status`.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "lsp.type_definition",
+        about: "Asks the document's server where the type of the name at a place is defined.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            opt(
+                "line",
+                NUMBER,
+                "Where to ask about: the view's caret, unless both are given.",
+            ),
+            opt("column", NUMBER, "The column, in UTF-16 units from 0."),
+            opt("name", STRING, "For a rename: what to call it."),
+            opt(
+                "trigger",
+                STRING,
+                "For a completion: the key that asked for it, if a key did.",
+            ),
+            opt(
+                "include_declaration",
+                BOOLEAN,
+                "For references: whether the definition is one of them.",
+            ),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.",
+    },
+    Described {
+        name: "lsp.wait",
+        about: "Does not answer until something has happened, or the answer to one request has come, or the time is up. For tests: it holds every window up while it waits.",
+        access: "read",
+        changes: "everything",
+        params: &[
+            opt(
+                "request",
+                NUMBER,
+                "Wait for the answer to this; without it, for anything at all.",
+            ),
+            opt(
+                "timeout_ms",
+                NUMBER,
+                "How long to wait at most, in milliseconds.",
+            ),
+        ],
+        result: "What `lsp.poll` gives.",
+    },
+    Described {
+        name: "mark.drop",
+        about: "Forgets places kept with `mark.set`. One that is not this document's is passed over.",
+        access: "edit",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("marks", ARRAY, "The marks to forget, by their numbers.").items(NUMBER),
+        ],
+        result: "Nothing.",
+    },
+    Described {
+        name: "mark.places",
+        about: "Where places kept with `mark.set` are now, after whatever was edited since.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("marks", ARRAY, "The marks asked about, by their numbers.").items(NUMBER),
+        ],
+        result: "`{places}`: each a `mark`, and the `line` and `column` it is at now. One that is not this document's, or is gone, is left out.",
+    },
+    Described {
+        name: "mark.set",
+        about: "Keeps a place in a document that stays on its text through every edit, to come back to. Nothing shows it; the jump list keeps one for each place Back can go.",
+        access: "edit",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("line", NUMBER, "The line, from 0."),
+            req("column", NUMBER, "The column, in UTF-16 units."),
+        ],
+        result: "`{mark}`: the mark's number. No two marks have the same number, whatever documents they are in.",
+    },
+    Described {
+        name: "marks.list",
+        about: "A document's marks, in the order of its lines and then of their owners' names.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("doc", NUMBER, "The document, by its number."),
+            opt("since", NUMBER, "The revision the asker last listed: when it is still the one, the answer lists nothing."),
+        ],
+        result: "`{marks, revision}`: each mark an `owner`, the `line` it is on now, a `note`, and a `color`; or `{revision, unchanged: true}` when `since` is still the revision.",
+    },
+    Described {
+        name: "marks.set",
+        about: "Makes an owner's marks in a document the ones given, in place of those it had. Over the socket this is the shell's command, which takes a `feature` in place of an `owner`.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            req("doc", NUMBER, "The document, by its number."),
+            req("owner", STRING, "Whose marks they are, by a name."),
+            req("marks", ARRAY, "The marks, each on a line.").of(MARK),
+        ],
+        result: "`{marks}`: how many the owner has there now.",
+    },
+    Described {
+        name: "search.cancel",
+        about: "Calls a search off and forgets it.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "search",
+                NUMBER,
+                "The search, by the number `search.start` gave it.",
+            ),
+            opt(
+                "after",
+                NUMBER,
+                "How many files with matches the caller has already: the answer starts after them.",
+            ),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "search.poll",
+        about: "What a search has found: the files with matches after the first `after` of them, and how far it has got.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "search",
+                NUMBER,
+                "The search, by the number `search.start` gave it.",
+            ),
+            opt(
+                "after",
+                NUMBER,
+                "How many files with matches the caller has already: the answer starts after them.",
+            ),
+        ],
+        result: "The files with matches after the first `after`, each with its matches (`line`, `column`, `length`, `text`), and how far the search has got.",
+    },
+    Described {
+        name: "search.replace",
+        about: "Replaces every match in a folder's files with something else, in the files themselves.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("pattern", STRING, "What to look for."),
+            opt(
+                "regex",
+                BOOLEAN,
+                "Whether `pattern` is a regular expression and not plain text.",
+            ),
+            opt("case_sensitive", BOOLEAN, "Whether capitals matter."),
+            opt("whole_word", BOOLEAN, "Whether only whole words match."),
+            opt(
+                "include",
+                ARRAY,
+                "Patterns of paths to keep to, as .gitignore writes them. Every file when empty.",
+            )
+            .items(STRING),
+            opt(
+                "exclude",
+                ARRAY,
+                "Patterns of paths to leave out, as .gitignore writes them.",
+            )
+            .items(STRING),
+            req("replacement", STRING, "What to put in place of each match."),
+            opt(
+                "files",
+                ARRAY,
+                "The files to change, by their paths from the root. All that match, when left out.",
+            )
+            .items(STRING),
+        ],
+        result: "`{files, replacements, skipped, failed, reloaded, undo}`: how many files were changed and matches replaced, the files passed over, the ones that could not be written, the open documents read again, and the number `search.undo` takes it back by.",
+    },
+    Described {
+        name: "search.stale",
+        about: "Which files a search found matches in are not as they were when it searched them: changed on disk or in the editor, or gone.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "search",
+                NUMBER,
+                "The search, by the number `search.start` gave it.",
+            ),
+            opt(
+                "after",
+                NUMBER,
+                "How many files with matches the caller has already: the answer starts after them.",
+            ),
+        ],
+        result: "`{files}`: the paths of the files that have changed since.",
+    },
+    Described {
+        name: "search.start",
+        about: "Sets a search of a folder going. Whatever search that folder had is called off.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("pattern", STRING, "What to look for."),
+            opt(
+                "regex",
+                BOOLEAN,
+                "Whether `pattern` is a regular expression and not plain text.",
+            ),
+            opt("case_sensitive", BOOLEAN, "Whether capitals matter."),
+            opt("whole_word", BOOLEAN, "Whether only whole words match."),
+            opt(
+                "include",
+                ARRAY,
+                "Patterns of paths to keep to, as .gitignore writes them. Every file when empty.",
+            )
+            .items(STRING),
+            opt(
+                "exclude",
+                ARRAY,
+                "Patterns of paths to leave out, as .gitignore writes them.",
+            )
+            .items(STRING),
+            opt(
+                "replacement",
+                STRING,
+                "What each match would become: the answer then shows each line as it would be.",
+            ),
+            opt("limit", NUMBER, "The most matches to find before stopping."),
+        ],
+        result: "`{search}`: the search's number, for `search.poll`.",
+    },
+    Described {
+        name: "search.undo",
+        about: "Undoes a replace across files: puts back each file it wrote as it was, unless it has changed since or is open with unsaved changes. A replace is undone once.",
+        access: "files",
+        changes: "everything",
+        params: &[req(
+            "undo",
+            NUMBER,
+            "The replace, by the number `search.replace` answered with as `undo`.",
+        )],
+        result: "`{files, skipped, changed, failed, reloaded}`: how many files were put back, the ones passed over, the ones that had changed since, the ones that could not be written, and the open documents read again.",
+    },
+    Described {
+        name: "search.wait",
+        about: "Does not answer until a search is over. For tests and measurements: it holds every window up while it waits.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "search",
+                NUMBER,
+                "The search, by the number `search.start` gave it.",
+            ),
+            opt(
+                "after",
+                NUMBER,
+                "How many files with matches the caller has already: the answer starts after them.",
+            ),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "selection.expand",
+        about: "Grows each selection to the next thing around it in the document's syntax.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "selection.shrink",
+        about: "Takes each selection back to what it was before it last grew.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "symbols.definitions",
+        about: "Where a name is defined: every file that defines it, the file it was asked from first.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("name", STRING, "The name, whole and as it is written."),
+            opt(
+                "near",
+                STRING,
+                "The file it is asked from, by its path from the folder's root: what that file defines comes first, then files of its kind.",
+            ),
+        ],
+        result: "`{definitions, indexing}`: each definition with its file and place, and whether more may be coming.",
+    },
+    Described {
+        name: "symbols.find",
+        about: "The names that what was typed fits best, best first; with nothing typed, every name in order.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt("query", STRING, "What was typed."),
+            opt("limit", NUMBER, "The most to give."),
+        ],
+        result: "`{symbols, total, indexing}`.",
+    },
+    Described {
+        name: "symbols.status",
+        about: "How far the folder's index has got.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{indexing, files, symbols}`.",
+    },
+    Described {
+        name: "symbols.wait",
+        about: "Does not answer until every file has been asked what it defines. For tests and measurements: it holds every window up while it waits.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{indexing, files, symbols}`.",
+    },
+    Described {
+        name: "symbols.word",
+        about: "The name under the main caret of a view: the word the caret is in or at the end of; or, if something is selected on one line, that.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "`{word}`: the name, or `null` where there is none.",
+    },
+    Described {
+        name: "syntax.configure",
+        about: "Tells the engine where the language packs and their built grammars are. Documents already open get their languages.",
+        access: "run",
+        changes: "everything",
+        params: &[
+            req("packs", STRING, "The folder the language packs are in."),
+            req(
+                "grammars",
+                STRING,
+                "The folder the packs' built grammars are in.",
+            ),
+        ],
+        result: "`{packs, problems}`: the packs found, by name, and what is wrong with any.",
+    },
+    Described {
+        name: "syntax.languages",
+        about: "The languages there are packs for.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "`{languages}`: each a `name` and a `title`.",
+    },
+    Described {
+        name: "syntax.outline",
+        about: "What a document defines, in the order of its text.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "`{symbols, pending}`: each symbol with its `name`, `kind`, `depth`, `start` and `end`; and whether the document is still being parsed.",
+    },
+    Described {
+        name: "syntax.problems",
+        about: "What went wrong loading languages since this was last asked, for the shell to report.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "`{problems}`: what went wrong loading languages since this was last asked.",
+    },
+    Described {
+        name: "syntax.roles",
+        about: "The name of each role a stretch of text can be colored as, by number.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "`{roles}`: the names, in the order of their numbers.",
+    },
+    Described {
+        name: "syntax.wait",
+        about: "Does not answer until the document's tree is the tree of its text. For tests and measurements.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "`{pending}`: whether there is still parsing to do.",
+    },
+    Described {
+        name: "view.close",
+        about: "Closes one view of a document that has others. The document's last view goes when the document is closed.",
+        access: "edit",
+        changes: "document",
+        params: &[req("view", NUMBER, "The view to close, by its number.")],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "view.open",
+        about: "Another view of a document, with its cursors where those of the view it was opened from are: what a split shows at first.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "view.state",
+        about: "How a view stands: its cursors and what it has folded.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.",
+    },
+    Described {
+        name: "workspace.children",
+        about: "One folder's entries: folders first, then files, each by name.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            opt(
+                "folder",
+                STRING,
+                "The folder to list, from the root. The root itself when left out.",
+            ),
+        ],
+        result: "`{entries}`: each a `name`, a `path`, its `kind` (`folder` or `file`), and whether it is `ignored`.",
+    },
+    Described {
+        name: "workspace.close",
+        about: "Lets go of an open folder, and of its searches, its index, and what git was asked about it.",
+        access: "files",
+        changes: "everything",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "workspace.find",
+        about: "The files that what was typed fits best, best first.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("query", STRING, "What was typed."),
+            opt("limit", NUMBER, "The most to give."),
+        ],
+        result: "`{matches, total, indexing}`: each match a `path` and the `positions` in it that fit what was typed.",
+    },
+    Described {
+        name: "workspace.open",
+        about: "Opens a folder. The same folder opened again is the same workspace.",
+        access: "files",
+        changes: "everything",
+        params: &[req("path", STRING, "The folder to open, by its path.")],
+        result: "`{id, root, name}`: the number commands know the folder by, its path, and its name.",
+    },
+    Described {
+        name: "workspace.profile",
+        about: "What kind of project a folder is: the projects in it, and its files counted by language.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{projects, languages, indexing}`.",
+    },
+    Described {
+        name: "workspace.refresh",
+        about: "Gathers a folder's files again: something under it has changed.",
+        access: "read",
+        changes: "everything",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "workspace.status",
+        about: "How far the gathering of a folder's files has got.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{indexing, files, truncated}`: whether its files are still being gathered, how many there are, and whether there were too many to list.",
+    },
+    Described {
+        name: "workspace.wait",
+        about: "Does not answer until a folder's files have been gathered. For tests and measurements: it holds every window up while it waits.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{indexing, files, truncated}`: whether its files are still being gathered, how many there are, and whether there were too many to list.",
+    },
+];

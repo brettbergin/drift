@@ -33,13 +33,23 @@ public struct FeatureProgram: Equatable, Sendable {
     /// The settings it declares, each with what it is unless the
     /// settings file says otherwise.
     public var settings: [String: TOMLValue]
+    /// What it may ask of drift: what `permissions` in its feature.toml
+    /// lists. Nil if the file says nothing of it, which allows it
+    /// everything, as a feature was before there was anything to say.
+    public var permissions: Set<Control.Permission>?
+    /// What it is to give drift to be known by (`connection.identify`),
+    /// handed to it as `DRIFT_TOKEN`. Nil until drift gives it one.
+    public var token: String?
 
-    public init(name: String, folder: URL, run: [String], id: String? = nil, settings: [String: TOMLValue] = [:]) {
+    public init(name: String, folder: URL, run: [String], id: String? = nil, settings: [String: TOMLValue] = [:],
+        permissions: Set<Control.Permission>? = nil
+    ) {
         self.name = name
         self.folder = folder
         self.run = run
         self.id = id ?? name
         self.settings = settings
+        self.permissions = permissions
     }
 }
 
@@ -112,7 +122,20 @@ public struct FeatureFolder: Equatable, Sendable {
             for entry in file.entries where entry.path.hasPrefix("settings.") {
                 settings[String(entry.path.dropFirst("settings.".count))] = entry.value
             }
-            programs.append(FeatureProgram(name: name, folder: folder, run: run, id: id, settings: settings))
+            // What it is allowed (docs/extending.md, Permissions).
+            var permissions: Set<Control.Permission>?
+            if let said = file.entries.first(where: { $0.path == "permissions" })?.value {
+                switch Control.Permission.read(said) {
+                case let .success(read):
+                    permissions = read
+                case let .failure(wrong):
+                    problems.append(Problem(name: name, message: "feature.toml: \(wrong.message)"))
+                    continue
+                }
+            }
+            programs.append(FeatureProgram(
+                name: name, folder: folder, run: run, id: id, settings: settings, permissions: permissions
+            ))
         }
         return (programs, problems)
     }
@@ -363,7 +386,10 @@ public final class FeatureRunner: @unchecked Sendable {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = feature.program.run
         process.currentDirectoryURL = feature.program.folder
-        process.environment = environment.merging(["DRIFT_SOCKET": socket]) { _, ours in ours }
+        var told = environment.merging(["DRIFT_SOCKET": socket]) { _, ours in ours }
+        // Its own token, and never one drift itself was started with.
+        told[Control.tokenVariable] = feature.program.token
+        process.environment = told
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         // What it writes to its standard error is read as it comes, so
