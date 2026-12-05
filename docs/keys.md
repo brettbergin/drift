@@ -149,9 +149,9 @@ terminal split an editor.
 | `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out. Its second row starts the branch elsewhere: it lists every other branch, here and on remotes, to start from | |
 | `git.rename_branch` | Rename Branch...: list the branches here, the one checked out too; choosing one asks for its new name. git refuses a name there is already | |
 | `git.delete_branch` | Delete Branch...: list the branches here that are not checked out; choosing one deletes it. Asks first if it has commits that are on no other branch | |
-| `git.stash` | Stash Changes: put away what has changed in the files git knows, leaving them as the last commit has them | |
-| `git.stash_all` | Stash Changes and New Files: the same, and the files git does not know | |
-| `git.stash_pop` | Pop Stash...: list what is put away; choosing one brings it back and lets it go | |
+| `git.stash` | Stash Changes...: ask what to call it (nothing typed leaves that to git), and put away what has changed in the files git knows, leaving them as the last commit has them | |
+| `git.stash_all` | Stash Changes and New Files...: the same, and the files git does not know | |
+| `git.stash_pop` | Pop Stash...: list what is put away, each with how many files it holds and which; choosing one brings it back and lets it go | |
 | `git.stash_apply` | Apply Stash...: the same, and it stays put away too | |
 | `git.stash_drop` | Drop Stash...: list what is put away; choosing one lets it go without bringing it back. Asks first: it cannot be undone | |
 | `git.fetch` | Fetch: hear what the remote has, changing nothing here. The status line says "Fetching..." while it runs | |
