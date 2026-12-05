@@ -206,11 +206,14 @@ struct BreadcrumbBarTests {
         #expect(bar.frame.height == 22)
         #expect(bar.barHeight == 22)
         #expect(controller.grid.frame.maxY == bar.frame.minY, "the panes start under it")
-        #expect(controller.grid.frame.height == before.height - 22)
+        // The one file has its tab, so the row of tabs is over the bar.
+        #expect(!controller.tabBar.isHidden)
+        #expect(controller.tabBar.frame.minY == bar.frame.maxY)
+        #expect(controller.grid.frame.height == before.height - 22 - TabBarView.height)
         #expect(bar.frame.minX == controller.grid.frame.minX)
         #expect(bar.frame.maxX == controller.grid.frame.maxX)
 
-        // With a second tab, the tabs are above it.
+        // With a second tab, the tabs are still above it.
         try open("notes.md", at: 0, 0, in: controller)
         window.layoutIfNeeded()
         #expect(!controller.tabBar.isHidden)

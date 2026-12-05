@@ -1010,14 +1010,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Brings the tab bar up to date with the tabs: what each is
     /// called, which have unsaved changes, and which one is shown. The
-    /// bar is there only while there is more than one tab.
+    /// bar is there while there is a tab to close (see `TabBarRule`).
     private func reloadTabBar() {
         let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) })
         let current = currentTab
         tabBar.items = zip(tabs, titles).map { tab, title in
             TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab === current, isPreview: tab.isPreview)
         }
-        let shows = tabs.count > 1
+        let shows = TabBarRule.shows(
+            tabCount: tabs.count, onlyTabHasFile: tabs.first?.path != nil, isTransient: isTransient || isQuickEdit
+        )
         if tabBar.isHidden == shows {
             tabBar.isHidden = !shows
             tabBarHeight?.constant = shows ? tabBar.barHeight : 0
@@ -1270,12 +1272,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     @discardableResult
     public func close(_ tab: WindowTab) -> Bool {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return false }
+        var asked = false
+        if tabs.count == 1, !folders.isEmpty, !isTransient, !isQuickEdit, tab.path != nil {
+            // A window on a folder is on the folder, not on its one
+            // file: closing that leaves the window, on an empty
+            // document, as the Trash does.
+            guard mayClose(tab), let blank = try? EditorDocument.untitled(in: editorDocument.session) else { return false }
+            asked = true
+            open(blank)
+        }
         guard tabs.count > 1 else {
             guard let window, windowShouldClose(window) else { return false }
             window.close()
             return true
         }
-        guard mayClose(tab) else { return false }
+        guard asked || mayClose(tab) else { return false }
         let heir = index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
         for pane in grid.arrangement.panes where (grid.view(for: pane) as? EditorView)?.document.id == tab.id {
             show(heir, in: pane)
