@@ -92,7 +92,17 @@ extension EditorWindowController {
         }
         isAskingGitStatus = askGit({ git, done in try git.status(of: workspace, then: done) }) { [weak self, weak workspace] answer in
             // Not if the window has let go of the folder it asked about.
-            guard let self, let workspace, self.workspace === workspace else { return }
+            guard let self, let workspace else { return }
+            guard self.workspace === workspace else {
+                // Another of the window's folders came in front while
+                // it was out: that one is asked about instead.
+                if folders.contains(where: { $0 === workspace }) {
+                    isAskingGitStatus = false
+                    wantsGitStatusAgain = false
+                    refreshGit()
+                }
+                return
+            }
             gitStatusAnswered(answer)
         }
         if isAskingGitStatus { gitStatusAskings += 1 }
@@ -108,7 +118,7 @@ extension EditorWindowController {
             watchRepository(status.repository ? status.root : nil)
             worktreeRoot = status.repository && Git.isWorktree(status.root) ? status.root : nil
             changesPanel.show(status)
-            fileTree.marks = TreeMarks(gitStatus, folder: workspace?.root ?? "")
+            fileTree.marks = marksForTree(gitStatus)
             // The index may have moved: what each open file is
             // compared with is fetched again.
             for tab in tabs { trackForGit(tab.document) }

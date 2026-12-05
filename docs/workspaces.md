@@ -1,7 +1,7 @@
 # Several folders in one window: a plan
 
-Status: agreed 2026-12-05, not built yet. The three questions at the
-end were answered then (see "Settled").
+Status: agreed 2026-12-05; phase 1 built (see "Phases"). The three
+questions at the end were answered then (see "Settled").
 
 Today a drift window is on one folder or on none. Open Folder and Close
 Folder (`file.open_folder`, `file.close_folder`) change which folder
@@ -123,7 +123,11 @@ headless.
    per-document folder lookup, the tree's top rows, Add and Remove,
    reorder, session read and write, and `drift --add`. Everything else
    still uses the folder in front, so nothing breaks. This is the
-   largest phase.
+   largest phase. Built. Decided while building: a
+   folder that holds one of the window's is refused with a message,
+   not put in its place; top rows come back from a session open; a
+   file dragged from one folder of the window into another is copied;
+   `drift --add` goes through a new shell command, `app.add_folder`.
 2. **Lists across folders.** The engine's `workspaces` arguments, then
    Go to File, Go to Symbol, Find in Files, references with no server,
    and Run Task across folders.

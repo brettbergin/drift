@@ -35,9 +35,9 @@ public enum TreeMark: Sendable {
 /// say so. What git ignores is not marked.
 public struct TreeMarks: Sendable {
     /// The files that have changed, by their path in the tree.
-    private var files: [String: TreeMark] = [:]
+    var files: [String: TreeMark] = [:]
     /// The folders that hold changes, by their path in the tree.
-    private var folders: [String: TreeMark] = [:]
+    var folders: [String: TreeMark] = [:]
 
     /// No marks.
     public init() {}

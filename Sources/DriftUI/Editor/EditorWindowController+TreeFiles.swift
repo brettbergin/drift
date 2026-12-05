@@ -107,14 +107,34 @@ public struct TreeFileActions {
 }
 
 extension EditorWindowController {
-    /// The folder's files, to do things to. Nil with no folder.
-    private var files: TreeFiles? {
-        workspace.map { TreeFiles(root: $0.root, trash: treeFiles.trash) }
+    /// What a path in the tree is in: the files of its folder, to do
+    /// things to, its path from there, and the way back to the tree's
+    /// paths. Nil with no folder. In a tree of several folders each row
+    /// is of one of them (EditorWindowController+Folders.swift).
+    private struct Spot {
+        var files: TreeFiles
+        var folder: Workspace
+        var relative: String
+        /// The tree's path of a path from the folder.
+        var inTree: (String) -> String
+    }
+
+    private func spot(_ treePath: String) -> Spot? {
+        guard let (folder, index, relative) = treeSpot(treePath) else { return nil }
+        return Spot(
+            files: TreeFiles(root: folder.root, trash: treeFiles.trash), folder: folder, relative: relative,
+            inTree: { [weak self] path in self?.treePath(folder: index, path) ?? path }
+        )
     }
 
     /// Has the tree ask this window for what is asked of it.
     func listenToTree() {
         fileTree.root = workspace?.root
+        fileTree.wholePath = { [weak self] path in self?.wholePath(ofTreePath: path) }
+        fileTree.onRemoveRoot = { [weak self] key in
+            guard let self, let (index, _) = WindowFolders.split(key) else { return }
+            removeFolder(at: index)
+        }
         fileTree.onNewFile = { [weak self] folder in self?.newFile(in: folder) }
         fileTree.onNewFolder = { [weak self] folder in self?.newFolder(in: folder) }
         fileTree.onRename = { [weak self] entry, name, isNew in self?.rename(entry, to: name, isNew: isNew) }
@@ -197,18 +217,18 @@ extension EditorWindowController {
     /// Makes an empty file in `folder`, a path from the root, shows it
     /// in the tree, and asks its name there. Named, it opens.
     public func newFile(in folder: String) {
-        make(what: "make a file") { files in try files.newFile(in: folder) }
+        make(what: "make a file", in: folder) { files, folder in try files.newFile(in: folder) }
     }
 
     /// Makes a folder in `folder`, and asks its name in the tree.
     public func newFolder(in folder: String) {
-        make(what: "make a folder") { files in try files.newFolder(in: folder) }
+        make(what: "make a folder", in: folder) { files, folder in try files.newFolder(in: folder) }
     }
 
-    private func make(what: String, _ making: (TreeFiles) throws -> String) {
-        guard let files else { return }
+    private func make(what: String, in folder: String, _ making: (TreeFiles, String) throws -> String) {
+        guard let spot = spot(folder) else { return }
         do {
-            let path = try making(files)
+            let path = spot.inTree(try making(spot.files, spot.relative))
             showTree()
             reloadFolder()
             if let row = fileTree.tree.reveal(path) {
@@ -224,8 +244,7 @@ extension EditorWindowController {
     /// The tabs whose documents are on `path`, a path from the root,
     /// or on something in it.
     private func tabs(under path: String) -> [WindowTab] {
-        guard let workspace else { return [] }
-        let whole = workspace.path(of: path)
+        guard let whole = wholePath(ofTreePath: path) else { return [] }
         return tabs.filter { tab in
             guard let file = tab.path else { return false }
             return file == whole || file.hasPrefix(whole + "/")
@@ -238,9 +257,10 @@ extension EditorWindowController {
     /// open with changes that are not saved. Answers with what moved,
     /// or nil if nothing did.
     private func relocate(
-        to destination: String, what: String, _ change: (TreeFiles, _ replacing: Bool) throws -> TreeFiles.Change?
+        to destination: String, in spot: Spot, what: String,
+        _ change: (TreeFiles, _ replacing: Bool) throws -> TreeFiles.Change?
     ) -> TreeFiles.Change? {
-        guard let files else { return nil }
+        let files = spot.files
         do {
             do {
                 return try change(files, false)
@@ -267,17 +287,27 @@ extension EditorWindowController {
     /// Gives `entry` the name `name`. A file that was only just made
     /// (`isNew`) is then opened, whether or not the name was changed.
     public func rename(_ entry: Workspace.Entry, to name: String, isNew: Bool = false) {
+        guard let spot = spot(entry.path) else { return }
         let destination = TreeFiles.path(in: TreeFiles.folder(of: entry.path), named: name)
         let what = "rename \"\(entry.name)\""
-        let change = relocate(to: destination, what: what) { files, replacing in
-            try files.rename(entry.path, to: name, replacing: replacing)
+        let change = relocate(to: destination, in: spot, what: what) { files, replacing in
+            try files.rename(spot.relative, to: name, replacing: replacing)
         }
-        if let change { filesMoved(change) }
+        if let change { filesMoved(change, in: spot) }
         // Named, or left with the name it was made with.
-        let path = change?.to ?? entry.path
+        let path = change?.to ?? spot.relative
         if isNew, entry.kind == .file, change != nil || name == entry.name {
-            openFile(path)
+            openWhole(spot.folder.path(of: path), in: spot.folder)
             window?.makeFirstResponder(editor)
+        }
+    }
+
+    /// Opens the file at `whole`, a whole path, of `folder`, in a tab.
+    private func openWhole(_ whole: String, in folder: Workspace) {
+        do {
+            openInPlaceOfBlank(try EditorDocument.open(path: whole, in: folder.session))
+        } catch {
+            show(error, doing: "open \((whole as NSString).lastPathComponent) in")
         }
     }
 
@@ -300,7 +330,10 @@ extension EditorWindowController {
     /// are there already, that is asked about: once for one, and once
     /// for them all if there are several.
     public func drop(_ paths: [String], into folder: String) {
-        guard let workspace, let files else { return }
+        // A folder of the window's own, by its top row, changes place.
+        if reorderIfFolders(paths, droppedOn: folder) { return }
+        guard let spot = spot(folder) else { return }
+        let workspace = spot.folder, files = spot.files, into = spot.relative
         var last: String?
         var inTheWay: [InTheWay] = []
         for whole in paths {
@@ -310,13 +343,13 @@ extension EditorWindowController {
             if let path = workspace.relativePath(of: whole), !path.isEmpty {
                 what = "move \"\(name)\""
                 put = { [self] replacing in
-                    guard let change = try files.move(path, into: folder, replacing: replacing) else { return nil }
-                    filesMoved(change)
-                    return change.to
+                    guard let change = try files.move(path, into: into, replacing: replacing) else { return nil }
+                    filesMoved(change, in: spot)
+                    return spot.inTree(change.to)
                 }
             } else {
                 what = "copy \"\(name)\" in"
-                put = { replacing in try files.copyIn(whole, into: folder, replacing: replacing) }
+                put = { replacing in try spot.inTree(files.copyIn(whole, into: into, replacing: replacing)) }
             }
             do {
                 last = try put(false) ?? last
@@ -368,12 +401,12 @@ extension EditorWindowController {
     /// selects the copies in the tree. A copy is of the file as it is
     /// on disk, and is not opened.
     public func duplicate(_ entries: [Workspace.Entry]) {
-        guard let files else { return }
         let outer = TreeFiles.outermost(entries.map(\.path))
         var copies: [String] = []
         for path in outer {
+            guard let spot = spot(path) else { continue }
             do {
-                copies.append(try files.duplicate(path))
+                copies.append(spot.inTree(try spot.files.duplicate(spot.relative)))
             } catch {
                 say(error, doing: "duplicate \"\(TreeFiles.name(of: path))\"")
             }
@@ -386,20 +419,20 @@ extension EditorWindowController {
     /// Shows `entries` in Finder, or with none the folder itself.
     public func revealInFinder(_ entries: [Workspace.Entry]) {
         guard let workspace else { return }
-        let paths = entries.isEmpty ? [workspace.root] : entries.map { workspace.path(of: $0.path) }
+        let paths = entries.isEmpty ? [workspace.root] : entries.compactMap { wholePath(ofTreePath: $0.path) }
         treeFiles.reveal(paths.map { URL(fileURLWithPath: $0) })
     }
 
     /// What was at `change.from` is at `change.to`: the documents open
     /// on it follow, in this window and (through `onMoved`) in the
     /// others, and the tree shows it where it is.
-    private func filesMoved(_ change: TreeFiles.Change) {
-        guard let workspace else { return }
+    private func filesMoved(_ change: TreeFiles.Change, in spot: Spot) {
+        let workspace = spot.folder
         let before = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0.path) })
         let followed = (try? workspace.session.filesMoved(
             from: workspace.path(of: change.from), to: workspace.path(of: change.to)
         )) ?? []
-        fileTree.tree.moved(from: change.from, to: change.to)
+        fileTree.tree.moved(from: spot.inTree(change.from), to: spot.inTree(change.to))
         reloadFolder()
         // A document whose tab is in this window, told as one that
         // closed where it was and opened where it is.
@@ -456,7 +489,7 @@ extension EditorWindowController {
         let outer = Set(TreeFiles.outermost(entries.map(\.path)))
         var seen: Set<String> = []
         let going = entries.filter { outer.contains($0.path) && seen.insert($0.path).inserted }
-        guard let files, let first = going.first else { return }
+        guard workspace != nil, let first = going.first else { return }
         var open: [WindowTab] = []
         for entry in going {
             open += tabs(under: entry.path).filter { tab in !open.contains { $0 === tab } }
@@ -471,7 +504,16 @@ extension EditorWindowController {
         for entry in going {
             let onIt = tabs(under: entry.path)
             do {
-                try files.moveToTrash(entry.path)
+                guard let spot = spot(entry.path), !spot.relative.isEmpty else {
+                    // A folder of the window's own is taken out of the
+                    // window, not thrown away from here.
+                    tell(
+                        "drift did not move \"\(entry.name)\" to the Trash.",
+                        "It is a folder of this window. Remove Folder from Window takes it out of the window."
+                    )
+                    continue
+                }
+                try spot.files.moveToTrash(spot.relative)
                 gone += onIt
             } catch {
                 say(error, doing: "move \"\(entry.name)\" to the Trash")

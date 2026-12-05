@@ -61,6 +61,24 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     /// The folder the tree is of, by its whole path: what a dragged
     /// row's file is named with.
     public var root: String?
+    /// The whole path of a row's file, by its path in the tree, where
+    /// that is not simply the root's and the row's: in a tree of
+    /// several folders.
+    public var wholePath: ((String) -> String?)?
+    /// Whether the rows at the top are folders of the window, one each:
+    /// in a window with several. Their menus offer Remove Folder from
+    /// Window, and not what would change the folder itself on disk.
+    public var rootRows = false {
+        didSet { if rootRows != oldValue { needsDisplay = true } }
+    }
+    /// What is shown in grey after a top row's name, by its path: the
+    /// name of the folder it is in, when two have the same name.
+    public var rootDetails: [String: String] = [:] {
+        didSet { if rootDetails != oldValue { needsDisplay = true } }
+    }
+    /// Called with a top row's path when Remove Folder from Window is
+    /// chosen from its menu.
+    public var onRemoveRoot: ((String) -> Void)?
     /// Called to make a file, or a folder, in the folder at a path
     /// from the root.
     public var onNewFile: ((_ folder: String) -> Void)?
@@ -350,7 +368,14 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
         }
         add("New File", #selector(newFileChosen(_:)), folder)
         add("New Folder", #selector(newFolderChosen(_:)), folder)
-        if let index {
+        if let index, !several, rootRows, tree.rows[index].depth == 0 {
+            // A folder of the window: it is taken out of the window,
+            // not renamed, copied, or thrown away from here.
+            menu.addItem(.separator())
+            add("Reveal in Finder", #selector(revealChosen(_:)), [tree.rows[index].entry.path])
+            menu.addItem(.separator())
+            add("Remove Folder from Window", #selector(removeRootChosen(_:)), tree.rows[index].entry.path)
+        } else if let index {
             menu.addItem(.separator())
             if !several { add("Rename...", #selector(renameChosen(_:)), tree.rows[index].entry.path) }
             add("Duplicate", #selector(duplicateChosen(_:)), actedOn.map(\.path))
@@ -375,6 +400,10 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     @objc private func revealChosen(_ item: NSMenuItem) {
         let entries = entries(of: item)
         if !entries.isEmpty { onReveal?(entries) }
+    }
+
+    @objc private func removeRootChosen(_ item: NSMenuItem) {
+        if let path = item.representedObject as? String { onRemoveRoot?(path) }
     }
 
     @objc private func newFileChosen(_ item: NSMenuItem) {
@@ -547,9 +576,11 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     /// What is carried for row `index`: its file, by its address. Nil
     /// if there is no such row, or the tree does not know its folder.
     func pasteboardItem(forRow index: Int) -> NSPasteboardItem? {
-        guard let root, tree.rows.indices.contains(index) else { return nil }
+        guard tree.rows.indices.contains(index) else { return nil }
+        let path = tree.rows[index].entry.path
+        guard let whole = wholePath.map({ $0(path) }) ?? root.map({ $0 + "/" + path }) else { return nil }
         let item = NSPasteboardItem()
-        item.setString(URL(fileURLWithPath: root + "/" + tree.rows[index].entry.path).absoluteString, forType: .fileURL)
+        item.setString(URL(fileURLWithPath: whole).absoluteString, forType: .fileURL)
         return item
     }
 
@@ -682,9 +713,15 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
             }
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingMiddle
-            let name = NSAttributedString(string: row.entry.name, attributes: [
+            let name = NSMutableAttributedString(string: row.entry.name, attributes: [
                 .font: nameFont, .foregroundColor: color, .paragraphStyle: style,
             ])
+            // A top row whose name another has too: its folder's, in grey.
+            if rootRows, row.depth == 0, let detail = rootDetails[row.entry.path] {
+                name.append(NSAttributedString(string: " - " + detail, attributes: [
+                    .font: nameFont, .foregroundColor: theme.text.withAlphaComponent(0.45), .paragraphStyle: style,
+                ]))
+            }
             let height = name.size().height
             let start = x + 14 * scale
             // A changed row has a dot at its end, and its name gives it
