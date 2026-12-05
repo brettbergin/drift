@@ -81,6 +81,18 @@ extension EditorWindowController {
         if !asked { ended() }
     }
 
+    /// Puts up a question answered by typing, whose `model` shows what
+    /// would be done with what is typed. The model is kept for a test
+    /// to type into.
+    func askForWords(_ model: PaletteModel, placeholder: String) {
+        guard let window, palette == nil else { return }
+        gitNaming = model
+        let controller = PaletteController(model: model, theme: theme, placeholder: placeholder)
+        controller.onClose = { [weak self] in self?.palette = nil }
+        palette = controller
+        controller.show(over: window)
+    }
+
     // MARK: Branches
 
     /// Lists the branches other than the one checked out, here and on
@@ -132,18 +144,65 @@ extension EditorWindowController {
                     try git.createBranch(name, from: nil, switching: true, in: workspace, then: done)
                 }
             }
-            return [PaletteModel.Result(item: item, positions: [])]
+            let elsewhere = PaletteItem(title: "Create the branch \(name) from another start", detail: "choose where it starts") {
+                self?.chooseStart("Start \(name) from a branch") { start in
+                    self?.doGit("On a new branch, \(name), from \(start)") { git, done in
+                        try git.createBranch(name, from: start, switching: true, in: workspace, then: done)
+                    }
+                }
+            }
+            return [item, elsewhere].map { PaletteModel.Result(item: $0, positions: []) }
         }
     }
 
-    /// Asks for a name, makes a branch of it where the checkout is,
-    /// and checks it out.
+    /// Lists where something new could start: every branch, here and
+    /// on remotes, but the one checked out, which is where it starts
+    /// otherwise. Choosing one has `act` called with its name.
+    func chooseStart(_ placeholder: String, then act: @escaping (String) -> Void) {
+        guard let workspace else { return }
+        askGit({ git, done in try git.branches(in: workspace, then: done) }) { [weak self] answer in
+            self?.branchesAnswered(answer, placeholder: placeholder, remotes: true) { branch in act(branch.name) }
+        }
+    }
+
+    /// Lists the branches here, the one checked out too; choosing one
+    /// asks for its new name, and renames it.
+    @objc public func renameBranch(_: Any?) {
+        guard let workspace else { return }
+        askGit({ git, done in try git.branches(in: workspace, then: done) }) { [weak self] answer in
+            switch answer {
+            case let .failure(why):
+                self?.say(why.said)
+            case let .success(branches):
+                let items = branches.filter { !$0.remote }.map { branch in
+                    PaletteItem(title: branch.name, detail: branch.current ? "here   \(branch.subject)" : branch.subject) {
+                        self?.askForNewName(of: branch.name, in: workspace)
+                    }
+                }
+                self?.choose(items, placeholder: "Rename a branch", none: "There are no branches")
+            }
+        }
+    }
+
+    private func askForNewName(of old: String, in workspace: Workspace) {
+        let model = PaletteModel { [weak self] typed in
+            let name = typed.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return [] }
+            let item = PaletteItem(title: "Rename \(old) to \(name)", detail: "") {
+                self?.doGit("Renamed \(old) to \(name)") { git, done in
+                    try git.renameBranch(old, to: name, in: workspace, then: done)
+                }
+            }
+            return [PaletteModel.Result(item: item, positions: [])]
+        }
+        askForWords(model, placeholder: "Name \(old) anew")
+    }
+
+    /// Asks for a name, makes a branch of it where the checkout is or
+    /// where it is told to start, and checks it out.
     @objc public func newBranch(_: Any?) {
-        guard let window, palette == nil, let model = newBranchModel() else { return }
-        let controller = PaletteController(model: model, theme: theme, placeholder: "Name the new branch")
-        controller.onClose = { [weak self] in self?.palette = nil }
-        palette = controller
-        controller.show(over: window)
+        guard let model = newBranchModel() else { return }
+        askForWords(model, placeholder: "Name the new branch")
     }
 
     /// Lists the branches here that are not checked out; choosing one
@@ -162,19 +221,41 @@ extension EditorWindowController {
 
     // MARK: Stashes
 
-    /// Puts away what has changed in the files git knows.
+    /// Asks what to call what is put away, and puts away what has
+    /// changed in the files git knows.
     @objc public func stashChanges(_: Any?) {
-        stash(untracked: false)
+        askForStash(untracked: false)
     }
 
-    /// Puts away what has changed, and the files git does not know.
+    /// Asks what to call it, and puts away what has changed and the
+    /// files git does not know.
     @objc public func stashEverything(_: Any?) {
-        stash(untracked: true)
+        askForStash(untracked: true)
     }
 
-    private func stash(untracked: Bool) {
+    /// Puts the question the stash commands ask: one row, saying what
+    /// would be put away and as what. With nothing typed, git's own
+    /// words are used.
+    private func askForStash(untracked: Bool) {
+        guard workspace != nil, let status = gitStatus else { return }
+        let what = untracked ? "Stash what has changed and the new files" : "Stash what has changed"
+        let branch = status.head.branch ?? "(no branch)"
+        let model = PaletteModel { [weak self] typed in
+            let message = typed.trimmingCharacters(in: .whitespaces)
+            let item = PaletteItem(
+                title: message.isEmpty ? what : "\(what), as \"\(message)\"",
+                detail: message.isEmpty ? "in git's own words: WIP on \(branch)" : ""
+            ) {
+                self?.stash(untracked: untracked, message: message.isEmpty ? nil : message)
+            }
+            return [PaletteModel.Result(item: item, positions: [])]
+        }
+        askForWords(model, placeholder: "Say what is being put away, or leave it to git")
+    }
+
+    private func stash(untracked: Bool, message: String?) {
         guard let workspace else { return }
-        askGit({ git, done in try git.stash(message: nil, untracked: untracked, in: workspace, then: done) }) { [weak self] answer in
+        askGit({ git, done in try git.stash(message: message, untracked: untracked, in: workspace, then: done) }) { [weak self] answer in
             switch answer {
             case .success(true): self?.say("Stashed what had changed")
             case .success(false): self?.say("There is nothing to stash")
@@ -192,7 +273,7 @@ extension EditorWindowController {
                 self?.say(why.said)
             case let .success(stashes):
                 let items = stashes.map { stash in
-                    PaletteItem(title: stash.message, detail: stash.name) { act(stash, workspace) }
+                    PaletteItem(title: stash.message, detail: "\(stash.name)   \(stash.holds)") { act(stash, workspace) }
                 }
                 self?.choose(items, placeholder: placeholder, none: "Nothing is stashed")
             }

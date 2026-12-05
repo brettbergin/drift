@@ -359,3 +359,63 @@ fn what_was_found_of_older_text_is_not_taken_for_news_of_the_text_as_it_is() {
     assert_eq!(changes(&mut engine, doc), vec![change("added", 0, 2, 0, 0)]);
     let _: Value = run(&mut engine, "git.poll", json!({}));
 }
+
+/// When git is turned off a document is no longer kept compared: its
+/// marks go at once, and a fetching of the index's text that was out
+/// when it was let go does not bring them back.
+#[test]
+fn a_document_let_go_of_loses_its_marks_and_is_not_tracked_again_by_what_was_out() {
+    let fixture = Fixture::new();
+    fixture.write("f.txt", &with_line(&twenty(), 2, "line two"));
+    let (mut engine, workspace) = fixture.engine();
+    let doc = tracked(&fixture, &mut engine, workspace, "f.txt");
+    assert_eq!(marks(&engine, doc)[1], CHANGE_MODIFIED);
+
+    // Asked again, and let go of before the answer is taken in.
+    let out = run(
+        &mut engine,
+        "git.track",
+        json!({"workspace": workspace, "doc": doc}),
+    )["request"]
+        .as_u64()
+        .expect("a request");
+    assert_eq!(
+        run(&mut engine, "git.untrack", json!({"doc": doc})),
+        json!({})
+    );
+    assert_eq!(marks(&engine, doc)[1], CHANGE_NONE, "gone at once");
+    let lines = run(&mut engine, "git.lines", json!({"doc": doc}));
+    assert_eq!(lines["tracked"], false);
+    assert_eq!(lines["changes"], json!([]));
+    run(
+        &mut engine,
+        "git.wait",
+        json!({"request": out, "timeout_ms": 30_000}),
+    );
+    assert_eq!(
+        run(&mut engine, "git.lines", json!({"doc": doc}))["tracked"],
+        false,
+        "what was out is not taken for a tracking"
+    );
+    // Typed into, it is not compared.
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"doc": doc, "text": "typed\n"}),
+    );
+    run(&mut engine, "git.poll", json!({}));
+    assert_eq!(marks(&engine, doc)[0], CHANGE_NONE);
+
+    // Tracked again, it is marked again.
+    let again = ask(
+        &mut engine,
+        "git.track",
+        json!({"workspace": workspace, "doc": doc}),
+    );
+    assert_eq!(again, json!({"tracked": true}));
+    compared(&mut engine, doc);
+    assert_eq!(marks(&engine, doc)[0], CHANGE_ADDED);
+    // And a document that is not open cannot be let go of.
+    let refused = engine.run("git.untrack", json!({"doc": 999})).unwrap_err();
+    assert_eq!(refused.code, "no_such_document");
+}
