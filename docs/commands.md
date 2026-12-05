@@ -684,7 +684,7 @@ Flows Found So Far: How a look is getting on; and, once it is done, what it foun
 
 - Access: `read`
 - Changes: nothing
-- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), the `paths` found, whether they were `truncated`, and `problems`.
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, whether they were `truncated`, and `problems`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -713,6 +713,7 @@ Look for Flows in a Folder: Sets a look through a folder going. Whatever look th
 | `calls.to.path` | string | yes | The file, by its whole path or its path from the folder's root. |
 | `calls.to.line` | number | yes | The line, from 0. |
 | `calls.to.column` | number | yes | The column. |
+| `tests` | boolean |  | Whether the files each language's pack calls tests are looked through. Left out, as the folder's own `.drift/flow.toml` says (`tests = true`), and if it says nothing, they are not. |
 
 ### `flow.wait`
 

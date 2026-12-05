@@ -119,6 +119,27 @@ named; 0.9 for a function written inside another; and a hop that
 hands back is trusted 0.7 as much as the call it goes back up. A
 path's trust is its hops' multiplied.
 
+## Tests are left out
+
+A look reads a folder's program, not its tests. A file its language's
+pack calls a test (`[tests]` in the pack's `language.toml`,
+docs/packs.md: Go's `*_test.go`, Python's `test_*.py` and `tests/`,
+JavaScript's `*.test.js` and `__tests__/`, Rust's `tests/`, and so
+on) is not read for sources, for hops, or for sinks, so a path that
+would go through one is not found. The panel says how many were left
+out: "2 paths, in 40 files, 3 test files left out". Rust's tests
+written inside a file (`#[cfg(test)]`) are part of the file and are
+read with it.
+
+To look through them too, say so in the folder's own rules:
+
+```toml
+tests = true
+```
+
+`flow.start` takes `tests` as well, which goes over what the folder
+says for that one look.
+
 ## Bounds
 
 | Bound       | Usual | What it limits                                         |
@@ -208,6 +229,7 @@ Read over the packs' each time a look starts.
 
 ```toml
 disable = ["Template rendering"]   # switch rules off, by name
+tests = true                       # look through test files too
 
 [[sink]]
 name = "Our own shell"
@@ -252,8 +274,8 @@ with the line that ties it there.
 
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
-| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
-| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before |
+| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls`, `tests` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, tests_left_out, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `tests_left_out` how many test files were not read |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
 | `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |

@@ -24,3 +24,8 @@ install = "xcode-select --install"
 source = "https://github.com/alex-pinkus/tree-sitter-swift"
 # 0.7.4-with-generated-files: the tag that carries the generated parser
 rev = "82bb3a533e0801fd2bbaa11dc49676e10bf41948"
+
+# Which files are tests and not the program: flow leaves them out
+# (docs/packs.md).
+[tests]
+folders = ["Tests"]

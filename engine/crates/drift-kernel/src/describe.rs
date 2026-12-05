@@ -1353,7 +1353,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The look, by the number `flow.start` gave it.",
         )],
-        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), the `paths` found, whether they were `truncated`, and `problems`.",
+        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, whether they were `truncated`, and `problems`.",
     },
     Described {
         name: "flow.start",
@@ -1379,6 +1379,11 @@ const ALL: &[Described] = &[
             ),
             opt("limit", NUMBER, "The most paths kept in all."),
             opt("calls", ARRAY, "What a language server said calls reach, to follow besides what drift reads for itself.").of(CALL),
+            opt(
+                "tests",
+                BOOLEAN,
+                "Whether the files each language's pack calls tests are looked through. Left out, as the folder's own `.drift/flow.toml` says (`tests = true`), and if it says nothing, they are not.",
+            ),
         ],
         result: "`{flow, listing}`: the look's number, and whether the folder was still being listed.",
     },

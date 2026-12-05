@@ -114,6 +114,8 @@ pub struct Pack {
     /// The kinds of project it declares: what marks one, and what one
     /// can run.
     pub projects: Vec<ProjectKind>,
+    /// Which of its files are tests.
+    pub tests: Tests,
     /// Its grammar. A pack without one still names its files and
     /// comments; its text gets the generic colors.
     pub grammar: Option<Grammar>,
@@ -256,6 +258,18 @@ impl ProjectKind {
     }
 }
 
+/// Which of a language's files are its tests, and not its program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tests {
+    /// Whole file names, `*` standing for any run of characters:
+    /// `*_test.go`.
+    pub files: Vec<String>,
+    /// Folders every file under which is a test, by name: any folder
+    /// on a file's way of that name, or for `src/test` a run of
+    /// folders so named.
+    pub folders: Vec<String>,
+}
+
 /// How to tell a file is in a language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detect {
@@ -309,7 +323,71 @@ struct PackFile {
     lsp: LspFile,
     #[serde(default)]
     project: Vec<ProjectKind>,
+    #[serde(default)]
+    tests: TestsFile,
     grammar: Option<GrammarFile>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestsFile {
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    folders: Vec<String>,
+}
+
+impl TestsFile {
+    /// What it says, if every name in it can be matched against a
+    /// file's path.
+    fn checked(self) -> Result<Tests, String> {
+        for name in &self.files {
+            if name.is_empty() {
+                return Err("tests: a file's name is empty".to_string());
+            }
+            if name.contains('/') {
+                return Err(format!(
+                    "tests: {name:?} is a file's name, which has no `/` in it"
+                ));
+            }
+        }
+        for folders in &self.folders {
+            let names = folders
+                .split('/')
+                .all(|name| !name.is_empty() && name != "." && name != ".." && !name.contains('*'));
+            if !names {
+                return Err(format!(
+                    "tests: {folders:?} is not folders' names with `/` between"
+                ));
+            }
+        }
+        Ok(Tests {
+            files: self.files,
+            folders: self.folders,
+        })
+    }
+}
+
+/// Whether `name` is what `pattern` says, `*` in it standing for any
+/// run of characters, none included.
+fn matches(pattern: &str, name: &str) -> bool {
+    let mut pieces = pattern.split('*');
+    let first = pieces.next().unwrap_or_default();
+    let Some(mut rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    let pieces: Vec<&str> = pieces.collect();
+    let Some((last, middle)) = pieces.split_last() else {
+        // No `*`: the whole of it.
+        return rest.is_empty();
+    };
+    for piece in middle {
+        match rest.find(piece) {
+            Some(at) => rest = &rest[at + piece.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
 }
 
 #[derive(Default, Deserialize)]
@@ -406,6 +484,26 @@ struct GrammarFile {
 }
 
 impl Pack {
+    /// Whether the file at `path`, from a folder's root with `/`
+    /// between its parts, is one of the language's tests.
+    #[must_use]
+    pub fn is_test(&self, path: &str) -> bool {
+        let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+        let Some((name, folders)) = parts.split_last() else {
+            return false;
+        };
+        self.tests
+            .files
+            .iter()
+            .any(|pattern| matches(pattern, name))
+            || self.tests.folders.iter().any(|run| {
+                let run: Vec<&str> = run.split('/').collect();
+                folders
+                    .windows(run.len())
+                    .any(|these| these == run.as_slice())
+            })
+    }
+
     /// Every name text can call the language by, each once: its own,
     /// then its aliases, its modes, its extensions, and the programs a
     /// `#!` line can run it with.
@@ -549,6 +647,7 @@ impl Pack {
         if let Some(problem) = file.project.iter().find_map(ProjectKind::problem) {
             return Err(problem);
         }
+        let tests = file.tests.checked()?;
         Ok(Self {
             title,
             hidden: file.hidden,
@@ -593,6 +692,7 @@ impl Pack {
             types,
             lsp,
             projects: file.project,
+            tests,
             grammar: file.grammar.map(|grammar| Grammar {
                 symbol: grammar
                     .symbol

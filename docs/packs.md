@@ -42,6 +42,10 @@ block = ["/*", "*/"]
 [indent]
 after = [":"]            # a line ending in this indents the next
 
+[tests]
+files = ["test_*.py"]    # which files are tests: flow leaves them out
+folders = ["tests"]
+
 [types]
 known = ["public.python-script"]      # what macOS calls these files
 
@@ -65,6 +69,42 @@ another pack brings in.
 `make grammars` fetches exactly `rev`, checks that is what it got, and
 builds `src/parser.c` and `src/scanner.c`. The repository must carry
 the generated parser; a C++ scanner is not built.
+
+## Its tests
+
+`[tests]` says which of the language's files are its tests and not its
+program. Flow leaves them out (`docs/flow.md`).
+
+```toml
+[tests]
+files = ["test_*.py", "*_test.py", "conftest.py"]   # whole names
+folders = ["tests", "src/test"]                     # folders' names
+```
+
+A name in `files` is a file's whole name, `*` standing for any run of
+characters; it has no `/` in it. A name in `folders` makes a test of
+every file of the language under a folder of that name, at any depth;
+with a `/` in it, under such a run of folders (`src/test` is
+`app/src/test/...`, not `src/main/test/...`). Names are matched against
+the path from the folder's root, in the case they are written in. Both
+are optional; a pack with no convention for its tests says none. Only a
+file of the pack's own language is its test: Python's `tests` is not a
+Go file's.
+
+What the packs say:
+
+| Pack                              | Files                          | Folders          |
+|-----------------------------------|--------------------------------|------------------|
+| Go                                | `*_test.go`                    | `testdata`       |
+| Python                            | `test_*.py`, `*_test.py`, `conftest.py` | `tests` |
+| JavaScript, TypeScript, TSX       | `*.test.*`, `*.spec.*`         | `__tests__`      |
+| Rust                              |                                | `tests`          |
+| C                                 |                                | `test`, `tests`  |
+| Swift                             |                                | `Tests`          |
+| Bash                              |                                | `test`, `tests`  |
+
+Rust's tests written inside a file (`#[cfg(test)] mod tests`) are part
+of that file, and are read with it.
 
 ## What macOS calls its files
 

@@ -101,6 +101,8 @@ struct CatalogFile {
 struct ProjectFile {
     #[serde(default)]
     disable: Vec<String>,
+    #[serde(default)]
+    tests: bool,
     #[serde(default, rename = "source")]
     sources: Vec<ProjectRuleFile>,
     #[serde(default, rename = "sink")]
@@ -198,6 +200,8 @@ type ProjectRule = (Option<String>, Rule);
 pub struct Project {
     /// The names of the rules, a pack's or its own, it switches off.
     disable: Vec<String>,
+    /// Whether its languages' test files are looked through.
+    tests: bool,
     sources: Vec<ProjectRule>,
     sinks: Vec<ProjectRule>,
 }
@@ -235,9 +239,17 @@ impl Project {
         };
         Ok(Self {
             disable: file.disable,
+            tests: file.tests,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
         })
+    }
+
+    /// Whether the folder's tests are looked through: its languages'
+    /// test files, which are otherwise left out.
+    #[must_use]
+    pub fn tests(&self) -> bool {
+        self.tests
     }
 
     /// `catalog`, which is `language`'s, with this project's rules for

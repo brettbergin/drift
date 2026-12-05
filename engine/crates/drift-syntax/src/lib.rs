@@ -11,7 +11,7 @@ pub mod types;
 pub use generic::Fold;
 pub use pack::{
     Comment, Detect, Grammar, Indent, Lsp, Pack, Packs, ProjectKind, ProjectTask, Queries,
-    START_BYTES, Server, TypeDeclaration, Types, read_start,
+    START_BYTES, Server, Tests, TypeDeclaration, Types, read_start,
 };
 pub use role::Role;
 pub use syntax::{Found, Language, Languages, Pattern, Span, Symbol, Syntax, parse_apart};

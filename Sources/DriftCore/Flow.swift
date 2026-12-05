@@ -418,9 +418,13 @@ extension Flow {
         public var truncated: Bool
         /// What was wrong with a catalog or the folder's own rules.
         public var problems: [String]
+        /// How many files were left out because their language calls
+        /// them tests. Nil from an engine that does not say.
+        public var testsLeftOut: Int?
 
         public init(
-            done: Bool, cancelled: Bool, files: Int, read: Int, paths: [Path], truncated: Bool, problems: [String]
+            done: Bool, cancelled: Bool, files: Int, read: Int, paths: [Path], truncated: Bool, problems: [String],
+            testsLeftOut: Int? = nil
         ) {
             self.done = done
             self.cancelled = cancelled
@@ -429,6 +433,7 @@ extension Flow {
             self.paths = paths
             self.truncated = truncated
             self.problems = problems
+            self.testsLeftOut = testsLeftOut
         }
     }
 
