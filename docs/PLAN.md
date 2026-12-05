@@ -425,9 +425,12 @@ with nothing to do: a gigabyte is searched whole in a tenth of a
 second, so there is no index to keep current. The files are read, not
 mapped: a file is only looked at once per search, and what is open and
 unsaved is searched as it is in the editor. What is being looked for
-is one highlight for the whole engine (slot 0) and the pins are eight
-more (slots 1 to 8), each a kind of mark a viewport's lines carry, so
-every pane of every window draws them from the same place.
+(slot 0) is kept by scope: each window looks as a scope of its own,
+and its panes draw only that scope's (`drift_viewport_for`). The pins
+are eight more (slots 1 to 8), everyone's. Each is a kind of mark a
+viewport's lines carry, so every pane draws them from the same place.
+A match runs across lines only when the pattern says where a line
+ends: a line break in the text, or `\n` in a regular expression.
 
 ### 7.6 Navigation and LSP (M7)
 
@@ -1289,18 +1292,36 @@ Done, each with tests written first:
   search panel what that is looking for, stays picked out in every
   file in a color of its own, eight at once. Each has a chip in the
   status line; clicking it lets go of the pin.
+- Each window its own: what a window's find bar or search panel looks
+  for is picked out in that window's panes and no other's. In a
+  window the two keep their own; the one used last is picked out
+  (stepping through the bar's matches is using it), and putting it
+  away brings back the other's.
+- Find in Selection (Cmd+Option+L, or the switch on the find bar):
+  the bar finds, replaces, and picks out only in what was selected
+  when it was turned on, which follows the edits. With nothing
+  selected it stays off.
+- Across lines: a pattern that says where a line ends, a line break
+  pasted into the field (or typed with Option-Return), or `\n` in a
+  regular expression, matches across lines: in the find bar, on
+  screen, and in the search of a folder and its replace, within `make
+  bench`'s limits. A result across lines is listed on its first line
+  and shown selected whole. `\s` and the like keep to one line.
 
 Still owed:
 - **Pins do not outlive the app.** The session does not record them,
   nor which of the tree and the search panel a window showed.
-- **One thing is looked for at a time, in the whole app.** The find
-  bar and the search panel, in any window, share one highlight: the
-  one typed in last has it.
 - **A replace across files cannot be undone from drift**, only by git
   or by hand, and it is all of the results or none: a result or a file
   cannot be left out of it, except by a glob.
-- **A match never crosses lines**, in a document or across a folder,
-  and a find cannot be kept to the selection.
+- **Find in Selection is plain.** What it keeps to is not shaded, and
+  it stays with the document it was turned on in: in another, the bar
+  finds nothing until it is turned off and on again.
+- **A match across lines has edges.** On screen it is marked only if
+  it starts less than 64 KB above what is shown. A folder's files are
+  searched as they are on disk, so in a file with Windows line endings
+  `\n` does not match (`\r\n` does); a document is searched with them
+  as `\n`.
 - **Results go stale.** They are as the files were when the search
   ran, until what is asked for changes; there is no history of
   searches.
