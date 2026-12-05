@@ -29,12 +29,13 @@ extension EditorWindowController {
 
     // MARK: Looking
 
-    /// Sets a look through the folder going, calling off whatever look
-    /// there was. Whether it could be. `byItself` is whether nobody
-    /// asked for it: the folder changed.
+    /// Sets a look through `folder` going (the folder in front, if
+    /// none is said), calling off whatever look there was. Whether it
+    /// could be. `byItself` is whether nobody asked for it: the folder
+    /// changed.
     @discardableResult
-    private func lookForFlows(byItself: Bool = false) -> Bool {
-        guard let workspace else { return false }
+    private func lookForFlows(byItself: Bool = false, in folder: Workspace? = nil) -> Bool {
+        guard let workspace = folder ?? workspace else { return false }
         flowTimer?.invalidate()
         flowTimer = nil
         // It reads the folder as it is now: nothing that changed
@@ -50,6 +51,11 @@ extension EditorWindowController {
             return false
         }
         flowLooks += 1
+        flowFolder = workspace
+        // In a window of several, the panel says which folder it is.
+        flowPanel.folderName = folders.firstIndex { $0 === workspace }.flatMap { index in
+            folders.count > 1 ? WindowFolders.labels(for: folders.map(\.root))[index].text : nil
+        }
         flowShown = false
         pollFlows()
         return true
@@ -108,7 +114,7 @@ extension EditorWindowController {
     /// through again in a moment, once for however much changes
     /// together. What is listed is then as the folder is.
     func flowsMayHaveChanged(at now: Date = Date()) {
-        guard workspace != nil, flowLook != nil else { return }
+        guard flowFolder != nil, flowLook != nil else { return }
         flowRefresh.changed(at: now)
         scheduleFlowRefresh()
     }
@@ -135,7 +141,7 @@ extension EditorWindowController {
             return
         }
         if flowRefresh.take(at: now, looking: isLookingForFlows) {
-            lookForFlows(byItself: true)
+            lookForFlows(byItself: true, in: flowFolder)
         } else {
             scheduleFlowRefresh()
         }
@@ -187,6 +193,8 @@ extension EditorWindowController {
     func forgetFlows() {
         stopFlows()
         flowLook = nil
+        flowFolder = nil
+        flowPanel.folderName = nil
         flowFound = nil
         flowShown = false
         flowRefresh.forget()
@@ -207,9 +215,10 @@ extension EditorWindowController {
 
     /// Looks again, if a look has been made: for when the rules that
     /// were looked by have changed, so that what was found is no
-    /// longer what there is to find.
+    /// longer what there is to find. The rules changed are the folder
+    /// in front's: another folder's look was not made by them.
     func lookAgainForFlows() {
-        if flowLook != nil { lookForFlows() }
+        if flowLook != nil, let flowFolder, flowFolder === workspace { lookForFlows(in: flowFolder) }
     }
 
     // MARK: Walking a path
@@ -220,15 +229,19 @@ extension EditorWindowController {
         go(toFile: step.file, at: step.at.start, takingTheKeyboard: takingTheKeyboard)
     }
 
-    /// Opens the file at `path` from the folder's root and puts the
-    /// caret at `position`.
+    /// Opens the file at `path` from the root of the folder the look
+    /// was made in, and puts the caret at `position`.
     private func go(toFile path: String, at position: TextPosition, takingTheKeyboard: Bool) {
-        guard let workspace else { return }
+        guard let folder = flowFolder else { return }
         let had = window?.firstResponder
         if takingTheKeyboard { recordJump() }
-        openFile(path)
+        do {
+            openInPlaceOfBlank(try EditorDocument.open(path: folder.path(of: path), in: folder.session))
+        } catch {
+            show(error, doing: "open \((path as NSString).lastPathComponent) in")
+        }
         let front = (try? editorDocument.info())?.path
-        guard front.flatMap(workspace.relativePath(of:)) == path else { return }
+        guard front.flatMap(folder.relativePath(of:)) == path else { return }
         goTo(position)
         window?.makeFirstResponder(takingTheKeyboard ? editor : had)
     }
@@ -259,8 +272,10 @@ extension EditorWindowController {
     /// folder.
     func updateFlowMarks() {
         let list = flowPanel.list.flows
-        let marking = workspace != nil && !flowPanel.isHidden && list.open != nil
-        let state = FlowMarksState(path: marking ? list.open.map { list.paths[$0] } : nil, documents: tabs.map(\.id))
+        let marking = flowFolder != nil && !flowPanel.isHidden && list.open != nil
+        let state = FlowMarksState(
+            path: marking ? list.open.map { list.paths[$0] } : nil, folder: flowFolder?.root, documents: tabs.map(\.id)
+        )
         if state != flowMarksState {
             flowMarksState = state
             markFlow(marking ? list : FlowList())
@@ -291,7 +306,9 @@ extension EditorWindowController {
         for tab in tabs {
             let document = tab.document
             let info = try? document.info()
-            let file = info?.path.flatMap { workspace?.relativePath(of: $0) }
+            // A file of the folder the look was made in: another
+            // folder's file of the same path is not the one meant.
+            let file = info?.path.flatMap { flowFolder?.relativePath(of: $0) }
             // What was found may be of a file that is shorter now.
             let lines = file.map { file in
                 FlowMarks.lines(of: list, in: file).filter { $0.line < (info?.lines ?? 0) }.map { line in
@@ -352,7 +369,7 @@ extension EditorWindowController {
             // Having looked before, look again by the new rule: what
             // was found is no longer what there is to find. Said
             // after, so that it is this that is read.
-            if marked.changed, flowLook != nil { lookForFlows() }
+            if marked.changed { lookAgainForFlows() }
             say(marked.changed ? "Marked \(name) as a \(what.rawValue)" : "\(name) is marked as a \(what.rawValue) already")
         } catch {
             say("\(name) could not be marked: \(error)")
@@ -455,10 +472,12 @@ extension EditorWindowController {
     }
 }
 
-/// What the open path was last marked from: the path, if one was, and
-/// the documents the window had. Marked again when either changes.
+/// What the open path was last marked from: the path, if one was, the
+/// folder it is of, and the documents the window had. Marked again when either changes.
 struct FlowMarksState: Equatable {
     var path: Flow.Path?
+    /// The root of the folder the look was made in.
+    var folder: String?
     var documents: [DocumentID]
 }
 

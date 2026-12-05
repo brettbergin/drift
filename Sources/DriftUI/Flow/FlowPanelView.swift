@@ -313,6 +313,10 @@ public final class FlowPanelView: NSView {
     public let list: FlowListView
     private let scroll = NSScrollView()
 
+    /// The folder looked through, in a window of several, which the
+    /// panel names; nil in a window of one.
+    var folderName: String?
+
     /// What the panel says before anything has been looked for.
     static let before = "Find Flows looks through this folder"
 
@@ -407,7 +411,8 @@ public final class FlowPanelView: NSView {
     /// Shows how a look is getting on; and, once it is done, what it
     /// found.
     func show(_ progress: Flow.Progress) {
-        summaryLabel.stringValue = Self.summary(of: progress)
+        let summary = Self.summary(of: progress)
+        summaryLabel.stringValue = folderName.map { "In \($0): \(summary)" } ?? summary
         if progress.done { list.flows.update(progress.paths) }
     }
 }

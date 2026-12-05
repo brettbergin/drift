@@ -313,6 +313,8 @@ extension EditorWindowController {
             for entry in there { stop(entry) }
         }
         let hadKeyboard = keyboardIsInSide
+        // What flow found there goes with it.
+        if folders[index] === flowFolder { forgetFlows() }
         var now = treeOpenNow()
         now.open.remove(at: index)
         now.closed = Set(now.closed.compactMap { $0 == index ? nil : ($0 > index ? $0 - 1 : $0) })

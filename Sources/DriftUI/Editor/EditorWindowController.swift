@@ -233,6 +233,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The look through the folder that is under way, or the last
     /// that was.
     var flowLook: FlowLook?
+    /// The folder the look was made in: in a window of several, what
+    /// it found is that folder's, whichever is in front.
+    weak var flowFolder: Workspace?
     /// What the last look that finished found. Nil until one has.
     public internal(set) var flowFound: Flow.Progress?
     /// How many looks this window has started.

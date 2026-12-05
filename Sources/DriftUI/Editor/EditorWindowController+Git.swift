@@ -75,7 +75,16 @@ extension EditorWindowController {
             guard let self, let place = gitPlace(of: row) else { return }
             discard(row.path, staged: row.section == .staged, in: place)
         }
-        list.onShowChanges = { [weak self] row in self?.showChanges(of: row.path) }
+        list.onShowChanges = { [weak self] row in
+            guard let self else { return }
+            // The views of a file's changes are of the repository in
+            // front's files.
+            guard gitPlace(of: row)?.status.root == gitStatus?.root else {
+                say("Open \(row.name) to see its changes: they are of the repository of the file in front")
+                return
+            }
+            showChanges(of: row.path)
+        }
         list.onLeave = leave
     }
 
