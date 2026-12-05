@@ -1321,7 +1321,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The look, by the number `flow.start` gave it.",
         )],
-        result: "Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, the `paths` found, whether they were `truncated`, and `problems`.",
+        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), the `paths` found, whether they were `truncated`, and `problems`.",
     },
     Described {
         name: "flow.start",

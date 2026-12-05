@@ -670,7 +670,7 @@ Flows Found So Far: How a look is getting on; and, once it is done, what it foun
 
 - Access: `read`
 - Changes: nothing
-- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, the `paths` found, whether they were `truncated`, and `problems`.
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), the `paths` found, whether they were `truncated`, and `problems`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
