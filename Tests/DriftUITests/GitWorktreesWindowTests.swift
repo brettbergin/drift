@@ -300,7 +300,7 @@ struct GitWorktreesWindowTests {
         #expect(!kept.showedAList, "an empty list is not put up")
     }
 
-    @Test("Lock Worktree and Unlock Worktree list the worktrees that can be; a locked one is not removed")
+    @Test("Lock Worktree and Unlock Worktree list the worktrees that can be; a locked one is asked about before it is removed")
     func locking() throws {
         let (controller, folder) = try window { folder in
             try add(folder, "side")
@@ -332,11 +332,16 @@ struct GitWorktreesWindowTests {
         #expect(try choices(controller) { $0.lockWorktree(nil) }.isEmpty, "it is locked already")
         #expect(controller.statusText.hasPrefix("There is no worktree to lock   "), "\(controller.statusText)")
 
-        // git will not remove a locked one, and its reason is said.
+        // A locked one is asked about first, with why it was locked,
+        // and is left alone when the answer is no.
+        folder.agree = false
         try choices(controller) { $0.removeWorktree(nil) }.first?.run()
         try settle(controller)
-        #expect(exists(beside(folder, "side")))
-        #expect(controller.statusText.hasPrefix("cannot remove a locked working tree"), "\(controller.statusText)")
+        #expect(folder.questions.map(\.message) == ["Remove the worktree at \(beside(folder, "side"))?"])
+        #expect(folder.questions.first?.detail.hasPrefix("It is locked: on a stick.") == true)
+        #expect(exists(beside(folder, "side")), "refused: it is still there")
+        #expect(try isLocked())
+        folder.agree = true
 
         let toUnlock = try choices(controller) { $0.unlockWorktree(nil) }
         #expect(toUnlock.map(\.title) == ["repo-side"])

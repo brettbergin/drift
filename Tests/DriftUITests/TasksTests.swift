@@ -46,10 +46,11 @@ struct TasksTests {
         items[index].run()
     }
 
-    /// Waits for `done`, for as long as 30 s: a busy machine can take
+    /// Waits for `done`, for as long as two minutes: a busy machine can take
     /// seconds to start a shell, and a quiet one returns at once.
     private func wait(until done: () -> Bool) async throws {
-        for _ in 0..<3000 where !done() {
+        let deadline = Date().addingTimeInterval(120)
+        while !done(), Date() < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
     }
@@ -109,7 +110,7 @@ struct TasksTests {
     @Test("A task's tab closes without asking, stops the task, and is not part of the session")
     func closing() async throws {
         let (controller, folder) = try window([
-            "Makefile": "slow:\n\t@echo started; sleep 30\n",
+            "Makefile": "slow:\n\t@echo started; sleep 600\n",
             "notes.txt": "x\n",
         ])
         controller.openFile("notes.txt")
@@ -127,7 +128,7 @@ struct TasksTests {
 
     @Test("Stop Task ends the task and says so")
     func stopping() async throws {
-        let (controller, folder) = try window(["Makefile": "slow:\n\t@echo started; sleep 30\n"])
+        let (controller, folder) = try window(["Makefile": "slow:\n\t@echo started; sleep 600\n"])
         _ = folder
         try run(0, in: controller)
         try await wait { (try? shown(controller))?.contains("started") == true }
@@ -140,9 +141,9 @@ struct TasksTests {
     @Test("A task's tab moved to another window goes on showing what the task prints, there")
     func moved() async throws {
         let (controller, folder) = try window([
-            // Long enough to still be running when the tab is moved,
-            // however slowly a busy machine gets there.
-            "Makefile": "slow:\n\t@echo started; sleep 3; echo later\n",
+            // It waits to be told to go on, so it is still running when
+            // the tab is moved however slowly a busy machine gets there.
+            "Makefile": "slow:\n\t@echo started; while [ ! -f go ]; do sleep 0.1; done; echo later\n",
             "notes.txt": "x\n",
         ])
         controller.openFile("notes.txt")
@@ -156,6 +157,7 @@ struct TasksTests {
         controller.move(tab, to: other, at: 1)
         #expect(!controller.isRunningTask)
         #expect(other.isRunningTask, "the task went with its tab")
+        try Data().write(to: URL(fileURLWithPath: folder!.path + "/go"))
         try await wait { other.isRunningTask == false }
         #expect(try shown(other) == "$ make slow\nstarted\nlater\n\n[finished]\n")
         #expect(controller.tabs.map(\.title) == ["notes.txt"])
@@ -296,7 +298,7 @@ struct TasksTests {
     @Test("Control-D ends the task's input; Control-C interrupts it")
     func controlKeys() async throws {
         let (controller, folder) = try window([
-            "Makefile": "echo:\n\t@cat; echo done\n\nslow:\n\t@echo started; sleep 30\n",
+            "Makefile": "echo:\n\t@cat; echo done\n\nslow:\n\t@echo started; sleep 600\n",
         ])
         _ = folder
         try run(0, in: controller)

@@ -324,7 +324,12 @@ told when it rests on the dot, and may be left out; `color` is one of
 - **A file read again from disk keeps them.** Each goes to the line
   with the text its line had (the nearest, if there are several),
   failing that stays on the line it was on, and goes when there is no
-  such line any more.
+  such line any more. When a window reads the file again, each
+  feature with marks in it is sent `{"event": "marks.changed",
+  "feature": "todo", "doc": 12, "path": "...", "marks": [...]}`: the
+  marks it has there now, each a `line`, a `note`, and a `color`, so
+  that it can set again what went. It is not asked for: a feature is
+  told of its own marks.
 - **They go with the feature**, and with the document when it closes.
 - A line that two features marked has one dot, the colour of the
   first by name, and both notes. A line that is a step of the open

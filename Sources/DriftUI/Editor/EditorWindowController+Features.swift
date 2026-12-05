@@ -66,17 +66,42 @@ extension EditorWindowController {
     }
 
     /// Marks, in each pane, the lines features have marked of the
-    /// document it shows. The engine is asked where they are now, and
-    /// only while some feature has marked something.
-    func updateFeatureMarks() {
+    /// document it shows. The engine keeps a revision of each
+    /// document's marks, which moves when a mark is set or its line
+    /// changes: a pane is asked about again only when that has moved.
+    ///
+    /// `info` is what the engine has just said of a document, if it
+    /// has: a pane on that document whose marks are of the revision it
+    /// names is left as it is, and the engine is not asked. Any other
+    /// pane is asked with the revision it has, and is answered with no
+    /// list when that is still the one.
+    func updateFeatureMarks(knowing info: DocumentInfo? = nil) {
         for view in editors {
-            var marks: [UInt64: FeatureMark] = [:]
-            if control?.hasMarks == true {
-                let asked: JSONValue = .object(["doc": .number(Double(view.document.id))])
-                if let listed: JSONValue = try? view.document.session.run(.marksList, asked) {
-                    marks = FeatureMark.byLine(listed)
-                }
+            guard control?.hasMarks == true else {
+                if !view.featureMarks.isEmpty { view.featureMarks = [:] }
+                view.featureMarksRevision = nil
+                continue
             }
+            if let info, info.id == view.document.id {
+                // A document that has never had a mark has none.
+                guard let revision = info.marks else {
+                    if !view.featureMarks.isEmpty { view.featureMarks = [:] }
+                    view.featureMarksRevision = nil
+                    continue
+                }
+                if revision == view.featureMarksRevision { continue }
+            }
+            var asked: [String: JSONValue] = ["doc": .number(Double(view.document.id))]
+            if let had = view.featureMarksRevision { asked["since"] = .number(Double(had)) }
+            featureMarksListed += 1
+            guard let listed: JSONValue = try? view.document.session.run(.marksList, JSONValue.object(asked)) else {
+                view.featureMarks = [:]
+                view.featureMarksRevision = nil
+                continue
+            }
+            view.featureMarksRevision = listed["revision"]?.number.flatMap { UInt64(exactly: $0) }
+            if listed["unchanged"]?.bool == true { continue }
+            let marks = FeatureMark.byLine(listed)
             if view.featureMarks != marks { view.featureMarks = marks }
         }
     }

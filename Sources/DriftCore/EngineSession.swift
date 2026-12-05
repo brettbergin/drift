@@ -463,6 +463,10 @@ public struct DocumentInfo: Decodable, Equatable, Sendable {
     public let cursors: Int
     public let caret: TextPosition
     public let selection: TextRange
+    /// The revision of the marks features have set in the document:
+    /// it moves when what `marks.list` would answer does. Nil for a
+    /// document that has never had a mark.
+    public var marks: UInt64? = nil
 }
 
 /// A command as the palette lists it.
