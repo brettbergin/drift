@@ -1,183 +1,462 @@
-# drift
+<h1 align="center">drift</h1>
 
-A native macOS IDE with a Rust engine and a Swift (AppKit) shell, built
-from scratch: no Electron, no webview, no borrowed editor component.
+<p align="center">
+  <b>A native macOS code editor that traces how data moves through your program.</b><br>
+  A Rust engine linked into a Swift/AppKit app. No Electron, no webview, no borrowed editor component.
+</p>
 
-Status: the editor core (M1), self-update (M2), syntax (M3), the
-workspace (M4), and search (M5) are built. drift opens, edits, and
-saves real files:
-multiple cursors, undo, input methods, files in any common encoding,
-tabs, and windows split into panes with Ghostty's split keys.
-Seventeen languages are colored from language packs, and the editor
-comments, indents, selects, matches brackets, folds, and lists symbols
-by what the language says. A window opens on a folder: its tree, a file
-finder, what kind of project it is, and its tasks. Find works in a
-document and across the folder, with replace in both and pins that
-keep a term picked out everywhere. The installed app previews source
-files when you press Space in Finder and opens them in a small Quick
-Edit window (M6: built and measured, not yet looked at). F12 goes to
-where a name is defined in the folder, by an index of what every file
-defines; Shift+F12 lists where it is used, Cmd+Opt+O finds a symbol by
-typing, and Ctrl+- goes back. A window on a folder starts the
-language servers its languages name, if they are installed (drift never
-fetches one): what they find wrong is underlined, and they are asked
-where a name is defined and used, who calls it, what it is, what could
-be typed, and for renames, fixes, and formatting (M7; run against
-clangd and sourcekit-lsp, not yet against Python or TypeScript
-servers). A window on a folder in a git repository says which branch
-is checked out, marks in the margin the lines that are not as git's
-index has them (F7 goes to the next), and with Ctrl+Shift+G lists what
-has changed, to stage, unstage, discard, and commit by file or by the
-change the caret is in. The Git menu switches, makes, and deletes
-branches, stashes, fetches, pulls, pushes, lists the log and the
-reflog, says who last changed a line, and lists, makes, and removes
-worktrees, each of which opens in a window of its own (M8; a view of
-a file's changes and a drawn graph are owed). Flow > Find Flows looks
-through a folder for the ways by calls from where a request's data
-comes in to SQL, a shell, a file's path, or a template: it lists
-them, F9 walks one with the editor following, and they can be drawn
-as a graph and written out as a report or as SARIF (M9:
-[docs/flow.md](docs/flow.md); it follows calls, not values, and
-resolves them by name). A program outside drift can drive it and
-add to it over a socket: `drift ctl <command>` runs any command drift
-has from a terminal, and a feature, which `make feature NAME=todo`
-starts for you, adds commands and panels of its own to a drift that is
-running, without drift being rebuilt (M10:
-[docs/extending.md](docs/extending.md); a panel is a list or a text,
-and drift does not start features itself). The build plan is
-[docs/PLAN.md](docs/PLAN.md), which also lists what each milestone
-still owes, and what the M0 spikes found is in [docs/spikes](docs/spikes).
+<p align="center">
+  <a href="https://github.com/brettbergin/drift/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/brettbergin/drift?label=release"></a>
+  <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-informational">
+  <img alt="Rust engine" src="https://img.shields.io/badge/engine-Rust-orange">
+  <img alt="Swift and AppKit app" src="https://img.shields.io/badge/app-Swift%20%2F%20AppKit-blue">
+</p>
 
-## Build and run
+<p align="center">
+  <a href="#install">Install</a> |
+  <a href="#features">Features</a> |
+  <a href="#flow-from-source-to-sink">Flow</a> |
+  <a href="#configuration">Configuration</a> |
+  <a href="#build-from-source">Build</a> |
+  <a href="#architecture">Architecture</a> |
+  <a href="#contributing">Contributing</a>
+</p>
 
-Needs macOS 14+, Xcode (Swift 6.2+), and Rust through rustup
-(`brew install rustup`, then `rustup toolchain install stable`; the pinned
-compiler in `rust-toolchain.toml` is fetched on first build).
+![drift editing its own source: the file tree, breadcrumbs, Swift colored from a language pack, and the status line with the git branch](docs/images/editor.png)
+
+<!-- TODO screenshots. Only real captures go here; add each file under
+     docs/images/ and a line beside the section it belongs to.
+       docs/images/flow.png        Find Flows: the list of paths with one open, its lines tinted in the editor
+       docs/images/flow-graph.png  Show Flow Graph
+       docs/images/workspace.png   one window with several folders in the tree
+       docs/images/git.png         the changes panel, and Show History with its graph
+       docs/images/markdown.png    Markdown Preview beside its text
+       docs/images/update.png      the Update button in the status line
+-->
+
+## Why drift
+
+Most editors are a browser wearing an editor's clothes. drift is the
+other thing: one macOS process, where a keystroke is a synchronous call
+into a Rust engine and back within the same frame. The text storage,
+the layout and drawing, the LSP client, the git layer, the search, the
+indexes, and the updater are all written for it. What is borrowed is
+narrow and replaceable: tree-sitter, a regex engine, the `ignore`
+crate, serde.
+
+On top of that editor sits the feature drift is named for. **Flow**
+finds the call paths from where a stranger's data enters a program
+(a request, an argument, the environment) to where it must not arrive
+unchecked (SQL, a shell, `eval`, a file path, a template), and walks
+you along each one with the editor following. Ice drifts, and so does
+data through a program.
+
+## Features
+
+**Flow analysis, from source to sink**
+- Find Flows lists every path by calls from a source to a sink, with a
+  trust score for each hop. F9 and Shift+F9 walk a path step by step.
+- Draws the paths as a graph, and writes them out as a Markdown report
+  or as SARIF 2.1.0.
+- Catalogs for Python, JavaScript, TypeScript, TSX, Go, Rust, and Bash.
+  A folder adds its own sources and sinks in `.drift/flow.toml`.
+
+**An editor written from scratch**
+- Multiple cursors, an undo tree, input methods, files in any common
+  encoding, soft wrap, folding, and bracket matching.
+- Tabs, and windows split into panes with Ghostty's split keys.
+- A command palette (Cmd+Shift+P). Every menu item is a named command
+  whose key you can change.
+- An unsaved document survives quitting: it is there, still unsaved,
+  the next time drift starts.
+
+**Projects and workspaces**
+- Open a folder and drift works out what kind of project it is and
+  which tasks it can run (Cmd+Shift+B): Makefile targets, package
+  scripts, the usual build and test commands.
+- Several folders in one window. Add Folder to Window, or
+  `drift --add <folder>`, puts a service beside the library it uses.
+  Go to File, Go to Symbol, Find in Files, and Run Task cover all of
+  them. There are no workspace files: the session remembers.
+- A file tree, a fuzzy file finder (Cmd+P), and breadcrumbs.
+
+**Search**
+- Find and replace in a document (Cmd+F) and across folders
+  (Cmd+Shift+F), with results listed as they are found and a preview of
+  what every replacement would write.
+- Pins keep a term picked out in every file in a color of its own: pin
+  three names and follow them through the code.
+
+**Languages**
+- Seventeen languages colored by tree-sitter from language packs. A
+  pack is a folder of data, so adding a language needs no code.
+- An index of what every file defines answers Go to Definition (F12),
+  Find References (Shift+F12), and Go to Symbol in Folder (Cmd+Opt+O)
+  at once, with no language server.
+- An LSP client for the rest: diagnostics, hover, completion, rename,
+  quick fixes, formatting, callers and callees, implementations. drift
+  starts the servers you already have installed and never fetches one.
+- Markdown Preview (Cmd+Shift+V) draws a Markdown file beside its text
+  as you type.
+
+**Git**
+- The branch in the status line, change marks in the margin and the
+  tree, and a changes panel (Ctrl+Shift+G) to stage, unstage, discard,
+  and commit by file or by the single change under the caret.
+- Branches, stashes, tags, submodules, fetch, pull, and push; the log,
+  a drawn history graph, a file's history and changes, blame, and the
+  reflog.
+- A worktree manager: each worktree opens in a window of its own.
+- drift runs the git you already have. Anything that would lose
+  uncommitted work asks first, and a forced push is always
+  `--force-with-lease`.
+
+**At home on a Mac**
+- Press Space on a source file in Finder for a preview in its language,
+  with an Edit button that opens a small Quick Edit window.
+- Colors and font come from your Ghostty config, so the editor matches
+  your terminal in light and dark.
+- `drift --wait` makes drift your git editor.
+- Releases are signed, notarized by Apple, and update themselves from
+  an Update button in the status line.
+
+**Extensible**
+- `drift ctl <command>` runs any drift command from a terminal.
+- A feature is a program outside drift, in any language that can open a
+  socket and write JSON, that adds commands, panels, status items, and
+  margin marks to a running drift without drift being rebuilt.
+
+## Install
+
+drift needs macOS 14 or later on Apple silicon.
+
+1. Download `drift-<version>.zip` from the
+   [latest release](https://github.com/brettbergin/drift/releases/latest).
+2. Unzip it and move `drift.app` into `/Applications`.
+3. Open it. Releases are signed with a Developer ID and notarized, so
+   Gatekeeper opens it without a warning.
+
+From then on drift keeps itself current. It asks GitHub for a newer
+release when it starts and once a day, and offers it as an Update
+button in the status line; drift > Check for Updates asks at once. An
+update is installed only if its signature matches the key the running
+app carries, and if the new version fails to start the old one is put
+back. `updates.check = false` in `config.toml` stops it asking by
+itself.
+
+### The command line launcher
+
+`Scripts/drift` in this repository is a small shell script that drives
+the installed app. `make install` puts it in `~/.local/bin`; with a
+downloaded release, copy it anywhere on your `PATH`.
 
 ```bash
-make run     # debug build, assemble build/drift.app, open it
-make test    # engine tests (cargo) and shell tests (swift)
-make check   # lint + tests + release app + smoke check
-make logs    # what drift has reported to the system log lately
-make feature NAME=todo   # start a feature: a program that adds to a running drift
+drift                  # bring drift forward, starting it if needed
+drift file...          # open each file as a tab of the window in front
+drift folder           # open a window on the folder
+drift --add folder     # add the folder to the window in front
+drift --wait file      # return when the file's window is closed
+drift ctl app.windows  # run a command in the drift that is running
 ```
-
-Build through make, not bare `swift build`: make builds the Rust engine
-first and stages `libdrift.a` where the Swift package links it.
-
-`make install` puts the app in /Applications and a `drift` launcher in
-~/.local/bin. `drift file` opens a file as a tab of the window in
-front, and `drift folder` opens a window on a folder: its tree down the
-side, Cmd+P to find a file, and Cmd+Shift+B to run one of the
-project's tasks. `drift --wait file` returns when its window is
-closed, so git can use drift as its editor:
 
 ```bash
 git config --global core.editor "drift --wait"
 ```
 
-Cmd+F finds in the document and Cmd+Shift+F in the folder, in a panel
-where the tree was (Cmd+Shift+E brings the tree back). The arrows go
-through the results and show each one; Return opens it. Type in the
-replace field to see what every match would become; Replace All asks
-before it writes. Cmd+Shift+H pins what is selected, so that it stays
-picked out in every file in a color of its own: pin three names and
-follow them through the code.
+## Flow, from source to sink
 
-Press Space on a source file in Finder and the installed drift shows
-it in its language. With drift running, the preview has an Edit
-button, which opens the file in Quick Edit: a small window where
-Cmd+S saves, Escape closes, and Cmd+Return makes it a full window on
-the file's project. A file opened from Finder lands there too, unless
-a window is already on its folder. Which files get the preview is in
-each language's pack ([docs/packs.md](docs/packs.md)).
+Open a folder and choose Flow > Find Flows. drift reads the folder on
+background threads and lists what it finds down the side:
 
-Every menu command has a name and a key you can change in
-`~/.config/drift/keys.toml`; see [docs/keys.md](docs/keys.md).
+- **A path** is a source, some hops, and a sink. A hop is a call, a
+  value handed back to a caller, or a function written inside another.
+- **Each hop says how it was worked out**: by an import, by name (and
+  among how many candidates), or by what a language server said. That
+  gives each hop, and each path, a trust score from 0 to 1.
+- **F9 walks the open path** toward its sink and Shift+F9 back toward
+  its source. Every line of the path is tinted in every file it passes
+  through.
+- **Show Flow Graph** draws every path, a box for each function.
+- **Mark as a Source** and **Mark as a Sink** take the name at the
+  caret and write a rule into the folder's `.drift/flow.toml`.
+- **Write Out as SARIF** gives you something other tools can read.
 
-Quitting does not ask about a document you never saved: its text is
-kept, and it is there, still unsaved, the next time drift starts.
-Closing its window does ask.
+Once a folder has been looked through, drift looks again by itself when
+a file under it changes. Test files are left out unless you ask for
+them.
 
-Cmd+= and Cmd+- make the editor's text bigger and smaller, with the
-side, the tabs, and the status line, in every window, until drift
-quits; Cmd+0 puts it back to `font-size` in your Ghostty config, which
-is the size that lasts.
+Flow is reachability, not proof. It follows calls, never values, so a
+path says "what this function reads can be handed, by these calls, to
+that query". It does not say the data arrives, or arrives unchecked,
+and it knows nothing of sanitizers. [docs/flow.md](docs/flow.md) has
+the rules it follows, its bounds, and what it does not do.
 
-View > Soft Wrap (Control+Shift+Cmd+L) wraps a window's long lines to
-the width of each pane. To have every window you open start that way,
-put this in `~/.config/drift/config.toml`; see
-[docs/config.md](docs/config.md):
+## Configuration
+
+drift's files live in `~/.config/drift/` (`$XDG_CONFIG_HOME/drift` if
+that is set; `DRIFT_CONFIG_DIR` names the folder outright). None of
+them is needed. Each is read again the moment you save it, and a
+mistake is reported with its line and changes nothing else.
+
+| File | Holds | Reference |
+|---|---|---|
+| `config.toml` | Settings: updates, language servers, git, soft wrap, the control socket | [docs/config.md](docs/config.md) |
+| `keys.toml` | A key for any command | [docs/keys.md](docs/keys.md) |
+| `theme.toml` | A color or a slant for any syntax role | [docs/theme.md](docs/theme.md) |
+| `features/` | Features drift starts by itself | [docs/extending.md](docs/extending.md) |
+
+A folder can carry rules of its own:
+
+| File | Holds | Reference |
+|---|---|---|
+| `.drift/flow.toml` | The folder's sources and sinks, and the rules it switches off | [docs/flow.md](docs/flow.md) |
+| `.drift/servers.toml` | Settings for the folder's language servers. It cannot say how a server is started, so opening someone else's folder never chooses what runs on your machine | [docs/config.md](docs/config.md) |
+
+### keys.toml
+
+```toml
+# A command and its key.
+file.revert = "cmd+shift+r"
+
+# Or grouped under the part before the dot.
+[pane]
+split_right = "cmd+\\"
+zoom = "f6"
+
+# An empty key leaves a command with none.
+[selection]
+add_cursor_above = ""
+```
+
+### config.toml
 
 ```toml
 [editor]
 soft_wrap = true
+
+[updates]
+check = false
+
+[servers.clangd]
+command = ["clangd", "--offset-encoding=utf-8", "--background-index"]
+
+[servers.pyright.settings.python.analysis]
+typeCheckingMode = "strict"
 ```
 
-A language is a folder of data under `packs/`; adding one needs no
-code ([docs/packs.md](docs/packs.md)). Colors come from your Ghostty
-theme, and `~/.config/drift/theme.toml` changes any of them
-([docs/theme.md](docs/theme.md)).
+### .drift/flow.toml
 
-## What it is for
+```toml
+disable = ["Template rendering"]   # switch rules off, by name
+tests = true                       # look through test files too
 
-- Open a folder and have the IDE work out what kind of project it is.
-- Fast editing, search, and navigation over large checkouts.
-- Syntax color for any language through tree-sitter language packs.
-- Source-to-sink tracing: find and walk the call paths from where data
-  enters a program to where it is used dangerously.
-- Git and worktree management without leaving the window.
-- Space bar in Finder previews a file and hands it to a quick edit window.
-- An Update button that replaces the app with the newest release.
-- Looks like [ghostgrid](https://github.com/brettbergin/ghostgrid): theme
-  and font from your Ghostty config, glass, spring motion.
+[[sink]]
+name = "Our own shell"
+kind = "command"
+symbols = ["run_shell", "*.run_shell"]
 
-## How it is put together
+[[source]]
+name = "The queue"
+kind = "queue"
+language = "python"
+query = "(call function: (identifier) @f (#eq? @f \"take\")) @source"
+```
 
-- `engine/`: the Rust workspace.
-  - `drift-rope`: text storage; a persistent rope that counts bytes,
-    UTF-16 units, and lines.
-  - `drift-buffer`: an open document: cursors, editing commands, the undo
-    tree, and reading and writing files.
-  - `drift-syntax`: language packs, tree-sitter parsing, and what each
-    piece of the text on screen is.
-  - `drift-workspace`: an open folder: its tree, its list of files,
-    the matcher that finds one by typing, and what kind of project it
-    is.
-  - `drift-lsp`: the language server client: how messages travel, one
-    server's life, and reading what servers answer.
-  - `drift-git`: the git layer: it runs the git you already have and
-    reads what git prints for programs.
-  - `drift-flow`: flow: the ways by calls from sources to sinks, the
-    catalogs that say what those are, and writing paths out.
-  - `drift-kernel`: the engine: open documents, named commands, and the
-    viewport the shell draws.
-  - `drift-ffi`: the C ABI; builds `libdrift.a`.
-- `packs/`: one folder for each language: how to tell its files, its
-  grammar's source, and its queries.
-- `Sources/CDrift`: the C header for that ABI.
-- `Sources/DriftCore`: AppKit-free Swift with unit tests: the engine
-  session, the typed document wrapper, update logic, and the control
-  channel programs outside drift talk to it by.
-- `Sources/DriftUI`: the editor view and its window.
-- `Sources/Drift`: the app: menus, opening files, launch.
-- `Sources/drift-updater`: the helper that swaps the app bundle during an
-  update.
-- `Sources/drift-wait`: what `drift --wait` runs: it opens files and
-  returns when their windows have closed.
-- `Sources/drift-ctl`: what `drift ctl` runs: one command to a running
-  drift, over its socket, and its answer.
-- `Scripts/feature.sh` and `Scripts/feature/`: `make feature`, which
-  starts a feature in a folder of its own from these templates.
-- `Sources/DriftQuickLook`: the Finder space-bar preview, which is
-  `FilePreviewView` in `DriftUI` inside an extension. `make app`, `make
-  debug`, and `make check` leave it out; the installed app and a release
-  carry it; `make register` builds a debug app with it and makes that
-  this Mac's previewer for source files, and `make unregister` undoes
-  that.
-- `Scripts/bundle.sh`: assembles `build/drift.app` and stamps its version
-  from the engine's.
+### The look
 
-Releases and the Update button are in [docs/releasing.md](docs/releasing.md).
+Font, colors, padding, and cursor come from your Ghostty config
+(`~/.config/ghostty/config`), and `theme.toml` changes the color of any
+syntax role. Without a Ghostty config drift uses Ghostty's defaults. Cmd+= and Cmd+- change the text
+size until drift quits, and Cmd+0 puts it back.
 
-The name: ice drifts, and so does data through a program.
+### Languages and language servers
+
+The packs under [`packs/`](packs) cover Bash, C, CSS, Dockerfile, Go,
+HTML, JavaScript, JSON, Make, Markdown, Python, Rust, Swift, TOML, TSX,
+TypeScript, and YAML. A file in any other language is still painted:
+strings, numbers, comments, and brackets.
+
+Each pack names the language servers that serve it: clangd, gopls,
+pyright, pylsp, rust-analyzer, sourcekit-lsp,
+typescript-language-server, and others. drift starts one it finds on
+your machine. One that is missing is named in the status line with the
+command that installs it. [docs/packs.md](docs/packs.md) says how to
+add a language.
+
+## Build from source
+
+You need:
+
+- macOS 14 or later on Apple silicon
+- Xcode with Swift 6.2 or later
+- Rust through rustup: `brew install rustup`, then
+  `rustup toolchain install stable`. The compiler pinned in
+  `rust-toolchain.toml` is fetched on the first build.
+- [shellcheck](https://www.shellcheck.net), for `make lint` and
+  `make check`: `brew install shellcheck`
+
+```bash
+git clone https://github.com/brettbergin/drift.git
+cd drift
+make run        # debug build of build/drift.app, opened
+make install    # release app into /Applications, launcher into ~/.local/bin
+```
+
+Always build through make, not bare `swift build`: make builds the Rust
+engine first and stages `libdrift.a` where the Swift package links it.
+The first build fetches each language pack's tree-sitter grammar at the
+commit the pack pins, which needs the network.
+
+| Command | What it does |
+|---|---|
+| `make run` | Debug build of `build/drift.app`, opened |
+| `make test` | Engine tests (cargo) and app tests (swift) |
+| `make lint` | rustfmt check, clippy with warnings as errors, shellcheck |
+| `make check` | The gate: lint, every test, the release app, a smoke check, and the benchmarks |
+| `make bench` | Hold the editor, the finder, the search, the index, and flow to their limits |
+| `make install` / `make uninstall` | Put the release app and the `drift` launcher in place, or take them out |
+| `make logs` | What drift has reported to the system log lately |
+| `make feature NAME=todo` | Start a feature from a working template |
+| `make release` | Build, sign, and notarize a release into `dist/` |
+
+`make check` needs a logged-in GUI session: a window opens and scrolls
+by itself for a few seconds. Its first run writes about a gigabyte of
+made-up files under `build/bench`.
+
+`make release` and `make publish` are for cutting releases, and need a
+release key, a Developer ID, and notary credentials of your own;
+[docs/releasing.md](docs/releasing.md) covers them. A fork that ships
+its own releases signs them with its own key.
+
+## Architecture
+
+```
++---------------------- drift.app (one process) -----------------------+
+|                                                                      |
+|  Swift app (AppKit)                                                  |
+|    windows, the editor view (CoreText), palettes, panels, menus      |
+|    text input (NSTextInputClient), the updater's UI                  |
+|                         |                    ^                       |
+|        sync calls       |                    |   events (async)      |
+|        edit, viewport   v                    |   diagnostics, hits   |
+|  ------------------- C ABI: libdrift.a (the seam) ------------------ |
+|                                                                      |
+|  Rust engine                                                         |
+|    kernel: documents, named commands, events, jobs                   |
+|    rope, buffer, syntax, workspace, search, lsp, git, flow           |
+|                                                                      |
++-----------+---------------------+------------------------------------+
+            |                     |
+      language servers           git
+      (child processes)     (child process)
+```
+
+- **The engine is in-process.** Typing is a synchronous call into Rust
+  and back in the same frame.
+- **The seam is narrow.** Two hot-path calls pass plain C structs:
+  apply an edit, and fetch the text and style runs for the visible
+  lines. Everything else is one `send(command)` call and one event
+  callback. Tests compare the Rust and Swift sides of the command list
+  in both directions.
+- **Background work reads snapshots.** The rope is persistent, so a
+  snapshot is a pointer copy. Parsing, search, indexing, and flow run
+  on worker threads and never block typing.
+- **Everything is a command.** Menus, keys, the palette, `drift ctl`,
+  features, and tests all invoke the same named commands.
+  [docs/commands.md](docs/commands.md) lists every one.
+- **No async runtime.** Threads and channels.
+
+| Path | What it is |
+|---|---|
+| `engine/crates/drift-rope` | Text storage: a persistent rope that counts bytes, UTF-16 units, and lines |
+| `engine/crates/drift-buffer` | An open document: cursors, editing commands, the undo tree, reading and writing files |
+| `engine/crates/drift-syntax` | Language packs, tree-sitter parsing, and what each piece of text on screen is |
+| `engine/crates/drift-workspace` | An open folder: its tree, its files, the fuzzy matcher, project detection |
+| `engine/crates/drift-lsp` | The language server client: transport, a server's life, reading its answers |
+| `engine/crates/drift-git` | The git layer: runs the installed git and reads what it prints for programs |
+| `engine/crates/drift-flow` | Flow: paths from sources to sinks, the catalogs, the report and SARIF writers |
+| `engine/crates/drift-kernel` | The engine itself: open documents, named commands, the viewport the app draws |
+| `engine/crates/drift-ffi` | The C ABI; builds `libdrift.a` |
+| `packs/` | One folder for each language: how to tell its files, its grammar's source, its queries, its flow catalog |
+| `Sources/CDrift` | The C header for the ABI |
+| `Sources/DriftCore` | Swift with no AppKit, and unit tests: the engine session, settings, update logic, the control socket |
+| `Sources/DriftUI` | The editor view, its window, and every panel |
+| `Sources/Drift` | The app: menus, opening files, launch |
+| `Sources/DriftQuickLook` | The Finder space-bar preview |
+| `Sources/drift-updater`, `drift-wait`, `drift-ctl` | Helpers inside the app bundle: swap the bundle during an update, serve `drift --wait`, serve `drift ctl` |
+| `Scripts/` | Bundling, releasing, benchmarks, and the `drift` launcher |
+
+[docs/PLAN.md](docs/PLAN.md) is the full design: the decisions, the
+dependency policy, the performance budgets, and what each milestone
+built and still owes.
+
+## Extending drift
+
+```bash
+make feature NAME=todo DIR=~/.config/drift/features
+```
+
+That makes a working feature, in Python 3 and nothing else, which drift
+starts by itself: it adds commands to a Features menu and the palette,
+a panel, a status item, and marks in the margin. A feature declares the
+permissions it wants, and can be written in anything that can open a
+socket and write JSON. [docs/extending.md](docs/extending.md) has the
+protocol.
+
+## Status
+
+drift is young: version 0.1, and moving quickly. Expect rough edges.
+
+- macOS only, Apple silicon only.
+- Flow follows calls, not values.
+- No debugger, no built-in terminal, no remote editing, no notebooks,
+  and no right-to-left text.
+- Language servers are yours to install.
+
+## Documentation
+
+| Document | Covers |
+|---|---|
+| [docs/flow.md](docs/flow.md) | Flow: what a path is, catalogs, a folder's rules, the commands |
+| [docs/workspaces.md](docs/workspaces.md) | Several folders in one window |
+| [docs/config.md](docs/config.md) | Every setting, and language server settings |
+| [docs/keys.md](docs/keys.md) | Every command and its default key |
+| [docs/theme.md](docs/theme.md) | Every syntax role and its color |
+| [docs/packs.md](docs/packs.md) | Language packs, and adding a language |
+| [docs/extending.md](docs/extending.md) | Features, `drift ctl`, the socket, permissions |
+| [docs/commands.md](docs/commands.md) | Every engine command: what it takes and gives |
+| [docs/releasing.md](docs/releasing.md) | Signing, notarizing, publishing, and how an update installs |
+| [docs/PLAN.md](docs/PLAN.md) | The design and the milestones |
+
+## Contributing
+
+Issues and pull requests are welcome. Until a license is chosen (see
+below), please open an issue before starting on anything large.
+
+- Read [AGENTS.md](AGENTS.md) first. It holds the repository's rules,
+  for people as much as for coding agents.
+- **Tests come first.** Write the test, watch it fail on the assertion,
+  then implement. Do not change an expectation to get green.
+- **`make check` passes before a pull request**, on a Mac. CI runs only
+  the engine's half on Linux: formatting, clippy, and the cargo tests.
+- **Keep logic out of AppKit.** What can be tested lives in the engine
+  or in `DriftCore`.
+- **A menu item is a command, and a setting is a line in a list.** Each
+  has a row in its document, and a test holds the two together.
+- **A new dependency needs a reason.** The dependency policy is section
+  5 of [docs/PLAN.md](docs/PLAN.md).
+- A new language is a pack ([docs/packs.md](docs/packs.md)), and a new
+  source or sink is a line in a pack's `flow.toml`. Neither needs Rust
+  or Swift.
+
+## License
+
+<!-- TODO: choose a license and add a LICENSE file. -->
+
+No license has been chosen yet. Until one is added, the source is here
+to read and build, and the usual copyright rules apply.
+
+The language packs' queries began as the queries their tree-sitter
+grammars ship, which are under the MIT License (the Markdown queries
+came by way of nvim-treesitter, under Apache 2.0). Where each came from
+is in [packs/NOTICE.md](packs/NOTICE.md).
