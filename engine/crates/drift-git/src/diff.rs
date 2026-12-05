@@ -72,7 +72,7 @@ pub enum Direction {
 pub struct FileDiff {
     /// The file, from the repository's top folder.
     pub path: String,
-    /// What it was called, if it was renamed.
+    /// What it was called, if it was renamed, or what it is a copy of.
     pub from: Option<String>,
     /// Everything git says of the file before its first hunk, as it
     /// said it: what a patch of the file starts with.
@@ -232,9 +232,17 @@ impl FileDiff {
                 }
             } else if file.hunks.is_empty() {
                 file.header.push_str(&text_of(line));
-                if let Some(from) = said.strip_prefix("rename from ") {
+                // A copy is told as a rename is, where git is set to
+                // find copies (`diff.renames=copies`).
+                if let Some(from) = said
+                    .strip_prefix("rename from ")
+                    .or_else(|| said.strip_prefix("copy from "))
+                {
                     file.from = Some(from.to_string());
-                } else if let Some(to) = said.strip_prefix("rename to ") {
+                } else if let Some(to) = said
+                    .strip_prefix("rename to ")
+                    .or_else(|| said.strip_prefix("copy to "))
+                {
                     file.path = to.to_string();
                 } else if said.starts_with("Binary files ") || said == "GIT binary patch" {
                     file.binary = true;

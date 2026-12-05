@@ -1029,6 +1029,7 @@ M1 on they are benchmarks that fail `make check` when they regress.
 | Global literal search, first results             | 50 ms              |
 | Global search over a 1 GB checkout, complete     | 1 s                |
 | Quick Look preview, file up to 1 MB              | 100 ms             |
+| First page of the log, 100k commits              | 1 s                |
 | Git status refresh                               | never blocks typing |
 
 What has been measured, on an M5 Max at 120 Hz. M0's figures came from a
@@ -1988,25 +1989,49 @@ Still owed by the engine's half:
 - **What the index holds of a file is fetched again for every open
   file** each time a window asks how the repository stands, changed
   or not.
-- **The log has never been timed.** It asks git for commits before
-  their parents (`--topo-order`), which on a very large history with
-  no commit graph file is slow for the first page.
-- **What reads git's output is tried with random bytes, not fuzzed.**
-  `engine/crates/drift-git/src/random_tests.rs` hands each reader
-  bytes made at random, and what git prints with some of it damaged,
-  and asks that nothing panics; and it makes diffs at random and asks
-  that each reads back as made, with the patches written from it. The
-  randomness is seeded and learns nothing from what it covers, which
-  is less than the fuzzing section 10 asks for.
+- **The first page of the log waits for git to walk the whole
+  history** when the repository has no commit graph file. It asks for
+  commits before their parents (`--topo-order`), and git can only be
+  sure of that order once it has seen every commit; `--date-order`
+  is no faster, and only git's own order is, which does not promise
+  it. `make bench` times the first 200 of 100,000 made-up commits
+  (`log-budget`): on a 4-core Linux VM about 600 ms, against a limit
+  of a second, and 10 ms once `git commit-graph write --reachable`
+  has run (about 140 ms for every branch). Writing that file is
+  git's to do, by `gc` or `fetch.writeCommitGraph`; drift does not
+  write it.
+- **What reads git's output is tried on what git would print, not
+  fuzzed.** `engine/crates/drift-git/src/property_tests.rs` makes a
+  status, a log, a diff, a blame, and a file in conflict from a model
+  at random (renames and copies, files in conflict, paths with spaces,
+  line feeds and bytes that are not UTF-8, new, gone, and binary
+  files, a mode changed, a last line with no line ending), prints
+  each as git would, and asks that it reads back as the model. Then
+  it cuts what it printed short at every byte, drops or repeats each
+  field, and swaps its separators, and asks that nothing panics. A
+  failure gives its seed and the bytes read, made smaller first;
+  `DRIFT_GIT_SEED` runs that case alone. It found that a copy
+  (`diff.renames=copies`) was read with no name, now fixed.
+  `random_tests.rs` still hands each reader bytes at random. Still
+  owed: nothing learns from what it covers, as the fuzzing section 10
+  asks for does; the worktree and stash lists are read inside
+  `Repo`, where these tests do not reach; and a diff's name that git
+  quotes (one with a `"`, a `\`, or a control character) is read
+  as no name.
 - **Some lines of a hunk at a file's last line**, where that line has
   no line ending, may make a patch git refuses.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
-- **A stash of some files only** is not there.
+- **A stash of some files only** is in the engine (`git.stash` takes
+  `paths`, which is `git stash push -- paths`), but no menu item or
+  list in the editor asks for one yet.
 - **The editor does not yet use** progress, `git.cancel`, conflict
   blocks, tags, or submodules: the engine has them (section 7.8) and
   the shell has only their command names.
-- **A locked worktree** has to be unlocked before it can be removed.
+- **A locked worktree** can be removed without unlocking it first:
+  `git.worktree_remove` asks, saying why it was locked, and once told
+  it was asked about removes it with `git worktree remove -f -f`. The
+  editor shows that question as it shows the others.
 
 **M9 - Flow.** Section 7.7.
 Exit: for small deliberately vulnerable fixture apps (Flask and Express
