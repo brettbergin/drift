@@ -10,6 +10,10 @@ public final class TaskRun: @unchecked Sendable {
     public let command: String
     public let folder: String
     private let shell: String
+    /// The login shell's environment, if it is known: the command is
+    /// then run in it through a shell that is not a login shell, which
+    /// starts at once.
+    private let environment: [String: String]?
     private let process = Process()
     private let lock = NSLock()
     private var started = false
@@ -58,12 +62,15 @@ public final class TaskRun: @unchecked Sendable {
     }
 
     /// A run of `command` in `folder`. `shell` is the shell to run it
-    /// through; by default the user's own, as a login shell, so that
-    /// the command finds what it would find in their terminal.
-    public init(command: String, folder: String, shell: String? = nil) {
+    /// through; by default the user's own. So that the command finds
+    /// what it would find in their terminal, it is run either in
+    /// `environment`, what their login shell has (see
+    /// `ShellEnvironment`), or else through a login shell.
+    public init(command: String, folder: String, shell: String? = nil, environment: [String: String]? = nil) {
         self.command = command
         self.folder = folder
         self.shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        self.environment = environment
     }
 
     /// Starts the command.
@@ -76,9 +83,10 @@ public final class TaskRun: @unchecked Sendable {
         }
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: shell)
-        // A login shell, for the user's own PATH; `sh` has no such thing
-        // and does not need it.
-        process.arguments = (shell.hasSuffix("/sh") ? [] : ["-l"]) + ["-c", command]
+        // A login shell, for the user's own PATH, unless that is known
+        // already; `sh` has no such thing and does not need it.
+        let login = environment == nil && !shell.hasSuffix("/sh")
+        process.arguments = (login ? ["-l"] : []) + ["-c", command]
         process.currentDirectoryURL = URL(fileURLWithPath: folder)
         process.standardOutput = pipe
         process.standardError = pipe
@@ -87,7 +95,7 @@ public final class TaskRun: @unchecked Sendable {
         // A command that has stopped reading is no reason for drift to
         // be sent SIGPIPE: the write fails, and that is all.
         _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        var environment = ProcessInfo.processInfo.environment
+        var environment = self.environment ?? ProcessInfo.processInfo.environment
         // There is no terminal here, but colors are shown (see
         // `TerminalText`): tools that ask are told one that has them,
         // and those that would leave them out of a pipe are asked not

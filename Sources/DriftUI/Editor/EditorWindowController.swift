@@ -1474,6 +1474,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The shell tasks run through. Nil, the usual case, is the user's
     /// own, as a login shell.
     public var taskShell: String?
+    /// The login shell's environment, if it is known yet (see
+    /// `ShellEnvironment`): a task runs in it, through a shell that is
+    /// not a login shell. Until it is known a task runs through a login
+    /// shell of its own. Not asked while `taskShell` is set.
+    public var taskEnvironment: () -> [String: String]? = {
+        ShellEnvironment.Kept.shared.prepare()
+        return ShellEnvironment.Kept.shared.variables
+    }
 
     /// A task that is running: the run, and whether it was told to stop.
     final class Running {
@@ -1529,7 +1537,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         let heading = "$ \(task.command)\n"
         write(heading, to: tab)
-        let run = TaskRun(command: task.command, folder: workspace.path(of: task.folder), shell: taskShell)
+        let run = TaskRun(
+            command: task.command, folder: workspace.path(of: task.folder), shell: taskShell,
+            environment: taskShell == nil ? taskEnvironment() : nil
+        )
         let entry = Running(run)
         entry.owner = self
         entry.reader.skip(heading)
@@ -1593,6 +1604,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Opens a list of the project's tasks; choosing one runs it.
     @objc public func showRunTask(_: Any?) {
+        // Asked for while the list is up, the login shell's environment
+        // is likely known by the time a task is chosen.
+        if taskShell == nil { _ = taskEnvironment() }
         showList(
             taskItems(), placeholder: "Run a task",
             emptyMessage: workspace == nil ? "Open a folder to run its tasks" : "This folder has no tasks drift knows of"

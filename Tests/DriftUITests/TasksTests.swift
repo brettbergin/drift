@@ -217,6 +217,22 @@ struct TasksTests {
         return (red, green, white)
     }
 
+    @Test("Once the login shell's environment is known, a task runs in it without a login shell of its own")
+    func keptEnvironment() async throws {
+        let (controller, folder) = try window(["Makefile": "env:\n\t@echo \"$$DRIFT_KEPT\"\n"])
+        _ = folder
+        controller.taskShell = nil
+        var wanted = 0
+        controller.taskEnvironment = {
+            wanted += 1
+            return ["DRIFT_KEPT": "from the login shell", "PATH": "/usr/bin:/bin", "HOME": NSTemporaryDirectory()]
+        }
+        try run(0, in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make env\nfrom the login shell\n\n[finished]\n")
+        #expect(wanted == 1)
+    }
+
     // MARK: Typing to a task
 
     /// Presses a key in the pane with the keyboard: `characters`, with
