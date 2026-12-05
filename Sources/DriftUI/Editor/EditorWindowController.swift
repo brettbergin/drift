@@ -107,6 +107,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let tabBar = TabBarView(theme: .standard)
     /// How tall the tab bar is: nothing while it is hidden.
     private var tabBarHeight: NSLayoutConstraint?
+    /// The windows a tab dragged off this window's bar may be dropped
+    /// on, front to back (see EditorWindowController+TabDrag.swift).
+    public var tabDropTargets: () -> [EditorWindowController] = {
+        NSApp.orderedWindows.compactMap { $0.windowController as? EditorWindowController }
+    }
     /// The folder this window is on, if it is on one.
     public private(set) var workspace: Workspace?
     /// The folder's tree, down the left side while the window is on a
@@ -690,6 +695,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             guard let self, tabs.indices.contains(index) else { return }
             close(tabs[index])
         }
+        tabBar.onMove = { [weak self] index, gap in self?.moveTab(from: index, to: gap) }
+        tabBar.onDropOutside = { [weak self] index, point in self?.dropTab(index, at: point) }
         wireFindBar()
         wireSearch()
         wirePins()
@@ -963,6 +970,67 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         onStateChange?()
         return true
     }
+
+    /// Puts the tab at `index` in gap `gap` of the row (see `TabOrder`).
+    public func moveTab(from index: Int, to gap: Int) {
+        guard tabs.indices.contains(index), TabOrder.moves(from: index, to: gap) else { return }
+        tabs = TabOrder.moving(tabs, from: index, to: gap)
+        refresh()
+        onStateChange?()
+    }
+
+    /// Moves `tab` to `other`, into gap `gap` of its tabs, and shows it
+    /// there: the same document, with its unsaved text, its cursors, and
+    /// a task still running in it. A window left with no tab closes, as
+    /// it does when its last tab is closed, asking nothing.
+    public func move(_ tab: WindowTab, to other: EditorWindowController, at gap: Int) {
+        guard other !== self, other.window != nil, tabs.contains(where: { $0 === tab }),
+              !isTransient, !other.isTransient, !isQuickEdit, !other.isQuickEdit
+        else { return }
+        let lastTab = tabs.count == 1
+        if lastTab {
+            // Something to show while it goes, closed with the window.
+            guard let blank = try? EditorDocument.untitled(in: editorDocument.session) else { return }
+            open(blank)
+        }
+        let scroll = tab.holder?.scrollOffset
+        let task = running.removeValue(forKey: tab.id)
+        let index = tabs.firstIndex { $0 === tab } ?? 0
+        let heir = index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
+        for pane in grid.arrangement.panes where (grid.view(for: pane) as? EditorView)?.document.id == tab.id {
+            show(heir, in: pane)
+        }
+        for pane in Array(paneViews.keys) {
+            if let view = paneViews[pane]?.removeValue(forKey: tab.id) { discard(view) }
+        }
+        tab.holder = nil
+        // A document with no file cannot be gone back to from here.
+        jumps.forget { $0.path == nil && $0.document == tab.id }
+        tabs.remove(at: index)
+        refresh()
+        onStateChange?()
+
+        other.take(tab, at: gap, scrolledTo: scroll, task: task)
+        if lastTab { window?.close() }
+    }
+
+    /// Takes in `tab`, moved from another window, at gap `gap`, and
+    /// shows it.
+    private func take(_ tab: WindowTab, at gap: Int, scrolledTo scroll: CGPoint?, task: Running?) {
+        tabs.insert(tab, at: min(max(gap, 0), tabs.count))
+        // Moving it was choosing it: it stays.
+        tab.isPreview = false
+        if let task {
+            task.owner = self
+            running[tab.id] = task
+        }
+        select(tab)
+        if let scroll, editor.document.id == tab.id { editor.scrollOffset = scroll }
+        attachToServer(tab)
+        trackForGit(tab.document)
+        refresh()
+    }
+
 
     /// Whether `tab` may close: yes if it has nothing unsaved, and
     /// otherwise what the person says.
@@ -1408,6 +1476,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private final class Running {
         let run: TaskRun
         var stopped = false
+        /// The window the task's tab is in, which it writes to; another
+        /// one if the tab is moved.
+        weak var owner: EditorWindowController?
 
         init(_ run: TaskRun) {
             self.run = run
@@ -1450,18 +1521,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         write("$ \(task.command)\n", to: tab)
         let run = TaskRun(command: task.command, folder: workspace.path(of: task.folder), shell: taskShell)
         let entry = Running(run)
+        entry.owner = self
         running[tab.id] = entry
         do {
+            // Whichever window the tab is in by then.
             try run.start(
-                onOutput: { [weak self, weak tab] text in
-                    guard let self, let tab, running[tab.id] === entry else { return }
-                    write(TaskRun.plain(text), to: tab)
+                onOutput: { [weak entry, weak tab] text in
+                    guard let entry, let tab, let owner = entry.owner, owner.running[tab.id] === entry else { return }
+                    owner.write(TaskRun.plain(text), to: tab)
                 },
-                onExit: { [weak self, weak tab] status in
-                    guard let self, let tab, running[tab.id] === entry else { return }
-                    running[tab.id] = nil
+                onExit: { [weak entry, weak tab] status in
+                    guard let entry, let tab, let owner = entry.owner, owner.running[tab.id] === entry else { return }
+                    owner.running[tab.id] = nil
                     let ending = entry.stopped ? "stopped" : (status == 0 ? "finished" : "exit \(status)")
-                    write("\n[\(ending)]\n", to: tab)
+                    owner.write("\n[\(ending)]\n", to: tab)
                 }
             )
         } catch {

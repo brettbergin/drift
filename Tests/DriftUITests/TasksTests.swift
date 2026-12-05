@@ -136,6 +136,29 @@ struct TasksTests {
         #expect(try shown(controller).hasSuffix("\n[stopped]\n"))
     }
 
+    @Test("A task's tab moved to another window goes on showing what the task prints, there")
+    func moved() async throws {
+        let (controller, folder) = try window([
+            "Makefile": "slow:\n\t@echo started; sleep 0.5; echo later\n",
+            "notes.txt": "x\n",
+        ])
+        controller.openFile("notes.txt")
+        try run(0, in: controller)
+        try await wait { (try? shown(controller))?.contains("started") == true }
+        let other = EditorWindowController(
+            document: try EditorDocument.untitled(in: try #require(controller.workspace).session),
+            contentSize: NSSize(width: 900, height: 500)
+        )
+        let tab = controller.currentTab
+        controller.move(tab, to: other, at: 1)
+        #expect(!controller.isRunningTask)
+        #expect(other.isRunningTask, "the task went with its tab")
+        try await wait { other.isRunningTask == false }
+        #expect(try shown(other) == "$ make slow\nstarted\nlater\n\n[finished]\n")
+        #expect(controller.tabs.map(\.title) == ["notes.txt"])
+        _ = folder
+    }
+
     // MARK: Open Recent
 
     @Test("Open Recent lists what the app says was opened lately, and choosing one asks the app to open it")
