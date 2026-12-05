@@ -84,9 +84,11 @@ struct SessionStateTests {
             places: [Session.Jumps.Place(path: "/work/app/a.py", caret: at(10)), Session.Jumps.Place(path: "/work/app/c.py", caret: at(2, 4))],
             at: 1
         )
+        window.search = Session.Search(pattern: "need.e", regex: true, wholeWord: true, replacement: "pin", files: "*.py, !tests/**")
         return Session(
             windows: [window],
-            pins: [Session.Pinned(SearchQuery(pattern: "alpha", caseSensitive: true)), Session.Pinned(SearchQuery(pattern: "b+", regex: true, wholeWord: true))]
+            pins: [Session.Pinned(SearchQuery(pattern: "alpha", caseSensitive: true)), Session.Pinned(SearchQuery(pattern: "b+", regex: true, wholeWord: true))],
+            history: Session.History(find: ["one", "two"], search: ["needle"])
         )
     }
 
@@ -148,6 +150,46 @@ struct SessionStateTests {
         // A pin need only say what it pins; the rest is as a new pin's.
         let plain = try #require(try load("\"pins\": [{\"pattern\": \"x\"}], \"windows\": []"))
         #expect(plain.pins.map(\.query) == [SearchQuery(pattern: "x")])
+    }
+
+    @Test("A session from before the search panel's query or the history was kept loads with neither")
+    func beforeSearch() throws {
+        let window = try #require(try load(window: "\"folder\": \"/work/app\""))
+        #expect(window.search == nil)
+        let session = try #require(try load("\"windows\": []"))
+        #expect(session.history == Session.History())
+    }
+
+    @Test("What a search panel asked for that cannot be read costs itself, and need only say what to look for", arguments: [
+        "\"search\": 4", "\"search\": {\"regex\": true}", "\"search\": {\"pattern\": \"\"}", "\"search\": {\"pattern\": 7}",
+    ])
+    func searchNonsense(field: String) throws {
+        let window = try #require(try load(window: "\"folder\": \"/work/app\", " + field))
+        #expect(window.folder == "/work/app")
+        #expect(window.search == nil)
+    }
+
+    @Test("A search panel's query says what to look for; the rest is as a new panel has it")
+    func searchPlain() throws {
+        let window = try #require(try load(
+            window: "\"folder\": \"/work/app\", \"search\": {\"pattern\": \"x\", \"regex\": \"yes\", \"files\": \"\", \"replacement\": 3}"
+        ))
+        #expect(window.search == Session.Search(pattern: "x"))
+        // Without a folder there is no panel to ask.
+        let alone = try #require(try load(window: "\"search\": {\"pattern\": \"x\"}"))
+        #expect(alone.search == nil)
+    }
+
+    @Test("A history that cannot be read costs itself, each part by itself, and is no longer than a history is")
+    func historyNonsense() throws {
+        let none = try #require(try load("\"history\": [1], \"windows\": []"))
+        #expect(none.history.isEmpty)
+        let half = try #require(try load("\"history\": {\"find\": 7, \"search\": [\"a\", \"b\", \"a\", \"\"]}, \"windows\": []"))
+        #expect(half.history == Session.History(find: [], search: ["b", "a"]))
+        let many = (0..<200).map { "\"\($0)\"" }.joined(separator: ", ")
+        let long = try #require(try load("\"history\": {\"find\": [\(many)]}, \"windows\": []"))
+        #expect(long.history.find.count == SearchHistory.most)
+        #expect(long.history.find.last == "199")
     }
 
     @Test("A place for a tab the window does not have is dropped")

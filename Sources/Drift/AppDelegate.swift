@@ -35,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// when this run must not touch it (the smoke check).
     private var recentStore: RecentStore?
     private var recentItems = RecentItems()
+    /// What has been looked for, in every window's find bar and search
+    /// panel; kept with the session.
+    private let searchHistories = SearchHistories()
     /// The look every window uses: the Ghostty config's, at the font
     /// size chosen with View > Increase and Decrease Font Size.
     private var theme = EditorTheme.standard
@@ -203,6 +206,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         let session = store?.load()?.restorable { name in store?.hasDraft(named: name) ?? false }
         // Before the windows, so each has its chips from the start.
         if let session, let engine = self.session { session.restorePins(in: engine) }
+        if let history = session?.history {
+            searchHistories.find = SearchHistory(history.find)
+            searchHistories.search = SearchHistory(history.search)
+        }
+        searchHistories.onChange = { [weak self] in self?.scheduleSessionSave() }
         for saved in session?.windows ?? [] {
             var controller: EditorWindowController?
             if let path = saved.path {
@@ -993,6 +1001,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
+        controller.histories = searchHistories
         // What one window picks out in the text, or pins, every window
         // on the same engine shows.
         controller.onHighlightChange = { [weak self, weak controller] in
