@@ -877,6 +877,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         notice = nil
         if view === editor { assistAfterChange() }
         gitNotes(view.document)
+        gitViewsNote(view.document)
         refresh()
     }
 

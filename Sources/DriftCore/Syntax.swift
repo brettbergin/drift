@@ -209,6 +209,22 @@ extension EngineSession {
         } catch {
             return []
         }
+        return try roles(of: text, in: document)
+    }
+
+    /// What each stretch of `text` is in the language a file called
+    /// `name` would be in: how lines of a file are colored where the
+    /// file itself is not what is shown. Nothing is colored if no pack
+    /// is that file's.
+    public func syntaxRoles(of text: String, like name: String) throws(EngineError) -> [SyntaxStretch] {
+        guard !text.isEmpty else { return [] }
+        let document = try EditorDocument.untitled(in: self, text: text, like: name)
+        defer { try? document.close() }
+        return try roles(of: text, in: document)
+    }
+
+    /// The roles of `document`, which holds `text`, once it is parsed.
+    private func roles(of text: String, in document: EditorDocument) throws(EngineError) -> [SyntaxStretch] {
         try document.finishParsing()
         let lines = text.components(separatedBy: "\n")
         // Where each line starts in the whole, in UTF-16 units.

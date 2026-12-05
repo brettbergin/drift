@@ -375,10 +375,27 @@ public final class Git {
     public struct Log: Decodable, Equatable, Sendable {
         public var commits: [Commit]
         public var graph: [GraphRow]
+        /// The commit each column of the graph is waiting for under
+        /// the last of these, none for a column with no line in it:
+        /// what the next page is asked for with, so that its lines go
+        /// on from these.
+        public var waiting: [String?]
 
-        public init(commits: [Commit], graph: [GraphRow]) {
+        public init(commits: [Commit], graph: [GraphRow], waiting: [String?] = []) {
             self.commits = commits
             self.graph = graph
+            self.waiting = waiting
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case commits, graph, waiting
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            commits = try values.decode([Commit].self, forKey: .commits)
+            graph = try values.decode([GraphRow].self, forKey: .graph)
+            waiting = try values.decodeIfPresent([String?].self, forKey: .waiting) ?? []
         }
     }
 
@@ -956,11 +973,13 @@ public final class Git {
 
     /// The log: `count` commits after the first `skip`, newest first,
     /// with the graph's row for each. Of every branch with `all`; only
-    /// the commits that changed `path` if one is given.
+    /// the commits that changed `path` if one is given. A page after
+    /// the first is asked for with what the page before said its graph
+    /// was `waiting` for, and its lines go on from there.
     @discardableResult
     public func log(
         in workspace: Workspace, count: Int = 200, skip: Int = 0, all: Bool = false, path: String? = nil,
-        then: @escaping (Result<Log, Failure>) -> Void
+        waiting: [String?] = [], then: @escaping (Result<Log, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         struct Arguments: Encodable {
             var workspace: UInt64
@@ -968,9 +987,10 @@ public final class Git {
             var skip: Int
             var all: Bool
             var path: String?
+            var waiting: [String?]
         }
         return try ask(
-            .gitLog, Arguments(workspace: workspace.id, count: count, skip: skip, all: all, path: path),
+            .gitLog, Arguments(workspace: workspace.id, count: count, skip: skip, all: all, path: path, waiting: waiting),
             read: { try $0.read(as: Log.self) }, then: then
         )
     }

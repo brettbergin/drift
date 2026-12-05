@@ -24,18 +24,36 @@ final class GitViewPanels {
     var filesView: CommitFilesView?
     /// The commit shown under the log, once git has said what it is.
     var shown: Git.Shown?
+    /// How many commits the drawn log reads at a time.
+    var logPage = 200
+    /// Whether the log shown is one that is read a page at a time (the
+    /// log of every branch), whether its last page has been read, and
+    /// whether a page is being read now.
+    var logPaged = false
+    var logEnded = false
+    var logReading = false
 
     /// A file's lines and who last changed them.
     var blamePanel: NSPanel?
     var blameView: BlameView? { (blamePanel?.contentView as? NSScrollView)?.documentView as? BlameView }
-    /// The file it is of, as a path on disk.
+    /// The file it is of, as a path on disk, and from the repository's
+    /// top.
     var blameFile: String?
+    var blamePath: String?
+    /// The text blame was last asked of, as the document counts its
+    /// changes, and what waits a moment after the text changes before
+    /// asking again: `blameDelay` seconds after the last change.
+    var blameRevision: UInt64?
+    var blameTimer: Timer?
+    var blameDelay: TimeInterval = 0.4
 
     func closeAll() {
+        blameTimer?.invalidate()
+        blameTimer = nil
         for panel in [diffPanel, logPanel, blamePanel] { panel?.close() }
         (diffPanel, logPanel, blamePanel) = (nil, nil, nil)
         (logView, messageView, filesView, shown) = (nil, nil, nil, nil)
-        (diffPath, diffCommit, blameFile) = (nil, nil, nil)
+        (diffPath, diffCommit, blameFile, blamePath, blameRevision) = (nil, nil, nil, nil, nil)
     }
 }
 
@@ -113,9 +131,48 @@ extension EditorWindowController {
         let views = gitViews
         views.diffPath = path
         views.diffCommit = nil
-        let view = diffView(titled: "Changes to \((path as NSString).lastPathComponent)")
+        let conflicted = gitStatus?.entries.contains { $0.path == path && $0.conflicted } == true
+        let view = diffView(titled: Self.diffTitle(path, conflicted: conflicted))
         view.sheet = DiffSheet(path: path, notStaged: nil, staged: nil)
         readChanges(selectingFirst: true)
+    }
+
+    /// What the diff view's window is called when it shows `path`.
+    private static func diffTitle(_ path: String, conflicted: Bool) -> String {
+        "\(conflicted ? "Conflicts in" : "Changes to") \((path as NSString).lastPathComponent)"
+    }
+
+    /// `sheet` with its lines colored as the language of its file, the
+    /// way the editor colors them: each side of the changes is parsed
+    /// as a text of its own, so a line is colored by the lines around
+    /// it that the view shows, not by the whole file.
+    private func colored(_ sheet: DiffSheet) -> DiffSheet {
+        // Past this much text the colors are not worth the wait.
+        let most = 400_000
+        guard sheet.conflicts == nil, !theme.syntax.isEmpty else { return sheet }
+        let session = editorDocument.session
+        let name = (sheet.path as NSString).lastPathComponent
+        var sheet = sheet
+        sheet.color { text in
+            text.utf16.count > most ? [] : ((try? session.syntaxRoles(of: text, like: name)) ?? [])
+        }
+        return sheet
+    }
+
+    /// The tab `file` (a path on disk) is open in, if it is.
+    private func openTab(of file: String) -> WindowTab? {
+        tabs.first { (try? $0.document.info())?.path == file }
+    }
+
+    /// The text of `path` as it is to be settled: what a window has of
+    /// it, saved or not, or failing that the file's.
+    private func conflictText(of path: String) -> String? {
+        guard let status = gitStatus else { return nil }
+        let file = status.root + "/" + path
+        if let document = openTab(of: file)?.document, let info = try? document.info() {
+            return try? document.text(in: TextRange(start: 0, end: info.length))
+        }
+        return try? String(contentsOfFile: file, encoding: .utf8)
     }
 
     /// The diff view, put up with `title` and the keyboard in it.
@@ -128,7 +185,7 @@ extension EditorWindowController {
             return view
         }
         let view = DiffView(theme: theme)
-        view.onAction = { [weak self] action, hunk in self?.act(action, on: hunk) }
+        view.onAction = { [weak self] action, hunk, lines in self?.act(action, on: hunk, lines: lines) }
         view.onOpen = { [weak self] hunk in self?.open(hunk) }
         view.onLeave = { [weak self] in self?.backToEditor() }
         let panel = panel(title, size: NSSize(width: 760, height: 520), holding: scrolling(view))
@@ -138,24 +195,49 @@ extension EditorWindowController {
         return view
     }
 
-    /// Asks git again for what is staged of the file the diff view is
-    /// on and what is not, and shows them both once both have come.
+    /// Asks git again how the file the diff view is on stands. In
+    /// conflict, its places in conflict are shown, from its text.
+    /// Otherwise git is asked for what is staged of it and what is
+    /// not, and both are shown once both have come.
     private func readChanges(selectingFirst: Bool = false) {
         let views = gitViews
         guard let workspace, let path = views.diffPath, views.diffCommit == nil else { return }
+        let still = { [weak self] in self?.gitViews.diffPath == path && self?.gitViews.diffCommit == nil }
+        askGit({ git, done in try git.status(of: workspace, then: done) }) { [weak self] (answer: Result<Git.Status, Git.Failure>) in
+            guard let self, still(), let view = gitViews.diffView else { return }
+            let conflicted = (try? answer.get())?.entries.contains { $0.path == path && $0.conflicted } == true
+            gitViews.diffPanel?.title = Self.diffTitle(path, conflicted: conflicted)
+            guard conflicted else {
+                readDiffs(of: path, selectingFirst: selectingFirst || view.sheet.conflicts != nil)
+                return
+            }
+            let conflicts = ConflictSheet(conflictText(of: path) ?? "")
+            if view.sheet.conflicts != nil, !selectingFirst {
+                view.sheet.update(conflicts: conflicts)
+            } else {
+                view.sheet = DiffSheet(path: path, conflicts: conflicts)
+            }
+        }
+    }
+
+    /// Asks git for what is staged of `path` and what is not, and
+    /// shows them both once both have come.
+    private func readDiffs(of path: String, selectingFirst: Bool) {
+        guard let workspace else { return }
         var staged: Git.FileDiff?
         var notStaged: Git.FileDiff?
         var answers = 0
         let both = { [weak self] in
             answers += 1
-            guard answers == 2, let view = self?.gitViews.diffView, self?.gitViews.diffPath == path,
-                  self?.gitViews.diffCommit == nil
+            guard answers == 2, let self, let view = gitViews.diffView, gitViews.diffPath == path, gitViews.diffCommit == nil
             else { return }
+            var sheet = view.sheet
             if selectingFirst {
-                view.sheet = DiffSheet(path: path, notStaged: notStaged, staged: staged)
+                sheet = DiffSheet(path: path, notStaged: notStaged, staged: staged)
             } else {
-                view.sheet.update(notStaged: notStaged, staged: staged)
+                sheet.update(notStaged: notStaged, staged: staged)
             }
+            view.sheet = colored(sheet)
         }
         for side in [true, false] {
             askGit({ git, done in try git.diff(of: path, staged: side, in: workspace, then: done) }) { [weak self] answer in
@@ -168,32 +250,95 @@ extension EditorWindowController {
         }
     }
 
-    /// Does `action` to `hunk` of the file the diff view is on. A file
-    /// git does not know yet is staged or discarded whole.
-    private func act(_ action: DiffSheet.Action, on hunk: DiffSheet.HunkID) {
+    /// Does `action` to `hunk` of the file the diff view is on, or to
+    /// `lines` of it if there are any (each as which of the hunk's
+    /// lines it is). A file git does not know yet is staged or
+    /// discarded whole.
+    private func act(_ action: DiffSheet.Action, on hunk: DiffSheet.HunkID, lines: [Int]) {
         let views = gitViews
-        guard let workspace, let path = views.diffPath, views.diffCommit == nil,
-              let untracked = views.diffView?.sheet.diff(of: hunk)?.untracked
-        else { return }
+        guard let workspace, let path = views.diffPath, views.diffCommit == nil, let sheet = views.diffView?.sheet else { return }
         let name = (path as NSString).lastPathComponent
-        switch (action, untracked) {
-        case (.stage, true):
+        if let conflicts = sheet.conflicts {
+            settle(hunk.index, of: conflicts, in: path, with: action)
+            return
+        }
+        guard let untracked = sheet.diff(of: hunk)?.untracked else { return }
+        let some = "\(lines.count) \(lines.count == 1 ? "line" : "lines") of \(name)"
+        switch (action, untracked, lines.isEmpty) {
+        case (.stage, true, _):
             doGit("Staged \(name)") { git, done in try git.stage([path], in: workspace, then: done) }
-        case (.stage, false):
+        case (.stage, false, true):
             doGit("Staged a change to \(name)") { git, done in try git.stageHunk(hunk.index, of: path, in: workspace, then: done) }
-        case (.unstage, _):
+        case (.stage, false, false):
+            doGit("Staged \(some)") { git, done in try git.stageLines(lines, ofHunk: hunk.index, of: path, in: workspace, then: done) }
+        case (.unstage, _, true):
             doGit("Unstaged a change to \(name)") { git, done in
                 try git.unstageHunk(hunk.index, of: path, in: workspace, then: done)
             }
-        case (.discard, true):
+        case (.unstage, _, false):
+            doGit("Unstaged \(some)") { git, done in
+                try git.unstageLines(lines, ofHunk: hunk.index, of: path, in: workspace, then: done)
+            }
+        case (.discard, true, _):
             doGitAsking("Discarded \(name)") { git, agreed, done in
                 try git.discard([path], in: workspace, confirmed: agreed, then: done)
             }
-        case (.discard, false):
+        case (.discard, false, true):
             doGitAsking("Discarded a change to \(name)") { git, agreed, done in
                 try git.discardHunk(hunk.index, of: path, in: workspace, confirmed: agreed, then: done)
             }
+        case (.discard, false, false):
+            doGitAsking("Discarded \(some)") { git, agreed, done in
+                try git.discardLines(lines, ofHunk: hunk.index, of: path, in: workspace, confirmed: agreed, then: done)
+            }
+        case (.takeOurs, _, _), (.takeTheirs, _, _), (.takeBoth, _, _):
+            break
         }
+    }
+
+    /// Settles place `region` of `conflicts`, which is what the view
+    /// shows of `path`, with the lines `action` names. In a file that
+    /// is open the window's text is changed, where it can be undone
+    /// and is saved when the person saves; a file that is not open is
+    /// written. git is told nothing: staging the file is what says it
+    /// is settled.
+    private func settle(_ region: Int, of conflicts: ConflictSheet, in path: String, with action: DiffSheet.Action) {
+        let (take, whose): (ConflictSheet.Take, String)
+        switch action {
+        case .takeOurs: (take, whose) = (.ours, "our side")
+        case .takeTheirs: (take, whose) = (.theirs, "their side")
+        case .takeBoth: (take, whose) = (.both, "both sides")
+        default: return
+        }
+        let name = (path as NSString).lastPathComponent
+        guard let status = gitStatus, let edit = conflicts.edit(region, taking: take) else { return }
+        // What is shown is settled only if it is still what is there.
+        guard conflictText(of: path) == conflicts.text else {
+            say("\(name) has changed since it was shown: look again")
+            readChanges()
+            return
+        }
+        let file = status.root + "/" + path
+        if let tab = openTab(of: file) {
+            let range = TextRange(start: UInt64(edit.range.lowerBound), end: UInt64(edit.range.upperBound))
+            guard (try? tab.document.replace(range, with: edit.text)) != nil else {
+                say("\(name) could not be changed")
+                return
+            }
+            documentsWereReloaded([tab.id])
+            gitNotes(tab.document)
+        } else {
+            do {
+                try Data((conflicts.settled(region, taking: take) ?? conflicts.text).utf8).write(to: URL(fileURLWithPath: file))
+            } catch {
+                say("\(name) could not be written: \(error.localizedDescription)")
+                return
+            }
+        }
+        say(conflicts.regions.count == 1
+            ? "Took \(whose) of the last conflict in \(name): stage it to settle it"
+            : "Took \(whose) of a conflict in \(name)")
+        readChanges()
     }
 
     /// Opens the file the diff view is on, at the first line `hunk`
@@ -241,7 +386,7 @@ extension EditorWindowController {
             [weak self] answer in
             guard let self, gitViews.diffCommit == commit, gitViews.diffPath == file.path else { return }
             switch answer {
-            case let .success(diff): gitViews.diffView?.sheet = DiffSheet(path: file.path, commit: short, diff: diff)
+            case let .success(diff): gitViews.diffView?.sheet = colored(DiffSheet(path: file.path, commit: short, diff: diff))
             case let .failure(why): say(why.said)
             }
         }
@@ -250,6 +395,7 @@ extension EditorWindowController {
     /// The repository has changed: what the views show is read again.
     func gitViewsHearChange() {
         readChanges()
+        readBlameAgain()
     }
 
     // MARK: The log
@@ -258,13 +404,48 @@ extension EditorWindowController {
     /// newest commit chosen.
     @objc public func showHistory(_: Any?) {
         guard let workspace else { return }
-        askGit({ git, done in try git.log(in: workspace, all: true, then: done) }) { [weak self] answer in
+        let page = gitViews.logPage
+        askGit({ git, done in try git.log(in: workspace, count: page, all: true, then: done) }) { [weak self] answer in
             switch answer {
             case let .failure(why): self?.say(why.said)
             case let .success(log) where log.commits.isEmpty: self?.say("There are no commits yet")
-            case let .success(log): self?.presentLog(log, graph: true, choosing: log.commits.first?.id)
+            case let .success(log):
+                guard let self else { return }
+                presentLog(log, graph: true, choosing: nil)
+                // Before a commit is chosen: choosing the last of a
+                // short page asks for the next.
+                (gitViews.logPaged, gitViews.logEnded, gitViews.logReading) = (true, log.commits.count < gitViews.logPage, false)
+                gitViews.logView?.choose(0)
             }
         }
+    }
+
+    /// Reads the next page of the drawn log, if there is one and none
+    /// is being read, and puts it after what is shown: the graph's
+    /// lines go on from where the page before left them.
+    private func readMoreLog() {
+        let views = gitViews
+        guard let workspace, let view = views.logView, views.logPaged, !views.logEnded, !views.logReading else { return }
+        let (have, page) = (view.log.commits.count, views.logPage)
+        views.logReading = true
+        let asked = askGit({ git, done in
+            try git.log(in: workspace, count: page, skip: have, all: true, waiting: view.log.waiting, then: done)
+        }) { [weak self] (answer: Result<Git.Log, Git.Failure>) in
+            guard let views = self?.gitViews, views.logView === view, views.logPaged, view.log.commits.count == have else { return }
+            views.logReading = false
+            switch answer {
+            case let .failure(why):
+                // Not asked for again and again as the view scrolls.
+                views.logEnded = true
+                self?.say(why.said)
+            case let .success(next):
+                views.logEnded = next.commits.count < page
+                var log = view.log
+                log.append(next)
+                view.log = log
+            }
+        }
+        if !asked { views.logReading = false }
     }
 
     /// Puts `log` up in the log's window, drawn as a graph with
@@ -272,7 +453,9 @@ extension EditorWindowController {
     func presentLog(_ log: Git.Log, graph: Bool, choosing chosen: String?) {
         let views = gitViews
         let view = views.logView ?? makeLogPanel()
+        (views.logPaged, views.logEnded, views.logReading) = (false, true, false)
         view.showsGraph = graph
+        view.selection = nil
         view.log = log
         views.logPanel?.makeKeyAndOrderFront(nil)
         views.logPanel?.makeFirstResponder(view)
@@ -319,6 +502,7 @@ extension EditorWindowController {
         messageScroll.drawsBackground = false
 
         log.onSelect = { [weak self] commit in self?.chose(commit) }
+        log.onNeedMore = { [weak self] in self?.readMoreLog() }
         log.onOpen = { [weak self] in
             guard let files = self?.gitViews.filesView else { return }
             self?.gitViews.logPanel?.makeFirstResponder(files)
@@ -385,8 +569,8 @@ extension EditorWindowController {
         let views = gitViews
         if let panel = views.blamePanel {
             panel.close()
-            views.blamePanel = nil
-            views.blameFile = nil
+            views.blameTimer?.invalidate()
+            (views.blamePanel, views.blameFile, views.blamePath, views.blameRevision, views.blameTimer) = (nil, nil, nil, nil, nil)
             return
         }
         guard let workspace, let path = pathInRepository(), let info = try? editorDocument.info(),
@@ -400,15 +584,64 @@ extension EditorWindowController {
         askGit({ git, done in try git.blame(path, as: document, in: workspace, then: done) }) { [weak self] answer in
             switch answer {
             case let .failure(why): self?.say(why.said)
-            case let .success(lines): self?.showBlame(BlameSheet(lines), of: text, file: file, named: info.name)
+            case let .success(lines):
+                self?.showBlame(BlameSheet(lines), of: text, file: file, named: info.name)
+                self?.gitViews.blamePath = path
+                self?.gitViews.blameRevision = info.revision
             }
+        }
+    }
+
+    /// `text` a line at a time, as blame counts lines.
+    private static func blameLines(_ text: String) -> [String] {
+        var lines = text.components(separatedBy: "\n")
+        if text.hasSuffix("\n") { lines.removeLast() }
+        return lines
+    }
+
+    /// `document`'s text has changed, or may have: if it is the file
+    /// blame is up for, blame is read again a moment after the last
+    /// change, so that typing does not ask git at every key.
+    func gitViewsNote(_ document: EditorDocument) {
+        let views = gitViews
+        guard views.blamePanel != nil, let file = views.blameFile, let info = try? document.info(), info.path == file,
+              info.revision != views.blameRevision
+        else { return }
+        views.blameTimer?.invalidate()
+        views.blameTimer = Timer.scheduledTimer(withTimeInterval: views.blameDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readBlameAgain() }
+        }
+    }
+
+    /// Asks git again who last changed each line of the file blame is
+    /// up for, as its text is now, and shows that in the view that is
+    /// up, the selection where it was.
+    private func readBlameAgain() {
+        let views = gitViews
+        views.blameTimer?.invalidate()
+        views.blameTimer = nil
+        guard let workspace, views.blamePanel != nil, let file = views.blameFile, let path = views.blamePath,
+              let document = openTab(of: file)?.document, let info = try? document.info(),
+              let text = try? document.text(in: TextRange(start: 0, end: info.length))
+        else { return }
+        askGit({ git, done in try git.blame(path, as: document, in: workspace, then: done) }) { [weak self] answer in
+            guard let views = self?.gitViews, views.blameFile == file, let view = views.blameView,
+                  case let .success(lines) = answer
+            else { return }
+            // Of text that has changed again since: the next answer is
+            // the one to show.
+            guard (try? document.info())?.revision == info.revision else { return }
+            views.blameRevision = info.revision
+            let shown = Self.blameLines(text)
+            view.sheet = BlameSheet(lines)
+            view.lines = shown
+            view.selection = shown.isEmpty ? nil : min(view.selection ?? 0, shown.count - 1)
         }
     }
 
     private func showBlame(_ sheet: BlameSheet, of text: String, file: String?, named name: String) {
         let views = gitViews
-        var lines = text.components(separatedBy: "\n")
-        if text.hasSuffix("\n") { lines.removeLast() }
+        let lines = Self.blameLines(text)
         let view = BlameView(theme: theme)
         view.sheet = sheet
         view.lines = lines

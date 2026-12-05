@@ -158,4 +158,203 @@ struct GitViewsTests {
         #expect([merge, side, base].map(\.width) == [2, 2, 2])
         #expect(Git.GraphRow(column: 0, joins: [], through: [3], forks: []).width == 4)
     }
+
+    // MARK: Some lines of a hunk
+
+    @Test("Lines of a hunk are chosen a row at a time, and what is chosen is counted in the hunk's lines, changes only")
+    func choosingLines() throws {
+        var sheet = DiffSheet(path: "f.txt", notStaged: notStaged, staged: staged)
+        // heading, hunk, line 5; heading, hunk, line 1, line 2, line two, hunk, line 9, line 9 and a half.
+        #expect(sheet.rows.map(\.kind) == [.heading, .hunk, .removed, .heading, .hunk, .context, .removed, .added, .hunk, .context, .added])
+        #expect(sheet.lines == nil && sheet.chosenLines.isEmpty, "a hunk whole, until a line is chosen")
+
+        sheet.selectLine(7)
+        #expect(sheet.selected == DiffSheet.HunkID(part: .notStaged, index: 0), "a line's hunk is the one selected")
+        #expect(sheet.lines == 7...7)
+        #expect(sheet.chosenLines == [2], "the hunk's third line")
+
+        // Extended back over the line before it and the one that did
+        // not change: only changes count.
+        sheet.selectLine(5, extending: true)
+        #expect(sheet.lines == 5...7)
+        #expect(sheet.chosenLines == [1, 2])
+        // Not past the hunk's own lines.
+        sheet.selectLine(10, extending: true)
+        #expect(sheet.lines == 10...10, "a line of another hunk is chosen by itself there")
+        #expect(sheet.selected == DiffSheet.HunkID(part: .notStaged, index: 1))
+        #expect(sheet.chosenLines == [1])
+
+        // A row that is no line chooses none.
+        sheet.selectLine(4)
+        #expect(sheet.lines == nil)
+        #expect(sheet.selected == DiffSheet.HunkID(part: .notStaged, index: 0))
+    }
+
+    @Test("The keyboard goes into a hunk at its first change, moves a line at a time inside it, and comes out to the hunk whole")
+    func movingByLine() throws {
+        var sheet = DiffSheet(path: "f.txt", notStaged: notStaged, staged: nil)
+        // heading, hunk, line 1, line 2, line two, hunk, line 9, line 9 and a half.
+        sheet.moveLine(by: 1)
+        #expect(sheet.lines == 3...3, "the first line that changed")
+        sheet.moveLine(by: 1, extending: true)
+        #expect(sheet.lines == 3...4)
+        #expect(sheet.chosenLines == [1, 2])
+        sheet.moveLine(by: 1, extending: true)
+        #expect(sheet.lines == 3...4, "it stops at the hunk's last line")
+        sheet.moveLine(by: -1)
+        #expect(sheet.lines == 3...3, "moving without extending leaves one line chosen, the one moved to")
+        sheet.moveLine(by: -1)
+        sheet.moveLine(by: -1)
+        #expect(sheet.lines == 2...2, "and at its first")
+        sheet.clearLines()
+        #expect(sheet.lines == nil && sheet.selected == DiffSheet.HunkID(part: .notStaged, index: 0))
+        // Moving to another hunk, or the changes read again, chooses
+        // no lines.
+        sheet.selectLine(4)
+        sheet.move(by: 1)
+        #expect(sheet.lines == nil)
+        sheet.selectLine(7)
+        sheet.update(notStaged: notStaged, staged: nil)
+        #expect(sheet.lines == nil)
+    }
+
+    @Test("What a commit did has no lines to choose")
+    func noLinesOfACommit() {
+        var sheet = DiffSheet(path: "f.txt", commit: "a1b2c3d", diff: notStaged)
+        sheet.selectLine(3)
+        #expect(sheet.lines == nil && sheet.chosenLines.isEmpty)
+    }
+
+    // MARK: Color
+
+    @Test("Each side of the changes is one text to color, and the colors of a text go to the rows its lines are")
+    func color() throws {
+        var sheet = DiffSheet(path: "f.txt", notStaged: notStaged, staged: nil)
+        let old = sheet.text(of: .old)
+        let new = sheet.text(of: .new)
+        #expect(old.text == "line 1\nline 2\nline 9")
+        #expect(old.rows == [2, 3, 6])
+        #expect(new.text == "line 1\nline two\nline 9\nline 9 and a half")
+        #expect(new.rows == [2, 4, 6, 7])
+
+        // "line" of each old line a keyword; "two" and "half" on the new.
+        sheet.color(
+            old: [SyntaxStretch(range: 0..<4, role: .keyword), SyntaxStretch(range: 7..<11, role: .keyword), SyntaxStretch(range: 14..<18, role: .keyword)],
+            new: [SyntaxStretch(range: 12..<15, role: .string), SyntaxStretch(range: 36..<40, role: .number)]
+        )
+        // A line that did not change is colored as the new side has it.
+        #expect(sheet.rows[2].colors == [])
+        #expect(sheet.rows[3].colors == [SyntaxStretch(range: 0..<4, role: .keyword)], "in places of the row's own text")
+        #expect(sheet.rows[4].colors == [SyntaxStretch(range: 5..<8, role: .string)])
+        #expect(sheet.rows[7].colors == [SyntaxStretch(range: 13..<17, role: .number)])
+        #expect(sheet.rows[1].colors == [] && sheet.rows[0].colors == [])
+
+        // Asked for with something that colors a text.
+        var again = DiffSheet(path: "f.txt", notStaged: notStaged, staged: nil)
+        var asked: [String] = []
+        again.color { text in
+            asked.append(text)
+            return [SyntaxStretch(range: 0..<4, role: .keyword)]
+        }
+        #expect(asked == [old.text, new.text])
+        #expect(again.rows[2].colors == [SyntaxStretch(range: 0..<4, role: .keyword)])
+    }
+
+    // MARK: The log, a page at a time
+
+    @Test("A page of the log is put after the pages before it, and the log says what its graph is still waiting for")
+    func pages() throws {
+        func commit(_ id: String) -> Git.Commit {
+            Git.Commit(id: id, parents: [], author: "Ada", email: "", time: 0, refs: [], subject: id)
+        }
+        let row = Git.GraphRow(column: 0, joins: [0], through: [], forks: [0])
+        var log = Git.Log(commits: [commit("c"), commit("b")], graph: [row, row], waiting: ["a", nil, "s"])
+        #expect(log.waiting == ["a", nil, "s"])
+        log.append(Git.Log(commits: [commit("a")], graph: [row], waiting: []))
+        #expect(log.commits.map(\.id) == ["c", "b", "a"])
+        #expect(log.graph.count == 3)
+        #expect(log.waiting == [])
+        // What the engine says, read.
+        let read = try JSONDecoder().decode(Git.Log.self, from: Data(#"{"commits": [], "graph": [], "waiting": ["a", null]}"#.utf8))
+        #expect(read.waiting == ["a", nil])
+        #expect(try JSONDecoder().decode(Git.Log.self, from: Data(#"{"commits": [], "graph": []}"#.utf8)).waiting == [])
+    }
+
+    // MARK: A conflict
+
+    private static let conflicted = """
+    first
+    <<<<<<< HEAD
+    ours 1
+    ours 2
+    ||||||| base
+    was
+    =======
+    theirs 1
+    >>>>>>> topic
+    between
+    <<<<<<< HEAD
+    =======
+    added by them
+    >>>>>>> topic
+    last
+
+    """
+
+    @Test("A file in conflict is read into the places it is in conflict: our lines, what was there, and their lines")
+    func conflicts() throws {
+        let sheet = ConflictSheet(Self.conflicted)
+        #expect(sheet.regions.count == 2)
+        let first = try #require(sheet.regions.first)
+        #expect(first.lines == 1..<9)
+        #expect(first.ours == ["ours 1", "ours 2"] && first.base == ["was"] && first.theirs == ["theirs 1"])
+        #expect(first.oursName == "HEAD" && first.theirsName == "topic")
+        #expect(sheet.regions[1].ours == [] && sheet.regions[1].base == nil && sheet.regions[1].theirs == ["added by them"])
+        #expect(ConflictSheet("no marks\n=======\nat all\n").regions.isEmpty)
+        #expect(ConflictSheet("<<<<<<< HEAD\nnever closed\n").regions.isEmpty, "marks that do not close are text")
+    }
+
+    @Test("A place in conflict is settled by itself, with our lines, theirs, or both, and the rest is left as it is")
+    func settling() throws {
+        let sheet = ConflictSheet(Self.conflicted)
+        let rest = "between\n<<<<<<< HEAD\n=======\nadded by them\n>>>>>>> topic\nlast\n"
+        #expect(sheet.settled(0, taking: .ours) == "first\nours 1\nours 2\n" + rest)
+        #expect(sheet.settled(0, taking: .theirs) == "first\ntheirs 1\n" + rest)
+        #expect(sheet.settled(0, taking: .both) == "first\nours 1\nours 2\ntheirs 1\n" + rest)
+        let head = "first\n<<<<<<< HEAD\nours 1\nours 2\n||||||| base\nwas\n=======\ntheirs 1\n>>>>>>> topic\nbetween\n"
+        #expect(sheet.settled(1, taking: .ours) == head + "last\n", "our side of it is no lines")
+        #expect(sheet.settled(1, taking: .theirs) == head + "added by them\nlast\n")
+        #expect(sheet.settled(2, taking: .ours) == nil)
+        // The edit that does it, in UTF-16 places of the text.
+        let edit = try #require(sheet.edit(1, taking: .theirs))
+        #expect((Self.conflicted as NSString).substring(with: NSRange(edit.range)) == "<<<<<<< HEAD\n=======\nadded by them\n>>>>>>> topic\n")
+        #expect(edit.text == "added by them\n")
+        // A conflict at the end of a file with no line ending.
+        let unended = ConflictSheet("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> topic")
+        #expect(unended.settled(0, taking: .both) == "a\nb")
+    }
+
+    @Test("A file in conflict is shown a place at a time, each settled with our side, theirs, or both")
+    func conflictRows() throws {
+        var sheet = DiffSheet(path: "f.txt", conflicts: ConflictSheet(Self.conflicted))
+        #expect(sheet.rows.map { "\($0.kind) \($0.text)" } == [
+            "heading Conflicts",
+            "hunk Conflict 1 of 2, lines 2 to 9",
+            "note Ours: HEAD", "ours ours 1", "ours ours 2",
+            "note Before", "base was",
+            "note Theirs: topic", "theirs theirs 1",
+            "hunk Conflict 2 of 2, lines 11 to 14",
+            "note Ours: HEAD", "note Theirs: topic", "theirs added by them",
+        ])
+        let first = DiffSheet.HunkID(part: .conflict, index: 0)
+        #expect(sheet.hunks == [first, DiffSheet.HunkID(part: .conflict, index: 1)])
+        #expect(sheet.selected == first)
+        #expect(sheet.actions(for: first) == [.takeOurs, .takeTheirs, .takeBoth])
+        #expect(sheet.rows[3].old == 3 && sheet.rows[8].old == 8, "a line's number is its own in the file")
+        sheet.selectLine(3)
+        #expect(sheet.lines == nil, "a place is settled whole")
+        #expect(DiffSheet(path: "f.txt", conflicts: ConflictSheet("fine\n")).rows.map(\.text) == [
+            "Conflicts", "No conflict marks are left: stage the file to settle it",
+        ])
+    }
 }
