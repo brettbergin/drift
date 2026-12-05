@@ -613,3 +613,50 @@ fn a_pack_that_cannot_be_loaded_is_reported_and_its_files_get_generic_colors() {
         "said once"
     );
 }
+
+#[test]
+fn a_fence_can_name_its_language_by_any_name_a_pack_answers_to() {
+    let mut engine = engine();
+    let file = Scratch::new(
+        "fences.md",
+        "```cpp\nint x;\n```\n\n```python3\nimport os\n```\n\n```golang\npackage main\n```\n",
+    );
+    let view = file.open(&mut engine);
+    let lines = colors(&engine, view, 11);
+    assert_eq!(
+        named(&lines[1]),
+        vec![("int", "type"), ("x", "variable"), (";", "punctuation")],
+        "C++ is colored as C"
+    );
+    assert_eq!(
+        named(&lines[5]),
+        vec![("import", "keyword"), ("os", "variable")],
+        "python3 is Python"
+    );
+    assert_eq!(
+        named(&lines[9]),
+        vec![("package", "keyword")],
+        "golang is Go"
+    );
+}
+
+#[test]
+fn the_languages_say_every_name_they_answer_to() {
+    let mut engine = engine();
+    let listed = run(&mut engine, "syntax.languages", json!({}));
+    let names_of = |pack: &str| -> Vec<String> {
+        let language = listed["languages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|language| language["name"] == json!(pack))
+            .unwrap_or_else(|| panic!("{pack} is listed"));
+        serde_json::from_value(language["names"].clone()).unwrap()
+    };
+    let c = names_of("c");
+    assert!(c.contains(&"cpp".to_string()), "{c:?}");
+    let python = names_of("python");
+    for name in ["python", "py", "python3"] {
+        assert!(python.contains(&name.to_string()), "{name}: {python:?}");
+    }
+}

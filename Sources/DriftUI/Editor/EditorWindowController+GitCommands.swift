@@ -28,6 +28,7 @@ extension EditorWindowController {
         _ ask: (Git, @escaping (Result<Void, Git.Failure>) -> Void) throws -> Git.RequestID
     ) {
         let ended = startRunning(running)
+        let before = gitAsked
         let asked = askGit(ask) { [weak self] (answer: Result<Void, Git.Failure>) in
             ended()
             switch answer {
@@ -35,9 +36,10 @@ extension EditorWindowController {
                 self?.say(done)
                 then?()
             case let .failure(why):
-                self?.say(why.said)
+                self?.say(self?.gitSaidOfEnding(why, running: running) ?? why.said)
             }
         }
+        if running != nil { gitRemoteStarted(since: before) }
         if !asked { ended() }
     }
 
@@ -66,18 +68,20 @@ extension EditorWindowController {
         agreed: Bool = false
     ) {
         let ended = startRunning(running)
+        let before = gitAsked
         let asked = askGit({ git, then in try ask(git, agreed, then) }) { [weak self] (answer: Result<Git.Asked, Git.Failure>) in
             ended()
             guard let self else { return }
             switch answer {
             case let .failure(why):
-                say(why.said)
+                say(gitSaidOfEnding(why, running: running))
             case .success(.done):
                 say(done)
             case let .success(.ask(question)):
                 if confirmGit(question) { doGitAsking(done, running: running, ask, agreed: true) }
             }
         }
+        if running != nil { gitRemoteStarted(since: before) }
         if !asked { ended() }
     }
 

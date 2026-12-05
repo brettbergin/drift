@@ -93,6 +93,21 @@ impl Readers {
             .is_some_and(|pack| self.catalogs.get(&pack.name).is_some())
     }
 
+    /// Whether the file a report calls `path` is one these would read:
+    /// by its name, or for a name with no extension (a script) by how
+    /// it begins, which `start` is asked for only then.
+    pub fn reads_file(
+        &self,
+        languages: &Languages,
+        path: &str,
+        start: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        languages
+            .packs()
+            .detect_file(Path::new(path), start)
+            .is_some_and(|pack| self.catalogs.get(&pack.name).is_some())
+    }
+
     /// What has been wrong with the catalogs' queries since this was
     /// last asked.
     pub fn take_problems(&mut self) -> Vec<String> {

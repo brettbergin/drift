@@ -4,7 +4,7 @@
 mod common;
 
 use common::Fixture;
-use drift_git::{Change, Commit, Error, GraphRow, LineKind, graph};
+use drift_git::{Change, Commit, Error, GraphRow, LineKind, graph, graph_from};
 
 fn three_commits(fixture: &Fixture) -> Vec<String> {
     fixture.write("a.txt", "one\n");
@@ -503,4 +503,38 @@ fn a_commit_that_reads_as_an_option_is_refused_and_one_that_is_not_there_is_an_e
         repo.show("0123456789abcdef0123456789abcdef01234567")
             .is_err()
     );
+}
+
+// The graph a page at a time: the lines still waiting at the end of
+// one page are where the next page's lines start.
+
+#[test]
+fn a_graph_drawn_a_page_at_a_time_is_the_graph_drawn_at_once() {
+    // m merges s into the main line; s and b both come from a.
+    let commits = [
+        commit("m", &["b", "s"]),
+        commit("t", &["s"]),
+        commit("b", &["a"]),
+        commit("s", &["a"]),
+        commit("a", &["root"]),
+        commit("root", &[]),
+    ];
+    let whole = graph(&commits);
+    for cut in 0..=commits.len() {
+        let (first, waiting) = graph_from(&[], &commits[..cut]);
+        let (second, left) = graph_from(&waiting, &commits[cut..]);
+        let paged: Vec<GraphRow> = first.into_iter().chain(second).collect();
+        assert_eq!(paged, whole, "cut after {cut}");
+        assert!(
+            left.iter().all(Option::is_none),
+            "nothing is waited for at the end"
+        );
+    }
+}
+
+#[test]
+fn what_a_page_leaves_waiting_is_the_commit_each_column_goes_on_to() {
+    let (rows, waiting) = graph_from(&[], &[commit("m", &["b", "s"]), commit("b", &["a"])]);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(waiting, vec![Some("a".to_string()), Some("s".to_string())]);
 }
