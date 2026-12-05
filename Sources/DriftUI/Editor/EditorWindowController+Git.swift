@@ -98,9 +98,13 @@ extension EditorWindowController {
 
     private func gitStatusAnswered(_ answer: Result<Git.Status, Git.Failure>) {
         isAskingGitStatus = false
+        // Turned off while it was out: what it says is not wanted.
+        guard usesGit else { return }
         switch answer {
         case let .success(status):
             gitStatus = status.repository ? status : nil
+            watchRepository(status.repository ? status.root : nil)
+            worktreeRoot = status.repository && Git.isWorktree(status.root) ? status.root : nil
             changesPanel.show(status)
             fileTree.marks = TreeMarks(gitStatus, folder: workspace?.root ?? "")
             // The index may have moved: what each open file is
@@ -108,6 +112,7 @@ extension EditorWindowController {
             for tab in tabs { trackForGit(tab.document) }
         case let .failure(why):
             gitStatus = nil
+            watchRepository(nil)
             changesPanel.show(nil)
             fileTree.marks = TreeMarks()
             changesPanel.summaryLabel.stringValue = why.said
@@ -120,6 +125,24 @@ extension EditorWindowController {
         if wantsGitStatusAgain {
             wantsGitStatusAgain = false
             refreshGit()
+        }
+    }
+
+    /// Watches the own files of the repository checked out at `root`
+    /// (its `HEAD`, index, and refs) where they are not in the folder,
+    /// which is watched already: a window on a folder inside a
+    /// repository, or on a worktree, then sees a commit made in a
+    /// terminal. Nil watches nothing. What git is asked does not write
+    /// there (`GIT_OPTIONAL_LOCKS=0`), so asking does not set it off.
+    private func watchRepository(_ root: String?) {
+        let folders = root.flatMap { root in workspace.map { Git.repositoryFolders(of: root, outside: $0.root) } } ?? []
+        guard folders != repositoryWatched else { return }
+        repositoryWatched = folders
+        repositoryWatcher?.stop()
+        repositoryWatcher = folders.isEmpty ? nil : DirectoryWatcher(
+            directories: folders.map { URL(fileURLWithPath: $0) }, latency: 0.5
+        ) { [weak self] in
+            MainActor.assumeIsolated { self?.refreshGit() }
         }
     }
 
@@ -208,12 +231,8 @@ extension EditorWindowController {
             say("There is no file here to \(verb) a change of")
             return
         }
-        // git works on the file, which is not yet what is typed here.
-        guard !info.dirty else {
-            say("Save first: git \(verb)s the file as it is on disk")
-            return
-        }
         let inside = String(path.dropFirst(status.root.count + 1))
+        guard savedForGit(inside, to: verb) else { return }
         let line = info.caret.line
         askGit({ git, done in try git.diff(of: inside, staged: false, in: workspace, then: done) }) { [weak self] answer in
             switch answer {
@@ -268,9 +287,33 @@ extension EditorWindowController {
         }
     }
 
+    /// git has been turned on or off (`git.enabled`). Off, the window
+    /// forgets what it showed of its repository: where the checkout
+    /// is, the changes, the marks in the tree and beside the lines, and
+    /// git's views. On, it asks again.
+    func gitWasTurned() {
+        guard !usesGit else {
+            toldNoGit = false
+            refreshGit()
+            return
+        }
+        stopHearingGit()
+        for tab in tabs { try? git.untrack(tab.document) }
+        gitSeenRevision = [:]
+        gitStatus = nil
+        isAskingGitStatus = false
+        wantsGitStatusAgain = false
+        changesPanel.show(nil)
+        changesPanel.summaryLabel.stringValue = "git is turned off in the settings"
+        fileTree.marks = TreeMarks()
+        redrawEditors()
+        refresh()
+    }
+
     func stopHearingGit() {
         if let gitObserver { git.stopObserving(gitObserver) }
         gitObserver = nil
+        watchRepository(nil)
         gitViews.closeAll()
     }
 
@@ -326,6 +369,30 @@ extension EditorWindowController {
         return String(path.dropFirst(status.root.count + 1))
     }
 
+    /// Whether git may go on to `verb` the file at `path`, from the
+    /// repository's top. git works on the file on disk: if a tab here
+    /// has it open with text not yet saved, the person is asked to
+    /// save it first, and it is saved if they agree. If they do not,
+    /// that is said and nothing is done.
+    func savedForGit(_ path: String, to verb: String) -> Bool {
+        guard let status = gitStatus else { return true }
+        let whole = status.root + "/" + path
+        guard let tab = tabs.first(where: { tab in
+            guard let info = try? tab.document.info() else { return false }
+            return info.path == whole && info.dirty
+        }) else { return true }
+        let name = (path as NSString).lastPathComponent
+        let question = Git.Question(
+            message: "Save \(name) first?",
+            detail: "git \(verb)s the file as it is on disk, and what is typed here is not saved yet."
+        )
+        guard confirmGit(question), save(tab) else {
+            say("Nothing was \(verb.hasSuffix("e") ? verb + "d" : verb + "ed"): \(name) is not saved")
+            return false
+        }
+        return true
+    }
+
     // MARK: Staging
 
     /// Stages the selected file, or the one in front.
@@ -334,6 +401,7 @@ extension EditorWindowController {
             say("There is no file here to stage")
             return
         }
+        guard savedForGit(target.path, to: "stage") else { return }
         tellGit { git, done in try git.stage([target.path], in: workspace, then: done) }
     }
 
@@ -361,7 +429,7 @@ extension EditorWindowController {
         guard let workspace else { return }
         if row.section == .staged {
             tellGit { git, done in try git.unstage([row.path], in: workspace, then: done) }
-        } else {
+        } else if savedForGit(row.path, to: "stage") {
             tellGit { git, done in try git.stage([row.path], in: workspace, then: done) }
         }
     }
@@ -385,6 +453,7 @@ extension EditorWindowController {
             say("Unstage \((path as NSString).lastPathComponent) first: what is staged is not discarded")
             return
         }
+        guard savedForGit(path, to: "discard") else { return }
         discard(path, confirmed: false)
     }
 

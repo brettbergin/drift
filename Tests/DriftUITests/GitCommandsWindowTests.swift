@@ -174,7 +174,9 @@ struct GitCommandsWindowTests {
         model.query = "  "
         #expect(model.results.isEmpty)
         model.query = "fix/the-thing"
-        #expect(model.results.map(\.item.title) == ["Create the branch fix/the-thing"])
+        #expect(model.results.map(\.item.title) == [
+            "Create the branch fix/the-thing", "Create the branch fix/the-thing from another start",
+        ])
         #expect(model.results.first?.item.detail == "from main")
         model.results.first?.item.run()
         try settle(controller)
@@ -198,6 +200,72 @@ struct GitCommandsWindowTests {
         let detached = try #require(controller.newBranchModel())
         detached.query = "from-here"
         #expect(detached.results.first?.item.detail == "from \(try folder.head().prefix(7))")
+    }
+
+    @Test("New Branch can start the branch somewhere other than the checkout: a branch here or on a remote")
+    func newBranchFromAnotherStart() throws {
+        let (controller, folder) = try window { folder in
+            try folder.git("branch", "older")
+            try folder.write("a.txt", "a, newer\n")
+            try folder.commit("newer")
+            try origin(folder)
+            try someoneElsePushes(folder, "theirs.txt", "theirs\n", on: "idea")
+            try folder.git("fetch", "-q")
+        }
+        let model = try #require(controller.newBranchModel())
+        model.query = "from-older"
+        let other = try #require(model.results.last?.item)
+        #expect(other.detail == "choose where it starts")
+        let starts = try choices(controller) { _ in other.run() }
+        #expect(kept.showedAList)
+        #expect(starts.map(\.title) == ["older", "origin/idea", "origin/main"], "every branch but the one checked out")
+        try #require(starts.count == 3)
+        starts[0].run()
+        try settle(controller)
+        #expect(try current(folder) == "from-older")
+        #expect(try folder.git("rev-parse", "from-older") == (try folder.git("rev-parse", "older")))
+        #expect(controller.statusText.hasPrefix("On a new branch, from-older, from older   "), "\(controller.statusText)")
+        // From a remote's branch.
+        let again = try #require(controller.newBranchModel())
+        again.query = "their-idea"
+        let theirs = try choices(controller) { _ in again.results.last?.item.run() }
+        theirs.first { $0.title == "origin/idea" }?.run()
+        try settle(controller)
+        #expect(try current(folder) == "their-idea")
+        #expect(try folder.read("theirs.txt") == "theirs\n")
+    }
+
+    @Test("Rename Branch lists the branches here; choosing one asks for its new name")
+    func renamingABranch() throws {
+        let (controller, folder) = try window { folder in
+            try folder.git("branch", "older")
+        }
+        #expect(controller.validateMenuItem(NSMenuItem(title: "", action: #selector(EditorWindowController.renameBranch(_:)), keyEquivalent: "")))
+        let listed = try choices(controller) { $0.renameBranch(nil) }
+        #expect(kept.showedAList)
+        #expect(listed.map(\.title) == ["main", "older"], "the one checked out too")
+        try #require(listed.count == 2)
+        let renamed = try asked(controller, " newer ") { _ in listed[1].run() }
+        #expect(kept.showedAList, "the question is put")
+        #expect(renamed.map(\.title) == ["Rename older to newer"])
+        renamed.first?.run()
+        try settle(controller)
+        let branches = try folder.git("branch", "--list", "--format=%(refname:short)")
+        #expect(branches == "main\nnewer\n")
+        #expect(controller.statusText.hasPrefix("Renamed older to newer   "), "\(controller.statusText)")
+        // Nothing typed, nothing to do.
+        #expect(try asked(controller, "  ") { _ in listed[0].run() }.isEmpty)
+        // The branch checked out, renamed, is still checked out.
+        try asked(controller, "trunk") { _ in listed[0].run() }.first?.run()
+        try settle(controller)
+        #expect(try current(folder) == "trunk")
+        #expect(controller.statusText.hasSuffix("   trunk"), "\(controller.statusText)")
+        // A name there is already is git's to refuse.
+        let now = try choices(controller) { $0.renameBranch(nil) }
+        #expect(now.map(\.title) == ["newer", "trunk"])
+        try asked(controller, "newer") { _ in now.last?.run() }.first?.run()
+        try settle(controller)
+        #expect(controller.statusText.contains("already exists"), "\(controller.statusText)")
     }
 
     @Test("Delete Branch lists the branches that are not checked out, and asks first if commits would be lost")
@@ -229,25 +297,60 @@ struct GitCommandsWindowTests {
 
     // MARK: Stashes
 
-    @Test("Stash Changes puts what has changed away, and says so; with nothing changed it says that")
+    /// Runs a command that asks for some words, and gives back what
+    /// it would do with `typed`, having put the question away.
+    private func asked(
+        _ controller: EditorWindowController, _ typed: String, _ command: (EditorWindowController) -> Void
+    ) throws -> [PaletteItem] {
+        controller.gitNaming = nil
+        command(controller)
+        try settle(controller)
+        kept.showedAList = controller.isShowingPalette
+        if controller.isShowingPalette { controller.dismissPalette() }
+        let model = try #require(controller.gitNaming, "no question was put")
+        model.query = typed
+        return model.results.map(\.item)
+    }
+
+    @Test("Stash Changes asks what to call what it puts away, and says so; with nothing changed it says that")
     func stashing() throws {
         let (controller, folder) = try window { folder in
             try folder.write("a.txt", "a, changed\n")
             try folder.write("new.txt", "new\n")
         }
-        controller.stashChanges(nil)
+        let named = try asked(controller, " half an idea ") { $0.stashChanges(nil) }
+        #expect(kept.showedAList, "the question is put")
+        #expect(named.map(\.title) == ["Stash what has changed, as \"half an idea\""])
+        named.first?.run()
         try settle(controller)
         #expect(try folder.read("a.txt") == "a\n")
         #expect(FileManager.default.fileExists(atPath: folder.path("new.txt")), "a file git does not know is left")
+        #expect(try folder.git("stash", "list", "--format=%gs") == "On main: half an idea\n")
         #expect(controller.statusText.hasPrefix("Stashed what had changed   "), "\(controller.statusText)")
-        controller.stashChanges(nil)
+        // With nothing typed, git's own words are used.
+        try folder.write("b.txt", "b, changed\n")
+        let unnamed = try asked(controller, "") { $0.stashChanges(nil) }
+        #expect(unnamed.map(\.title) == ["Stash what has changed"])
+        #expect(unnamed.map(\.detail) == ["in git's own words: WIP on main"])
+        unnamed.first?.run()
+        try settle(controller)
+        #expect(try folder.git("stash", "list", "--format=%gs").hasPrefix("WIP on main: "))
+        let nothing = try asked(controller, "") { $0.stashChanges(nil) }
+        nothing.first?.run()
         try settle(controller)
         #expect(controller.statusText.hasPrefix("There is nothing to stash   "), "\(controller.statusText)")
         // New files too, when asked.
-        controller.stashEverything(nil)
+        let everything = try asked(controller, "the new file") { $0.stashEverything(nil) }
+        #expect(everything.map(\.title) == ["Stash what has changed and the new files, as \"the new file\""])
+        everything.first?.run()
         try settle(controller)
         #expect(!FileManager.default.fileExists(atPath: folder.path("new.txt")))
-        #expect(try folder.git("stash", "list").split(separator: "\n").count == 2)
+        #expect(try folder.git("stash", "list").split(separator: "\n").count == 3)
+        let listed = try choices(controller) { $0.applyStash(nil) }
+        // git's own words name the commit the checkout was at.
+        let commit = try folder.head().prefix(7)
+        #expect(listed.map(\.title) == ["On main: the new file", "WIP on main: \(commit) first", "On main: half an idea"])
+        #expect(listed.first?.detail == "stash@{0}   1 file: new.txt", "a file git did not know is one it holds")
     }
 
     @Test("Pop Stash and Apply Stash list what is put away; choosing brings it back")
@@ -260,7 +363,7 @@ struct GitCommandsWindowTests {
         }
         let listed = try choices(controller) { $0.applyStash(nil) }
         #expect(listed.map(\.title) == ["On main: newer", "On main: older"])
-        #expect(listed.map(\.detail) == ["stash@{0}", "stash@{1}"])
+        #expect(listed.map(\.detail) == ["stash@{0}   1 file: b.txt", "stash@{1}   1 file: a.txt"], "each says what it holds")
         listed[1].run()
         try settle(controller)
         #expect(try folder.read("a.txt") == "the older idea\n")
@@ -621,6 +724,7 @@ struct GitCommandsWindowTests {
             #selector(EditorWindowController.showLog(_:)), #selector(EditorWindowController.showFileHistory(_:)),
             #selector(EditorWindowController.blameLine(_:)), #selector(EditorWindowController.showReflog(_:)),
             #selector(EditorWindowController.takeOurSide(_:)), #selector(EditorWindowController.takeTheirSide(_:)),
+            #selector(EditorWindowController.renameBranch(_:)),
         ] {
             #expect(!controller.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")), "\(action)")
         }
