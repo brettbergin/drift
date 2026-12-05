@@ -7,9 +7,17 @@ import DriftCore
 /// opens the file. With the keyboard, the arrows move through it and
 /// Return opens.
 ///
+/// It also asks for things to be done to the files: a right click
+/// brings up New File, New Folder, Rename, and Move to Trash; F2
+/// renames the selected row and Cmd+Delete moves it to the Trash; a
+/// name is typed in a field over its row; and a row can be dragged
+/// onto a folder, as a file can from Finder. The view does none of it
+/// itself: it says what was asked for (`onNewFile` and the rest), and
+/// the window does it (EditorWindowController+TreeFiles.swift).
+///
 /// It is as tall as its rows, and is meant to sit in a scroll view.
 @MainActor
-public final class FileTreeView: NSView {
+public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     /// Where a key takes the selection.
     public enum Move: Sendable {
         case up
@@ -44,6 +52,23 @@ public final class FileTreeView: NSView {
     /// Called when a folder in the tree is opened or closed.
     public var onExpandedChange: (() -> Void)?
 
+    /// The folder the tree is of, by its whole path: what a dragged
+    /// row's file is named with.
+    public var root: String?
+    /// Called to make a file, or a folder, in the folder at a path
+    /// from the root.
+    public var onNewFile: ((_ folder: String) -> Void)?
+    public var onNewFolder: ((_ folder: String) -> Void)?
+    /// Called with an entry and the name typed for it. `isNew` when
+    /// the entry was only just made and this is its first name.
+    public var onRename: ((_ entry: Workspace.Entry, _ name: String, _ isNew: Bool) -> Void)?
+    /// Called with an entry to move to the Trash. Asking first is the
+    /// listener's to do.
+    public var onTrash: ((Workspace.Entry) -> Void)?
+    /// Called with the whole paths of what was dropped, and the folder
+    /// it was dropped in, a path from the root.
+    public var onDrop: ((_ paths: [String], _ folder: String) -> Void)?
+
     /// Which rows have changed, as git sees it.
     public var marks = TreeMarks() {
         didSet { needsDisplay = true }
@@ -66,6 +91,7 @@ public final class FileTreeView: NSView {
     public init(theme: EditorTheme) {
         self.theme = theme
         super.init(frame: .zero)
+        registerForDraggedTypes([.fileURL])
     }
 
     @available(*, unavailable)
@@ -166,9 +192,35 @@ public final class FileTreeView: NSView {
         if let index = tree.selection { scrollToVisible(rowFrame(index)) }
     }
 
+    /// Where the mouse went down, on which row, until it comes up or
+    /// is dragged away: a press that becomes a drag carries the row's
+    /// file, and one that does not is a click.
+    private var pressed: (point: CGPoint, row: Int)?
+    /// How far the mouse moves before a press is a drag.
+    private static let dragDistance: CGFloat = 4
+
     override public func mouseDown(with event: NSEvent) {
+        cancelRename()
         window?.makeFirstResponder(self)
-        click(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = row(at: point) else { return }
+        tree.select(index)
+        needsDisplay = true
+        pressed = (point, index)
+    }
+
+    override public func mouseDragged(with event: NSEvent) {
+        guard let pressed else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard hypot(point.x - pressed.point.x, point.y - pressed.point.y) >= Self.dragDistance else { return }
+        self.pressed = nil
+        beginDrag(pressed.row, event)
+    }
+
+    override public func mouseUp(with _: NSEvent) {
+        guard pressed != nil else { return }
+        pressed = nil
+        activateSelection()
     }
 
     override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
@@ -184,6 +236,280 @@ public final class FileTreeView: NSView {
         }
     }
 
+    /// F2 renames the selected row and Cmd+Delete moves it to the
+    /// Trash, while the keyboard is in the tree. They are taken here,
+    /// ahead of the menus, because in the text F2 is Rename Symbol's;
+    /// anywhere else they are not the tree's.
+    override public func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown, window?.firstResponder === self, let index = tree.selection else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.specialKey == .f2, modifiers.isEmpty {
+            beginRename(row: index)
+            return true
+        }
+        if event.specialKey == .delete, modifiers == .command {
+            onTrash?(tree.rows[index].entry)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    // MARK: The menu
+
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        window?.makeFirstResponder(self)
+        return contextMenu(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// What a right click at `point` offers: on a row, which it
+    /// selects, a new file or folder there and what can be done to the
+    /// row; below the rows, a new file or folder in the folder itself.
+    func contextMenu(at point: CGPoint) -> NSMenu {
+        cancelRename()
+        let index = row(at: point)
+        if let index {
+            tree.select(index)
+            needsDisplay = true
+        }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let folder = tree.folder(forRow: index)
+        func add(_ title: String, _ action: Selector, _ about: Any) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = about
+            menu.addItem(item)
+        }
+        add("New File", #selector(newFileChosen(_:)), folder)
+        add("New Folder", #selector(newFolderChosen(_:)), folder)
+        if let index {
+            menu.addItem(.separator())
+            add("Rename...", #selector(renameChosen(_:)), tree.rows[index].entry.path)
+            add("Move to Trash", #selector(trashChosen(_:)), tree.rows[index].entry.path)
+        }
+        return menu
+    }
+
+    @objc private func newFileChosen(_ item: NSMenuItem) {
+        if let folder = item.representedObject as? String { onNewFile?(folder) }
+    }
+
+    @objc private func newFolderChosen(_ item: NSMenuItem) {
+        if let folder = item.representedObject as? String { onNewFolder?(folder) }
+    }
+
+    /// The row of the entry at `path`, if it is in view.
+    private func row(of path: String) -> Int? {
+        tree.rows.firstIndex { $0.entry.path == path }
+    }
+
+    @objc private func renameChosen(_ item: NSMenuItem) {
+        if let path = item.representedObject as? String, let index = row(of: path) { beginRename(row: index) }
+    }
+
+    @objc private func trashChosen(_ item: NSMenuItem) {
+        if let path = item.representedObject as? String, let index = row(of: path) { onTrash?(tree.rows[index].entry) }
+    }
+
+    // MARK: Naming
+
+    /// The field a name is being typed in, over its row. Nil when
+    /// nothing is being named.
+    public private(set) var nameField: NSTextField?
+    /// What is being named, and whether it was only just made.
+    private var naming: (entry: Workspace.Entry, isNew: Bool)?
+
+    /// How far in the name of a row at `depth` starts.
+    private func nameStart(depth: Int) -> CGFloat {
+        (12 + CGFloat(depth) * Self.indent + 14) * theme.scale
+    }
+
+    /// The part of `name` that is selected when it is first shown to
+    /// be changed: all of it but its extension, as in Finder, so that
+    /// typing replaces the name and keeps what kind of file it is.
+    func selectedNameRange(of name: String) -> NSRange {
+        let whole = name as NSString
+        let stem = whole.deletingPathExtension as NSString
+        return NSRange(location: 0, length: stem.length == 0 ? whole.length : stem.length)
+    }
+
+    /// Puts a field over row `index` to type its name in. Return
+    /// gives the name (`onRename`); Escape, or the keyboard going
+    /// anywhere else, puts the field away and changes nothing.
+    public func beginRename(row index: Int, isNew: Bool = false) {
+        cancelRename()
+        guard tree.rows.indices.contains(index) else { return }
+        let row = tree.rows[index]
+        tree.select(index)
+        let frame = rowFrame(index)
+        scrollToVisible(frame)
+        let start = nameStart(depth: row.depth) - 4 * theme.scale
+        let field = NSTextField(string: row.entry.name)
+        field.font = nameFont
+        field.isBordered = false
+        field.focusRingType = .none
+        field.drawsBackground = true
+        field.backgroundColor = theme.background.withAlphaComponent(1)
+        field.textColor = theme.text
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.delegate = self
+        let height = min(frame.height - 2, field.intrinsicContentSize.height)
+        field.frame = CGRect(
+            x: start, y: frame.midY - height / 2, width: max(40, frame.maxX - start - 8 * theme.scale), height: height
+        )
+        addSubview(field)
+        nameField = field
+        naming = (row.entry, isNew)
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.selectedRange = selectedNameRange(of: row.entry.name)
+        needsDisplay = true
+    }
+
+    /// Takes the field away, and answers with what was being named.
+    private func endNaming() -> (entry: Workspace.Entry, isNew: Bool, typed: String)? {
+        guard let field = nameField, let naming else { return nil }
+        let typed = field.stringValue
+        let hadKeyboard = (window?.firstResponder as? NSView)?.isDescendant(of: field) == true
+            || window?.firstResponder === field
+        nameField = nil
+        self.naming = nil
+        field.delegate = nil
+        field.removeFromSuperview()
+        if hadKeyboard { window?.makeFirstResponder(self) }
+        needsDisplay = true
+        return (naming.entry, naming.isNew, typed)
+    }
+
+    /// Gives what is being named the name in the field.
+    public func commitRename() {
+        guard let done = endNaming() else { return }
+        onRename?(done.entry, done.typed, done.isNew)
+    }
+
+    /// Puts the field away, leaving the name as it was.
+    public func cancelRename() {
+        _ = endNaming()
+    }
+
+    public func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            commitRename()
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            cancelRename()
+            return true
+        default:
+            return false
+        }
+    }
+
+    public func controlTextDidEndEditing(_: Notification) {
+        // The keyboard went somewhere else: the name stays as it was.
+        cancelRename()
+    }
+
+    // MARK: Dragging a row
+
+    /// Starts carrying row `index`'s file with the mouse. A test puts
+    /// something else here: a drag is the system's to run.
+    lazy var beginDrag: (_ row: Int, _ event: NSEvent) -> Void = { [unowned self] index, event in
+        guard let item = pasteboardItem(forRow: index) else { return }
+        let dragged = NSDraggingItem(pasteboardWriter: item)
+        let frame = rowFrame(index)
+        let name = NSAttributedString(string: tree.rows[index].entry.name, attributes: [
+            .font: nameFont, .foregroundColor: theme.text,
+        ])
+        let size = name.size()
+        let image = NSImage(size: NSSize(width: size.width + 12, height: frame.height), flipped: false) { rect in
+            name.draw(at: CGPoint(x: 6, y: (rect.height - size.height) / 2))
+            return true
+        }
+        let start = nameStart(depth: tree.rows[index].depth) - 6
+        dragged.setDraggingFrame(CGRect(x: start, y: frame.minY, width: image.size.width, height: frame.height), contents: image)
+        beginDraggingSession(with: [dragged], event: event, source: self)
+    }
+
+    /// What is carried for row `index`: its file, by its address. Nil
+    /// if there is no such row, or the tree does not know its folder.
+    func pasteboardItem(forRow index: Int) -> NSPasteboardItem? {
+        guard let root, tree.rows.indices.contains(index) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(URL(fileURLWithPath: root + "/" + tree.rows[index].entry.path).absoluteString, forType: .fileURL)
+        return item
+    }
+
+    /// What may be done with a dragged row: moved or copied within
+    /// drift, and only copied anywhere else, so that a file never
+    /// leaves its folder by being dropped on something.
+    func dragOperations(for context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? [.move, .copy] : .copy
+    }
+
+    public func draggingSession(_: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        dragOperations(for: context)
+    }
+
+    // MARK: Taking a drop
+
+    /// The folder a drop would go in, while something is being dragged
+    /// over the tree: drawn picked out.
+    private var dropTarget: String? {
+        didSet { if dropTarget != oldValue { needsDisplay = true } }
+    }
+
+    /// The folder a drop at `point` goes in: the folder under it, the
+    /// folder the file under it is in, or the root below the rows.
+    func dropFolder(at point: CGPoint) -> String {
+        tree.folder(forRow: row(at: point))
+    }
+
+    /// Takes the files at `paths`, whole paths, dropped at `point`.
+    /// False if there was nothing to take.
+    @discardableResult
+    func drop(_ paths: [String], at point: CGPoint) -> Bool {
+        guard !paths.isEmpty else { return false }
+        onDrop?(paths, dropFolder(at: point))
+        return true
+    }
+
+    private func paths(in sender: any NSDraggingInfo) -> [String] {
+        let read = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        return (read as? [URL] ?? []).map(\.path)
+    }
+
+    /// A row of this tree is moved; anything else is copied in.
+    private func operation(for sender: any NSDraggingInfo) -> NSDragOperation {
+        guard onDrop != nil, !paths(in: sender).isEmpty else { return [] }
+        return (sender.draggingSource as? FileTreeView) === self ? .move : .copy
+    }
+
+    override public func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    override public func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let operation = operation(for: sender)
+        dropTarget = operation.isEmpty ? nil : dropFolder(at: convert(sender.draggingLocation, from: nil))
+        return operation
+    }
+
+    override public func draggingExited(_: (any NSDraggingInfo)?) {
+        dropTarget = nil
+    }
+
+    override public func draggingEnded(_: any NSDraggingInfo) {
+        dropTarget = nil
+    }
+
+    override public func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropTarget = nil
+        return drop(paths(in: sender), at: convert(sender.draggingLocation, from: nil))
+    }
+
     // MARK: Drawing
 
     override public func draw(_ dirty: NSRect) {
@@ -191,7 +517,24 @@ public final class FileTreeView: NSView {
         theme.divider.withAlphaComponent(0.6).setFill()
         NSRect(x: bounds.maxX - 1, y: dirty.minY, width: 1, height: dirty.height).fill()
 
-        let focused = window?.firstResponder === self
+        if let dropTarget {
+            // Where a drop would go: the folder's row and what is
+            // under it, or all of the tree for the folder itself.
+            var area = bounds.insetBy(dx: 3 * theme.scale, dy: 2)
+            if let first = tree.rows.firstIndex(where: { $0.entry.path == dropTarget }) {
+                let depth = tree.rows[first].depth
+                let last = tree.rows[(first + 1)...].firstIndex { $0.depth <= depth }.map { $0 - 1 } ?? tree.rows.count - 1
+                area = rowFrame(first).union(rowFrame(last)).insetBy(dx: 3 * theme.scale, dy: 0)
+            }
+            let outline = NSBezierPath(roundedRect: area, xRadius: 5 * theme.scale, yRadius: 5 * theme.scale)
+            theme.caret.withAlphaComponent(0.12).setFill()
+            outline.fill()
+            theme.caret.withAlphaComponent(0.7).setStroke()
+            outline.lineWidth = 1
+            outline.stroke()
+        }
+
+        let focused = window?.firstResponder === self || nameField != nil
         // Everything across a row is as much bigger as its height.
         let scale = theme.scale
         for (index, row) in tree.rows.enumerated() {

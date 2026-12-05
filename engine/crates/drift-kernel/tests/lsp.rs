@@ -622,6 +622,43 @@ fn saving_and_closing_are_told_to_the_server() {
 }
 
 #[test]
+fn a_document_whose_file_was_renamed_is_closed_as_one_and_opened_as_the_other() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    fs::rename(project.path("a.demo"), project.path("moved.demo")).unwrap();
+    let moved = run(
+        &mut engine,
+        "doc.moved",
+        json!({"from": project.path("a.demo"), "to": project.path("moved.demo")}),
+    );
+    assert_eq!(moved["documents"], json!([doc]));
+    let sent = project.sent(|message| {
+        message["method"] == "textDocument/didOpen"
+            && message["params"]["textDocument"]["uri"] == project.uri("moved.demo")
+    });
+    let tail: Vec<(&str, &str)> = sent[2..]
+        .iter()
+        .map(|message| {
+            (
+                message["method"].as_str().unwrap(),
+                message["params"]["textDocument"]["uri"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let (old, new) = (project.uri("a.demo"), project.uri("moved.demo"));
+    assert_eq!(
+        tail,
+        vec![
+            ("textDocument/didOpen", old.as_str()),
+            ("textDocument/didClose", old.as_str()),
+            ("textDocument/didOpen", new.as_str()),
+        ]
+    );
+}
+
+#[test]
 fn a_document_saved_under_another_name_is_closed_as_one_and_opened_as_the_other() {
     let project = Project::new(json!({}), &[("a.demo", A)]);
     let (mut engine, _) = project.engine();
