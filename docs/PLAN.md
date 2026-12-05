@@ -1425,11 +1425,22 @@ Done, each with tests written first:
   screen, and in the search of a folder and its replace, within `make
   bench`'s limits. A result across lines is listed on its first line
   and shown selected whole. `\s` and the like keep to one line.
+- Undo for a replace across files, in the engine: `search.replace`
+  answers with an `undo`, and `search.undo` puts each file it wrote
+  back as it was, once. A file changed since (on disk, or gone) is
+  left alone and named, as is one open with unsaved changes; one open
+  and unchanged is read again. The last eight replaces of a folder are
+  kept, in memory, while the engine runs.
+- Out-of-date results, in the engine: `search.stale` names the files a
+  search found matches in whose text is not what it searched any more:
+  changed on disk, gone, or (open and unsaved) changed in the editor.
 
 Still owed:
-- **A replace across files cannot be undone from drift**, only by git
-  or by hand, and it is all of the results or none: a result or a file
-  cannot be left out of it, except by a glob.
+- **A replace across files is undone only in the engine.** The search
+  panel has no Undo Replace yet (`search.undo`), and the undo is gone
+  when the app quits. It is all of the results or none: a result or a
+  file cannot be left out of it, except by a glob, though the engine
+  takes the files to change (`files`).
 - **Find in Selection is plain.** What it keeps to is not shaded, and
   it stays with the document it was turned on in: in another, the bar
   finds nothing until it is turned off and on again.
@@ -1438,9 +1449,11 @@ Still owed:
   searched as they are on disk, so in a file with Windows line endings
   `\n` does not match (`\r\n` does); a document is searched with them
   as `\n`.
-- **Results go stale.** They are as the files were when the search
-  ran, until what is asked for changes; there is no history of
-  searches.
+- **Results go stale, and the panel does not say so.** The engine
+  names the result files that have changed (`search.stale`), but the
+  panel does not ask it or offer to search again. A file the search
+  found nothing in and that matches now is not noticed. There is no
+  history of searches.
 - **A document over 64 MB is not searched by the find bar**, which
   says so: finding copies the text out whole. The search of a folder
   has no such limit.
