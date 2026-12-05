@@ -24,19 +24,22 @@ extension EditorWindowController {
             tell("drift could not open the folder \"\((path as NSString).lastPathComponent)\".", "\(error)")
             return
         }
-        if let other = windowsOfTheApp().first(where: { $0 !== self && $0.workspace?.root == chosen.root }) {
+        if let other = windowsOfTheApp().first(where: { $0 !== self && $0.folders.contains { $0.root == chosen.root } }) {
             other.window?.makeKeyAndOrderFront(nil)
             return
         }
-        // On it already: there is nothing to do.
-        guard workspace?.root != chosen.root else { return }
+        // On it alone already: there is nothing to do.
+        guard folders.count > 1 || workspace?.root != chosen.root else { return }
+        // Every folder goes, which is worth asking about when there are
+        // several.
+        if folders.count > 1, !askToCloseFolders() { return }
         if workspace != nil, !mayLetGoOfFolder() { return }
         letGoOfFolder()
         openFolder(chosen)
         onFolderOpened?(self)
     }
 
-    /// Lets go of the folder this window is on. The window stays open,
+    /// Lets go of the folders this window is on. The window stays open,
     /// with its tabs and what is typed in them, as a window on no
     /// folder. If a task is running, asks first whether to stop it.
     @objc public func closeFolder(_: Any?) {
