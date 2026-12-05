@@ -94,6 +94,32 @@ struct SyntaxColorTests {
         #expect(comment.red == 0 && comment.white == 0)
     }
 
+    /// Whether the text drawn at `column` of the first line is in a
+    /// font that slants: an italic face, or one leaned over.
+    private func slants(_ view: EditorView, column: Int) throws -> Bool {
+        let line = try #require(view.shownLine(0))
+        let key = NSAttributedString.Key(kCTFontAttributeName as String)
+        let value = try #require(line.attribute(key, at: column, effectiveRange: nil))
+        // swiftlint:disable:next force_cast
+        let font = value as! CTFont
+        return CTFontGetSymbolicTraits(font).contains(.traitItalic) || CTFontGetMatrix(font).c != 0
+    }
+
+    @Test("A parameter is drawn slanted, where it is declared and where it is used, and nothing beside it is")
+    func parameters() throws {
+        let view = try editor("def scale(value): return value * other")
+        #expect(try slants(view, column: 10), "declared")
+        #expect(try slants(view, column: 25), "used")
+        #expect(try !slants(view, column: 0), "def")
+        #expect(try !slants(view, column: 4), "the function's name")
+        #expect(try !slants(view, column: 33), "a name that is no parameter")
+        // And upright where the theme says so.
+        var upright = theme()
+        upright.slanted = [.emphasis]
+        view.theme = upright
+        #expect(try !slants(view, column: 10))
+    }
+
     @Test("Wrapped lines are colored on every row")
     func wrapped() throws {
         // Narrow enough that the comment goes on to a second row.

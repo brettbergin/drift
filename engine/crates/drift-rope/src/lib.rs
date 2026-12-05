@@ -27,7 +27,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use node::{Info, Kind, Node, build, concat, floor_char_boundary, split};
+use node::{Info, Kind, Node, build, build_utf8, concat, floor_char_boundary, split};
 
 /// Text, addressable by byte, UTF-16 unit, and line.
 #[derive(Clone)]
@@ -403,6 +403,18 @@ impl Rope {
     /// Checks the tree's structure and counts. For tests.
     pub fn check_invariants(&self) -> Result<(), String> {
         self.root.check(true)
+    }
+}
+
+impl Rope {
+    /// A rope holding `bytes` as text, or None if they are not UTF-8.
+    ///
+    /// The quick way to open a large file: the bytes are checked as they
+    /// are built into the rope, on several threads, rather than checked
+    /// first into a `String` and then built.
+    #[must_use]
+    pub fn from_utf8(bytes: &[u8]) -> Option<Rope> {
+        build_utf8(bytes).map(|root| Rope { root })
     }
 }
 

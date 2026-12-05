@@ -179,4 +179,65 @@ struct QuickEditWindowTests {
         controller.openInFullWindow(nil)
         #expect(told > 0, "the session has a new window to record")
     }
+
+    /// A window of the IDE on the folder at `root`, in the engine
+    /// `session`.
+    private func folderWindow(on root: String, in session: EngineSession) throws -> EditorWindowController {
+        let controller = EditorWindowController(
+            document: try EditorDocument.untitled(in: session), contentSize: NSSize(width: 1100, height: 720)
+        )
+        controller.grid.animation = .off
+        controller.askToSave = { info in
+            Issue.record("asked about \(info.name), which no test said to expect")
+            return .cancel
+        }
+        let workspace = try Workspace.open(path: root, in: session)
+        try workspace.finishIndexing()
+        controller.openFolder(workspace)
+        controller.window?.layoutIfNeeded()
+        return controller
+    }
+
+    @Test("Open in Full Window puts the file in the window already on its folder, as a tab, and makes no second one")
+    func promotingIntoTheFoldersWindow() throws {
+        let files = try folder()
+        let quick = try window(on: files.path + "/repo/src/main.rs")
+        let home = try folderWindow(on: files.path + "/repo", in: quick.editorDocument.session)
+        home.openFile("README.md")
+        var askedAbout: [String] = []
+        quick.windowOnFolder = { path in
+            askedAbout.append(path)
+            return home
+        }
+        var promoted = 0
+        quick.onPromote = { _ in promoted += 1 }
+        var closed = false
+        quick.onClose = { _ in closed = true }
+        quick.editor.insertText("// hi\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let document = quick.editorDocument.id
+
+        quick.openInFullWindow(nil)
+
+        #expect(askedAbout == [files.path + "/repo/src/main.rs"], "it asks for a window on the file's folder")
+        #expect(closed, "the Quick Edit window has gone: there is one window on the project, not two")
+        #expect(home.tabs.map(\.title) == ["README.md", "main.rs"])
+        #expect(home.currentTab.id == document, "the same document, shown")
+        #expect(home.currentTab.isDirty, "with what was typed, which nothing asked to save")
+        #expect(try home.editorDocument.text(in: TextRange(start: 0, end: 100)) == "// hi\nfn main() {}\n")
+        #expect(home.fileTree.tree.selected?.path == "src/main.rs", "and the tree is on it")
+        #expect(promoted == 0, "no window became a window of the IDE")
+    }
+
+    @Test("With no window on the folder, it becomes that window itself")
+    func promotingWithNoWindowOnTheFolder() throws {
+        let files = try folder()
+        let quick = try window(on: files.path + "/repo/src/main.rs")
+        quick.windowOnFolder = { _ in nil }
+        var promoted = 0
+        quick.onPromote = { _ in promoted += 1 }
+        quick.openInFullWindow(nil)
+        #expect(!quick.isQuickEdit)
+        #expect(quick.workspace?.root == files.path + "/repo")
+        #expect(promoted == 1)
+    }
 }

@@ -86,3 +86,64 @@ fn what_git_refuses_comes_back_in_gits_own_words() {
     // And said to a person, it is what git said.
     assert!(refused.unwrap_err().to_string().contains("no-such-branch"));
 }
+
+#[test]
+fn only_the_lines_git_writes_to_say_how_far_it_has_got_are_read() {
+    use drift_git::Progress;
+    let read = |line: &str| {
+        Progress::read(line).map(|progress| (progress.phase, progress.done, progress.total))
+    };
+    let said = |phase: &str, done: u64, total: Option<u64>| Some((phase.to_string(), done, total));
+    assert_eq!(
+        read("Receiving objects:  45% (9/20), 1.20 MiB | 2.00 MiB/s"),
+        said("Receiving objects", 9, Some(20))
+    );
+    assert_eq!(
+        read("remote: Counting objects: 100% (32/32), done.        "),
+        said("Counting objects", 32, Some(32))
+    );
+    assert_eq!(
+        read("remote: Enumerating objects: 5, done."),
+        said("Enumerating objects", 5, None)
+    );
+    assert_eq!(
+        read("Resolving deltas:   0% (0/7)"),
+        said("Resolving deltas", 0, Some(7))
+    );
+    assert_eq!(
+        read("Enumerating objects: 3"),
+        said("Enumerating objects", 3, None)
+    );
+    // In whatever language git speaks.
+    assert_eq!(
+        read("Empfange Objekte:  50% (1/2)"),
+        said("Empfange Objekte", 1, Some(2))
+    );
+    for other in [
+        "",
+        "fatal: could not read from remote repository.",
+        "error: failed to push some refs to '/tmp/origin.git'",
+        "hint: Updates were rejected because the remote contains work",
+        "warning: 3 refs were not fetched",
+        "To /tmp/origin.git",
+        " ! [rejected]        main -> main (fetch first)",
+        "From /tmp/origin",
+        "   1234567..89abcde  main       -> origin/main",
+        "remote: ",
+        "Receiving objects: lots",
+        "Receiving objects:  45% (9 of 20)",
+        "error: 12",
+        "branch 'main' set up to track 'origin/main'.",
+    ] {
+        assert_eq!(read(other), None, "{other:?}");
+    }
+    let progress = |done, total| Progress {
+        phase: "Writing objects".to_string(),
+        done,
+        total,
+    };
+    assert_eq!(progress(9, Some(20)).percent(), Some(45));
+    assert_eq!(progress(20, Some(20)).percent(), Some(100));
+    assert_eq!(progress(0, Some(0)).percent(), Some(100));
+    assert_eq!(progress(5, None).percent(), None);
+}

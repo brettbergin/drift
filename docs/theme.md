@@ -22,6 +22,19 @@ string = "foreground"   # or "background"
 - A mistake is reported with its line, in the system log (`make logs`)
   and on standard error, and changes nothing else.
 
+A parameter is told from any other variable by its slant, not its
+color: it is drawn in your font's italic, or in the font leaned over if
+the font has none. Which roles are slanted is yours to say as well:
+
+```toml
+[italic]
+parameter = false       # upright, like any other variable
+comment = true          # and comments slanted
+```
+
+A parameter has the color `variable` has, also when you give
+`variable` another, until you give `parameter` one of its own.
+
 ## Every role
 
 | Role | What it is | Without the file |
@@ -45,6 +58,7 @@ string = "foreground"   # or "background"
 | `link` | An address | 6, cyan |
 | `emphasis` | Prose with emphasis, slanted | the foreground |
 | `strong` | Prose with strong emphasis, bold | the foreground |
+| `parameter` | A parameter, where it is declared and where it is used, slanted | what `variable` is |
 
 A file in a language drift has no pack for is still painted: strings,
 numbers, comments, and brackets, found a line at a time.

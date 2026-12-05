@@ -580,7 +580,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         self.pasteboard = pasteboard
         font = theme.font as CTFont
         boldFont = Self.variant(of: theme.font as CTFont, .traitBold)
-        italicFont = Self.variant(of: theme.font as CTFont, .traitItalic)
+        italicFont = EditorTheme.slanted(theme.font as CTFont)
         super.init(frame: .zero)
         wantsLayer = true
         // Lines are drawn a little past the bottom edge; without this they
@@ -609,7 +609,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     private func themeDidChange() {
         font = theme.font as CTFont
         boldFont = Self.variant(of: font, .traitBold)
-        italicFont = Self.variant(of: font, .traitItalic)
+        italicFont = EditorTheme.slanted(font)
         let natural = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
         lineHeight = (natural * (1 + theme.lineSpacing)).rounded() + theme.lineExtra.rounded()
         ascent = (CTFontGetAscent(font) + (lineHeight - natural) / 2).rounded()
@@ -738,6 +738,14 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         return hash
     }
 
+    /// Line `number`'s text with the colors and fonts it is drawn in.
+    /// Nil past the end.
+    func shownLine(_ number: UInt64) -> NSAttributedString? {
+        document.session.withViewport(view: document.view, scope: highlightScope, firstLine: number, count: 1) { viewport -> NSAttributedString? in
+            viewport.line_count > 0 ? self.colored(viewport.lines[0]) : nil
+        } ?? nil
+    }
+
     /// `line`'s text in the theme's font, each stretch of it in its
     /// role's color, then in the styles `lineStyles` gives it. A role
     /// the theme has no color for is plain.
@@ -762,7 +770,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             }
             if role.isBold {
                 attributed.addAttribute(fontKey, value: boldFont, range: range)
-            } else if role.isItalic {
+            } else if theme.slanted.contains(role) {
                 attributed.addAttribute(fontKey, value: italicFont, range: range)
             }
         }
