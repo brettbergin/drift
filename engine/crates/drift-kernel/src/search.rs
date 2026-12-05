@@ -25,6 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use drift_buffer::{Selection, Selections};
+use drift_rope::Rope;
 use drift_workspace::{Progress, Query, TextPattern};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,9 +35,17 @@ use crate::document::Document;
 use crate::viewport::MOST_PINS;
 use crate::{CommandError, CommandSpec, Engine};
 
-/// A document larger than this is not searched by `find.next`: its
-/// text would have to be copied out whole for each key.
+/// A document larger than this is not searched by `find.next` for a
+/// pattern that may run across lines: its text would have to be copied
+/// out whole for each key. Any other pattern is looked for a window of
+/// whole lines at a time, at any size.
 const MOST_FIND_BYTES: usize = 64 * 1024 * 1024;
+
+/// How much of a document is looked through at a time, when it is not
+/// copied out whole: a large document is cut into windows of about this
+/// many bytes, each ending at the end of a line, and they are looked
+/// through on several threads.
+const FIND_WINDOW: usize = 4 * 1024 * 1024;
 
 /// How many replaces of a folder are kept to undo.
 const MOST_UNDOS: usize = 8;
@@ -562,16 +571,139 @@ struct WithinArgs {
     keep: bool,
 }
 
-/// The matches of `pattern` in `text`, a document's: all of them, or
-/// with `within` those wholly inside what the document's find is kept
-/// to, which is none when it is kept to nothing.
+/// How a document's text is looked through for a find.
+enum Looked {
+    /// Copied out whole: a small document, or a pattern that may run
+    /// from one line into the next.
+    Whole(String),
+    /// A window of whole lines at a time, which a match on one line
+    /// never crosses.
+    InLines,
+}
+
+impl Looked {
+    /// How to look through `document` for `pattern`, which `wanted`
+    /// was compiled into.
+    fn at(
+        document: &Document,
+        wanted: &Wanted,
+        pattern: &TextPattern,
+    ) -> Result<Looked, CommandError> {
+        let text = document.buffer.text();
+        let len = text.len_bytes();
+        // `\A` and `\z` are the start and end of everything looked at,
+        // which in a window is not the document's.
+        let ends_of_text =
+            wanted.regex && (wanted.pattern.contains(r"\A") || wanted.pattern.contains(r"\z"));
+        if len > FIND_WINDOW && !pattern.crosses_lines() && !ends_of_text {
+            return Ok(Looked::InLines);
+        }
+        if len > MOST_FIND_BYTES {
+            return Err(CommandError::new(
+                "too_large",
+                "this document is too large to search this way",
+            ));
+        }
+        Ok(Looked::Whole(text.slice_to_string(0..len)))
+    }
+
+    /// Every match of `pattern` in `text`, the document's.
+    fn matches(&self, text: &Rope, pattern: &TextPattern) -> Vec<(usize, usize)> {
+        match self {
+            Looked::Whole(whole) => pattern.matches(whole.as_bytes()),
+            Looked::InLines => matches_in_windows(text, pattern),
+        }
+    }
+
+    /// What the match of `pattern` at `start` of `text` is replaced
+    /// by; as [`TextPattern::replacement`].
+    fn replacement(
+        &self,
+        text: &Rope,
+        pattern: &TextPattern,
+        start: usize,
+        replacement: &str,
+        expands: bool,
+    ) -> String {
+        match self {
+            Looked::Whole(whole) => {
+                pattern.replacement(whole.as_bytes(), start, replacement, expands)
+            }
+            Looked::InLines => {
+                // A match on one line needs only its line.
+                let line = text.byte_to_line(start);
+                let from = text.line_to_byte(line);
+                let line_text = text.slice_to_string(from..text.line_to_byte(line + 1));
+                pattern.replacement(line_text.as_bytes(), start - from, replacement, expands)
+            }
+        }
+    }
+}
+
+/// Every match of `pattern`, which never runs across lines, in `text`:
+/// looked through a window of whole lines at a time, the windows shared
+/// out over several threads, so a document of any size can be searched
+/// without copying it out whole.
+fn matches_in_windows(text: &Rope, pattern: &TextPattern) -> Vec<(usize, usize)> {
+    let len = text.len_bytes();
+    let mut windows = Vec::with_capacity(len / FIND_WINDOW + 1);
+    let mut start = 0;
+    while start < len {
+        let mut end = (start + FIND_WINDOW).min(len);
+        if end < len {
+            // On to the start of the next line.
+            end = text.line_to_byte(text.byte_to_line(end) + 1).max(end);
+        }
+        windows.push(start..end);
+        start = end;
+    }
+    let look = |windows: &[std::ops::Range<usize>]| -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        for window in windows {
+            let piece = text.slice_to_string(window.clone());
+            found.extend(
+                pattern
+                    .matches(piece.as_bytes())
+                    .into_iter()
+                    .map(|(start, end)| (window.start + start, window.start + end)),
+            );
+        }
+        found
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(1, 8)
+        .min(windows.len().max(1));
+    if threads <= 1 {
+        return look(&windows);
+    }
+    let per_thread = windows.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = windows
+            .chunks(per_thread)
+            .map(|run| scope.spawn(move || look(run)))
+            .collect();
+        let mut found = Vec::new();
+        for run in runs {
+            match run.join() {
+                Ok(more) => found.extend(more),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        found
+    })
+}
+
+/// The matches of `pattern` in a document: all of them, or with
+/// `within` those wholly inside what the document's find is kept to,
+/// which is none when it is kept to nothing.
 fn matches_in(
     document: &Document,
     pattern: &TextPattern,
-    text: &str,
+    looked: &Looked,
     within: bool,
 ) -> Vec<(usize, usize)> {
-    let matches = pattern.matches(text.as_bytes());
+    let matches = looked.matches(document.buffer.text(), pattern);
     if !within {
         return matches;
     }
@@ -606,18 +738,6 @@ fn find_within(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     let count = stretches.len();
     document.buffer.set_tracked(LAYER_FIND, stretches);
     Ok(json!({"stretches": count}))
-}
-
-/// All of a document's text, to look through.
-fn whole_text(document: &Document) -> Result<String, CommandError> {
-    let text = document.buffer.text();
-    if text.len_bytes() > MOST_FIND_BYTES {
-        return Err(CommandError::new(
-            "too_large",
-            "this document is too large to search this way",
-        ));
-    }
-    Ok(text.slice_to_string(0..text.len_bytes()))
 }
 
 /// Selects, in view number `view` of `document`, the match of
@@ -673,8 +793,8 @@ fn find_next(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let pattern = wanted.compile()?;
     let (document, view) = engine.target(&target)?;
     document.buffer.set_current_view(view);
-    let text = whole_text(document)?;
-    let matches = matches_in(document, &pattern, &text, within);
+    let looked = Looked::at(document, &wanted, &pattern)?;
+    let matches = matches_in(document, &pattern, &looked, within);
     let selected = document.selections(view).primary();
     let from = if backward || incremental {
         selected.start()
@@ -698,8 +818,8 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     let pattern = wanted.compile()?;
     let (document, view) = engine.target(&target)?;
     document.buffer.set_current_view(view);
-    let text = whole_text(document)?;
-    let matches = matches_in(document, &pattern, &text, within);
+    let looked = Looked::at(document, &wanted, &pattern)?;
+    let matches = matches_in(document, &pattern, &looked, within);
     let selected = document.selections(view).primary();
     let chosen: Vec<(usize, usize)> = if all {
         matches.clone()
@@ -710,19 +830,32 @@ fn find_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
             .filter(|found| *found == (selected.start(), selected.end()))
             .collect()
     };
+    // What each becomes, all worked out from the text as it was.
+    let becomes: Vec<String> = chosen
+        .iter()
+        .map(|(start, _)| {
+            looked.replacement(
+                document.buffer.text(),
+                &pattern,
+                *start,
+                &replacement,
+                wanted.regex,
+            )
+        })
+        .collect();
+    drop(looked);
     // From the last to the first, so that the places of the ones still
     // to do are not moved by the ones done.
     let mut after = selected.end();
     document.buffer.begin_undo_group();
-    for (start, end) in chosen.iter().rev() {
-        let becomes = pattern.replacement(text.as_bytes(), *start, &replacement, wanted.regex);
+    for ((start, end), becomes) in chosen.iter().zip(&becomes).rev() {
         after = start + becomes.len();
-        document.buffer.replace(*start..*end, &becomes);
+        document.buffer.replace(*start..*end, becomes);
     }
     document.buffer.end_undo_group();
     // What is left to find, in the text as it is now.
-    let text = whole_text(document)?;
-    let matches = matches_in(document, &pattern, &text, within);
+    let looked = Looked::at(document, &wanted, &pattern)?;
+    let matches = matches_in(document, &pattern, &looked, within);
     let mut answer = if all {
         // Every match is gone, unless what replaced one matches too;
         // the selection is left where the edits carried it.
