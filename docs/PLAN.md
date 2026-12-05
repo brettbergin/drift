@@ -1629,7 +1629,9 @@ Done, each with tests written first:
   replacement. Replace All says how many results in how many files,
   asks, writes each file in one step, and says what happened. A file
   open with unsaved changes is left alone and named; one open and
-  unchanged is read again.
+  unchanged is read again. A symbolic link to a file is written
+  through, as a save does: the file it names changes, the link stays a
+  link, and a file listed under several names is written once.
 - Pins (Cmd+Shift+H): what is selected, or from the find bar or the
   search panel what that is looking for, stays picked out in every
   file in a color of its own, eight at once. Each has a chip in the
