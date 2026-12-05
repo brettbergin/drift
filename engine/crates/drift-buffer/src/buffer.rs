@@ -171,6 +171,9 @@ pub struct Buffer {
     /// of, by layer: what a language server complained of, the meanings
     /// it gave to names. Each stays on its text through every edit.
     tracked: BTreeMap<u32, Vec<Range<usize>>>,
+    /// Whether the text is not to be changed (see
+    /// [`Buffer::set_read_only`]).
+    read_only: bool,
 }
 
 impl Default for Buffer {
@@ -207,7 +210,22 @@ impl Buffer {
             changes: Vec::new(),
             changes_lost: false,
             tracked: BTreeMap::new(),
+            read_only: false,
         }
+    }
+
+    /// Whether the text is not to be changed.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Says whether the text is not to be changed. While it is not,
+    /// every edit does nothing: nothing is typed, removed, or replaced,
+    /// and there is nothing new to undo. Cursors still move. For text
+    /// that is only part of what it will be, a file still being read.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
     }
 
     /// The most changes kept for [`Buffer::take_changes`]. A document
@@ -869,6 +887,9 @@ impl Buffer {
                 }
             })
             .collect();
+        if self.read_only {
+            return false;
+        }
         let Some(transaction) = Transaction::new(edits).filter(|found| !found.is_noop()) else {
             return false;
         };
@@ -1060,9 +1081,10 @@ impl Buffer {
     // MARK: Editing
 
     /// Applies `transaction`, records it for undo, and moves the
-    /// selections as `follow` says. Does nothing for a no-op.
+    /// selections as `follow` says. Does nothing for a no-op, or to text
+    /// that is not to be changed.
     fn commit(&mut self, transaction: Transaction, kind: EditKind, follow: Follow) {
-        if transaction.is_noop() {
+        if self.read_only || transaction.is_noop() {
             return;
         }
         let before = self.views[self.current].clone();

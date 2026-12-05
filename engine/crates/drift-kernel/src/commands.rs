@@ -18,8 +18,18 @@ use serde_json::{Value, json};
 
 use drift_syntax::{Languages, Packs};
 
-use crate::document::{Document, FileState};
+use crate::document::{Document, FileState, Load};
 use crate::{CommandError, CommandSpec, Engine};
+
+/// A file of this many bytes or more is opened behind its window:
+/// `doc.open` answers with its first lines and the rest is read on a
+/// thread of its own (see `doc.loading`). Anything smaller is read
+/// before `doc.open` answers, which takes less than a frame or two.
+pub const LOAD_BEHIND_BYTES: u64 = 32 * 1024 * 1024;
+
+/// How much of a file that is opened behind its window is read for its
+/// first lines: more than any window shows at once.
+const FIRST_LINES_BYTES: usize = 256 * 1024;
 
 pub(crate) fn parse<T: DeserializeOwned>(args: Value) -> Result<T, CommandError> {
     // A command that takes no arguments may be sent none at all.
@@ -50,11 +60,6 @@ struct NoArgs {}
 struct DocArgs {
     #[serde(flatten)]
     target: Target,
-}
-
-#[derive(Deserialize)]
-struct PathArgs {
-    path: String,
 }
 
 #[derive(Deserialize)]
@@ -236,8 +241,26 @@ fn doc_new(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     Ok(info)
 }
 
+#[derive(Deserialize)]
+struct OpenArgs {
+    path: String,
+    /// The size in bytes from which the file is opened behind its
+    /// window, in place of [`LOAD_BEHIND_BYTES`].
+    behind_from: Option<u64>,
+}
+
+/// Opens a file, or answers with the document that already has it
+/// open.
+///
+/// A file of [`LOAD_BEHIND_BYTES`] or more (or of `behind_from`, when
+/// that is given) is opened behind its window: the document starts
+/// with the file's first lines, cannot be changed or saved, and says
+/// so in its `loading`, while the rest is read on a thread of its own.
+/// `doc.loading` says how far that has got and takes the whole text in
+/// once it is there. Size is the only thing that decides: a caller
+/// does not say which way it wants.
 fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let PathArgs { path } = parse(args)?;
+    let OpenArgs { path, behind_from } = parse(args)?;
     let path = fs::canonicalize(&path).map_err(|error| io_error(&error))?;
     if let Some(open) = engine
         .documents
@@ -246,19 +269,48 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     {
         return Ok(open.info(0));
     }
-    let loaded = file::load(&path).map_err(|error| io_error(&error))?;
+    let size = fs::metadata(&path).map_or(0, |metadata| metadata.len());
+    let behind = size >= behind_from.unwrap_or(LOAD_BEHIND_BYTES) && size > 0;
+    let (text, format, is_binary, stamp, load) = if behind {
+        // The first lines before the thread is started, so that a file
+        // that cannot be read at all fails here, as a small one does.
+        // What the file is written in is not known until it is all
+        // read: until then it is said to be what most files are.
+        let first = file::peek(&path, FIRST_LINES_BYTES).map_err(|error| io_error(&error))?;
+        let stamp = file::stamp(&path).map_err(|error| io_error(&error))?;
+        let format = file::FileFormat {
+            encoding: file::Encoding::Utf8,
+            line_ending: file::LineEnding::Lf,
+        };
+        (
+            drift_rope::Rope::from(first.as_str()),
+            format,
+            first.contains('\0'),
+            stamp,
+            Some(Load::Running(file::Loading::start(&path))),
+        )
+    } else {
+        let loaded = file::load(&path).map_err(|error| io_error(&error))?;
+        (
+            loaded.text,
+            loaded.format,
+            loaded.is_binary,
+            loaded.stamp,
+            None,
+        )
+    };
     let (id, view) = (engine.next_id(), engine.next_id());
+    let mut buffer = Buffer::from_rope(text);
+    buffer.set_read_only(load.is_some());
     let mut document = Document {
         id,
-        buffer: Buffer::from_rope(loaded.text),
+        buffer,
         views: vec![view],
-        file: Some(FileState {
-            path,
-            stamp: loaded.stamp,
-        }),
+        file: Some(FileState { path, stamp }),
         like: None,
-        format: loaded.format,
-        is_binary: loaded.is_binary,
+        format,
+        is_binary,
+        load,
         language: None,
         language_chosen: false,
         grown: None,
@@ -296,6 +348,9 @@ fn doc_info(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 fn doc_save(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SaveArgs { target, path } = parse(args)?;
     let (document, view) = engine.target(&target)?;
+    // What it holds is only the file's first lines: written out, they
+    // would take the place of the whole file.
+    still_loading(document, "saved")?;
     let before = document.path().map(Path::to_path_buf);
     let file = match (path, document.path()) {
         (Some(path), _) => PathBuf::from(path),
@@ -405,7 +460,34 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
     let Some(path) = document.path().map(PathBuf::from) else {
         return Err(CommandError::new("no_path", "this document is not a file"));
     };
+    if matches!(document.load, Some(Load::Running(_))) {
+        return still_loading(document, "read again");
+    }
     let loaded = file::load(&path).map_err(|error| io_error(&error))?;
+    take_in(document, loaded, path);
+    Ok(())
+}
+
+/// Refuses, as `loading`, to do to a document what cannot be done
+/// while it holds only its file's first lines.
+fn still_loading(document: &Document, done: &str) -> Result<(), CommandError> {
+    match &document.load {
+        None => Ok(()),
+        Some(Load::Running(_)) => Err(CommandError::new(
+            "loading",
+            format!("the file is still being read and cannot be {done} until it has been"),
+        )),
+        Some(Load::Failed(why)) => Err(CommandError::new(
+            "loading",
+            format!("only the start of the file was read ({why}) and it cannot be {done}"),
+        )),
+    }
+}
+
+/// Puts what was read of the file at `path` in place of the text a
+/// document has.
+fn take_in(document: &mut Document, loaded: file::Loaded, path: PathBuf) {
+    document.load = None;
     let marks = document.marks_before_reload();
     let folds = document.folds_before_reload();
     // Every view keeps its caret near where it was.
@@ -442,7 +524,55 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
     });
     document.format = loaded.format;
     document.is_binary = loaded.is_binary;
-    Ok(())
+}
+
+/// How the reading of a document's file is getting on, for a file that
+/// was opened behind its window (see `doc.open`), and the one place
+/// the whole text is taken in: so the text changes under the shell
+/// only when the shell has asked, and is told.
+///
+/// Answers `loading` (whether it is still being read), `read` and
+/// `total` in bytes, `done` (true the once, when this call took the
+/// whole text in: every view's cursors are where they were, the text
+/// is no longer read-only, and what was known of the old text's lines
+/// is out of date), `failed` (why the file could not be read, after
+/// which the document keeps its first lines, read-only, until
+/// `doc.reload`), and `info`, the document as `doc.info` gives it. A
+/// document that was never loading answers that it is not.
+fn doc_loading(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, view) = engine.target(&target)?;
+    let (mut read, mut total, mut done) = (None, None, false);
+    if let Some(Load::Running(mut load)) = document
+        .load
+        .take_if(|load| matches!(load, Load::Running(_)))
+    {
+        (read, total) = (Some(load.read()), load.total());
+        match load.try_finish() {
+            None => document.load = Some(Load::Running(load)),
+            Some(Ok(loaded)) => {
+                // Read after it ended: everything it counted.
+                read = Some(load.read());
+                if let Some(path) = document.path().map(PathBuf::from) {
+                    take_in(document, loaded, path);
+                    done = true;
+                }
+            }
+            Some(Err(error)) => document.load = Some(Load::Failed(error.to_string())),
+        }
+    }
+    let failed = match &document.load {
+        Some(Load::Failed(why)) => json!(why),
+        _ => Value::Null,
+    };
+    Ok(json!({
+        "loading": matches!(document.load, Some(Load::Running(_))),
+        "read": read,
+        "total": total,
+        "done": done,
+        "failed": failed,
+        "info": document.info(view),
+    }))
 }
 
 fn doc_text(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -1210,6 +1340,11 @@ pub const BUILT_IN: &[CommandSpec] = &[
         name: "doc.info",
         title: "Document Information",
         run: doc_info,
+    },
+    CommandSpec {
+        name: "doc.loading",
+        title: "Loading Progress",
+        run: doc_loading,
     },
     CommandSpec {
         name: "doc.moved",

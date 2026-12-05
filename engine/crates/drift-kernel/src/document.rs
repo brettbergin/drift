@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use drift_buffer::file::{DiskState, Encoding, FileFormat, FileStamp, LineEnding, disk_state};
+use drift_buffer::file::{
+    DiskState, Encoding, FileFormat, FileStamp, LineEnding, Loading, disk_state,
+};
 use drift_buffer::{
     Buffer, IndentStyle, Selection, Selections, floor_grapheme, next_grapheme, prev_grapheme,
 };
@@ -90,6 +92,10 @@ pub struct Document {
     /// (`mark.set`), one for each of the buffer's tracked ranges of
     /// that layer, which say where each is now.
     pub places: Vec<crate::jump_marks::Mark>,
+    /// The reading of the document's file, while the document holds
+    /// only the file's first lines (see `doc.loading`). None for a
+    /// document that holds all of its text, as most always do.
+    pub load: Option<Load>,
     /// What programs outside the engine have marked, one for each of
     /// the buffer's tracked ranges of that layer (`marks.set`).
     pub marks: Vec<crate::marks::Mark>,
@@ -103,6 +109,16 @@ pub struct Document {
     /// The buffer's revision when those lines were worked out: while
     /// it is still that, they are not worked out again.
     pub marks_seen_at: Option<u64>,
+}
+
+/// How the reading of a file that was opened behind its window stands.
+pub enum Load {
+    /// It is being read on a thread of its own.
+    Running(Loading),
+    /// It could not be read, and why. The document keeps the first
+    /// lines, which cannot be changed or saved; reading it again
+    /// (`doc.reload`) is the way out.
+    Failed(String),
 }
 
 /// `base` with `over` laid on top: where the two disagree about a
@@ -188,6 +204,7 @@ impl Document {
             problems: Vec::new(),
             token_roles: Vec::new(),
             tracked: None,
+            load: None,
             marks: Vec::new(),
             places: Vec::new(),
             marks_revision: 0,
@@ -691,9 +708,19 @@ impl Document {
             IndentStyle::Tabs => (true, 4),
             IndentStyle::Spaces(width) => (false, width),
         };
+        let (loading, load_failed) = match &self.load {
+            None => (Value::Null, Value::Null),
+            Some(Load::Running(load)) => (
+                json!({"read": load.read(), "total": load.total()}),
+                Value::Null,
+            ),
+            Some(Load::Failed(why)) => (Value::Null, json!(why)),
+        };
         let mut answer = json!({
             "id": self.id,
             "view": self.views.get(view),
+            "loading": loading,
+            "load_failed": load_failed,
             "path": self.path().map(|path| path.to_string_lossy().into_owned()),
             "name": name,
             "dirty": self.buffer.is_dirty(),

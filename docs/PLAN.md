@@ -1261,20 +1261,45 @@ Still owed before M1 is finished:
   method that asks where its text is drawn is told where that text
   starts, not where the caret has got to, which is where it hangs its
   candidates.
-- **Large files:** a load of plain UTF-8 (no byte order mark, no
-  carriage returns) no longer reads the whole file into one piece: up to
-  eight threads each read their own part a megabyte at a time, with
-  positioned reads, and check and build it into the rope as they go. On
-  a 4-core Linux machine in the cloud a 1 GB file went from 2.3 s to
-  about 0.4 s at best, and the file is in memory once, not twice; not
-  yet measured on this Mac, where it was 0.6 s. `make bench` holds it to
-  600 ms (`drift-buffer --example load-budget`). A file with CR LF
-  endings, a byte order mark, or bytes that are not UTF-8 still takes the
-  old way. For the window: `file::Loading` loads on a thread of its own,
-  says how many bytes it has read, can be cancelled, and is asked whether
-  it is done or waited on; `file::peek` gives the file's first lines to
-  show meanwhile. Still owed: using them, so the window is up before the
-  load is done (the kernel's `doc.open` and the Swift side).
+- **Large files:** what is left of opening one behind its window (see
+  Done, below). A session that comes back with a large file puts its
+  caret and scroll back before the file is read, so a place past the
+  first lines (the first 256 KB) is lost: it should wait for the whole
+  text. A file with CR LF endings, a byte order mark, or bytes that are
+  not UTF-8 is still read in one piece, so its bar stays empty until it
+  is done, and it is in memory twice while it is decoded. A load that
+  fails leaves the first lines, read-only, and says why in the status
+  line once; nothing offers to try again but Reload. Until the file is
+  read, search in the file, the outline, git's marks, and a language
+  server see only the first lines. And none of this has been looked at
+  in the running app: the tests drive the window, not the screen.
+
+Done since, each with tests written first (the window's tests could
+only fail to build before there was anything to call; the engine's
+failed as tests):
+- **A large file's window is up before the file is read.** `doc.open`
+  on a file of 32 MB or more (`LOAD_BEHIND_BYTES`; size is the only
+  thing that decides) answers at once with the file's first lines in a
+  document that cannot be changed or saved (`loading` in its info), and
+  the rest is read on a thread of its own (`file::Loading`).
+  `doc.loading` says how far that has got and is the one place the
+  whole text is taken in, so the text never changes under the shell
+  unasked; every view's cursors stay where they were, and closing the
+  document calls the load off. The window asks every 50 ms, draws a
+  2-point bar along the top of each pane on the file and says "Loading
+  name 43%" in the status line, takes no typing, deleting, pasting, or
+  undoing meanwhile (the engine refuses too, and refuses a save, which
+  would write the first lines over the file), and stays scrolled where
+  it was when the text arrives. A smaller file opens whole, as before.
+  No new C ABI: it is a command, `doc.loading`, which the shell's list
+  has. The reading itself: a plain UTF-8 file (no byte order mark, no
+  carriage returns) goes straight into the rope on up to eight threads,
+  a megabyte at a time, checked as it is built, and is in memory once;
+  `make bench` holds 1 GB to 600 ms (`drift-buffer --example
+  load-budget`). On this Mac, with the file in the system's cache and the machine
+  busy: a 1 GB load takes 71 to 79 ms (limit 600); a 667 MB file's
+  `doc.open` answers in 1.2 ms with 2,596 lines where reading it first
+  takes 36 ms, and the whole 6.49 million lines are in at 68 ms.
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
@@ -1432,6 +1457,18 @@ Done, each with tests written first unless its commit says otherwise:
   unsaved text, its cursors and scroll, and a task still running in
   it. A window left with no tab closes, as Close Tab on the last one
   does, asking nothing.
+- A tab to a window of its own. Let go of anywhere else (the
+  desktop, the text of a window, its own included) a dragged tab
+  becomes a window: as big as the one it left, with its title bar
+  under the pointer, moved in as far as it takes to be on the screen
+  it was let go on (`tornOffFrame`). Move Tab to New Window
+  (`tab.to_new_window`) does the same for the tab that is showing,
+  and puts the window where a new one goes. The window is on the same
+  folder, and the tab is the same document: its unsaved text, its
+  undo, its cursors and scroll, a task still running in it. It is a
+  window like any other, made by the app through `newWindow`, so the
+  session keeps it. A window's only tab taken out is the window
+  moved, and the command is off while there is one tab.
 - Typing to a task. While a task runs, what is typed in its tab shows
   at the end, after what it printed, and Return sends the line to its
   input; Control-C interrupts it and Control-D ends its input
@@ -1496,8 +1533,13 @@ Still owed:
   hand a drop its paths. Seen in the app, through the commands: the
   name field over its row for Rename File... and for New File in
   Folder, the new file on disk, and the question before the Trash.
-- **A tab cannot be dragged out to a window of its own**, onto the
-  desktop; only to a window that is there.
+- **A tab taken out to a window of its own was not tried by hand.**
+  No tab was dragged off a bar with a mouse, and the app was not
+  looked at for it: tests send the bar the press, the drags, and the
+  release, and ask the window where it would put one let go at a
+  point. Nothing is drawn of the window to be while the tab is still
+  held, and the new window does not take the old one's split, its
+  side's width, or which folders its tree had open.
 - **A task is not a terminal.** It is typed to a line at a time, with
   no terminal of its own (a program that asks whether it has one is
   told no, and one that draws a screen cannot); a background color is

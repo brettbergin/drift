@@ -205,6 +205,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case cursorSetRange = "cursor.set_range"
     case docClose = "doc.close"
     case docInfo = "doc.info"
+    case docLoading = "doc.loading"
     case docMoved = "doc.moved"
     case docNew = "doc.new"
     case docOpen = "doc.open"
@@ -467,10 +468,62 @@ public struct DocumentInfo: Decodable, Equatable, Sendable {
     public let cursors: Int
     public let caret: TextPosition
     public let selection: TextRange
+    /// How far the reading of the file has got, while the document
+    /// holds only the file's first lines. Nil for a document that holds
+    /// all of its text, as most always do.
+    public let loading: LoadCount?
+    /// Why the file could not be read past its first lines, if it
+    /// could not.
+    public let loadFailed: String?
     /// The revision of the marks features have set in the document:
     /// it moves when what `marks.list` would answer does. Nil for a
     /// document that has never had a mark.
     public var marks: UInt64? = nil
+}
+
+/// How much of a file has been read, of how much.
+public struct LoadCount: Decodable, Equatable, Sendable {
+    /// Bytes read so far. A file that is not plain UTF-8 is read in one
+    /// go and counts nothing until it has been.
+    public let read: UInt64
+    /// The file's size in bytes when the reading started, if it could
+    /// be told.
+    public let total: UInt64?
+
+    public init(read: UInt64, total: UInt64?) {
+        self.read = read
+        self.total = total
+    }
+
+    /// How far it has got, from 0 to 1.
+    public var fraction: Double {
+        guard let total, total > 0 else { return 0 }
+        return min(1, Double(read) / Double(total))
+    }
+}
+
+/// What the engine says when asked after a document's load
+/// (`EditorDocument.loadProgress`).
+public struct DocumentLoad: Decodable, Equatable, Sendable {
+    /// Whether the file is still being read.
+    public let loading: Bool
+    public let read: UInt64?
+    public let total: UInt64?
+    /// True the once: this asking took the whole text in. The cursors
+    /// are where they were, and everything known of the text's lines
+    /// is out of date.
+    public let done: Bool
+    /// Why the file could not be read, if it could not. The document
+    /// keeps its first lines and takes no typing until it is reloaded.
+    public let failed: String?
+    /// The document as it is now.
+    public let info: DocumentInfo
+
+    /// How far the reading has got, from 0 to 1: 1 once it is done.
+    public var fraction: Double {
+        if done { return 1 }
+        return LoadCount(read: read ?? 0, total: total).fraction
+    }
 }
 
 /// A command as the palette lists it.
