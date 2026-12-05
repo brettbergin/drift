@@ -114,8 +114,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let sidebar = NSScrollView()
     /// What the sidebar shows.
     public let fileTree = FileTreeView(theme: .standard)
-    /// How wide the sidebar is.
+    /// How wide the sidebar is, until its edge is dragged.
     public static let sidebarWidth: CGFloat = 240
+    /// The sidebar's edge, which drags to make the tree wider or
+    /// narrower. There only while the tree is.
+    public let sidebarHandle = SidebarHandleView()
+    /// How wide the tree is, at the usual size of the side: as it was
+    /// dragged, or as the session had it.
+    private var treeWidth = sidebarWidth
+    /// How wide the tree was, as it is drawn, when a drag of its edge
+    /// started.
+    private var treeWidthAtDrag: CGFloat = 0
 
     /// What is down the left side of a window on a folder.
     public enum SideMode: Sendable {
@@ -251,6 +260,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             (try? workspace?.children(of: folder)) ?? []
         }
         fileTree.onOpen = { [weak self] entry in self?.openFile(entry.path) }
+        fileTree.onExpandedChange = { [weak self] in self?.onStateChange?() }
         folderWatcher = DirectoryWatcher(directories: [URL(fileURLWithPath: workspace.root)], latency: 0.5) { [weak self] in
             MainActor.assumeIsolated { self?.reloadFolder() }
         }
@@ -304,7 +314,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         flowPanel.isHidden = !(shows && sideMode == .flows)
         featurePanel.isHidden = !(shows && sideMode == .feature)
         let width: CGFloat = switch sideMode {
-        case .files: Self.sidebarWidth
+        case .files: treeWidth
         case .search: Self.searchWidth
         case .changes: Self.changesWidth
         case .flows: Self.flowWidth
@@ -312,6 +322,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         // As much wider as the look draws what is in it bigger.
         sidebarWidthNow?.constant = shows ? theme.scaled(width) : 0
+        sidebarHandle.isHidden = !(shows && sideMode == .files)
+    }
+
+    /// Makes the tree as wide as `width`, at the usual size of the side,
+    /// within the bounds a sidebar may have.
+    private func setTreeWidth(_ width: CGFloat) {
+        let bounds = Session.Window.sidebarWidths
+        treeWidth = CGFloat(min(max(Double(width), bounds.lowerBound), bounds.upperBound))
+        layOutSidebar()
     }
 
     /// Whether there is anything to put down the side: a folder's
@@ -598,6 +617,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         let sidebarWidthNow = sidebar.widthAnchor.constraint(equalToConstant: 0)
         self.sidebarWidthNow = sidebarWidthNow
+        // The tree's edge, over what is either side of it.
+        sidebarHandle.translatesAutoresizingMaskIntoConstraints = false
+        sidebarHandle.isHidden = true
+        glass.addSubview(sidebarHandle)
+        NSLayoutConstraint.activate([
+            sidebarHandle.centerXAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            sidebarHandle.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            sidebarHandle.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+            sidebarHandle.widthAnchor.constraint(equalToConstant: SidebarHandleView.width),
+        ])
         let tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 0)
         self.tabBarHeight = tabBarHeight
         let findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
@@ -670,6 +699,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         tabs[0].holder = editor
         paneViews[0] = [document.id: editor]
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
+        sidebarHandle.onBegin = { [weak self] in
+            guard let self else { return }
+            // This window's look now, not the one it was made with.
+            treeWidthAtDrag = self.theme.scaled(treeWidth)
+        }
+        sidebarHandle.onDrag = { [weak self] distance in
+            guard let self else { return }
+            // Kept as wide as it would be at the usual size, so that it
+            // grows with the text as the usual width does.
+            let scale = self.theme.scale > 0 ? self.theme.scale : 1
+            setTreeWidth(((treeWidthAtDrag + distance) / scale).rounded())
+            onStateChange?()
+        }
         status.textColor = theme.statusText
         // A window opened while the text is bigger starts that big.
         layOutStatus()
@@ -898,6 +940,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             window?.makeFirstResponder(view)
         }
         updateFading()
+        if let saved = tab.restoredPlace, view.document === tab.document {
+            // Shown for the first time since it came back from a
+            // session: where it was then. A scroll position only means
+            // something in a pane that has its size.
+            tab.restoredPlace = nil
+            window?.layoutIfNeeded()
+            place(view, caret: saved.caret, scroll: saved.scroll)
+        }
     }
 
     /// A view for a pane to show `tab` through: the document's first
@@ -1629,6 +1679,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// This window as a saved session records it: its documents, each
     /// by its file's path or, if it was never saved, by the name of its
     /// draft; which of them each pane shows; and where the window is.
+    /// With them, what each pane has folded, where the window is in
+    /// each tab no pane shows, which panel is down the side, and the
+    /// jump list.
     /// Nil for a transient window, and for one with nothing but an
     /// untitled document with nothing in it.
     public func sessionWindow() -> Session.Window? {
@@ -1641,7 +1694,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         guard let own = savable.first(where: { $0.tab === currentTab }) ?? savable.first else {
             // Nothing open that can come back: a window on a folder
             // still is one.
-            return workspace.map { Session.Window(folder: $0.root, frame: place, wrap: wrapsLines) }
+            return workspace.map { workspace in
+                var saved = Session.Window(folder: workspace.root, frame: place, wrap: wrapsLines)
+                recordSide(in: &saved)
+                return saved
+            }
         }
         let showsOwn = own.tab === currentTab
         let several = savable.count > 1
@@ -1653,14 +1710,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 panes: panes.map { pane in
                     Session.Pane(
                         caret: pane.caret, scroll: Self.point(pane.scrollOffset),
-                        tab: several ? savable.firstIndex { $0.tab.id == pane.document.id } : nil
+                        tab: several ? savable.firstIndex { $0.tab.id == pane.document.id } : nil,
+                        folds: Self.folds(of: pane.document)
                     )
                 },
                 focus: focus
             )
         }
-        let caret = showsOwn ? editor.caret : TextPosition(line: 0, column: 0)
-        let scroll = showsOwn ? Self.point(editor.scrollOffset) : Session.Point(x: 0, y: 0)
+        // The window's own document where the pane with the keyboard
+        // has it; or, when that pane shows another, where it was.
+        let ownPlace = showsOwn ? nil : self.place(of: own.tab)
+        let caret = showsOwn ? editor.caret : ownPlace?.caret ?? TextPosition(line: 0, column: 0)
+        let scroll = showsOwn ? Self.point(editor.scrollOffset) : ownPlace?.scroll ?? Session.Point(x: 0, y: 0)
         var saved = if let path = own.saved.path {
             Session.Window(path: path, frame: place, caret: caret, scroll: scroll, split: split, wrap: wrapsLines)
         } else {
@@ -1670,7 +1731,64 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         if several { saved.tabs = savable.map(\.saved) }
         saved.folder = workspace?.root
+        saved.folds = showsOwn ? Self.folds(of: editor.document) : ownPlace?.folds
+        if several { saved.places = places(of: savable.map(\.tab), own: own.tab) }
+        if workspace != nil {
+            saved.side = switch sideMode {
+            case .search: .search
+            case .changes: .changes
+            case .files, .flows, .feature: nil
+            }
+        }
+        let kept = Session.Jumps(jumps)
+        saved.jumps = kept.places.isEmpty ? nil : kept
+        recordSide(in: &saved)
         return saved
+    }
+
+    /// The lines `document`'s view has something folded under; nil for
+    /// none, as a session keeps them.
+    private static func folds(of document: EditorDocument) -> [UInt64]? {
+        let lines = (try? document.foldedLines()) ?? []
+        return lines.isEmpty ? nil : lines
+    }
+
+    /// Where the window is in `tab`, which no pane may be showing: as
+    /// the pane with the keyboard last had it, or else whichever pane
+    /// did, or where a saved session put it if it has not been shown
+    /// since. Nil for a tab that has never been shown.
+    private func place(of tab: WindowTab) -> Session.Place? {
+        if let saved = tab.restoredPlace {
+            return Session.Place(tab: 0, caret: saved.caret, scroll: saved.scroll, folds: Self.folds(of: tab.document))
+        }
+        let focused = grid.pane(of: editor)
+        let kept = focused.flatMap { paneViews[$0]?[tab.id] }
+            ?? tab.holder
+            ?? paneViews.values.lazy.compactMap { $0[tab.id] }.first
+        guard let view = kept, let state = try? view.document.refresh() else { return nil }
+        return Session.Place(
+            tab: 0, caret: state.caret, scroll: Self.point(view.scrollOffset), folds: Self.folds(of: view.document)
+        )
+    }
+
+    /// Where the window is in each of `tabs` that no pane shows, other
+    /// than `own`, which the window's own caret and scroll are for.
+    private func places(of tabs: [WindowTab], own: WindowTab) -> [Session.Place] {
+        let shown = Set(editors.map(\.document.id))
+        return tabs.enumerated().compactMap { index, tab in
+            guard tab !== own, !shown.contains(tab.id), var place = place(of: tab) else { return nil }
+            place.tab = index
+            return place
+        }
+    }
+
+    /// Records in `saved` which folders are open in the tree and how
+    /// wide it was dragged to, for a window on a folder.
+    private func recordSide(in saved: inout Session.Window) {
+        guard workspace != nil else { return }
+        let open = fileTree.tree.expandedPaths
+        saved.treeOpen = open.isEmpty ? nil : open
+        saved.sidebarWidth = treeWidth == Self.sidebarWidth ? nil : Double(treeWidth)
     }
 
     /// Puts the window, its tabs, its panes, and each pane's caret and
@@ -1710,14 +1828,42 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
             if !ordered.contains(where: { $0 === own }) { ordered.insert(own, at: 0) }
             tabs = ordered
+            // Each tab no pane showed, where it was: its folds now, and
+            // its caret and scroll when a pane first shows it.
+            for spot in saved.places {
+                guard let tab = restored[spot.tab], tab !== own else { continue }
+                try? tab.document.refold(spot.folds ?? [])
+                tab.restoredPlace = (spot.caret, spot.scroll)
+            }
+        }
+        restoreSide(saved.side)
+        if let kept = saved.jumps { jumps = kept.list }
+
+        // The tree as it was: its folders open, and as wide.
+        if workspace != nil {
+            if let open = saved.treeOpen { fileTree.tree.expand(open) }
+            if let width = saved.sidebarWidth, width.isFinite { setTreeWidth(CGFloat(width)) }
         }
 
         if let split = saved.split, restore(split, tabs: restored) { return }
-        place(editor, caret: saved.caret, scroll: saved.scroll)
+        place(editor, caret: saved.caret, scroll: saved.scroll, folds: saved.folds)
         refresh()
     }
 
-    private func place(_ pane: EditorView, caret: TextPosition, scroll: Session.Point) {
+    /// Puts back the panel a saved session had down the side of a
+    /// window on a folder. A side that was put away stays away.
+    private func restoreSide(_ side: Session.Side?) {
+        guard workspace != nil, let side else { return }
+        sideMode = switch side {
+        case .search: .search
+        case .changes: .changes
+        }
+        layOutSidebar()
+    }
+
+    private func place(_ pane: EditorView, caret: TextPosition, scroll: Session.Point, folds: [UInt64]? = nil) {
+        // Folds first: they say which rows the scroll position counts.
+        if let folds { try? pane.document.refold(folds) }
         _ = try? pane.document.setCursor(caret)
         pane.documentDidChangeElsewhere()
         pane.scrollOffset = CGPoint(x: scroll.x, y: scroll.y)
@@ -1758,7 +1904,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window?.layoutIfNeeded()
         let shown = editors
         for (pane, saved) in zip(shown, split.panes) {
-            place(pane, caret: saved.caret, scroll: saved.scroll)
+            place(pane, caret: saved.caret, scroll: saved.scroll, folds: saved.folds)
         }
         if shown.indices.contains(split.focus) { editor = shown[split.focus] }
         window?.makeFirstResponder(editor)

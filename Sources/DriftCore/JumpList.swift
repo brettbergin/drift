@@ -47,6 +47,20 @@ public struct JumpList: Sendable {
         self.limit = max(1, limit)
     }
 
+    /// A list of `places`, oldest first, at the one `at` counts to:
+    /// one kept from before (see `Session.Jumps`). Somewhere that is
+    /// not among them is past them all.
+    public init(places: [JumpPlace], at: Int, limit: Int = 100) {
+        self.limit = max(1, limit)
+        self.places = Array(places.suffix(self.limit))
+        let dropped = places.count - self.places.count
+        index = (0..<self.places.count).contains(at - dropped) ? at - dropped : self.places.count
+    }
+
+    /// Which of `places` the window is at; `places.count` when it is
+    /// past them all.
+    public var at: Int { index }
+
     private var isPastThemAll: Bool { index >= places.count }
 
     public var canGoBack: Bool { isPastThemAll ? !places.isEmpty : index > 0 }
