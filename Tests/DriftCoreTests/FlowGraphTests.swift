@@ -147,4 +147,49 @@ struct FlowGraphTests {
         #expect(graph.nodes.map(\.layer) == [0, 1, 0], "search and run each hold a source")
         #expect(graph.edges.count == 4)
     }
+
+    // MARK: One path in the graph
+
+    @Test("A path's way through the graph is the node of each function it goes through and the line of each hop")
+    func trail() {
+        let other: Function = ("app.py", "other", 20)
+        let graph = FlowGraph([path([search, find, run]), path([other, find, run]), path([search])])
+        #expect(graph.trail(of: 0) == FlowGraph.Trail(nodes: [0, 1, 2], edges: [0, 1]))
+        #expect(graph.trail(of: 1) == FlowGraph.Trail(nodes: [3, 1, 2], edges: [2, 1]))
+        #expect(graph.trail(of: 2) == FlowGraph.Trail(nodes: [0], edges: []), "a path in one function is its node alone")
+        #expect(graph.trail(of: 3) == nil)
+        #expect(graph.trail(of: -1) == nil)
+    }
+
+    @Test("A step of a path is somewhere in the graph: its source and its sink in a node, a hop on a line")
+    func spots() throws {
+        let graph = FlowGraph([path([search, find, run])])
+        let trail = try #require(graph.trail(of: 0))
+        #expect(trail.spot(ofStep: 0) == .node(0))
+        #expect(trail.spot(ofStep: 1) == .edge(0))
+        #expect(trail.spot(ofStep: 2) == .edge(1))
+        #expect(trail.spot(ofStep: 3) == .node(2))
+        #expect(trail.spot(ofStep: 4) == nil)
+        #expect(trail.spot(ofStep: -1) == nil)
+        // In one function, the source and the sink are in the one node.
+        let alone = try #require(FlowGraph([path([search])]).trail(of: 0))
+        #expect(alone.spot(ofStep: 0) == .node(0))
+        #expect(alone.spot(ofStep: 1) == .node(0))
+    }
+
+    @Test("A line knows the hops that make it: which path's, and which of its hops")
+    func made() {
+        let other: Function = ("app.py", "other", 20)
+        let graph = FlowGraph([path([search, find, run]), path([other, find, run])])
+        #expect(graph.hops(of: 0) == [FlowGraph.Made(path: 0, hop: 0)])
+        #expect(graph.hops(of: 1) == [FlowGraph.Made(path: 0, hop: 1), FlowGraph.Made(path: 1, hop: 1)])
+        #expect(graph.hops(of: 2) == [FlowGraph.Made(path: 1, hop: 0)])
+        #expect(graph.hops(of: 3) == [])
+        // The hop to show for a line: the open path's, if that path
+        // makes the line, and otherwise the first path's that does.
+        #expect(graph.hop(of: 1, preferring: 1) == FlowGraph.Made(path: 1, hop: 1))
+        #expect(graph.hop(of: 1, preferring: nil) == FlowGraph.Made(path: 0, hop: 1))
+        #expect(graph.hop(of: 0, preferring: 1) == FlowGraph.Made(path: 0, hop: 0), "the open path does not make this line")
+        #expect(graph.hop(of: 9, preferring: 0) == nil)
+    }
 }

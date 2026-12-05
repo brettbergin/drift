@@ -195,4 +195,38 @@ struct FlowListTests {
         #expect(list.open == nil)
         #expect(list.selected == nil)
     }
+
+    @Test("The path the selection is in is the current one, and a step of any path can be gone straight to")
+    func going() {
+        var list = FlowList()
+        #expect(list.current == nil)
+        list.update([through, direct])
+        #expect(list.current == 0)
+        list.move(by: 2)
+        #expect(list.current == 0, "on a step of the first path")
+        // Straight to a hop of the path that is open.
+        let went1 = list.select(path: 0, step: 2)
+        #expect(went1)
+        #expect(list.selected == .step(path: 0, step: 2))
+        #expect(list.selectedStep?.title == "Calls run")
+        // To a step of a path that is closed: it is opened.
+        let went2 = list.select(path: 1, step: 1)
+        #expect(went2)
+        #expect(list.open == 1)
+        #expect(list.selected == .step(path: 1, step: 1))
+        #expect(list.current == 1)
+        // The row of a closed path is in that path.
+        list.select(0)
+        #expect(list.selected == .path(0))
+        #expect(list.current == 0)
+        // There is no such step, and no such path: nothing moves.
+        let went3 = list.select(path: 0, step: 4)
+        #expect(!went3)
+        let went4 = list.select(path: 2, step: 0)
+        #expect(!went4)
+        let went5 = list.select(path: 0, step: -1)
+        #expect(!went5)
+        #expect(list.selected == .path(0))
+        #expect(list.open == 1)
+    }
 }

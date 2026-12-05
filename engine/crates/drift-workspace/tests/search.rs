@@ -195,6 +195,47 @@ fn a_match_that_says_where_a_line_ends_runs_on_into_the_next() {
 }
 
 #[test]
+fn a_line_end_in_the_pattern_is_either_kind_of_line_end_in_a_file() {
+    let tree = Tree::new(&[
+        ("unix.txt", "one\ntwo\n"),
+        ("windows.txt", "one\r\ntwo\r\n"),
+    ]);
+    // Typed or pasted as text: a file with Windows line endings matches
+    // as well, and the match on its first line stops before the `\r`.
+    for query in [
+        literal("one\ntwo"),
+        Query {
+            case_sensitive: false,
+            ..literal("ONE\nTWO")
+        },
+        Query {
+            regex: true,
+            ..literal(r"one\ntwo")
+        },
+        Query {
+            regex: true,
+            ..literal(r"one\n+two")
+        },
+    ] {
+        let hits = found(&tree.open(), query);
+        assert_eq!(places(&hits), vec!["unix.txt:1:0:3", "windows.txt:1:0:3"]);
+        assert_eq!(hits[1].hits[0].end, Some((1, 3)));
+    }
+    // In a class, `\n` still is one character: a `\r` before it is
+    // taken too, and nothing else is.
+    let query = Query {
+        regex: true,
+        ..literal(r"one[\n]+two")
+    };
+    assert_eq!(places(&found(&tree.open(), query)).len(), 2);
+    let query = Query {
+        regex: true,
+        ..literal(r"one[\n]?x")
+    };
+    assert!(found(&tree.open(), query).is_empty());
+}
+
+#[test]
 fn places_are_counted_in_utf16_units() {
     // An e with an acute is two bytes and one unit; the clef is four
     // bytes and two units.
