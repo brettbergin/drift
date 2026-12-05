@@ -258,6 +258,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     lazy var confirmGit: (Git.Question) -> Bool = { [weak self] question in
         EditorWindowController.askInAnAlert(question, over: self?.window)
     }
+    /// Asks where a new folder is to go, offering `suggested` first,
+    /// and gives back its path, or nil if none was chosen. A test
+    /// answers for the person.
+    lazy var chooseFolder: (_ suggested: String) -> String? = { suggested in
+        EditorWindowController.askForFolder(suggested)
+    }
 
     /// How wide the sidebar is now: nothing while it is hidden.
     private var sidebarWidthNow: NSLayoutConstraint?
