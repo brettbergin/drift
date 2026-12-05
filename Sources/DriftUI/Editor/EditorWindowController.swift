@@ -575,6 +575,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Offers an update, at the left of the status line, while there is
     /// one. Hidden otherwise.
     let updateButton = NSButton(title: "", target: nil, action: nil)
+    /// How much of an update has come down, under the button's words.
+    let updateBar = UpdateProgressBar()
 
     /// What the update button says. Nil, the usual case, hides it.
     public var updateLabel: String? {
@@ -583,6 +585,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             updateButton.isHidden = updateLabel == nil
             styleUpdateButton()
         }
+    }
+
+    /// How much of an update has come down, in a thin bar under the
+    /// button's words. Nil, the usual case, hides it.
+    public var updateProgress: UpdateNotice.Progress? {
+        didSet { updateBar.progress = updateProgress }
     }
 
     /// The update button was pressed.
@@ -778,6 +786,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             findBarHeight,
             updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             pinBar.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+        ])
+        // Under the button, in the room below the status line: it
+        // takes none from the line.
+        updateBar.translatesAutoresizingMaskIntoConstraints = false
+        glass.addSubview(updateBar)
+        NSLayoutConstraint.activate([
+            updateBar.leadingAnchor.constraint(equalTo: updateButton.leadingAnchor),
+            updateBar.trailingAnchor.constraint(equalTo: updateButton.trailingAnchor),
+            updateBar.topAnchor.constraint(equalTo: updateButton.bottomAnchor),
+            updateBar.heightAnchor.constraint(equalToConstant: UpdateProgressBar.thickness),
         ])
 
         super.init(window: window)

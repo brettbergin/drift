@@ -21,17 +21,32 @@ public struct UpdateNotice: Equatable, Sendable {
     public var detail: String
     /// Nil when there is nothing to do but read.
     public var action: Action?
+    /// The bar under the button, while an update comes down. Nil when
+    /// nothing is.
+    public var progress: Progress?
 
-    public init(label: String, title: String, detail: String, action: Action?) {
+    /// What a progress bar shows.
+    public enum Progress: Equatable, Sendable {
+        /// This much of it has come, from 0 to 1.
+        case fraction(Double)
+        /// It is coming, and how much there is of it is not known.
+        case indeterminate
+    }
+
+    public init(label: String, title: String, detail: String, action: Action?, progress: Progress? = nil) {
         self.label = label
         self.title = title
         self.detail = detail
         self.action = action
+        self.progress = progress
     }
 
     /// Nil while there is nothing to say: no check made, one under way,
     /// or nothing newer.
-    public init?(_ state: UpdateModel.State, installed: SemanticVersion) {
+    ///
+    /// `download` is how much of the release being installed has come:
+    /// the button counts it in percent, and the bar is that full.
+    public init?(_ state: UpdateModel.State, installed: SemanticVersion, download: UpdateProgress? = nil) {
         switch state {
         case .idle, .checking, .upToDate:
             return nil
@@ -43,9 +58,11 @@ public struct UpdateNotice: Equatable, Sendable {
                 detail: notes.isEmpty ? "You have \(installed)." : "You have \(installed).\n\n\(notes)", action: .install
             )
         case .installing(let version):
+            let percent = download?.percent.map { " \($0)%" } ?? ""
             self.init(
-                label: "Installing \(version)...", title: "Installing drift \(version)",
-                detail: "drift will quit and start again when the update is ready.", action: nil
+                label: "Installing \(version)...\(percent)", title: "Installing drift \(version)",
+                detail: "drift will quit and start again when the update is ready.", action: nil,
+                progress: download.map { $0.fraction.map(Progress.fraction) ?? .indeterminate }
             )
         case .failed(let why):
             self.init(label: "Update failed", title: "The update did not happen", detail: why, action: .checkAgain)

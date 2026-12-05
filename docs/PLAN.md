@@ -1294,6 +1294,16 @@ the cleanup of what an unfinished update leaves, the notice a window
 shows, the button, `updates.check`, and Check for Updates. The spike's
 command-line flags and its code are gone.
 
+Done since, with tests written first: **how much of the download has
+come**. The transport says how many bytes have come of how many, the
+model takes that in the order it was said and tells the window once a
+percent, and the button counts it ("Installing 0.2.0... 42%") over a
+bar two points thick, as wide as its words, that is as full. A
+download whose length the server did not give has no percent, and a
+bar with a piece going from end to end (still, in the middle, when
+the Mac is set to reduce motion). The tests answer from a table and
+from a file; nothing in them is downloaded or installed.
+
 Still owed, and all of it is yours to do or to say:
 - **A release key** (`make release-key`) and **a first release**
   (`make release`, `make publish`). Until then no build made the
@@ -1307,8 +1317,12 @@ Still owed, and all of it is yours to do or to say:
   ([releasing.md](releasing.md)). That has only met a scripted server.
 - **Not tried:** a download over https, GitHub's own answers, a token,
   Gatekeeper's quarantine on a downloaded build, another Mac.
-- **Not built:** a progress bar for the download (the button says
-  "Installing"), and skipping a version.
+- **Not built:** skipping a version. The sheet the button opens while
+  an update installs says only that it is installing: the bar and the
+  percent are on the button.
+- **Not looked at in the running app:** the bar. Its place, size, and
+  fill are held by tests; that it reads well under the button's words
+  has not been seen.
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
@@ -1376,6 +1390,10 @@ Done, each with tests written first:
   `[syntax]`, and says which roles slant under `[italic]`. The packs'
   snapshots changed where a parameter is declared or used, and
   nowhere else; each was read.
+- Code in a hover or in a completion's notes is slanted as the editor
+  slants it: whatever role the theme slants, a parameter unless
+  `[italic]` says otherwise, is in the same slant of the panel's code
+  font, and still its color.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
@@ -1384,8 +1402,6 @@ Still owed:
   the engine, each under the line it was folded under if that line is
   still there (the nearest, of several the same); a fold whose first
   line is gone or was blank is not folded again.
-- **Code in a hover or a completion's notes is colored but not
-  slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1862,8 +1878,10 @@ says otherwise:
 - **A hover's Markdown is drawn**, and so is a completion's: bold,
   italics, a heading, code in a line and fenced blocks in the
   editor's font, a block colored as its fence's language where a pack
-  is that language, and links to web pages, which open in the browser
-  when clicked.
+  is that language or answers to its name (the `names` the engine
+  lists for each pack, in any case: clangd's `cpp` is colored by the
+  C pack), and links to web pages, which open in the browser when
+  clicked.
 - **The selected completion's documentation is shown beside the
   list.** Where the list left it out and the server can say more, it
   is asked (`lsp.resolve_completion`, `completionItem/resolve`) when
@@ -1931,11 +1949,6 @@ Still owed by the editor's use of servers:
 - **Markdown is read a line at a time.** A paragraph's lines are not
   joined, a list is as it was written, there are no tables, and HTML
   is shown as it is but for a few entities.
-- **A hover's fence goes by the shell's own list of short names**,
-  so clangd's `cpp` is still drawn plain there. The engine now knows
-  every name a pack answers to (`aliases` in a pack; `cpp` is C) and
-  says them in `syntax.languages` as `names`; `Markdown.pack(forFence:)`
-  has yet to use them in place of its list.
 - **The list of servers is as it was when it was opened**: it does
   not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,
