@@ -22,6 +22,15 @@
 //! After a command that may have changed a repository, whoever listens
 //! is told so (`{"type": "changed", "workspace"}`), and asks again for
 //! what it shows.
+//!
+//! **What goes to a remote says how far it has got, and can be called
+//! off.** While a fetch, a pull, or a push runs, what git says of how
+//! far it has got is an event, `{"type": "progress", "request",
+//! "workspace", "phase", "done", "total", "percent"}` (`total` and
+//! `percent` null where git does not know), at most one for a phase in
+//! a tenth of a second, and always the last of each phase, before the
+//! request's answer. `git.cancel` calls one off, running or waiting its
+//! turn; its answer is then a refusal, `{"code": "cancelled"}`.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -31,8 +40,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use drift_git::{
-    Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, changed,
-    graph,
+    Change, Changed, ChangedKind, Error, Git, NewWorktree, Progress, Push, Repo, Resolve, Side,
+    Watch, changed, graph,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -168,11 +177,47 @@ pub(crate) struct GitWork {
     finish: Sender<Done>,
     /// What has happened and has not yet been handed over.
     events: VecDeque<Value>,
+    /// What goes to a remote and has not been answered, by request:
+    /// a way to call each off.
+    remote: HashMap<u64, Watch>,
+    /// How far each request that goes to a remote has got, as git said
+    /// it: its request, its open folder, and what git said.
+    heard: Receiver<(u64, u64, Progress)>,
+    hear: Sender<(u64, u64, Progress)>,
+    /// What has been told of how far each request has got.
+    told: HashMap<u64, Told>,
+}
+
+/// What has been told of how far one request has got, and what has
+/// been heard since and held back.
+struct Told {
+    /// The phase last told of, and when.
+    phase: String,
+    at: Instant,
+    /// The latest heard that has not been told.
+    held: Option<Value>,
+}
+
+/// How often how far a phase has got is told, at most.
+const TELL_EVERY: Duration = Duration::from_millis(100);
+
+/// How far `request` has got, as an event.
+fn progress_event(request: u64, workspace: u64, progress: &Progress) -> Value {
+    json!({
+        "type": "progress",
+        "request": request,
+        "workspace": workspace,
+        "phase": progress.phase,
+        "done": progress.done,
+        "total": progress.total,
+        "percent": progress.percent(),
+    })
 }
 
 impl Default for GitWork {
     fn default() -> Self {
         let (finish, finished) = mpsc::channel();
+        let (hear, heard) = mpsc::channel();
         Self {
             folders: Vec::new(),
             program: None,
@@ -184,6 +229,10 @@ impl Default for GitWork {
             finished,
             finish,
             events: VecDeque::new(),
+            remote: HashMap::new(),
+            heard,
+            hear,
+            told: HashMap::new(),
         }
     }
 }
@@ -198,6 +247,7 @@ fn refusal(error: &Error) -> Value {
         Error::Io(_) => "io",
         Error::Unreadable(_) => "git_unreadable",
         Error::Refused(_) => "refused",
+        Error::Cancelled => "cancelled",
     };
     json!({"code": code, "message": error.to_string()})
 }
@@ -291,6 +341,53 @@ impl GitWork {
             .any(|event| event["type"] == "lines" && event["doc"] == doc)
     }
 
+    /// Takes in what has been heard of how far requests have got: each
+    /// told at once if it is of a phase not yet told of or enough time
+    /// has gone by, else held back, the latest in place of the one
+    /// before. With `answered`, the request is over, and whatever is
+    /// held back of it is told now.
+    fn hear(&mut self, answered: Option<u64>) {
+        while let Ok((request, workspace, progress)) = self.heard.try_recv() {
+            let event = progress_event(request, workspace, &progress);
+            let now = Instant::now();
+            match self.told.get_mut(&request) {
+                Some(told) if told.phase == progress.phase && now - told.at < TELL_EVERY => {
+                    told.held = Some(event);
+                }
+                Some(told) => {
+                    // The last of the phase before, first.
+                    self.events.extend(told.held.take());
+                    self.events.push_back(event);
+                    told.phase = progress.phase;
+                    told.at = now;
+                }
+                None => {
+                    self.events.push_back(event);
+                    self.told.insert(
+                        request,
+                        Told {
+                            phase: progress.phase,
+                            at: now,
+                            held: None,
+                        },
+                    );
+                }
+            }
+        }
+        for (request, told) in &mut self.told {
+            if (Some(*request) == answered || told.at.elapsed() >= TELL_EVERY)
+                && let Some(held) = told.held.take()
+            {
+                self.events.push_back(held);
+                told.at = Instant::now();
+            }
+        }
+        if let Some(answered) = answered {
+            self.told.remove(&answered);
+            self.remote.remove(&answered);
+        }
+    }
+
     /// Lets go of the lines of work for `folder`: it is no longer open.
     pub(crate) fn forget(&mut self, folder: &Path) {
         self.lines.retain(|(root, _), _| root != folder);
@@ -327,6 +424,9 @@ impl Engine {
     /// Takes in one finished piece of work: as the events it is, and
     /// for what is kept with a document, as that.
     fn git_took(&mut self, done: Done) {
+        // How far it got comes before what it came to. Whatever it
+        // heard was sent before it was done, so is here to be taken.
+        self.git.hear(Some(done.request));
         let answer =
             |result: Value| json!({"type": "answer", "request": done.request, "result": result});
         match done.outcome {
@@ -391,6 +491,7 @@ impl Engine {
     /// index compared again: on a thread of its own, with a copy of
     /// the text that is a pointer and not the text.
     fn git_take_in(&mut self) {
+        self.git.hear(None);
         while let Ok(done) = self.git.finished.try_recv() {
             self.git_took(done);
         }
@@ -458,6 +559,34 @@ impl Engine {
         Ok(self
             .git
             .start((workspace, folder), lane, changes, None, Box::new(work)))
+    }
+
+    /// Starts `work`, which goes to a remote, in the repository the
+    /// open folder `workspace` is in: on that repository's line for
+    /// what goes to a remote, with a [`Watch`] that tells how far it
+    /// has got and can call it off.
+    fn git_remote(
+        &mut self,
+        workspace: u64,
+        work: impl FnOnce(&Repo, &Watch) -> Outcome + Send + 'static,
+    ) -> Result<Value, CommandError> {
+        let folder = self.workspace(workspace)?.root().to_path_buf();
+        // The number `start` gives it, next.
+        let request = self.git.last_request + 1;
+        let hear = self.git.hear.clone();
+        let watch = Watch::new().hearing(move |progress| {
+            let _ = hear.send((request, workspace, progress));
+        });
+        self.git.remote.insert(request, watch.clone());
+        let started = self.git.start(
+            (workspace, folder),
+            Lane::Remote,
+            true,
+            None,
+            Box::new(move |repo| work(repo, &watch)),
+        );
+        debug_assert_eq!(started["request"], request);
+        Ok(started)
     }
 
     /// Looks something up in the repository.
@@ -1021,16 +1150,37 @@ fn git_stash_drop(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
 
 fn git_fetch(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let In { workspace } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, |repo| {
-        repo.fetch().and_then(done)
+    engine.git_remote(workspace, |repo, watch| {
+        repo.fetch_with(watch).and_then(done)
     })
 }
 
 fn git_pull(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let In { workspace } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, |repo| {
-        repo.pull().and_then(done)
+    engine.git_remote(workspace, |repo, watch| {
+        repo.pull_with(watch).and_then(done)
     })
+}
+
+#[derive(Deserialize)]
+struct CancelArgs {
+    request: u64,
+}
+
+/// Calls off a fetch, a pull, or a push, running or waiting its turn.
+/// Answers at once whether there was one to call off; the request's
+/// own answer, when it comes, is a refusal that says it was called
+/// off. Anything else, or anything already over, is not called off.
+fn git_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CancelArgs { request } = parse(args)?;
+    // Over, if its answer is in, even if not yet handed over.
+    engine.git_take_in();
+    let watch = engine.git.remote.get(&request);
+    let cancelled = watch.is_some_and(|watch| !watch.called_off());
+    if let Some(watch) = watch {
+        watch.call_off();
+    }
+    Ok(json!({"cancelled": cancelled}))
 }
 
 #[derive(Deserialize)]
@@ -1056,7 +1206,7 @@ fn git_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         set_upstream,
         confirmed,
     } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+    engine.git_remote(workspace, move |repo, watch| {
         if force && !confirmed {
             let head = repo.status()?.head;
             let Some(upstream) = head.upstream else {
@@ -1083,7 +1233,7 @@ fn git_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             (false, true) => Push::SetUpstream,
             (false, false) => Push::Plain,
         };
-        repo.push(how).and_then(done)
+        repo.push_with(how, watch).and_then(done)
     })
 }
 
@@ -1373,6 +1523,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.branches",
         title: "List Branches",
         run: git_branches,
+    },
+    CommandSpec {
+        name: "git.cancel",
+        title: "Call Off a Fetch, Pull, or Push",
+        run: git_cancel,
     },
     CommandSpec {
         name: "git.commit",
