@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::diff::{Direction, FileDiff};
 use crate::log::{self, Commit};
-use crate::run::{Error, Git};
+use crate::run::{Error, Git, Watch};
 use crate::status::{Change, Status};
 
 /// Which changes of a file are meant.
@@ -842,20 +842,39 @@ impl Repo {
 
     /// Fetches what the remote has.
     pub fn fetch(&self) -> Done {
-        self.run(&["fetch", "-q"]).map(drop)
+        self.fetch_with(&Watch::new())
+    }
+
+    /// Fetches, as [`fetch`](Self::fetch) does, telling `watch` how
+    /// far it has got; called off, it stops. See [`Watch`].
+    pub fn fetch_with(&self, watch: &Watch) -> Done {
+        self.run_remote(&["fetch", "-q"], watch)
     }
 
     /// Fetches, and brings what was fetched into the branch, as a
     /// person's settings say to.
     pub fn pull(&self) -> Done {
-        self.run(&["pull", "-q"]).map(drop)
+        self.pull_with(&Watch::new())
+    }
+
+    /// Pulls, as [`pull`](Self::pull) does, telling `watch` how far it
+    /// has got; called off, it stops, and what was half brought in is
+    /// as git leaves it when stopped.
+    pub fn pull_with(&self, watch: &Watch) -> Done {
+        self.run_remote(&["pull", "-q"], watch)
     }
 
     /// Pushes the branch that is checked out. See [`Push`].
     pub fn push(&self, how: Push) -> Done {
+        self.push_with(how, &Watch::new())
+    }
+
+    /// Pushes, as [`push`](Self::push) does, telling `watch` how far it
+    /// has got; called off, it stops.
+    pub fn push_with(&self, how: Push, watch: &Watch) -> Done {
         match how {
-            Push::Plain => self.run(&["push", "-q"]).map(drop),
-            Push::ForceWithLease => self.run(&["push", "-q", "--force-with-lease"]).map(drop),
+            Push::Plain => self.run_remote(&["push", "-q"], watch),
+            Push::ForceWithLease => self.run_remote(&["push", "-q", "--force-with-lease"], watch),
             Push::SetUpstream => {
                 let Some(branch) = self.status()?.head.branch else {
                     return refused("no branch is checked out to push");
@@ -868,9 +887,19 @@ impl Repo {
                 else {
                     return refused("this repository has no remote to push to");
                 };
-                self.run(&["push", "-q", "-u", remote, &branch]).map(drop)
+                self.run_remote(&["push", "-q", "-u", remote, &branch], watch)
             }
         }
+    }
+
+    /// Runs one of the commands that talk to a remote, watched: asked
+    /// to say how far it has got if anything hears.
+    fn run_remote(&self, args: &[&str], watch: &Watch) -> Done {
+        let mut args = args.to_vec();
+        if watch.hears() {
+            args.insert(2, "--progress");
+        }
+        self.git.run_watched(&self.root, &args, watch).map(drop)
     }
 
     // Worktrees.
