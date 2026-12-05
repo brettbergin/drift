@@ -142,11 +142,6 @@ struct UndoArgs {
 }
 
 #[derive(Deserialize)]
-struct UndoArgs {
-    undo: u64,
-}
-
-#[derive(Deserialize)]
 struct SearchArgs {
     search: u64,
     #[serde(default)]
