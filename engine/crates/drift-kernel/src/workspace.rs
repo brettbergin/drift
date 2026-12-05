@@ -94,6 +94,7 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     engine.symbols.remove(&workspace);
     // And any look through it for flows.
     engine.flows.retain(|_, (of, _)| *of != workspace);
+    engine.flow_kept.remove(&workspace);
     Ok(Value::Null)
 }
 
