@@ -92,6 +92,9 @@ public final class EngineSession {
         guard let result = response.result else {
             // A command with nothing to say answers null.
             if let nothing = Nothing() as? Result { return nothing }
+            // And to whoever takes any JSON, null is an answer: a
+            // program outside drift is told the command was done.
+            if let null = JSONValue.null as? Result { return null }
             throw .malformed("\(name) answered without a result")
         }
         return result
@@ -185,6 +188,7 @@ public typealias ViewID = UInt64
 /// Every engine command this shell calls. `EngineSessionTests` checks the
 /// list against what the engine registers, in both directions.
 public enum EngineCommand: String, CaseIterable, Sendable {
+    case commandsDescribe = "commands.describe"
     case commandsList = "commands.list"
     case cursorAdd = "cursor.add"
     case cursorAddVertically = "cursor.add_vertically"
@@ -468,6 +472,10 @@ public struct DocumentInfo: Decodable, Equatable, Sendable {
     /// Why the file could not be read past its first lines, if it
     /// could not.
     public let loadFailed: String?
+    /// The revision of the marks features have set in the document:
+    /// it moves when what `marks.list` would answer does. Nil for a
+    /// document that has never had a mark.
+    public var marks: UInt64? = nil
 }
 
 /// How much of a file has been read, of how much.

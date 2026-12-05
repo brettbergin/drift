@@ -1524,6 +1524,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         didSet { if featureMarks != oldValue { needsDisplay = true } }
     }
 
+    /// The revision of the document's marks that `featureMarks` is, as
+    /// the engine numbers them. Nil when it has not been asked.
+    var featureMarksRevision: UInt64?
+
     /// Draws a feature's mark of a line, where a flow's step is marked:
     /// a line that is a step of the open path shows that and not this.
     private func drawFeatureMark(_ line: UInt64, top lineTop: CGFloat, in context: CGContext) {

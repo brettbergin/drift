@@ -18,6 +18,7 @@
 //! in. Inside, everything is bytes.
 
 mod commands;
+mod describe;
 mod document;
 mod estimate;
 mod flow;
@@ -38,6 +39,7 @@ use serde_json::{Value, json};
 
 pub use commands::LOAD_BEHIND_BYTES;
 use commands::Target;
+pub use describe::commands_document;
 use document::Document;
 use drift_syntax::{Languages, Packs, Role};
 use drift_workspace::{Search, Workspace, Written};
@@ -201,6 +203,7 @@ impl Engine {
             .chain(symbols::COMMANDS)
             .chain(lsp::COMMANDS)
             .chain(marks::COMMANDS)
+            .chain(describe::COMMANDS)
         {
             engine.register(*command);
         }
