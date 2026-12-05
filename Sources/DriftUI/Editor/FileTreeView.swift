@@ -3,7 +3,7 @@ import DriftCore
 
 /// A folder's tree, drawn: a row for each entry in view, folders with a
 /// mark that says whether they are open, what git ignores drawn
-/// fainter. Clicking a folder opens or closes it; clicking a file
+/// fainter, and a dot at the end of each row git says has changed. Clicking a folder opens or closes it; clicking a file
 /// opens the file. With the keyboard, the arrows move through it and
 /// Return opens.
 ///
@@ -43,6 +43,25 @@ public final class FileTreeView: NSView {
     public var onOpen: ((Workspace.Entry) -> Void)?
     /// Called when a folder in the tree is opened or closed.
     public var onExpandedChange: (() -> Void)?
+
+    /// Which rows have changed, as git sees it.
+    public var marks = TreeMarks() {
+        didSet { needsDisplay = true }
+    }
+
+    /// How row number `index` has changed, if it has.
+    func mark(ofRow index: Int) -> TreeMark? {
+        guard tree.rows.indices.contains(index) else { return nil }
+        let entry = tree.rows[index].entry
+        return marks.mark(of: entry.path, folder: entry.kind == .folder)
+    }
+
+    /// What row number `index` is marked in, if it has changed: the
+    /// look's colour for a new line, a changed one, or lines gone.
+    func markColor(ofRow index: Int) -> NSColor? {
+        guard let mark = mark(ofRow: index), theme.changeMarks.indices.contains(mark.changeMark) else { return nil }
+        return theme.changeMarks[mark.changeMark]
+    }
 
     public init(theme: EditorTheme) {
         self.theme = theme
@@ -213,9 +232,18 @@ public final class FileTreeView: NSView {
             ])
             let height = name.size().height
             let start = x + 14 * scale
+            // A changed row has a dot at its end, and its name gives it
+            // room.
+            let markColor = markColor(ofRow: index)
+            let dot = markColor == nil ? 0 : 12 * scale
             name.draw(in: CGRect(
-                x: start, y: frame.midY - height / 2, width: max(0, frame.maxX - start - 10 * scale), height: height
+                x: start, y: frame.midY - height / 2, width: max(0, frame.maxX - start - 10 * scale - dot), height: height
             ))
+            if let markColor {
+                let size = 6 * scale
+                markColor.withAlphaComponent(row.entry.ignored ? 0.4 : 1).setFill()
+                NSBezierPath(ovalIn: CGRect(x: frame.maxX - 14 * scale - size / 2, y: frame.midY - size / 2, width: size, height: size)).fill()
+            }
         }
     }
 }
