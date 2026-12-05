@@ -748,7 +748,12 @@ As built so far, the engine's half:
   the marker size the file's attributes give. Taking ours, theirs,
   both, or the base rewrites that block and nothing else, and the
   file is staged when no block is left. Taking one side asks first;
-  taking both does not, since no line is lost. A block that is not
+  taking both does not, since no line is lost. Each block has a key,
+  made from its bytes and the line it starts on, and
+  `git.resolve_region` is given it with the block's number: if the file
+  has changed so that the number names another block, or the block is
+  not what it was, nothing is done or asked and the answer says to
+  read the conflicts again. A block that is not
   closed or is out of order is no block.
 - **Tags** (`git.tags`, `git.tag_create`, `git.tag_delete`,
   `git.tag_push`): a tag is annotated when it has a message, deleting
@@ -1928,9 +1933,6 @@ Still owed by the engine's half:
 - **The editor does not yet use** progress, `git.cancel`, conflict
   blocks, tags, or submodules: the engine has them (section 7.8) and
   the shell has only their command names.
-- **A conflict block is named by its number**, counted afresh in the
-  file as it is now: if the file changes between `git.conflicts` and
-  `git.resolve_region`, a number still in range names another block.
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.

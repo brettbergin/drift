@@ -1414,17 +1414,28 @@ impl Repo {
     /// [`Repo::resolve`] does. So the conflicts that are left are
     /// numbered again: ask for them again after each.
     ///
+    /// With `key`, the block numbered `index` must still have the key
+    /// [`Repo::conflicts`] gave it ([`crate::Region::key`]); if the file
+    /// has changed since, so that it does not, nothing is done and the
+    /// answer is [`Error::Refused`].
+    ///
     /// What is not taken is gone from the file, and is in no commit if
     /// it was typed since the merge stopped.
-    pub fn resolve_region(&self, path: &str, index: usize, take: Take) -> Done {
+    pub fn resolve_region(&self, path: &str, index: usize, key: Option<&str>, take: Take) -> Done {
         let size = self.marker_size(path)?;
         let file = self.working_file(path);
         let text = std::fs::read(&file)
             .map_err(|error| Error::Refused(format!("{path} cannot be read: {error}")))?;
-        let count = conflict::parse(&text, size).regions.len();
+        let regions = conflict::parse(&text, size).regions;
+        let count = regions.len();
         if index >= count {
             return refused(&format!(
                 "{path} has {count} conflicts now, and none numbered {index}"
+            ));
+        }
+        if key.is_some_and(|key| regions[index].key != key) {
+            return refused(&format!(
+                "{path} has changed since its conflicts were read: read them again"
             ));
         }
         let Some(settled) = conflict::settle(&text, size, index, take) else {

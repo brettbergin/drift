@@ -783,7 +783,9 @@ fn settling_one_conflict_by_taking_one_side_asks_first() {
     merge_that_stops_twice(&fixture);
     let (mut engine, workspace) = fixture.engine();
     let was = fixture.read("a.txt");
-    let args = json!({"workspace": workspace, "path": "a.txt", "region": 1, "take": "theirs"});
+    let key = block_key(&mut engine, workspace, 1);
+    let args =
+        json!({"workspace": workspace, "path": "a.txt", "region": 1, "key": key, "take": "theirs"});
     let (message, detail) = question(&mut engine, "git.resolve_region", args.clone());
     assert_eq!(message, "Take their side of conflict 2 in a.txt?");
     assert!(detail.contains("cannot be undone"), "{detail}");
@@ -804,10 +806,11 @@ fn settling_one_conflict_by_taking_one_side_asks_first() {
 
     // Both sides lose no line of either, and are not asked about. The
     // last one settled stages the file.
+    let key = block_key(&mut engine, workspace, 0);
     let both = ask(
         &mut engine,
         "git.resolve_region",
-        json!({"workspace": workspace, "path": "a.txt", "region": 0, "take": "both"}),
+        json!({"workspace": workspace, "path": "a.txt", "region": 0, "key": key, "take": "both"}),
     );
     assert!(both["confirm"].is_null(), "{both}");
     assert_eq!(
@@ -824,9 +827,53 @@ fn settling_one_conflict_by_taking_one_side_asks_first() {
     let (refused, _) = asked(
         &mut engine,
         "git.resolve_region",
-        json!({"workspace": workspace, "path": "a.txt", "region": 0, "take": "ours", "confirmed": true}),
+        json!({"workspace": workspace, "path": "a.txt", "region": 0, "key": key, "take": "ours", "confirmed": true}),
     );
     assert!(refused.is_err(), "{refused:?}");
+}
+
+/// The key `git.conflicts` gives block `region` of `a.txt` now.
+fn block_key(engine: &mut Engine, workspace: u64, region: usize) -> String {
+    let found = ask(
+        engine,
+        "git.conflicts",
+        json!({"workspace": workspace, "path": "a.txt"}),
+    );
+    found["regions"][region]["key"]
+        .as_str()
+        .expect("a key")
+        .to_string()
+}
+
+#[test]
+fn a_block_whose_key_no_longer_matches_is_refused_and_not_asked_about() {
+    let fixture = Fixture::new();
+    merge_that_stops_twice(&fixture);
+    let (mut engine, workspace) = fixture.engine();
+    let first = block_key(&mut engine, workspace, 0);
+
+    // The first block is settled by hand after it was read: block 0 is
+    // now what was block 1.
+    let text = fixture.read("a.txt");
+    let start = text.find("<<<<<<<").unwrap();
+    let end = text.find(">>>>>>> side\n").unwrap() + ">>>>>>> side\n".len();
+    let edited = format!("{}ours 2\n{}", &text[..start], &text[end..]);
+    fixture.write("a.txt", &edited);
+
+    for confirmed in [false, true] {
+        let (said, _) = asked(
+            &mut engine,
+            "git.resolve_region",
+            json!({"workspace": workspace, "path": "a.txt", "region": 0, "key": first,
+                   "take": "theirs", "confirmed": confirmed}),
+        );
+        let error = said.expect_err("refused, not asked about");
+        assert!(
+            error["message"].as_str().unwrap_or("").contains("changed"),
+            "{error}"
+        );
+    }
+    assert_eq!(fixture.read("a.txt"), edited, "nothing was settled");
 }
 
 // Branches, history, worktrees, remotes.
@@ -1240,7 +1287,11 @@ fn a_command_that_is_missing_what_it_needs_is_refused_at_once() {
         ),
         (
             "git.resolve_region",
-            json!({"workspace": workspace, "path": "other.txt", "region": 0, "take": "mine"}),
+            json!({"workspace": workspace, "path": "other.txt", "region": 0, "key": "k", "take": "mine"}),
+        ),
+        (
+            "git.resolve_region",
+            json!({"workspace": workspace, "path": "other.txt", "region": 0, "take": "ours"}),
         ),
         (
             "git.resolve_region",
