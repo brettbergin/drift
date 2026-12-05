@@ -321,6 +321,133 @@ struct NavigationTests {
         #expect(!controller.validateMenuItem(back) && controller.validateMenuItem(forward))
     }
 
+    // MARK: Places follow edits
+
+    /// Types `text` at `line`, `column` of the document in front.
+    private func type(_ text: String, at line: UInt64, _ column: UInt64, in controller: EditorWindowController) {
+        controller.goTo(TextPosition(line: line, column: column))
+        controller.editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    @Test("Back lands on the text a jump was made from, though lines were added above it since")
+    func backFollowsLinesAdded() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 2, 10, in: controller)
+        controller.goToDefinition(nil)
+        try #require(try place(controller) == "src/app.py 6:4")
+        type("import os\n\n", at: 0, 0, in: controller)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10", "on `helper()`, which is two lines lower now")
+        #expect(try controller.editorDocument.wordAtCaret() == "helper")
+    }
+
+    @Test("And on it though lines above it were taken out")
+    func backFollowsLinesRemoved() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 6, 6, in: controller)
+        controller.jump(toLine: 3)
+        // The first two lines go.
+        try controller.editorDocument.setSelection(TextRange(start: 0, end: 30))
+        controller.editor.insertText("", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(try controller.editorDocument.info().lines == 7)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:6")
+        #expect(try controller.editorDocument.wordAtCaret() == "helper")
+    }
+
+    @Test("Forward follows edits as Back does, and so does a place gone back to before")
+    func forwardFollows() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        try #require(try place(controller) == "web/main.ts 2:6")
+        controller.goBack(nil)
+        try #require(try place(controller) == "src/app.py 3:10")
+        // In the file gone back to, a line goes in at the top.
+        type("# first\n", at: 0, 0, in: controller)
+        controller.goForward(nil)
+        try #require(try place(controller) == "web/main.ts 2:6")
+        // And here, where Forward came, three lines do.
+        type("// one\n// two\n// three\n", at: 0, 0, in: controller)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10")
+        controller.goForward(nil)
+        #expect(try place(controller) == "web/main.ts 5:6")
+    }
+
+    @Test("A place in a file whose tab was closed is where its text was when it closed")
+    func closedFileKeepsWhereItsTextWas() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        try #require(try place(controller) == "web/main.ts 2:6")
+        let left = try #require(controller.tabs.first { $0.title == "app.py" })
+        controller.select(left)
+        type("# first\n# second\n", at: 0, 0, in: controller)
+        #expect(controller.save())
+        #expect(controller.close(left))
+        try #require(controller.tabs.count == 1)
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 5:10")
+    }
+
+    @Test("A file opened again follows edits again")
+    func reopenedFileFollowsAgain() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        let left = try #require(controller.tabs.first { $0.title == "app.py" })
+        #expect(controller.close(left))
+        // Opened again, and not by Back: a line goes in at its top.
+        controller.openFile("src/app.py")
+        type("# first\n", at: 0, 0, in: controller)
+        controller.select(try #require(controller.tabs.first { $0.title == "main.ts" }))
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10")
+    }
+
+    @Test("The jump list a session keeps says where each place's text is now")
+    func sessionKeepsWhereTextIs() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 3, 10, in: controller)
+        controller.goToDefinition(nil)
+        controller.select(try #require(controller.tabs.first { $0.title == "app.py" }))
+        type("# first\n# second\n# third\n", at: 0, 0, in: controller)
+        let kept = try #require(controller.sessionWindow()?.jumps)
+        #expect(kept.places.map(\.caret) == [TextPosition(line: 6, column: 10)])
+    }
+
+    @Test("A jump list kept from another run follows edits once its files are open")
+    func restoredPlacesFollow() throws {
+        let controller = try window(files)
+        let path = try #require(controller.workspace?.path(of: "src/app.py"))
+        controller.jumps = JumpList(
+            places: [JumpPlace(path: path, document: 0, position: TextPosition(line: 3, column: 10))], at: 1
+        )
+        open("src/app.py", at: 0, 0, in: controller)
+        type("# first\n", at: 0, 0, in: controller)
+        controller.openFile("web/main.ts")
+        controller.goBack(nil)
+        #expect(try place(controller) == "src/app.py 4:10")
+    }
+
+    @Test("Places that are gone from the list leave no marks behind in their documents")
+    func noMarksLeftBehind() throws {
+        let controller = try window(files)
+        open("src/app.py", at: 0, 0, in: controller)
+        // More jumps than the list keeps, each from another line.
+        controller.jumps = JumpList(limit: 3)
+        for line in [1, 2, 3, 6, 7, 1, 2, 3] as [UInt64] {
+            controller.jump(toLine: line)
+        }
+        let marks = controller.jumps.places.compactMap(\.mark)
+        #expect(marks.count == 3, "each place kept is marked")
+        // Every mark this window ever set in the document, but those.
+        let ever = Array(1...max(1, marks.max() ?? 0))
+        let alive = try controller.editorDocument.places(of: ever)
+        #expect(Set(alive.keys) == Set(marks))
+    }
+
     // MARK: Go to Symbol in Folder
 
     @Test("Go to Symbol in Folder finds what the folder defines by some of a name's letters")

@@ -21,8 +21,81 @@ extension EditorWindowController {
 
     /// A jump is about to be made from where the caret is.
     func recordJump() {
+        followEdits()
         if let here = currentPlace() {
             jumps.record(leaving: here)
+        }
+        followEdits()
+    }
+
+    /// The tab a place is in, if its document is open here.
+    private func tab(holding place: JumpPlace) -> WindowTab? {
+        if let path = place.path {
+            return tabs.first { ($0.info?.path ?? (try? $0.document.info())?.path) == path }
+        }
+        return tabs.first { $0.id == place.document }
+    }
+
+    /// Brings the jump list up to date with the text: each place in a
+    /// document that is open is moved to where its text is now, and
+    /// marked, if it was not, so that it stays on that text from here
+    /// on. A place whose document is not open keeps where it last was.
+    /// Marks of places the list no longer holds are dropped.
+    ///
+    /// Done before the list is asked anything and after it changes,
+    /// and when a document opens here.
+    func followEdits() {
+        // Where each marked place is now, a document at a time.
+        var open: [DocumentID: WindowTab] = [:]
+        var wanted: [DocumentID: [UInt64]] = [:]
+        for place in jumps.places {
+            guard let tab = tab(holding: place) else { continue }
+            open[tab.id] = tab
+            if let mark = place.mark, place.document == tab.id { wanted[tab.id, default: []].append(mark) }
+        }
+        var found: [UInt64: TextPosition] = [:]
+        for (id, marks) in wanted {
+            guard let places = try? open[id]?.document.places(of: marks) else { continue }
+            found.merge(places) { first, _ in first }
+        }
+        var kept: [DocumentID: Set<UInt64>] = [:]
+        jumps.update { place in
+            var place = place
+            guard let tab = tab(holding: place) else {
+                place.mark = nil
+                return place
+            }
+            if let mark = place.mark, place.document == tab.id, let position = found[mark] {
+                place.position = position
+            } else {
+                // Not marked yet, or its mark went with the text it
+                // was in (a file read again): marked where it last was.
+                place.mark = try? tab.document.setMark(at: place.position)
+            }
+            place.document = tab.id
+            if let mark = place.mark { kept[tab.id, default: []].insert(mark) }
+            return place
+        }
+        for (id, marks) in jumpMarks {
+            let gone = marks.subtracting(kept[id] ?? [])
+            guard !gone.isEmpty, let tab = tabs.first(where: { $0.id == id }) else { continue }
+            try? tab.document.dropMarks(Array(gone))
+        }
+        jumpMarks = kept
+    }
+
+    /// `tab`'s document is leaving this window: its places are left
+    /// where their text is now, and their marks dropped.
+    func settlePlaces(in tab: WindowTab) {
+        followEdits()
+        if let marks = jumpMarks.removeValue(forKey: tab.id) {
+            try? tab.document.dropMarks(Array(marks))
+        }
+        jumps.update { place in
+            guard place.document == tab.id, place.mark != nil else { return place }
+            var place = place
+            place.mark = nil
+            return place
         }
     }
 
@@ -64,17 +137,21 @@ extension EditorWindowController {
 
     /// Goes back to where the last jump was made from.
     @objc public func goBack(_: Any?) {
+        followEdits()
         guard let here = currentPlace() else { return }
         while let place = jumps.back(from: here) {
-            if show(place) { return }
+            if show(place) { break }
         }
+        followEdits()
     }
 
     /// Goes forward again, to where Back was pressed.
     @objc public func goForward(_: Any?) {
+        followEdits()
         while let place = jumps.forward() {
-            if show(place) { return }
+            if show(place) { break }
         }
+        followEdits()
     }
 
     // MARK: Go to Definition

@@ -904,6 +904,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         attachToServer(tab)
         trackForGit(tab.document)
         control?.documentOpened(tab.id, path: tab.path)
+        followEdits()
         return tab
     }
 
@@ -1032,6 +1033,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
         }
         stop(running.removeValue(forKey: tab.id))
+        settlePlaces(in: tab)
         // A document with no file cannot be come back to once closed.
         jumps.forget { $0.path == nil && $0.document == tab.id }
         // Closing the document closes every view of it.
@@ -1076,6 +1078,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             if let view = paneViews[pane]?.removeValue(forKey: tab.id) { discard(view) }
         }
         tab.holder = nil
+        settlePlaces(in: tab)
         // A document with no file cannot be gone back to from here.
         jumps.forget { $0.path == nil && $0.document == tab.id }
         tabs.remove(at: index)
@@ -1404,6 +1407,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The places jumps were made from: where Back goes (see
     /// EditorWindowController+Navigate.swift).
     var jumps = JumpList()
+    /// The marks this window has set for the places in `jumps`, by
+    /// document (see `followEdits`).
+    var jumpMarks: [DocumentID: Set<UInt64>] = [:]
 
     /// What a language server has been asked for this window and not
     /// yet answered: where a name is, or who calls it (see
@@ -1882,6 +1888,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             case .files, .flows, .feature: nil
             }
         }
+        followEdits()
         let kept = Session.Jumps(jumps)
         saved.jumps = kept.places.isEmpty ? nil : kept
         recordSide(in: &saved)
@@ -1979,7 +1986,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
         }
         restoreSide(saved.side)
-        if let kept = saved.jumps { jumps = kept.list }
+        if let kept = saved.jumps {
+            jumps = kept.list
+            followEdits()
+        }
 
         // The tree as it was: its folders open, and as wide.
         if workspace != nil {
