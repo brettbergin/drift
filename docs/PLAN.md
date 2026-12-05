@@ -1213,7 +1213,7 @@ Done, each with tests written first:
   Markdown, a script in HTML) are colored in place.
 - Detection by file name, extension, `#!` line, modeline, and first
   line; View > Set Language... overrides it for a document.
-- Colors from the Ghostty theme, nineteen roles, any of them changed in
+- Colors from the Ghostty theme, twenty roles, any of them changed in
   `~/.config/drift/theme.toml` ([theme.md](theme.md)). Text no pack
   knows gets strings, numbers, comments, and brackets.
 - Parsing that does not hold up typing (section 7.3).
@@ -1255,17 +1255,24 @@ Done, each with tests written first:
   the parameter's color whatever the name looks like (`MAX_SIZE` as a
   parameter is not a constant), and the same name outside is not.
   Python, JavaScript, TypeScript, TSX, and Rust have one; Python's and
-  Rust's are drift's own, their grammars having none. A parameter is
-  painted as a variable, as a language server's are. Only what is in
+  Rust's are drift's own, their grammars having none. Only what is in
   some scope, within 16 KB above what is on screen, is looked at.
+- A parameter has a role of its own, the twentieth: what a pack
+  captures as `variable.parameter` and what a language server calls a
+  `parameter` are it (one a server says is not to be changed is still
+  a constant). It is a variable's color, slanted: in the font's italic
+  if it has one, and otherwise in the font leaned over, each character
+  as wide as it was. `theme.toml` gives it a color of its own under
+  `[syntax]`, and says which roles slant under `[italic]`. The packs'
+  snapshots changed where a parameter is declared or used, and
+  nowhere else; each was read.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
   is in it unfolded. A file read again from disk comes back unfolded.
-- **A parameter has no role of its own**, so a theme cannot color one
-  apart from any other variable; locals show only where a name's
-  spelling would have made it something else.
+- **Code in a hover or a completion's notes is colored but not
+  slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1443,6 +1450,11 @@ section 7.9 says how each is built:
   request.
 - The preview's budget in `make bench`.
 - The spike's code is gone: its extension, its probe, its scripts.
+- Open in Full Window looks for a window already on the file's folder
+  (any window of the IDE whose folder holds the file, as a file from
+  Finder does): the file becomes a tab of that window, with what was
+  typed and not saved, and the Quick Edit window closes. With no such
+  window it becomes the project's window itself, as before.
 
 Checked with a debug build registered on this Mac and unregistered
 after (`qlmanage -p`, which is macOS's own Quick Look, with the app
@@ -1471,8 +1483,6 @@ Still owed:
 - **A preview asked for in the same second its app starts failed
   once**: macOS was still taking the app in and killed the plug-in.
   The next preview was fine.
-- **Open in Full Window does not look for a window already on the
-  project**: there are then two.
 - **`.ts` files and files with no extension are not previewed**, by
   the choices in section 7.9, which are yours to change.
 - **A second copy of the packs and grammars** rides in the

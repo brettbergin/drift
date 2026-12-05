@@ -26,6 +26,6 @@ function: format
 string: "{}"
 escape: \n
 property: name
-variable: fn scale(value: usize, {{MAX_SIZE}}: usize)
-variable: value * {{MAX_SIZE}}
+parameter: fn scale(value: usize, {{MAX_SIZE}}: usize)
+parameter: value * {{MAX_SIZE}}
 constant: {{MAX_SIZE}} + 1
