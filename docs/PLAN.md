@@ -405,8 +405,9 @@ panel kinds, list and text.
   matcher, the detectors); the kernel's `workspace.*` commands wrap it,
   and `Workspace`, `ProjectProfile`, `FileTree`, `RecentItems`, and
   `TaskRun` in DriftCore are what the window is built from. The
-  detectors are code, one for each kind of project; packs do not
-  declare any yet.
+  detectors of kinds whose files need reading (Python, Node, Rust, Go,
+  Swift, Make, Docker) are code; a pack declares any other kind as
+  `[[project]]` (the C pack declares CMake), and docs/packs.md says how.
 
 ### 7.5 Global search (M5)
 
@@ -1444,8 +1445,9 @@ Done, each with tests written first unless its commit says otherwise:
   document if that was all it had.
 
 Still owed:
-- **Detectors declared by packs.** Each kind of project is a detector
-  written in Rust; a pack cannot add one.
+- **A pack's kind of project is marker files and fixed tasks.** It
+  cannot read a manifest for a name, frameworks, or tools; those kinds
+  stay in Rust.
 - **One row at a time in the tree.** There is no selecting several
   rows to move or trash together, no Duplicate, no Reveal in Finder,
   and no undo of a rename or a move (the Trash's Put Back undoes a
@@ -2094,7 +2096,8 @@ Still owed by the engine's half:
   "later". The fixed fixture apps take the call away.
 - **The SARIF has not been through a validator.** Its shape is tested
   field by field against the standard as I read it.
-- **A script with no extension is not read.**
+- **Only a script with no extension is read by its `#!` line.** A
+  script named `deploy.cgi`, whose extension no pack knows, is not.
 
 **M10 - Open the extension API.**
 `make feature` scaffolder and `docs/extending.md` are finished; the
