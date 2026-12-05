@@ -16,6 +16,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -114,6 +115,14 @@ pub struct Progress {
     pub matched_files: usize,
     /// How many matches there are.
     pub matches: usize,
+}
+
+/// A short stand-in for some bytes, to tell later whether they are
+/// still the same. It holds only while the engine runs.
+fn digest(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    hasher.finish()
 }
 
 /// How the pattern is looked for.
@@ -505,12 +514,16 @@ impl Plan {
 
     /// The matches in the file at `path`, from `root`. None if it has
     /// none, is not text, or cannot be read.
-    fn search(&self, root: &Path, path: &str, most: usize) -> Option<FileHits> {
+    /// With them, a digest of the text they were found in.
+    fn search(&self, root: &Path, path: &str, most: usize) -> Option<(FileHits, u64)> {
         let text = self.read(root, path)?;
         let hits = self.hits(&text, most);
-        (!hits.is_empty()).then(|| FileHits {
-            path: path.to_string(),
-            hits,
+        (!hits.is_empty()).then(|| {
+            let file = FileHits {
+                path: path.to_string(),
+                hits,
+            };
+            (file, digest(&text))
         })
     }
 }
@@ -531,11 +544,14 @@ struct Shared {
 struct State {
     /// What each finished handful found, until the handfuls before it
     /// have been handed out.
-    waiting: BTreeMap<usize, Vec<FileHits>>,
+    waiting: BTreeMap<usize, Vec<(FileHits, u64)>>,
     /// The next handful to hand out.
     due: usize,
     /// Everything handed out so far, in the order of the files.
     found: Vec<FileHits>,
+    /// A digest of the text each file in `found` was searched as, in
+    /// the same order.
+    digests: Vec<u64>,
     matches: usize,
     searched: usize,
     truncated: bool,
@@ -580,7 +596,7 @@ impl Shared {
                     break;
                 };
                 state.due += 1;
-                for mut file in files {
+                for (mut file, digest) in files {
                     let room = self.plan.limit - state.matches;
                     if file.hits.len() > room {
                         file.hits.truncate(room);
@@ -589,6 +605,7 @@ impl Shared {
                     state.matches += file.hits.len();
                     if !file.hits.is_empty() {
                         state.found.push(file);
+                        state.digests.push(digest);
                     }
                     if state.truncated || state.matches >= self.plan.limit {
                         // No more is wanted, from this handful or any.
@@ -626,6 +643,34 @@ impl Search {
             matched_files: state.found.len(),
             matches: state.matches,
         }
+    }
+
+    /// The files it found matches in whose text is not what was
+    /// searched any more: changed on disk, gone, or, for those in
+    /// `unsaved` (text not saved, by path from the root, as for a
+    /// [`Query`]), changed in the editor. In the order they were found.
+    /// A file it found nothing in is not looked at again.
+    #[must_use]
+    pub fn stale(&self, unsaved: &HashMap<String, String>) -> Vec<String> {
+        let (paths, digests): (Vec<String>, Vec<u64>) = {
+            let state = self.shared.state();
+            let paths = state.found.iter().map(|file| file.path.clone()).collect();
+            (paths, state.digests.clone())
+        };
+        paths
+            .into_iter()
+            .zip(digests)
+            .filter(|(path, was)| {
+                let now = match unsaved.get(path) {
+                    Some(text) => Some(digest(text.as_bytes())),
+                    None => fs::read(self.shared.root.join(path))
+                        .ok()
+                        .map(|bytes| digest(&bytes)),
+                };
+                now != Some(*was)
+            })
+            .map(|(path, _)| path)
+            .collect()
     }
 
     /// Calls the search off.
@@ -667,6 +712,57 @@ pub struct Replaced {
     /// The files that have matches and could not be written, each with
     /// why.
     pub failed: Vec<(String, String)>,
+    /// What it takes to undo it: each file changed, as it was before.
+    pub undo: Vec<Written>,
+}
+
+/// A file a replace wrote, kept so that the replace can be undone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// The file, by its path from the root.
+    pub path: String,
+    /// What was in it before.
+    pub before: Vec<u8>,
+    /// A digest of what was written, to tell whether it has been
+    /// changed since.
+    after: u64,
+}
+
+/// What undoing a replace did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Restored {
+    /// The files put back as they were, by their paths from the root.
+    pub files: Vec<String>,
+    /// The files left alone because the caller said to.
+    pub skipped: Vec<String>,
+    /// The files left alone because they are not what the replace
+    /// wrote any more: changed since, or gone.
+    pub changed: Vec<String>,
+    /// The files that could not be written, each with why.
+    pub failed: Vec<(String, String)>,
+}
+
+/// Puts back the files in `written`, paths from `root`, as they were
+/// before a replace, if each is still what the replace wrote. A file in
+/// `leave` is not touched.
+pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>) -> Restored {
+    let mut done = Restored::default();
+    for file in written {
+        if leave.contains(&file.path) {
+            done.skipped.push(file.path.clone());
+            continue;
+        }
+        let whole = root.join(&file.path);
+        if fs::read(&whole).ok().map(|bytes| digest(&bytes)) != Some(file.after) {
+            done.changed.push(file.path.clone());
+            continue;
+        }
+        match write_over(&whole, &file.before) {
+            Ok(()) => done.files.push(file.path.clone()),
+            Err(error) => done.failed.push((file.path.clone(), error.to_string())),
+        }
+    }
+    done
 }
 
 /// Writes `text` over the file at `path` in one step: to a file beside
@@ -704,8 +800,10 @@ pub(crate) fn replace(
         if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
             continue;
         }
-        let Some((becomes, count)) = plan.read(root, path).and_then(|text| plan.rewritten(&text))
-        else {
+        let Some(before) = plan.read(root, path) else {
+            continue;
+        };
+        let Some((becomes, count)) = plan.rewritten(&before) else {
             continue;
         };
         if leave.contains(path) {
@@ -716,6 +814,11 @@ pub(crate) fn replace(
             Ok(()) => {
                 done.files.push(path.clone());
                 done.replacements += count;
+                done.undo.push(Written {
+                    path: path.clone(),
+                    before: before.into_owned(),
+                    after: digest(&becomes),
+                });
             }
             Err(error) => done.failed.push((path.clone(), error.to_string())),
         }
