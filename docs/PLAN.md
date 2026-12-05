@@ -2227,10 +2227,13 @@ Still owed:
   shows one dot; a line that is a step of the open flow path shows
   that and not a feature's mark.
 - **Marks are asked for after every change** to a window while any
-  feature has marks: one engine command for each pane. It has not
-  been timed with thousands of marks.
-- **A file read again from disk loses its marks**, and the feature is
-  not told.
+  feature has marks: one engine command for each pane. The engine now
+  says when nothing moved (an edit's answer carries the marks'
+  revision as `marks`, and `marks.list` takes `since`), but the window
+  does not use it yet. It has not been timed with thousands of marks.
+- **A file read again from disk keeps its marks** in the engine, each
+  on its text or its line, but the window is not asked to draw them
+  again and the feature is not told that some moved or went.
 - **A feature cannot give its command a default key**, only
   `keys.toml` can.
 - **A feature drift does not start declares no settings drift can
