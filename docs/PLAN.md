@@ -466,6 +466,12 @@ As built so far, the half that needs no server:
   less than the search finds and no more exact.
 - Back and Forward (`JumpList`) work as a browser's do. A place is a
   line of a file; it does not follow edits made above it.
+- The breadcrumbs (`Breadcrumbs`) are a bar between the tabs and the
+  panes: the folders down to the file in front, the file, and the
+  things in it the caret is inside, from the outline, which says
+  where each thing starts and ends. A heading's section ends at the
+  next heading as high. Clicking a thing goes to it; clicking a
+  folder or the file lists what is beside it.
 
 As built, the engine's half of the client:
 
@@ -1420,6 +1426,22 @@ Rename, quick fix, formatting,
 callers, the problems list, and semantic colors have not been looked
 at in the running app; tests drive them against the scripted server.
 
+Built, in the editor: the breadcrumbs (section 7.6), with tests
+written first. The outline now says where all of each thing starts
+and ends, and whether a parse is still owed. A bar under the tabs
+says where the caret is: the folders from the window's folder, the
+file, and the things the caret is inside. It follows the caret and
+the tab in front, asks for the outline again a moment after typing
+stops, gives way at its start when narrow, and grows with the text.
+Clicking a thing goes to its name, and Back comes back; clicking a
+folder or the file lists what is in its folder. A document that is no
+file has no bar, nor does a Quick Edit window. Looked at in the
+running app, on drift's own folder with a Swift file open: the bar
+read `Sources > DriftUI > Editor > BreadcrumbBarView.swift >
+BreadcrumbBarView > crumbFrames`, and after seven presses of Cmd+= it
+was taller with bigger words, and the folders had given way to a mark
+at its start.
+
 Still owed by the client:
 - **Python and TypeScript, which the exit names, have never run.**
   Neither server is on this Mac, and drift does not fetch servers. The
@@ -1456,9 +1478,12 @@ Still owed by the editor's use of servers:
   missing or has stopped is said once in the status line.
 
 Still owed by the half that needs no server:
-- **Peek and breadcrumbs.** Neither is built. The outline knows where
-  a thing's name is and not where the thing ends, which breadcrumbs
-  need.
+- **Peek is not built.**
+- **The breadcrumbs know only what the outline knows.** A Rust `impl`
+  block is not in it, so a method's crumbs skip it; a thing's crumb
+  goes to it and does not list what is beside it, as a folder's does;
+  and the mark that stands for crumbs that gave way cannot be clicked.
+  The bar cannot be put away.
 - **A place does not follow edits.** Back goes to the line a jump was
   made from by its number; lines added above it since move what is
   there.
