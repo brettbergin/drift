@@ -24,6 +24,7 @@ mod flow;
 mod fold;
 mod git;
 mod lsp;
+mod marks;
 mod search;
 mod symbols;
 mod syntax;
@@ -158,6 +159,8 @@ pub struct Engine {
     /// The looks for flows that are under way or over and not let go
     /// of, each with the folder it is a look through.
     flows: BTreeMap<u64, (u64, flow::Look)>,
+    /// The number of the last mark set (`mark.set`).
+    last_mark: u64,
 }
 
 impl Default for Engine {
@@ -184,6 +187,7 @@ impl Engine {
             lsp: lsp::Lsp::default(),
             git: git::GitWork::default(),
             flows: BTreeMap::new(),
+            last_mark: 0,
         };
         for command in commands::BUILT_IN
             .iter()
@@ -194,6 +198,7 @@ impl Engine {
             .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)
             .chain(lsp::COMMANDS)
+            .chain(marks::COMMANDS)
         {
             engine.register(*command);
         }

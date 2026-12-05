@@ -268,6 +268,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         problems: Vec::new(),
         token_roles: Vec::new(),
         tracked: None,
+        marks: Vec::new(),
     };
     document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
