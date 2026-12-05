@@ -47,6 +47,20 @@ pub struct Entry {
     /// Whether it is in conflict. Then the two sides are what each
     /// branch did to it.
     pub conflicted: bool,
+    /// What has changed in it, if it is a submodule.
+    pub submodule: Option<SubmoduleChanges>,
+}
+
+/// What has changed in a submodule, as the repository around it sees
+/// it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SubmoduleChanges {
+    /// A commit other than the one recorded is checked out in it.
+    pub commit_changed: bool,
+    /// Files git knows in it have changes.
+    pub modified: bool,
+    /// It has files git does not know.
+    pub untracked: bool,
 }
 
 /// Where a checkout is.
@@ -93,16 +107,43 @@ fn change(letter: u8) -> Option<Change> {
     })
 }
 
-/// The two sides `xy` says, and the path that is field `at` of `rest`
-/// (which is the last, and may hold spaces).
-fn changed(rest: &str, at: usize) -> Option<(Change, Change, &str)> {
+/// What the field `sub` says: `N...` for a file, `S<c><m><u>` for a
+/// submodule, each letter or a `.`. Anything else is taken for a file.
+fn submodule(sub: &str) -> Option<SubmoduleChanges> {
+    match sub.as_bytes() {
+        [b'S', commit, modified, untracked] => Some(SubmoduleChanges {
+            commit_changed: *commit == b'C',
+            modified: *modified == b'M',
+            untracked: *untracked == b'U',
+        }),
+        _ => None,
+    }
+}
+
+/// One changed file's record, read: the two sides `xy` says, what the
+/// field `sub` says, and the path that is field `at` of `rest` (which
+/// is the last, and may hold spaces).
+struct Fields<'a> {
+    index: Change,
+    worktree: Change,
+    submodule: Option<SubmoduleChanges>,
+    path: &'a str,
+}
+
+fn changed(rest: &str, at: usize) -> Option<Fields<'_>> {
     let mut fields = rest.splitn(at + 1, ' ');
     let xy = fields.next()?.as_bytes();
-    let path = fields.nth(at - 1)?;
+    let sub = submodule(fields.next()?);
+    let path = fields.nth(at - 2)?;
     if xy.len() != 2 || path.is_empty() {
         return None;
     }
-    Some((change(xy[0])?, change(xy[1])?, path))
+    Some(Fields {
+        index: change(xy[0])?,
+        worktree: change(xy[1])?,
+        submodule: sub,
+        path,
+    })
 }
 
 impl Status {
@@ -124,40 +165,40 @@ impl Status {
                 }
                 // 1 XY sub mH mI mW hH hI path
                 "1" => {
-                    let (index, worktree, path) =
-                        changed(rest, 7).ok_or_else(|| unreadable(&record))?;
+                    let fields = changed(rest, 7).ok_or_else(|| unreadable(&record))?;
                     Entry {
-                        path: path.to_string(),
+                        path: fields.path.to_string(),
                         from: None,
-                        index,
-                        worktree,
+                        index: fields.index,
+                        worktree: fields.worktree,
                         conflicted: false,
+                        submodule: fields.submodule,
                     }
                 }
                 // 2 XY sub mH mI mW hH hI Xscore path, then what it was
                 // called as a record of its own.
                 "2" => {
-                    let (index, worktree, path) =
-                        changed(rest, 8).ok_or_else(|| unreadable(&record))?;
+                    let fields = changed(rest, 8).ok_or_else(|| unreadable(&record))?;
                     let from = records.next().ok_or_else(|| unreadable(&record))?;
                     Entry {
-                        path: path.to_string(),
+                        path: fields.path.to_string(),
                         from: Some(String::from_utf8_lossy(from).into_owned()),
-                        index,
-                        worktree,
+                        index: fields.index,
+                        worktree: fields.worktree,
                         conflicted: false,
+                        submodule: fields.submodule,
                     }
                 }
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
                 "u" => {
-                    let (index, worktree, path) =
-                        changed(rest, 9).ok_or_else(|| unreadable(&record))?;
+                    let fields = changed(rest, 9).ok_or_else(|| unreadable(&record))?;
                     Entry {
-                        path: path.to_string(),
+                        path: fields.path.to_string(),
                         from: None,
-                        index,
-                        worktree,
+                        index: fields.index,
+                        worktree: fields.worktree,
                         conflicted: true,
+                        submodule: fields.submodule,
                     }
                 }
                 "?" | "!" => {
@@ -172,6 +213,7 @@ impl Status {
                         index: change,
                         worktree: change,
                         conflicted: false,
+                        submodule: None,
                     }
                 }
                 _ => return Err(unreadable(&record)),

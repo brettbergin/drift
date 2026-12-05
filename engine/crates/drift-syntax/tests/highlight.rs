@@ -64,10 +64,10 @@ fn what_is_inside_something_else_has_its_own_color() {
     let name = PYTHON.find("name}").unwrap();
     assert_eq!(
         role_at(&spans, name),
-        Role::Variable,
-        "a name, not the string's color"
+        Role::Parameter,
+        "the function's parameter, not the string's color"
     );
-    assert_eq!(role_at(&spans, name + 3), Role::Variable);
+    assert_eq!(role_at(&spans, name + 3), Role::Parameter);
     assert_eq!(
         role_at(&spans, name + 4),
         Role::Operator,
