@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a folder's tree does to the folder's files: a new file, a new
-/// folder, a new name, a move, and the Trash.
+/// folder, a new name, a move, a copy beside itself, and the Trash.
 ///
 /// Paths are from the folder's root, with `/` between folders, as the
 /// tree has them; the root itself is the empty path. Before anything
@@ -110,6 +110,18 @@ public struct TreeFiles {
     /// `srcs/a` is not in `src`.
     public static func isInside(_ path: String, _ folder: String) -> Bool {
         folder.isEmpty || path == folder || path.hasPrefix(folder + "/")
+    }
+
+    /// Those of `paths` that are in none of the others, each once, in
+    /// the order they came: what to move or trash when a folder was
+    /// picked along with things in it.
+    public static func outermost(_ paths: [String]) -> [String] {
+        var kept: [String] = []
+        for path in paths where !kept.contains(path) {
+            let inAnother = paths.contains { $0 != path && !$0.isEmpty && isInside(path, $0) }
+            if !inAnother { kept.append(path) }
+        }
+        return kept
     }
 
     /// Where `path` is now that what was at `from` is at `to`: nil if
@@ -300,6 +312,43 @@ public struct TreeFiles {
     public func moveToTrash(_ path: String) throws(Problem) {
         try checkThere(path)
         try attempt { try trash(URL(fileURLWithPath: whole(path))) }
+    }
+
+    // MARK: Duplicating
+
+    /// The name of a copy of `name`: `name copy`, or if `taken` says
+    /// that is in use, the first of `name copy 2`, `name copy 3`, and
+    /// so on that is not. It goes before a file's extension (`notes
+    /// copy.txt`); a folder has none.
+    public static func copyName(of name: String, isFolder: Bool, taken: (String) -> Bool) -> String {
+        let whole = name as NSString
+        let stem = whole.deletingPathExtension
+        let plain = isFolder || stem.isEmpty || whole.pathExtension.isEmpty
+        let (base, ending) = plain ? (name, "") : (stem, "." + whole.pathExtension)
+        var copy = "\(base) copy\(ending)"
+        var number = 2
+        while taken(copy) {
+            copy = "\(base) copy \(number)\(ending)"
+            number += 1
+        }
+        return copy
+    }
+
+    /// Copies what is at `path`, a file or a folder with everything in
+    /// it, beside itself under a copy's name (`copyName`), and answers
+    /// with where the copy is. Nothing is written over: the name is
+    /// one that is free.
+    @discardableResult
+    public func duplicate(_ path: String) throws(Problem) -> String {
+        try checkThere(path)
+        let folder = Self.folder(of: path)
+        let name = Self.copyName(of: Self.name(of: path), isFolder: kind(of: path).isFolder) { name in
+            kind(of: Self.path(in: folder, named: name)).exists
+        }
+        let copy = Self.path(in: folder, named: name)
+        // Fails, rather than writing over, if one appeared since.
+        try attempt { try FileManager.default.copyItem(atPath: whole(path), toPath: whole(copy)) }
+        return copy
     }
 
     // MARK: Files from somewhere else

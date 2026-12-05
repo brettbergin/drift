@@ -1294,6 +1294,16 @@ the cleanup of what an unfinished update leaves, the notice a window
 shows, the button, `updates.check`, and Check for Updates. The spike's
 command-line flags and its code are gone.
 
+Done since, with tests written first: **how much of the download has
+come**. The transport says how many bytes have come of how many, the
+model takes that in the order it was said and tells the window once a
+percent, and the button counts it ("Installing 0.2.0... 42%") over a
+bar two points thick, as wide as its words, that is as full. A
+download whose length the server did not give has no percent, and a
+bar with a piece going from end to end (still, in the middle, when
+the Mac is set to reduce motion). The tests answer from a table and
+from a file; nothing in them is downloaded or installed.
+
 Still owed, and all of it is yours to do or to say:
 - **A release key** (`make release-key`) and **a first release**
   (`make release`, `make publish`). Until then no build made the
@@ -1307,8 +1317,12 @@ Still owed, and all of it is yours to do or to say:
   ([releasing.md](releasing.md)). That has only met a scripted server.
 - **Not tried:** a download over https, GitHub's own answers, a token,
   Gatekeeper's quarantine on a downloaded build, another Mac.
-- **Not built:** a progress bar for the download (the button says
-  "Installing"), and skipping a version.
+- **Not built:** skipping a version. The sheet the button opens while
+  an update installs says only that it is installing: the bar and the
+  percent are on the button.
+- **Not looked at in the running app:** the bar. Its place, size, and
+  fill are held by tests; that it reads well under the button's words
+  has not been seen.
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
@@ -1376,6 +1390,10 @@ Done, each with tests written first:
   `[syntax]`, and says which roles slant under `[italic]`. The packs'
   snapshots changed where a parameter is declared or used, and
   nowhere else; each was read.
+- Code in a hover or in a completion's notes is slanted as the editor
+  slants it: whatever role the theme slants, a parameter unless
+  `[italic]` says otherwise, is in the same slant of the panel's code
+  font, and still its color.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
@@ -1384,8 +1402,6 @@ Still owed:
   the engine, each under the line it was folded under if that line is
   still there (the nearest, of several the same); a fold whose first
   line is gone or was blank is not folded again.
-- **Code in a hover or a completion's notes is colored but not
-  slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1491,16 +1507,36 @@ Done, each with tests written first unless its commit says otherwise:
   trashed file's tab closes unless it has changes not saved, in which
   case it stays, with its text; the window stays, on an empty
   document if that was all it had.
+- Several rows in the tree. A Cmd-click adds a row to what is
+  selected or takes it out, and a Shift-click, or Shift and an arrow,
+  selects every row from where the selection started to there
+  (`FileTree`); a plain click, or an arrow alone, is one row again.
+  Move to Trash (the menu, the command, Cmd+Delete) takes all of them
+  after one question, and a drag that starts on one of them carries
+  them all. What is in a folder that is selected too goes with its
+  folder, once. Several dropped where files of their names are is one
+  question for them all (`askToReplaceAll`); one is asked about as it
+  was. Rename and New File stay with one row, the one selected last,
+  and the menu on several rows has no Rename.
+- Duplicate and Reveal in Finder, in the tree's menu and as commands
+  (`tree.duplicate`, `tree.reveal`). Duplicate copies a file, or a
+  folder with everything in it, beside itself as `name copy.ext`,
+  then `name copy 2.ext` (`TreeFiles.duplicate`): a name that is free,
+  so nothing is written over. The copy is of the file on disk, is
+  selected in the tree, and is not opened. Reveal in Finder shows what
+  is selected, or the folder itself with nothing selected, through a
+  closure the window is given (`TreeFileActions.reveal`), so that a
+  test never opens Finder.
 
 Still owed:
 - **A pack's kind of project is marker files and fixed tasks.** It
   cannot read a manifest for a name, frameworks, or tools; those kinds
   stay in Rust.
-- **One row at a time in the tree.** There is no selecting several
-  rows to move or trash together, no Duplicate, no Reveal in Finder,
-  and no undo of a rename or a move (the Trash's Put Back undoes a
-  trashing). Go > Back passes over a place in a file renamed since,
-  and Open Recent forgets a file that was renamed.
+- **No undo in the tree.** A rename, a move, or a Duplicate is not
+  undone (the Trash's Put Back undoes a trashing). Go > Back passes
+  over a place in a file renamed since, and Open Recent forgets a file
+  that was renamed. Several rows cannot be picked by dragging across
+  them, and a Cmd-click does not start a drag.
 - **The tree's menu and its drags were not tried by hand.** The
   running app could not be sent a right click or a drag (nothing here
   has permission to send it input), so the menu was never seen open,
@@ -1509,6 +1545,9 @@ Still owed:
   hand a drop its paths. Seen in the app, through the commands: the
   name field over its row for Rename File... and for New File in
   Folder, the new file on disk, and the question before the Trash.
+  Selecting several rows, Duplicate, and Reveal in Finder were not
+  looked at in the app at all: only tests have run them, with clicks
+  and keys handed to the tree and Finder stood in for.
 - **A tab taken out to a window of its own was not tried by hand.**
   No tab was dragged off a bar with a mouse, and the app was not
   looked at for it: tests send the bar the press, the drags, and the
@@ -1566,8 +1605,11 @@ Done, each with tests written first:
   status line; clicking it lets go of the pin.
 - Pins outlive the app: the session keeps them, and they come back in
   the slots they had. It keeps which of the tree, the search panel,
-  and the changes a window on a folder showed down its side, too. What
-  the search panel was asking for is not kept, so it comes back empty.
+  and the changes a window on a folder showed down its side, too, and
+  what its search panel was asking for (the three fields and the
+  options): that is looked for again when the window comes back, once
+  the folder's files have been gathered, or when the panel is next
+  shown if it was away.
 - Each window its own: what a window's find bar or search panel looks
   for is picked out in that window's panes and no other's. In a
   window the two keep their own; the one used last is picked out
@@ -1576,7 +1618,12 @@ Done, each with tests written first:
 - Find in Selection (Cmd+Option+L, or the switch on the find bar):
   the bar finds, replaces, and picks out only in what was selected
   when it was turned on, which follows the edits. With nothing
-  selected it stays off.
+  selected it stays off. What it keeps to is shaded, in every pane on
+  the document: the engine marks it (a kind of mark of its own, under
+  the others) for as long as it is kept. It is about one document, so
+  it is turned off, and the shade goes, when another document is shown
+  in the pane with the keyboard or the bar is put away; the bar then
+  looks through all of whatever is showing.
 - Across lines: a pattern that says where a line ends, a line break
   pasted into the field (or typed with Option-Return), or `\n` in a
   regular expression, matches across lines: in the find bar, on
@@ -1596,27 +1643,56 @@ Done, each with tests written first:
   found nothing in that have changed since: by length and time written
   on disk, gone, or changed in the editor. It keeps eight bytes a file
   searched to tell, and does not look for the pattern again.
+- Undo Replace in Files: after Replace All the panel has an Undo
+  Replace button under its summary, and the Edit menu the same command,
+  for the window's last replace. It says what was put back, and names
+  what was left: changed since, open with unsaved changes, or not
+  writable.
+- Left out of a replace: Delete on a result, or a click with Option,
+  leaves it out of Replace All, and on a file's row the whole file;
+  again takes it back in. What is left out is struck out, the file's
+  row says how many of its results are still in ("2 of 3"), and the
+  summary and the question count only what would change. It stays left
+  out while what to replace with is typed, and until something else is
+  looked for. The engine takes it as `leave_out`: whole files, and
+  matches by where the search said they start.
+- Out of date: when the window comes to the front, and after a save,
+  the panel asks which of the listed files have changed, and whether
+  any file with no match has. If any has it says "Results may be out
+  of date" with Search Again beside it, and the changed files' rows
+  are drawn fainter.
+- A history of searches: the up arrow in the find bar's field, or the
+  search panel's, steps back through what was looked for before, and
+  the down arrow comes forward again to what was being typed (in the
+  panel it then goes into the list, as it did). The find bars share
+  one history and the search panels another, fifty of each, across
+  windows; the session keeps both. Something is remembered once it has
+  been stepped to, replaced, gone into, or left in the bar when that
+  was put away, not at every letter.
 
 Still owed:
-- **A replace across files is undone only in the engine.** The search
-  panel has no Undo Replace yet (`search.undo`), and the undo is gone
-  when the app quits. It is all of the results or none: a result or a
-  file cannot be left out of it, except by a glob, though the engine
-  takes the files to change (`files`).
-- **Find in Selection is plain.** What it keeps to is not shaded, and
-  it stays with the document it was turned on in: in another, the bar
-  finds nothing until it is turned off and on again.
+- **The undo of a replace across files is gone when the app quits**,
+  and only a window's last replace has one in the menu, though the
+  engine keeps eight for a folder.
+- **A match is left out by where it was.** If its file changes between
+  the search and the replace so that the match starts somewhere else,
+  it is replaced with the rest; "Results may be out of date" is the
+  warning there is. A list that stopped at its limit can leave out only
+  what it lists.
+- **What Find in Selection keeps to is shaded only where there is
+  text**: an empty line inside it, and the space past a line's end,
+  are not; and a line too long to draw in one piece gets no shade, as
+  it gets no marks.
 - **A match across lines has edges.** On screen it is marked only if
   it starts less than 64 KB above what is shown. A folder's files are
   searched as they are on disk, but a line's end in the pattern (`\n`,
   or a line break pasted in) matches `\r\n` too; a replacement with a
   line break in it puts in `\n` whatever the file has.
-- **Results go stale, and the panel does not say so.** The engine
-  names the result files that have changed (`search.stale`), but the
-  panel does not ask it or offer to search again. The engine also names
-  the files the search found nothing in that have changed
-  (`unmatched_changed`), any of which may match now, but the panel does
-  not ask for them either. There is no history of searches.
+- **Results that go stale are noticed late.** The panel asks when the
+  window comes to the front and after a save, not while a listed file
+  is being typed in. A file the search found nothing in that has
+  changed is counted too (`unmatched_changed`), though it may still
+  not match: the engine does not look for the pattern again.
 - **The find bar searches a document of any size** for a pattern on
   one line: past 4 MB it looks through windows of whole lines, about
   4 MB each, on up to eight threads, without copying the text out
@@ -1802,8 +1878,10 @@ says otherwise:
 - **A hover's Markdown is drawn**, and so is a completion's: bold,
   italics, a heading, code in a line and fenced blocks in the
   editor's font, a block colored as its fence's language where a pack
-  is that language, and links to web pages, which open in the browser
-  when clicked.
+  is that language or answers to its name (the `names` the engine
+  lists for each pack, in any case: clangd's `cpp` is colored by the
+  C pack), and links to web pages, which open in the browser when
+  clicked.
 - **The selected completion's documentation is shown beside the
   list.** Where the list left it out and the server can say more, it
   is asked (`lsp.resolve_completion`, `completionItem/resolve`) when
@@ -1871,11 +1949,6 @@ Still owed by the editor's use of servers:
 - **Markdown is read a line at a time.** A paragraph's lines are not
   joined, a list is as it was written, there are no tables, and HTML
   is shown as it is but for a few entities.
-- **A hover's fence goes by the shell's own list of short names**,
-  so clangd's `cpp` is still drawn plain there. The engine now knows
-  every name a pack answers to (`aliases` in a pack; `cpp` is C) and
-  says them in `syntax.languages` as `names`; `Markdown.pack(forFence:)`
-  has yet to use them in place of its list.
 - **The list of servers is as it was when it was opened**: it does
   not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,

@@ -233,4 +233,16 @@ struct SessionKeeperTests {
         #expect(drafts(store) == [name])
         #expect(store.load()?.windows.first?.draft == name)
     }
+
+    @Test("What was looked for is kept with the session, by the find bars and by the search panels")
+    func history() throws {
+        let store = scratchStore()
+        defer { cleanUp(store) }
+        let controller = try untitled("one two one")
+        controller.histories.foundInDocument("one")
+        controller.histories.foundInDocument("two")
+        controller.histories.searchedFolder("needle")
+        try SessionKeeper(store: store).save([controller])
+        #expect(store.load()?.history == Session.History(find: ["one", "two"], search: ["needle"]))
+    }
 }

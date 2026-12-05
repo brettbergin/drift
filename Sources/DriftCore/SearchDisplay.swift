@@ -106,19 +106,24 @@ extension SearchResults {
     }
 
     /// The question to put before replacing every match of `pattern`
-    /// with `replacement`: how much would change, into what, and that
-    /// it is written straight to the files.
+    /// with `replacement`: how much would change, into what, and
+    /// whether it can be taken back. What is left out is not counted,
+    /// and is said.
     public func replaceQuestion(pattern: String, replacement: String) -> Question {
         let becomes = replacement.isEmpty ? "is removed" : "becomes \"\(replacement)\""
-        var detail = "Every \"\(pattern)\" \(becomes). The files are written at once; this cannot be undone from here."
+        let left = leftOutCount
+        let butFor = left == 0 ? "" : ", but for the \(left) left out"
+        var detail = "Every \"\(pattern)\" \(becomes)\(butFor). The files are written at once; "
+            + "Undo Replace in Files puts them back while they are as the replace left them."
         guard !isTruncated else {
             // The list stopped at its limit; the replace does not.
             let listed = "\(matchCount) result\(matchCount == 1 ? "" : "s")"
-            detail += " There are more than the \(listed) listed, and all of them are replaced."
+            detail += " There are more than the \(listed) listed, and all of them are replaced"
+                + (left == 0 ? "." : " but those left out.")
             return Question(message: "Replace every result in the folder?", detail: detail)
         }
-        let results = "\(matchCount) result\(matchCount == 1 ? "" : "s")"
-        let files = "\(matchedFileCount) file\(matchedFileCount == 1 ? "" : "s")"
+        let results = "\(replaceCount) result\(replaceCount == 1 ? "" : "s")"
+        let files = "\(replaceFileCount) file\(replaceFileCount == 1 ? "" : "s")"
         return Question(message: "Replace \(results) in \(files)?", detail: detail)
     }
 }
@@ -136,6 +141,32 @@ extension ReplaceOutcome {
     /// left none.
     public var problems: String? {
         var parts: [String] = []
+        if !skipped.isEmpty {
+            parts.append("Open with unsaved changes, and left alone:\n" + skipped.joined(separator: "\n"))
+        }
+        if !failed.isEmpty {
+            parts.append("Could not be written:\n" + failed.map { "\($0.path) (\($0.why))" }.joined(separator: "\n"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+}
+
+extension UndoOutcome {
+    /// One line on what undoing a replace across files did.
+    public var summary: String {
+        let left = skipped.count + changed.count + failed.count
+        let leftOver = left == 0 ? "" : "; \(left) file\(left == 1 ? " was" : "s were") left"
+        if files.isEmpty { return left == 0 ? "Nothing to put back" : "Nothing put back\(leftOver)" }
+        return "Put back \(files.count) file\(files.count == 1 ? "" : "s")\(leftOver)"
+    }
+
+    /// The files an undo left as they were, and why. Nil when it left
+    /// none.
+    public var problems: String? {
+        var parts: [String] = []
+        if !changed.isEmpty {
+            parts.append("Changed since the replace, or gone, and left alone:\n" + changed.joined(separator: "\n"))
+        }
         if !skipped.isEmpty {
             parts.append("Open with unsaved changes, and left alone:\n" + skipped.joined(separator: "\n"))
         }

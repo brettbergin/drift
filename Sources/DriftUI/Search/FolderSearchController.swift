@@ -19,8 +19,21 @@ public final class FolderSearchController {
             query = nil
             panel.list.results = SearchResults()
             panel.summaryLabel.stringValue = ""
+            // What another folder's replace wrote is not this one's
+            // to put back.
+            lastUndo = nil
+            panel.notice = .none
         }
     }
+
+    /// What has been looked for before, here and in other windows.
+    public var histories = SearchHistories()
+
+    /// What to hand the engine to put back what the last Replace All
+    /// wrote. Nil with nothing to put back.
+    public private(set) var lastUndo: UInt64?
+    /// Whether there is a replace across the folder to put back.
+    public var canUndoReplace: Bool { workspace != nil && lastUndo != nil }
 
     /// Who is looking: the scope what the list's results are for is
     /// picked out for. A window gives its search its own.
@@ -29,6 +42,8 @@ public final class FolderSearchController {
     /// The search that is running, or has run.
     private var search: FolderSearch?
     private var timer: Timer?
+    /// Waits for the folder's files to be gathered (`startWhenGathered`).
+    private var gathering: Timer?
     /// What the list's results are for. Nil with nothing looked for.
     public private(set) var query: SearchQuery?
     /// How often the search is asked for what is new, in seconds.
@@ -42,6 +57,9 @@ public final class FolderSearchController {
     var onHighlightChange: (() -> Void)?
     /// A replace across the folder has been written.
     var onReplaced: ((ReplaceOutcome) -> Void)?
+    /// A replace across the folder has been put back: the documents
+    /// that were read again from their files.
+    var onUndone: (([DocumentID]) -> Void)?
 
     /// Asks whether to go ahead with a replace across the folder. An
     /// alert, unless a test answers for it.
@@ -72,10 +90,102 @@ public final class FolderSearchController {
         panel = SearchPanelView(theme: theme)
         panel.onChange = { [weak self] in self?.start() }
         panel.onReplaceAll = { [weak self] in self?.replaceAll() }
+        panel.onSearchAgain = { [weak self] in self?.start() }
+        panel.onUndo = { [weak self] in self?.undoReplace() }
+        panel.onHistory = { [weak self] older in self?.stepHistory(older: older) ?? false }
+        panel.onCommit = { [weak self] in self?.remember() }
+        panel.list.onLeftOutChange = { [weak self] in
+            guard let self else { return }
+            panel.summaryLabel.stringValue = results.summary
+        }
         panel.onLeave = { [weak self] in self?.onLeave?() }
         panel.list.onLeave = { [weak self] in self?.onLeave?() }
         panel.list.onPreview = { [weak self] path, hit in self?.onShow?(path, hit, false) }
-        panel.list.onOpen = { [weak self] path, hit in self?.onShow?(path, hit, true) }
+        panel.list.onOpen = { [weak self] path, hit in
+            self?.remember()
+            self?.onShow?(path, hit, true)
+        }
+    }
+
+    /// Takes in that what the field holds was looked for in earnest:
+    /// its results were gone into, or replaced.
+    func remember() {
+        histories.searchedFolder(panel.field.stringValue)
+    }
+
+    /// The up arrow in the search field, or with false the down arrow:
+    /// puts what was looked for before, or after, in the field and
+    /// looks for it. False with nothing to put there.
+    private func stepHistory(older: Bool) -> Bool {
+        let shown = panel.field.stringValue
+        guard let text = older ? histories.search.older(than: shown) : histories.search.newer(than: shown) else {
+            return false
+        }
+        panel.field.stringValue = text
+        start()
+        return true
+    }
+
+    // MARK: Kept with the session
+
+    /// What the panel asks for, as a session keeps it. Nil with
+    /// nothing to look for.
+    public var saved: Session.Search? {
+        let pattern = panel.field.stringValue
+        guard !pattern.isEmpty else { return nil }
+        let (replacement, files) = (panel.replaceField.stringValue, panel.filesField.stringValue)
+        return Session.Search(
+            pattern: pattern, regex: panel.regexButton.isOn, caseSensitive: panel.caseButton.isOn,
+            wholeWord: panel.wordButton.isOn, replacement: replacement.isEmpty ? nil : replacement,
+            files: files.isEmpty ? nil : files
+        )
+    }
+
+    /// Puts in the panel what a saved session says it asked for. The
+    /// looking is the caller's to start, when the panel is showing.
+    public func restore(_ saved: Session.Search) {
+        panel.field.stringValue = saved.pattern
+        panel.replaceField.stringValue = saved.replacement ?? ""
+        panel.filesField.stringValue = saved.files ?? ""
+        panel.regexButton.isOn = saved.regex
+        panel.caseButton.isOn = saved.caseSensitive
+        panel.wordButton.isOn = saved.wholeWord
+    }
+
+    /// Looks for what the panel asks for, and again once the folder's
+    /// files have all been gathered if they have not been yet: a
+    /// search looks through the files gathered so far, and a window
+    /// that has just come back with its session is still gathering.
+    /// It stops waiting if what is asked for changes meanwhile.
+    public func startWhenGathered() {
+        start()
+        awaitGathered(asking: wanted(), tries: 150)
+    }
+
+    private func awaitGathered(asking asked: SearchQuery?, tries: Int) {
+        gathering?.invalidate()
+        gathering = nil
+        guard let workspace, let asked, (try? workspace.status())?.indexing == true, tries > 0 else { return }
+        let timer = Timer(timeInterval: 0.2, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.wanted() == asked else { return }
+                if (try? self.workspace?.status())?.indexing == true {
+                    self.awaitGathered(asking: asked, tries: tries - 1)
+                } else {
+                    self.start()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        gathering = timer
+    }
+
+    /// Whether `one` and `other` look for the same thing in the same
+    /// files, whatever each would put in its place.
+    private static func sameSearch(_ one: SearchQuery?, _ other: SearchQuery) -> Bool {
+        guard var one else { return false }
+        one.replacement = other.replacement
+        return one == other
     }
 
     /// What the panel asks for. Nil with nothing to look for.
@@ -115,9 +225,17 @@ public final class FolderSearchController {
     /// Looks for what the panel now asks for, from the start.
     public func start() {
         stop()
-        panel.list.results = SearchResults()
+        // Asked again for the same thing (what it would become is all
+        // that changed, or the files may have): what was left out of a
+        // replace still is.
+        let wanted = wanted()
+        let leftOut = wanted.map { Self.sameSearch(query, $0) } == true ? results.leftOut : []
+        var fresh = SearchResults()
+        fresh.leaveOut(leftOut)
+        panel.list.results = fresh
         panel.summaryLabel.toolTip = nil
-        guard let workspace, let wanted = wanted() else {
+        panel.notice = .none
+        guard let workspace, let wanted else {
             query = nil
             panel.summaryLabel.stringValue = ""
             highlight()
@@ -164,6 +282,18 @@ public final class FolderSearchController {
             timer?.invalidate()
             timer = nil
         }
+    }
+
+    /// Asks whether the files searched are still as they were, and
+    /// says so if any is not: when the window comes to the front, and
+    /// after a save. The rows of a listed file that has changed are
+    /// drawn fainter; a file that had no match and has changed may
+    /// have one now, and has no row to show it.
+    public func checkStale() {
+        guard let search, results.isDone, !results.rows.isEmpty, let stale = try? search.staleness() else { return }
+        let elsewhere = stale.unmatchedChanged?.isEmpty == false
+        guard panel.list.results.markStale(stale.files, elsewhere: elsewhere) else { return }
+        panel.notice = results.isStale ? .stale : .none
     }
 
     /// Does not return until the search is over and all of what it
@@ -218,11 +348,13 @@ public final class FolderSearchController {
         // All of it, before asking: the question says how much.
         if query != wanted { start() }
         finish()
-        guard results.matchCount > 0 else { return }
+        // Nothing found, or all of it left out: nothing to do.
+        guard results.matchCount > 0, results.replaceCount > 0 else { return }
+        remember()
         let question = results.replaceQuestion(pattern: wanted.pattern, replacement: wanted.replacement ?? "")
         guard confirm(question) else { return }
         do {
-            let outcome = try workspace.replace(wanted)
+            let outcome = try workspace.replace(wanted, leaving: results.leaving)
             stop()
             // What was listed is no longer there to find.
             panel.list.results = SearchResults()
@@ -230,12 +362,38 @@ public final class FolderSearchController {
             highlight()
             onHighlightChange?()
             panel.summaryLabel.stringValue = outcome.summary
+            // What it wrote can be put back, from here or the menu.
+            if let undo = outcome.undo { lastUndo = undo }
+            panel.notice = outcome.undo == nil ? .none : .undo
             onReplaced?(outcome)
             if let problems = outcome.problems { report(outcome.summary, problems) }
         } catch {
             var why = "\(error)"
             if case let .command(_, message) = error { why = message }
             report("drift could not replace across the folder.", why)
+        }
+    }
+
+    /// Undo Replace in Files: puts back the files the last Replace All
+    /// wrote, as they were before it, and says what happened. A file
+    /// that has changed since, or is open with unsaved changes, is
+    /// left alone and named.
+    public func undoReplace() {
+        guard let workspace, let undo = lastUndo else { return }
+        // Once, however it goes: the engine has let go of it.
+        lastUndo = nil
+        panel.notice = .none
+        do {
+            let outcome = try workspace.undoReplace(undo)
+            // What is listed, if anything, was found after the replace.
+            if !results.rows.isEmpty { start() }
+            panel.summaryLabel.stringValue = outcome.summary
+            onUndone?(outcome.reloaded)
+            if let problems = outcome.problems { report(outcome.summary, problems) }
+        } catch {
+            var why = "\(error)"
+            if case let .command(_, message) = error { why = message }
+            report("drift could not undo the replace across the folder.", why)
         }
     }
 }
