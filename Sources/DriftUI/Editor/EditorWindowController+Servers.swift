@@ -6,9 +6,12 @@ import DriftCore
 // and stepped through. (Drawing it under its text is the editor
 // view's.)
 //
-// A file is shown to a server only if it is one of the files of the
-// folder the window is on. A server is started for a project; a file
-// on its own has none, and its folder may be anything.
+// In a window on a folder, a file is shown to a server only if it is
+// one of the folder's files: one reached outside it, such as a system
+// header a definition led to, would start a server of its own. In a
+// window on no folder (a file opened on its own, Quick Edit), the file
+// is shown, and the engine roots its server at the project the file is
+// in, or at its folder if it is in none.
 
 extension EditorWindowController {
     /// The language servers of this window's engine: the same ones
@@ -19,11 +22,12 @@ extension EditorWindowController {
     var isHearingServers: Bool { serverObserver != nil }
 
     /// Shows `tab`'s document to the server for its language, if it is
-    /// a file of this window's folder. A server that is not installed
-    /// is said so once, with how to get it.
+    /// a file of this window's folder, or a file at all in a window on
+    /// no folder. A server that is not installed is said so once, with
+    /// how to get it.
     func attachToServer(_ tab: WindowTab) {
-        guard usesLanguageServers, let workspace, let path = (try? tab.document.info())?.path,
-              workspace.relativePath(of: path) != nil,
+        guard usesLanguageServers, let path = (try? tab.document.info())?.path,
+              workspace.map({ $0.relativePath(of: path) != nil }) ?? true,
               let shown = try? servers.open(tab.document)
         else { return }
         if let missing = shown.missing, toldMissing.insert(missing.language).inserted {
@@ -35,8 +39,8 @@ extension EditorWindowController {
     }
 
     /// Shows every file the window has open to its server: the window
-    /// has just been put on a folder, or servers have just become
-    /// findable.
+    /// has just been made, or put on a folder, or servers have just
+    /// become findable.
     public func attachToServers() {
         // What was missing may have been found, or installed, since it
         // was last said to be.

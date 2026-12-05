@@ -160,22 +160,67 @@ struct LanguageServerWindowTests {
         #expect(try controller.servers.status().servers.count == 1, "one server for the folder")
     }
 
-    @Test("A file that was open before the window was put on its folder is shown then")
-    func attachingLater() throws {
-        let folder = try ServedFolder(script: "{}", files: ["a.demo": text])
+    /// A window on no folder, made for the file at `file` as the app
+    /// makes one for a file opened on its own, in a session that knows
+    /// the pack.
+    private func windowOnItsOwn(_ file: String, in folder: ServedFolder) throws -> EditorWindowController {
         _ = NSApplication.shared
         let session = try EngineSession()
         _ = try session.configureSyntax(
             packs: folder.top.appendingPathComponent("packs"), grammars: folder.top.appendingPathComponent("grammars")
         )
-        let document = try EditorDocument.open(path: folder.path("a.demo"), in: session)
+        let document = try EditorDocument.open(path: folder.path(file), in: session)
         let controller = EditorWindowController(document: document, contentSize: NSSize(width: 800, height: 400))
-        #expect(!controller.servers.isServing(document), "a file on its own has no project to serve")
-        #expect(!controller.servers.hasServers)
+        controller.tell = { message, detail in
+            Issue.record("was told \"\(message)\" (\(detail)), which no test said to expect")
+        }
+        // What the app does with a window it has made.
+        controller.attachToServers()
+        return controller
+    }
+
+    @Test("A file opened on its own is shown to a server for the project it is in")
+    func attachingOnItsOwn() throws {
+        let folder = try ServedFolder(
+            script: "{}", files: ["pkg/Cargo.toml": "", "pkg/src/a.demo": text, "loose/b.demo": "b\n"]
+        )
+        let controller = try windowOnItsOwn("pkg/src/a.demo", in: folder)
+        #expect(controller.workspace == nil)
+        #expect(controller.servers.isServing(controller.editorDocument))
+        #expect(try controller.servers.status().servers.map(\.root) == [folder.path("pkg")], "rooted at its project")
+        // One in no project is served from its own folder.
+        let loose = try windowOnItsOwn("loose/b.demo", in: folder)
+        #expect(loose.servers.isServing(loose.editorDocument))
+        #expect(try loose.servers.status().servers.map(\.root) == [folder.path("loose")])
+    }
+
+    @Test("A Quick Edit window's file is shown to a server too")
+    func attachingInQuickEdit() throws {
+        let folder = try ServedFolder(script: "{}", files: ["pkg/Cargo.toml": "", "pkg/a.demo": text])
+        let controller = try windowOnItsOwn("pkg/a.demo", in: folder)
+        controller.beQuickEdit()
+        #expect(controller.isQuickEdit)
+        #expect(controller.servers.isServing(controller.editorDocument))
+        // A file opened into it afterwards is too.
+        try Data("c\n".utf8).write(to: URL(fileURLWithPath: folder.path("pkg/c.demo")))
+        let other = try EditorDocument.open(path: folder.path("pkg/c.demo"), in: controller.editorDocument.session)
+        controller.open(other)
+        #expect(controller.servers.isServing(other))
+        #expect(try controller.servers.status().servers.count == 1, "the same project, the same server")
+    }
+
+    @Test("A file that was open before the window was put on its folder is still served once it is")
+    func attachingLater() throws {
+        let folder = try ServedFolder(script: "{}", files: ["a.demo": text])
+        let controller = try windowOnItsOwn("a.demo", in: folder)
+        let document = controller.editorDocument
+        #expect(controller.servers.isServing(document), "a file on its own is served from its own folder")
+        let session = document.session
         let workspace = try Workspace.open(path: folder.root, in: session)
         try workspace.finishIndexing()
         controller.openFolder(workspace)
         #expect(controller.servers.isServing(document))
+        #expect(try controller.servers.status().servers.count == 1)
     }
 
     @Test("A file outside the window's folder, or in no language a server serves, is shown to none")

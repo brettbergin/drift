@@ -355,6 +355,66 @@ fn a_document_in_no_language_or_with_no_file_is_not_served() {
     assert!(project.log().is_empty(), "nothing was started");
 }
 
+/// An engine that knows the pack, with no folder open.
+fn engine_without_folder(project: &Project) -> Engine {
+    let mut engine = Engine::new();
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": project.top.join("packs"), "grammars": project.top.join("grammars")}),
+    );
+    engine
+}
+
+#[test]
+fn a_file_of_no_open_folder_is_served_from_the_nearest_project_above_it() {
+    let project = Project::new(
+        json!({}),
+        &[
+            ("pkg/Cargo.toml", "[package]\nname = \"pkg\"\n"),
+            ("pkg/src/deep/a.demo", A),
+            ("repo/.git/HEAD", ""),
+            ("repo/b.demo", "b\n"),
+        ],
+    );
+    let mut engine = engine_without_folder(&project);
+    let (_, _) = project.open(&mut engine, "pkg/src/deep/a.demo");
+    let (b, _) = project.open(&mut engine, "repo/b.demo");
+    let status = run(&mut engine, "lsp.status", json!({}));
+    let roots: Vec<&Value> = status["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|server| &server["root"])
+        .collect();
+    assert_eq!(
+        roots,
+        vec![
+            &json!(project.root().join("pkg")),
+            &json!(project.root().join("repo"))
+        ]
+    );
+    // Asked again, it is the same server.
+    let again = run(&mut engine, "lsp.open", json!({"doc": b}));
+    assert_eq!(again["server"]["root"], json!(project.root().join("repo")));
+}
+
+#[test]
+fn a_file_of_no_open_folder_and_no_project_is_served_from_its_own_folder() {
+    let project = Project::new(json!({}), &[("loose/a.demo", A)]);
+    let mut engine = engine_without_folder(&project);
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("loose/a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(
+        opened["server"]["root"],
+        json!(project.root().join("loose"))
+    );
+}
+
 #[test]
 fn a_server_that_is_not_installed_is_named_with_how_to_get_it() {
     let project = Project::bare(&[("a.demo", A)]);

@@ -839,16 +839,24 @@ impl Applied {
 
 impl Engine {
     /// The folder a server for the file at `path` serves: the open
-    /// folder the file is in, the innermost if several, or else the
+    /// folder the file is in, the innermost if several; or for a file
+    /// of no open folder, the project it is part of (the nearest folder
+    /// above it that is one, short of the home folder); or else the
     /// folder the file is in.
     fn lsp_root(&self, path: &Path) -> PathBuf {
-        self.workspaces
+        let open = self
+            .workspaces
             .values()
             .map(drift_workspace::Workspace::root)
             .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.as_os_str().len())
-            .or_else(|| path.parent())
-            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+            .max_by_key(|root| root.as_os_str().len());
+        if let Some(open) = open {
+            return open.to_path_buf();
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        drift_workspace::project_root(path, home.as_deref())
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("/"))
     }
 
     /// Shows document `id` to the server for its language, starting
