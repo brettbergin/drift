@@ -29,6 +29,10 @@ public struct StyledText: Equatable, Sendable {
         /// of their columns, so drawn in a font whose letters are all
         /// one width.
         case table
+        /// What wraps of the line is set in under the letter `at`, in
+        /// UTF-16 units from the line's start: a table's row wraps
+        /// under its last column, which keeps its columns.
+        case wrapsUnder(at: Int)
     }
 
     /// A stretch of the text, in UTF-16 units, and what it is.
@@ -562,8 +566,10 @@ extension HoverText {
         return read.enumerated().map { number, row in
             var text = ""
             var runs: [StyledText.Run] = []
+            var lastColumn = 0
             for (column, cell) in row.enumerated() {
                 if column > 0 { text += "  " }
+                lastColumn = text.utf16.count
                 let spare = widths[column] - cell.text.count
                 let before = switch sides[column] {
                 case .left: 0
@@ -578,7 +584,10 @@ extension HoverText {
                 text += cell.text + String(repeating: " ", count: spare - before)
             }
             let whole = 0..<text.utf16.count
-            let row = [StyledText.Run(range: whole, style: .table)]
+            var row = [StyledText.Run(range: whole, style: .table)]
+            if lastColumn > 0, !whole.isEmpty {
+                row.append(StyledText.Run(range: whole, style: .wrapsUnder(at: lastColumn)))
+            }
             return (text, row + (number == 0 ? [StyledText.Run(range: whole, style: .strong)] : []) + runs)
         }
     }

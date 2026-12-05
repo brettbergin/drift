@@ -29,4 +29,17 @@ struct MarkdownPreviewTests {
         #expect(styled.runs.contains { $0.style == .strong })
         #expect(styled.runs.contains { $0.style == .block(language: "py") })
     }
+
+    @Test("A table's row wraps under its last column, so its columns stay lined up")
+    func tableWraps() {
+        let styled = MarkdownPreview.styled("| Path | What |\n|---|---|\n| src/geo/ | One package |\n")
+        let lines = styled.text.components(separatedBy: "\n")
+        #expect(lines.count == 2)
+        let second = lines[0].utf16.count + 1
+        let under = styled.runs.compactMap { run -> Int? in
+            if case let .wrapsUnder(at) = run.style, run.range.lowerBound == second { return at }
+            return nil
+        }
+        #expect(under == [10], "under \"One package\", which starts ten letters in")
+    }
 }

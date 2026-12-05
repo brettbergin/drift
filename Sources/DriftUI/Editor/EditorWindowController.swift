@@ -689,6 +689,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// while it is.
     var markdownPreviewNone: NSLayoutConstraint?
     var markdownPreviewHalf: NSLayoutConstraint?
+    /// The preview's left edge, which can be dragged to make it wider
+    /// or narrower.
+    let markdownPreviewHandle = SidebarHandleView()
+    /// How much of the room beside the side the preview takes: half
+    /// until its edge is dragged.
+    var markdownPreviewShare: CGFloat = 0.5
+    /// The preview's width as a drag of its edge started.
+    var markdownPreviewWidthAtDrag: CGFloat = 0
 
     /// Draws every pane again: what is picked out in the text changed.
     public func redrawEditors() {
@@ -900,7 +908,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             featurePanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             featurePanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            // The tabs and the breadcrumbs stop where the preview starts.
+            tabBar.trailingAnchor.constraint(equalTo: markdownPreview.leadingAnchor),
             tabBarHeight,
             // Then the breadcrumbs, when there are any.
             grid.topAnchor.constraint(equalTo: breadcrumbBar.bottomAnchor),
@@ -908,7 +917,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // A Markdown preview to the right of the panes, when there
             // is one.
             grid.trailingAnchor.constraint(equalTo: markdownPreview.leadingAnchor),
-            markdownPreview.topAnchor.constraint(equalTo: grid.topAnchor),
+            // The preview has its own tab, level with the window's.
+            markdownPreview.topAnchor.constraint(equalTo: tabBar.topAnchor),
             markdownPreview.bottomAnchor.constraint(equalTo: grid.bottomAnchor),
             markdownPreview.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             // Under the panes, the find bar when it is wanted.
@@ -932,7 +942,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let markdownPreviewNone = markdownPreview.widthAnchor.constraint(equalToConstant: 0)
         markdownPreviewNone.isActive = true
         self.markdownPreviewNone = markdownPreviewNone
-        markdownPreviewHalf = markdownPreview.widthAnchor.constraint(equalTo: grid.widthAnchor)
+        markdownPreviewHandle.translatesAutoresizingMaskIntoConstraints = false
+        markdownPreviewHandle.isHidden = true
+        glass.addSubview(markdownPreviewHandle)
+        NSLayoutConstraint.activate([
+            markdownPreviewHandle.centerXAnchor.constraint(equalTo: markdownPreview.leadingAnchor),
+            markdownPreviewHandle.topAnchor.constraint(equalTo: markdownPreview.topAnchor),
+            markdownPreviewHandle.bottomAnchor.constraint(equalTo: markdownPreview.bottomAnchor),
+            markdownPreviewHandle.widthAnchor.constraint(equalToConstant: SidebarHandleView.width),
+        ])
 
         super.init(window: window)
         TestWindows.keepOffScreen(window)
@@ -944,6 +962,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         paneViews[0] = [document.id: editor]
         watchLoading()
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
+        setUpMarkdownPreview()
         sidebarHandle.onBegin = { [weak self] in
             guard let self else { return }
             // This window's look now, not the one it was made with.

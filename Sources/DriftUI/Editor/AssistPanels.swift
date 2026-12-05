@@ -128,6 +128,14 @@ enum TipStyle {
                 }
             case .table:
                 whole.addAttribute(.font, value: code, range: range)
+            case let .wrapsUnder(at):
+                // A table's row wraps under its last column.
+                let indent = whole.attributedSubstring(
+                    from: NSRange(location: range.location, length: min(at, range.length))
+                ).size().width
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.headIndent = ceil(indent)
+                whole.addAttribute(.paragraphStyle, value: paragraph, range: range)
             case let .item(mark):
                 // What the panel wraps of an item starts under the
                 // item's words, not under its bullet.
