@@ -1235,13 +1235,17 @@ Done, each with tests written first unless its commit says otherwise:
 - Open Recent (Control+R), and the session: a window comes back on
   its folder with its tabs, the tab each pane showed, and every
   document that was never saved.
+- The tree's edge drags, to make it wider or narrower (120 to 600
+  points at the usual size, and bigger with the text as the usual
+  width is), and the session keeps which folders were open in the
+  tree and how wide it was dragged to. A folder that has gone since
+  is left closed, and a width from outside is brought within bounds.
 
 Still owed:
 - **Detectors declared by packs.** Each kind of project is a detector
   written in Rust; a pack cannot add one.
 - **The tree only opens files.** No new file, rename, move, or delete
-  from it, and nothing can be dragged. Which folders were open in it
-  is not in the session, and its width is fixed.
+  from it, and nothing can be dragged into or out of it.
 - **Tabs cannot be dragged** to reorder them or to another window, and
   a tab that is not showing in any pane comes back at its top.
 - **A task cannot be typed to** (its input is nothing), its colors are
