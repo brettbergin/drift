@@ -39,6 +39,8 @@ public struct EditorTheme {
     public var bracketMark = NSColor(white: 1, alpha: 0.22)
     /// What text that is being looked for is drawn on.
     public var foundMark = NSColor(srgbRed: 0.98, green: 0.80, blue: 0.20, alpha: 0.38)
+    /// What the text Find in Selection keeps to is shaded with.
+    public var keptMark = NSColor(srgbRed: 0.40, green: 0.60, blue: 1.0, alpha: 0.16)
     /// What pinned text is drawn on: a color for each pin, taken round
     /// again if there are more pins than colors.
     public var pinMarks: [NSColor] = EditorTheme.standardPins
@@ -213,6 +215,7 @@ extension EditorTheme {
         if scheme.palette.count >= 16 {
             ansi = Array(scheme.palette.prefix(16))
             foundMark = NSColor(scheme.palette[3]).withAlphaComponent(0.38)
+            keptMark = NSColor(scheme.palette[4]).withAlphaComponent(0.16)
             pinMarks = [6, 5, 2, 4, 1, 14, 13, 10].map { NSColor(scheme.palette[$0]).withAlphaComponent(0.38) }
             // What is wrong, in the theme's red, yellow, and blue, and
             // a hint in the color of what matters less.

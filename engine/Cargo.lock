@@ -79,6 +79,7 @@ version = "0.0.1"
 dependencies = [
  "drift-rope",
  "drift-syntax",
+ "regex",
  "serde",
  "serde_json",
  "toml",

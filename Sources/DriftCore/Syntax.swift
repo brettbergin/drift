@@ -25,6 +25,31 @@ public struct LanguageInfo: Decodable, Equatable, Sendable {
     }
 }
 
+/// A language and every name it answers to.
+public struct LanguageNames: Decodable, Equatable, Sendable {
+    /// The pack's name.
+    public let name: String
+    /// What a fence, or a language inside another, can call it: its
+    /// own name, its aliases, what a modeline says, its extensions.
+    /// Empty from an engine that does not say.
+    public let names: [String]
+
+    public init(name: String, names: [String]) {
+        self.name = name
+        self.names = names
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, names
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        names = try container.decodeIfPresent([String].self, forKey: .names) ?? []
+    }
+}
+
 extension EngineSession {
     private struct Folders: Encodable {
         var packs: String
@@ -37,6 +62,10 @@ extension EngineSession {
 
     private struct Languages: Decodable {
         var languages: [LanguageInfo]
+    }
+
+    private struct Named: Decodable {
+        var languages: [LanguageNames]
     }
 
     private struct Problems: Decodable {
@@ -60,6 +89,12 @@ extension EngineSession {
     /// Every language there is a pack for.
     public func languages() throws(EngineError) -> [LanguageInfo] {
         try run(.syntaxLanguages, as: Languages.self).languages
+    }
+
+    /// Every language there is a pack for, with the names each answers
+    /// to, in the order `languages` gives them.
+    public func languageNames() throws(EngineError) -> [LanguageNames] {
+        try run(.syntaxLanguages, as: Named.self).languages
     }
 
     /// What has gone wrong loading languages since this was last asked:

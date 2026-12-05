@@ -79,6 +79,8 @@ final class UpdateController {
             model = nil
         }
         model?.onChange = { [weak self] _ in self?.onChange?() }
+        // The bar and the percent on the button, as the download comes.
+        model?.onProgress = { [weak self] _ in self?.onChange?() }
     }
 
     /// A model wired to the network, the scratch folder, and the helper.
@@ -111,7 +113,7 @@ final class UpdateController {
     /// when there is nothing to offer.
     var notice: UpdateNotice? {
         guard let model else { return nil }
-        return UpdateNotice(model.state, installed: model.installed)
+        return UpdateNotice(model.state, installed: model.installed, download: model.download)
     }
 
     /// Clears out what an unfinished update left, asks the feed if a day

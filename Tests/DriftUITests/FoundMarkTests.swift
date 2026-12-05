@@ -108,4 +108,28 @@ struct FoundMarkTests {
         #expect(tally(image, in: later).red > 60, "the match, on a later row")
         #expect(tally(image, in: area(view, columns: 0..<20)).red == 0)
     }
+
+    @Test("What a find is kept to is shaded, under what is found in it")
+    func kept() throws {
+        let view = try editor("alpha beta gamma delta")
+        var theme = theme()
+        theme.keptMark = NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
+        theme.pinMarks = []
+        view.theme = theme
+        try view.document.setSelection(TextRange(start: 6, end: 16))
+        try view.document.keepFind(toSelection: true)
+        try view.document.move(.documentEnd)
+        try view.document.session.setHighlight(SearchQuery(pattern: "gamma"), slot: 0, within: view.document.id)
+        view.documentDidChangeElsewhere()
+        let image = try rendered(view)
+        // "beta " is shaded and nothing more; "gamma" is found, on top.
+        #expect(tally(image, in: area(view, columns: 6..<11)).green > 20)
+        #expect(tally(image, in: area(view, columns: 6..<11)).red == 0)
+        #expect(tally(image, in: area(view, columns: 11..<16)).red > 20)
+        #expect(tally(image, in: area(view, columns: 0..<5)) == (0, 0))
+        #expect(tally(image, in: area(view, columns: 17..<22)) == (0, 0))
+        try view.document.keepFind(toSelection: false)
+        view.documentDidChangeElsewhere()
+        #expect(tally(try rendered(view), in: area(view, columns: 6..<11)) == (0, 0))
+    }
 }

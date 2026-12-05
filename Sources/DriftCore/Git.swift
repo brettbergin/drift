@@ -721,7 +721,7 @@ public final class Git {
     /// Asks, and has `then` called with the answer read as a `T` when
     /// it comes.
     @discardableResult
-    private func ask<T>(
+    func ask<T>(
         _ command: EngineCommand, _ arguments: some Encodable, read: @escaping (JSONValue) throws -> T,
         then: @escaping (Result<T, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
@@ -741,7 +741,7 @@ public final class Git {
 
     /// Asks for something done that says nothing back.
     @discardableResult
-    private func tell(
+    func tell(
         _ command: EngineCommand, _ arguments: some Encodable, then: @escaping (Result<Void, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         try ask(command, arguments, read: { _ in }, then: then)
@@ -749,7 +749,7 @@ public final class Git {
 
     /// Asks for something that may have to be asked about first.
     @discardableResult
-    private func askFirst(
+    func askFirst(
         _ command: EngineCommand, _ arguments: some Encodable, then: @escaping (Result<Asked, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         try ask(command, arguments, read: { value in
@@ -772,7 +772,7 @@ public final class Git {
         let _: Nothing = try session.run(.gitConfigure, Configure(path: path, program: program, env: environment))
     }
 
-    private struct In: Encodable {
+    struct In: Encodable {
         var workspace: UInt64
     }
 
@@ -1131,21 +1131,25 @@ public final class Git {
     }
 
     /// Puts away what has changed; with `untracked`, what git does not
-    /// know too. Whether there was anything to put away.
+    /// know too. With `paths`, only what has changed in those files,
+    /// by path from the repository's top, leaving the rest as it is.
+    /// Whether there was anything to put away.
     @discardableResult
     public func stash(
-        message: String?, untracked: Bool, in workspace: Workspace, then: @escaping (Result<Bool, Failure>) -> Void
+        message: String?, untracked: Bool, paths: [String] = [], in workspace: Workspace,
+        then: @escaping (Result<Bool, Failure>) -> Void
     ) throws(EngineError) -> RequestID {
         struct Arguments: Encodable {
             var workspace: UInt64
             var message: String?
             var untracked: Bool
+            var paths: [String]
         }
         struct Stashed: Decodable {
             var stashed: Bool
         }
         return try ask(
-            .gitStash, Arguments(workspace: workspace.id, message: message, untracked: untracked),
+            .gitStash, Arguments(workspace: workspace.id, message: message, untracked: untracked, paths: paths),
             read: { try $0.read(as: Stashed.self).stashed }, then: then
         )
     }

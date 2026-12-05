@@ -7,7 +7,9 @@ import DriftCore
 ///
 /// The arrows move through it and each match they land on is shown in
 /// the editor; Return opens it. Clicking a file's row puts its matches
-/// away or brings them back.
+/// away or brings them back. Delete, or a click with Option held,
+/// leaves a row out of a replace or takes it back in: a match, or on a
+/// file's row the whole file. What is left out is struck out.
 ///
 /// It is as tall as its rows, and is meant to sit in a scroll view.
 @MainActor
@@ -45,6 +47,8 @@ public final class SearchResultsView: NSView {
     var onOpen: ((String, SearchHit) -> Void)?
     /// Escape: the keyboard goes back to the editor.
     var onLeave: (() -> Void)?
+    /// What a replace would leave out changed.
+    var onLeftOutChange: (() -> Void)?
 
     public init(theme: EditorTheme) {
         self.theme = theme
@@ -149,12 +153,23 @@ public final class SearchResultsView: NSView {
         results.toggle(index)
     }
 
+    /// Leaves row `index` out of a replace, or takes it back in.
+    func toggleLeftOut(_ index: Int) {
+        results.toggleLeftOut(index)
+        onLeftOutChange?()
+    }
+
     /// What a click at `point` does: on a file's row, its matches go
     /// away or come back; on a match, it is shown, and with a second
-    /// click opened.
-    func click(at point: CGPoint, count: Int = 1) {
+    /// click opened. With `leavingOut` (Option held) the row is left
+    /// out of a replace, or taken back in, and nothing else.
+    func click(at point: CGPoint, count: Int = 1, leavingOut: Bool = false) {
         guard let index = row(at: point) else { return }
         results.select(index)
+        if leavingOut {
+            toggleLeftOut(index)
+            return
+        }
         guard let selected = results.selectedHit else {
             results.toggle(index)
             return
@@ -168,7 +183,10 @@ public final class SearchResultsView: NSView {
 
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        click(at: convert(event.locationInWindow, from: nil), count: event.clickCount)
+        click(
+            at: convert(event.locationInWindow, from: nil), count: event.clickCount,
+            leavingOut: event.modifierFlags.contains(.option)
+        )
     }
 
     override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
@@ -184,6 +202,9 @@ public final class SearchResultsView: NSView {
             // Escape has no special key of its own.
             if event.keyCode == 53 {
                 onLeave?()
+            } else if event.keyCode == 51 || event.keyCode == 117 {
+                // Delete, either way: out of a replace, or back in.
+                if let index = results.selection { toggleLeftOut(index) }
             } else {
                 super.keyDown(with: event)
             }
@@ -195,12 +216,18 @@ public final class SearchResultsView: NSView {
     /// A match's line as a row shows it: with the match picked out
     /// and, when it would be replaced, struck through with what it
     /// becomes after it.
-    private func text(of hit: SearchHit) -> NSMutableAttributedString {
+    private func text(of hit: SearchHit, leftOut: Bool = false) -> NSMutableAttributedString {
         let plain: [NSAttributedString.Key: Any] = [
             .font: theme.mono(11.5), .foregroundColor: theme.text.withAlphaComponent(0.8),
         ]
         let excerpt = hit.excerpt()
         let shown = NSMutableAttributedString(string: excerpt.text, attributes: plain)
+        if leftOut {
+            // Left out of a replace: the line as it is and will stay,
+            // struck out, with nothing it would become.
+            shown.addAttributes(Self.struckOut(theme), range: NSRange(location: 0, length: shown.length))
+            return shown
+        }
         let match = NSRange(location: excerpt.match.lowerBound, length: excerpt.match.count)
         guard match.location + match.length <= shown.length else { return shown }
         if let replaced = hit.replaced {
@@ -221,6 +248,53 @@ public final class SearchResultsView: NSView {
             ], range: match)
         }
         return shown
+    }
+
+    /// How what is left out of a replace is drawn: fainter, with a
+    /// line through it.
+    static func struckOut(_ theme: EditorTheme) -> [NSAttributedString.Key: Any] {
+        [
+            .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+            .foregroundColor: theme.statusText.withAlphaComponent(0.7),
+        ]
+    }
+
+    /// What row `index` shows in words: for tests, and for someone who
+    /// cannot see the line through a row.
+    func title(of index: Int) -> NSAttributedString? {
+        guard results.rows.indices.contains(index) else { return nil }
+        switch results.rows[index] {
+        case let .file(path, _, _): return fileTitle(path)
+        case let .hit(path, hit): return text(of: hit, leftOut: results.isLeftOut(hit, in: path))
+        }
+    }
+
+    /// The number at the end of a file's row: how many matches it has,
+    /// or of how many a replace would change when it leaves some.
+    func countText(of path: String, count: Int) -> String {
+        let kept = results.keptCount(in: path)
+        return kept == count ? "\(count)" : "\(kept) of \(count)"
+    }
+
+    /// A file's name and, fainter, its folder; struck out when a
+    /// replace leaves all of it, and fainter when it has changed since
+    /// it was searched.
+    private func fileTitle(_ path: String) -> NSMutableAttributedString {
+        let name = (path as NSString).lastPathComponent
+        let folder = (path as NSString).deletingLastPathComponent
+        let stale = results.stale.contains(path)
+        let title = NSMutableAttributedString(string: name, attributes: [
+            .font: theme.mono(12, weight: .medium), .foregroundColor: theme.text.withAlphaComponent(stale ? 0.45 : 1),
+        ])
+        if !folder.isEmpty {
+            title.append(NSAttributedString(string: "  \(folder)", attributes: [
+                .font: theme.mono(10.5), .foregroundColor: theme.statusText.withAlphaComponent(stale ? 0.45 : 0.8),
+            ]))
+        }
+        if results.isLeftOut(file: path) {
+            title.addAttributes(Self.struckOut(theme), range: NSRange(location: 0, length: title.length))
+        }
+        return title
     }
 
     override public func draw(_ dirty: NSRect) {
@@ -257,34 +331,33 @@ public final class SearchResultsView: NSView {
                 theme.text.withAlphaComponent(0.7).setStroke()
                 mark.stroke()
 
-                let number = NSAttributedString(string: "\(count)", attributes: [
+                let number = NSAttributedString(string: countText(of: path, count: count), attributes: [
                     .font: theme.mono(10.5), .foregroundColor: theme.statusText,
                 ])
                 let numberSize = number.size()
                 number.draw(at: CGPoint(x: frame.maxX - 12 * scale - numberSize.width, y: frame.midY - numberSize.height / 2))
 
-                let name = (path as NSString).lastPathComponent
-                let folder = (path as NSString).deletingLastPathComponent
-                let title = NSMutableAttributedString(string: name, attributes: [
-                    .font: theme.mono(12, weight: .medium), .foregroundColor: theme.text,
-                ])
-                if !folder.isEmpty {
-                    title.append(NSAttributedString(string: "  \(folder)", attributes: [
-                        .font: theme.mono(10.5), .foregroundColor: theme.statusText.withAlphaComponent(0.8),
-                    ]))
-                }
+                let title = fileTitle(path)
                 title.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: title.length))
                 let height = title.size().height
                 let start = 28 * scale
                 let room = max(0, frame.maxX - 12 * scale - numberSize.width - 8 * scale - start)
                 title.draw(in: CGRect(x: start, y: frame.midY - height / 2, width: room, height: height))
-            case let .hit(_, hit):
+            case let .hit(path, hit):
                 let number = NSAttributedString(string: "\(hit.line + 1)", attributes: [
                     .font: theme.mono(10.5), .foregroundColor: theme.statusText.withAlphaComponent(0.7),
                 ])
                 let numberSize = number.size()
                 number.draw(at: CGPoint(x: numberEnd - numberSize.width, y: frame.midY - numberSize.height / 2))
-                let line = text(of: hit)
+                let line = text(of: hit, leftOut: results.isLeftOut(hit, in: path))
+                // A match in a file that has changed since may not be
+                // there any more: fainter.
+                if results.stale.contains(path) {
+                    line.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: line.length)) { color, range, _ in
+                        guard let color = color as? NSColor else { return }
+                        line.addAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * 0.5), range: range)
+                    }
+                }
                 line.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: line.length))
                 let height = line.size().height
                 line.draw(in: CGRect(

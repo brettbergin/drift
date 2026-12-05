@@ -52,7 +52,8 @@ extension EditorWindowController {
     /// it was; or git's reason.
     func gitSaidOfEnding(_ why: Git.Failure, running: String?) -> String {
         guard why.code == "cancelled" else { return why.said }
-        let what = ["Fetch", "Pull", "Push"].first { running?.hasPrefix($0) == true } ?? "It"
+        let named = [("Fetch", "Fetch"), ("Pull", "Pull"), ("Push", "Push"), ("Updating", "Update")]
+        let what = named.first { running?.hasPrefix($0.0) == true }?.1 ?? "It"
         return "\(what) called off"
     }
 

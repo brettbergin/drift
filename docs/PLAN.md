@@ -619,12 +619,17 @@ it):
   there is, the hop saying "one of 3". More than four of a name and
   the call is not followed. Each hop carries how it was resolved and a
   trust from 0 to 1; a path's is its hops' multiplied.
+- **What a look finds in a file is kept** for the look after it, by
+  the file's text, and files are read several at a time: a look with
+  nothing changed parses nothing. A script with no ending to its name
+  is read by its first line.
 - **The search is bounded**: eight hops, the three shortest paths from
   one source to one sink, five hundred paths, two hundred thousand
   steps. A look that stops at a bound says so.
 - **Paths are written out** as a report in Markdown, and as SARIF
   2.1.0: a result for each path at its sink, the path as its code
-  flow, a rule for each kind of sink.
+  flow, a rule for each kind of sink. A test holds the SARIF to the
+  standard's own schema.
 - **`drift-syntax` runs a query that is not one of a pack's four**
   (`Language::pattern`, `Syntax::find`): what a catalog's queries are
   run by.
@@ -635,7 +640,9 @@ As built, in the editor (a Flow menu; `docs/keys.md` has each command):
   down the side, in the tree's place (`FlowPanelView`). The look runs
   in the engine; the window asks ten times a second how it is getting
   on, says so, and says what was found once, when it is done. A
-  problem with the rules is said before the count.
+  problem with the rules is said before the count. A folder that has
+  been looked through is looked through again by itself a second
+  after a file under it last changed or was saved (`FlowRefresh`).
 - **The list is the stepper.** A path is a row: what it is called,
   and under that how long it is and how far to trust it. One path at
   a time is open, with its steps under it, source at the top and sink
@@ -1287,6 +1294,16 @@ the cleanup of what an unfinished update leaves, the notice a window
 shows, the button, `updates.check`, and Check for Updates. The spike's
 command-line flags and its code are gone.
 
+Done since, with tests written first: **how much of the download has
+come**. The transport says how many bytes have come of how many, the
+model takes that in the order it was said and tells the window once a
+percent, and the button counts it ("Installing 0.2.0... 42%") over a
+bar two points thick, as wide as its words, that is as full. A
+download whose length the server did not give has no percent, and a
+bar with a piece going from end to end (still, in the middle, when
+the Mac is set to reduce motion). The tests answer from a table and
+from a file; nothing in them is downloaded or installed.
+
 Still owed, and all of it is yours to do or to say:
 - **A release key** (`make release-key`) and **a first release**
   (`make release`, `make publish`). Until then no build made the
@@ -1300,8 +1317,12 @@ Still owed, and all of it is yours to do or to say:
   ([releasing.md](releasing.md)). That has only met a scripted server.
 - **Not tried:** a download over https, GitHub's own answers, a token,
   Gatekeeper's quarantine on a downloaded build, another Mac.
-- **Not built:** a progress bar for the download (the button says
-  "Installing"), and skipping a version.
+- **Not built:** skipping a version. The sheet the button opens while
+  an update installs says only that it is installing: the bar and the
+  percent are on the button.
+- **Not looked at in the running app:** the bar. Its place, size, and
+  fill are held by tests; that it reads well under the button's words
+  has not been seen.
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
@@ -1369,6 +1390,10 @@ Done, each with tests written first:
   `[syntax]`, and says which roles slant under `[italic]`. The packs'
   snapshots changed where a parameter is declared or used, and
   nowhere else; each was read.
+- Code in a hover or in a completion's notes is slanted as the editor
+  slants it: whatever role the theme slants, a parameter unless
+  `[italic]` says otherwise, is in the same slant of the panel's code
+  font, and still its color.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
@@ -1377,8 +1402,6 @@ Still owed:
   the engine, each under the line it was folded under if that line is
   still there (the nearest, of several the same); a fold whose first
   line is gone or was blank is not folded again.
-- **Code in a hover or a completion's notes is colored but not
-  slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1484,16 +1507,36 @@ Done, each with tests written first unless its commit says otherwise:
   trashed file's tab closes unless it has changes not saved, in which
   case it stays, with its text; the window stays, on an empty
   document if that was all it had.
+- Several rows in the tree. A Cmd-click adds a row to what is
+  selected or takes it out, and a Shift-click, or Shift and an arrow,
+  selects every row from where the selection started to there
+  (`FileTree`); a plain click, or an arrow alone, is one row again.
+  Move to Trash (the menu, the command, Cmd+Delete) takes all of them
+  after one question, and a drag that starts on one of them carries
+  them all. What is in a folder that is selected too goes with its
+  folder, once. Several dropped where files of their names are is one
+  question for them all (`askToReplaceAll`); one is asked about as it
+  was. Rename and New File stay with one row, the one selected last,
+  and the menu on several rows has no Rename.
+- Duplicate and Reveal in Finder, in the tree's menu and as commands
+  (`tree.duplicate`, `tree.reveal`). Duplicate copies a file, or a
+  folder with everything in it, beside itself as `name copy.ext`,
+  then `name copy 2.ext` (`TreeFiles.duplicate`): a name that is free,
+  so nothing is written over. The copy is of the file on disk, is
+  selected in the tree, and is not opened. Reveal in Finder shows what
+  is selected, or the folder itself with nothing selected, through a
+  closure the window is given (`TreeFileActions.reveal`), so that a
+  test never opens Finder.
 
 Still owed:
 - **A pack's kind of project is marker files and fixed tasks.** It
   cannot read a manifest for a name, frameworks, or tools; those kinds
   stay in Rust.
-- **One row at a time in the tree.** There is no selecting several
-  rows to move or trash together, no Duplicate, no Reveal in Finder,
-  and no undo of a rename or a move (the Trash's Put Back undoes a
-  trashing). Go > Back passes over a place in a file renamed since,
-  and Open Recent forgets a file that was renamed.
+- **No undo in the tree.** A rename, a move, or a Duplicate is not
+  undone (the Trash's Put Back undoes a trashing). Go > Back passes
+  over a place in a file renamed since, and Open Recent forgets a file
+  that was renamed. Several rows cannot be picked by dragging across
+  them, and a Cmd-click does not start a drag.
 - **The tree's menu and its drags were not tried by hand.** The
   running app could not be sent a right click or a drag (nothing here
   has permission to send it input), so the menu was never seen open,
@@ -1502,6 +1545,9 @@ Still owed:
   hand a drop its paths. Seen in the app, through the commands: the
   name field over its row for Rename File... and for New File in
   Folder, the new file on disk, and the question before the Trash.
+  Selecting several rows, Duplicate, and Reveal in Finder were not
+  looked at in the app at all: only tests have run them, with clicks
+  and keys handed to the tree and Finder stood in for.
 - **A tab taken out to a window of its own was not tried by hand.**
   No tab was dragged off a bar with a mouse, and the app was not
   looked at for it: tests send the bar the press, the drags, and the
@@ -1559,8 +1605,11 @@ Done, each with tests written first:
   status line; clicking it lets go of the pin.
 - Pins outlive the app: the session keeps them, and they come back in
   the slots they had. It keeps which of the tree, the search panel,
-  and the changes a window on a folder showed down its side, too. What
-  the search panel was asking for is not kept, so it comes back empty.
+  and the changes a window on a folder showed down its side, too, and
+  what its search panel was asking for (the three fields and the
+  options): that is looked for again when the window comes back, once
+  the folder's files have been gathered, or when the panel is next
+  shown if it was away.
 - Each window its own: what a window's find bar or search panel looks
   for is picked out in that window's panes and no other's. In a
   window the two keep their own; the one used last is picked out
@@ -1569,7 +1618,12 @@ Done, each with tests written first:
 - Find in Selection (Cmd+Option+L, or the switch on the find bar):
   the bar finds, replaces, and picks out only in what was selected
   when it was turned on, which follows the edits. With nothing
-  selected it stays off.
+  selected it stays off. What it keeps to is shaded, in every pane on
+  the document: the engine marks it (a kind of mark of its own, under
+  the others) for as long as it is kept. It is about one document, so
+  it is turned off, and the shade goes, when another document is shown
+  in the pane with the keyboard or the bar is put away; the bar then
+  looks through all of whatever is showing.
 - Across lines: a pattern that says where a line ends, a line break
   pasted into the field (or typed with Option-Return), or `\n` in a
   regular expression, matches across lines: in the find bar, on
@@ -1589,27 +1643,56 @@ Done, each with tests written first:
   found nothing in that have changed since: by length and time written
   on disk, gone, or changed in the editor. It keeps eight bytes a file
   searched to tell, and does not look for the pattern again.
+- Undo Replace in Files: after Replace All the panel has an Undo
+  Replace button under its summary, and the Edit menu the same command,
+  for the window's last replace. It says what was put back, and names
+  what was left: changed since, open with unsaved changes, or not
+  writable.
+- Left out of a replace: Delete on a result, or a click with Option,
+  leaves it out of Replace All, and on a file's row the whole file;
+  again takes it back in. What is left out is struck out, the file's
+  row says how many of its results are still in ("2 of 3"), and the
+  summary and the question count only what would change. It stays left
+  out while what to replace with is typed, and until something else is
+  looked for. The engine takes it as `leave_out`: whole files, and
+  matches by where the search said they start.
+- Out of date: when the window comes to the front, and after a save,
+  the panel asks which of the listed files have changed, and whether
+  any file with no match has. If any has it says "Results may be out
+  of date" with Search Again beside it, and the changed files' rows
+  are drawn fainter.
+- A history of searches: the up arrow in the find bar's field, or the
+  search panel's, steps back through what was looked for before, and
+  the down arrow comes forward again to what was being typed (in the
+  panel it then goes into the list, as it did). The find bars share
+  one history and the search panels another, fifty of each, across
+  windows; the session keeps both. Something is remembered once it has
+  been stepped to, replaced, gone into, or left in the bar when that
+  was put away, not at every letter.
 
 Still owed:
-- **A replace across files is undone only in the engine.** The search
-  panel has no Undo Replace yet (`search.undo`), and the undo is gone
-  when the app quits. It is all of the results or none: a result or a
-  file cannot be left out of it, except by a glob, though the engine
-  takes the files to change (`files`).
-- **Find in Selection is plain.** What it keeps to is not shaded, and
-  it stays with the document it was turned on in: in another, the bar
-  finds nothing until it is turned off and on again.
+- **The undo of a replace across files is gone when the app quits**,
+  and only a window's last replace has one in the menu, though the
+  engine keeps eight for a folder.
+- **A match is left out by where it was.** If its file changes between
+  the search and the replace so that the match starts somewhere else,
+  it is replaced with the rest; "Results may be out of date" is the
+  warning there is. A list that stopped at its limit can leave out only
+  what it lists.
+- **What Find in Selection keeps to is shaded only where there is
+  text**: an empty line inside it, and the space past a line's end,
+  are not; and a line too long to draw in one piece gets no shade, as
+  it gets no marks.
 - **A match across lines has edges.** On screen it is marked only if
   it starts less than 64 KB above what is shown. A folder's files are
   searched as they are on disk, but a line's end in the pattern (`\n`,
   or a line break pasted in) matches `\r\n` too; a replacement with a
   line break in it puts in `\n` whatever the file has.
-- **Results go stale, and the panel does not say so.** The engine
-  names the result files that have changed (`search.stale`), but the
-  panel does not ask it or offer to search again. The engine also names
-  the files the search found nothing in that have changed
-  (`unmatched_changed`), any of which may match now, but the panel does
-  not ask for them either. There is no history of searches.
+- **Results that go stale are noticed late.** The panel asks when the
+  window comes to the front and after a save, not while a listed file
+  is being typed in. A file the search found nothing in that has
+  changed is counted too (`unmatched_changed`), though it may still
+  not match: the engine does not look for the pattern again.
 - **The find bar searches a document of any size** for a pattern on
   one line: past 4 MB it looks through windows of whole lines, about
   4 MB each, on up to eight threads, without copying the text out
@@ -1795,8 +1878,10 @@ says otherwise:
 - **A hover's Markdown is drawn**, and so is a completion's: bold,
   italics, a heading, code in a line and fenced blocks in the
   editor's font, a block colored as its fence's language where a pack
-  is that language, and links to web pages, which open in the browser
-  when clicked.
+  is that language or answers to its name (the `names` the engine
+  lists for each pack, in any case: clangd's `cpp` is colored by the
+  C pack), and links to web pages, which open in the browser when
+  clicked.
 - **The selected completion's documentation is shown beside the
   list.** Where the list left it out and the server can say more, it
   is asked (`lsp.resolve_completion`, `completionItem/resolve`) when
@@ -1920,11 +2005,6 @@ Still owed by the editor's use of servers:
 - **Markdown's HTML is shown as it is** but for a few entities; a
   quote's `>` is text; a table wider than the panel wraps, row by row;
   and a number that starts a line is taken to start a list.
-- **A hover's fence goes by the shell's own list of short names**,
-  so clangd's `cpp` is still drawn plain there. The engine now knows
-  every name a pack answers to (`aliases` in a pack; `cpp` is C) and
-  says them in `syntax.languages` as `names`; `Markdown.pack(forFence:)`
-  has yet to use them in place of its list.
 - **Only clangd and pyright have been looked at in the running app**,
   and of what they do only the errors, hover, definition, completion,
   and a completion's documentation.
@@ -2166,6 +2246,28 @@ running app:
   the index cannot be found (git told to keep it elsewhere), every
   track fetches, as before. Finding the repository is still asked of
   git each time.
+- Tags and submodules, in a window. Git > Show Tags lists the tags
+  newest first (those of one moment by name, the higher number first),
+  each with its commit, its day, and what it says. New Tag... asks for
+  a name and makes the tag where the checkout is; its second row asks
+  what the tag is to say, which makes it annotated. Delete Tag... asks
+  first, by the engine's question. Check Out Tag... checks out the
+  tag's commit with no branch checked out: `git.switch` takes `detach`
+  for that. Push Tag... sends one tag. Show Submodules lists each
+  submodule's path and how it stands, and Update Submodules checks
+  out what is recorded in each, cloning those not there yet, asking
+  first if one has moved or has changes. Push Tag and Update
+  Submodules say that they run in the status line and are called off
+  by Stop Fetch, Pull, or Push, as a fetch is. `Git` (DriftCore) has
+  the calls: `tags`, `createTag`, `deleteTag`, `pushTag`, `checkOut`,
+  `submodules`, `updateSubmodules`. In the engine `git.tag_push` and
+  `git.submodule_update` now run as a fetch does, so they tell how far
+  they have got where git says and are called off by `git.cancel`.
+- Git > Stash Selected Files... lists the files that have changed;
+  choosing one picks it or takes it back out, and the list comes back
+  with what would be put away at its top. Choosing that asks what to
+  call it and stashes those files and no others (`git.stash` with
+  `paths`), a new file among them too.
 
 Still owed by the editor's use of git:
 - **The diff view is a window beside the editor's**, not a tab. Each
@@ -2177,9 +2279,12 @@ Still owed by the editor's use of git:
   each side, and nothing in the view takes what both sides started
   from, though the engine can (`take: base`). The view shows the file
   as it is on disk, not text typed since.
-- **Tags and submodules have nothing in a window**: no command lists,
-  makes, deletes, or pushes a tag, or lists or updates submodules, and
-  `Git` (DriftCore) has no calls for them. The engine has both.
+- **A tag is made only where the checkout is**, not on another commit
+  chosen from the log, and the tags are not drawn in a view of their
+  own. **One submodule cannot be updated alone** from a window (`Git`
+  can: `updateSubmodules` takes paths), a submodule is not opened as a
+  folder from the list. **Files to stash are picked one at a time**
+  from a list that is put up again, not ticked in one list.
 - **Staging from text not yet saved saves it**: there is no staging
   of the text in the window while the file on disk is left as it was,
   which would need the engine to stage text git has not got.
@@ -2228,11 +2333,6 @@ Still owed by the engine's half:
   do not yet print such names.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
-- **A stash of some files only** is in the engine (`git.stash` takes
-  `paths`, which is `git stash push -- paths`), but no menu item or
-  list in the editor asks for one yet.
-- **The editor does not yet use** tags or submodules: the engine has
-  them (section 7.8) and the shell has only their command names.
 - **A locked worktree** can be removed without unlocking it first:
   `git.worktree_remove` asks, saying why it was locked, and once told
   it was asked about removes it with `git worktree remove -f -f`. The
@@ -2269,9 +2369,29 @@ the size of its graph. Marking a name and writing out were not tried
 there, the fixtures being files this repository keeps; tests do
 both.
 
+Done since, in the editor:
+- **What is listed is as the folder is.** A change under the folder,
+  or a save, looks again: a second after the last change, once for
+  however much changes together, never while a look is under way, and
+  at most ten seconds after the first change. The path that is open
+  stays open, and a look nobody asked for says what it found only if
+  that is not what was found before.
+
+Done since, in the engine:
+- **Files are read several at a time, and a file that has not changed
+  is not read again.** `make bench` holds a look to limits over
+  twelve thousand made-up files (9,000 Python, 3,000 JavaScript, 47
+  MB): the first look, 4 s; a look after it, with nothing changed or
+  with one file changed, 1.2 s. Before, each took 4.1 s; now the
+  first takes about 1.0 s and one after it about 0.2 s.
+- **The SARIF is held to the SARIF 2.1.0 schema**, vendored as OASIS
+  publishes it. No JSON Schema library was taken on: the schema uses
+  a dozen words, and the test checks each itself and refuses a schema
+  that uses another.
+
 Still owed by the editor's use of flow:
-- **A look is made when it is asked for**, not when a file changes:
-  what is listed is as the folder was.
+- **A change that is typed and not saved** does not make the list
+  again: a look reads it as it is in the editor, when a look is made.
 - **The folder's rules are changed on disk.** A `.drift/flow.toml`
   that is open in a tab and not saved is not what is changed, by
   marking or by these.
@@ -2328,9 +2448,9 @@ Still owed by the engine's half:
 - **Calls are found by the catalog's own queries, not from the symbol
   index**, which keeps what files define and not what they call. So
   a folder is parsed once for the index and again for a look.
-- **Files are read one at a time**, and all again for every look:
-  nothing is kept from the look before. It has not been timed on a
-  large folder.
+- **Every file is still read from disk for every look**, to see
+  whether its text has changed; what is kept goes when the folder is
+  closed; and the bench's folder is made up, and warm.
 - **Go, Rust, and Bash have catalogs of calls only.** In Go a gin
   call with a key that is not a literal is read as SQL; Rust's
   extractors are sources by type, but `query!` macros are not sinks;
@@ -2339,8 +2459,6 @@ Still owed by the engine's half:
 - **A fix that checks a value is not seen**: there is no value
   tracking and no catalog of sanitizers, which the plan has as
   "later". The fixed fixture apps take the call away.
-- **The SARIF has not been through a validator.** Its shape is tested
-  field by field against the standard as I read it.
 - **Only a script with no extension is read by its `#!` line.** A
   script named `deploy.cgi`, whose extension no pack knows, is not.
 

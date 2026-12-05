@@ -46,6 +46,73 @@ struct UpdateNoticeTests {
         ))
     }
 
+    @Test("While it downloads, the button counts in percent and the bar is that full")
+    func downloading() {
+        let version = SemanticVersion("0.2.0")!
+        let notice = UpdateNotice(.installing(version), installed: installed, download: UpdateProgress(received: 425, expected: 1000))
+        #expect(notice == UpdateNotice(
+            label: "Installing 0.2.0... 42%", title: "Installing drift 0.2.0",
+            detail: "drift will quit and start again when the update is ready.", action: nil, progress: .fraction(0.425)
+        ))
+    }
+
+    @Test("A download of unknown length has no percent, and a bar that only says it is under way")
+    func downloadingUnknownLength() {
+        let version = SemanticVersion("0.2.0")!
+        let notice = UpdateNotice(.installing(version), installed: installed, download: UpdateProgress(received: 425, expected: nil))
+        #expect(notice == UpdateNotice(
+            label: "Installing 0.2.0...", title: "Installing drift 0.2.0",
+            detail: "drift will quit and start again when the update is ready.", action: nil, progress: .indeterminate
+        ))
+    }
+
+    @Test("Only an install has a bar")
+    func noBarOtherwise() {
+        let coming = UpdateProgress(received: 1, expected: 2)
+        #expect(UpdateNotice(.available(offer(notes: "")), installed: installed, download: coming)?.progress == nil)
+        #expect(UpdateNotice(.failed("why"), installed: installed, download: coming)?.progress == nil)
+        #expect(UpdateNotice(.installing(SemanticVersion("0.2.0")!), installed: installed)?.progress == nil)
+    }
+
+    @Test("How far along a download is: a part of the whole, never more than all of it, and unknown without a length")
+    func fractions() {
+        #expect(UpdateProgress(received: 0, expected: 200).fraction == 0)
+        #expect(UpdateProgress(received: 50, expected: 200).fraction == 0.25)
+        #expect(UpdateProgress(received: 50, expected: 200).percent == 25)
+        #expect(UpdateProgress(received: 199, expected: 200).percent == 99, "not 100 until it is all here")
+        #expect(UpdateProgress(received: 300, expected: 200).fraction == 1, "a server that sent more than it said")
+        #expect(UpdateProgress(received: 50, expected: nil).fraction == nil)
+        #expect(UpdateProgress(received: 50, expected: nil).percent == nil)
+        // What URLSession gives for a length it was not told is -1.
+        #expect(UpdateProgress(received: 50, expected: -1) == UpdateProgress(received: 50, expected: nil))
+        #expect(UpdateProgress(received: 0, expected: 0).fraction == nil)
+        #expect(UpdateProgress(received: -5, expected: 10).fraction == 0)
+    }
+
+    @Test("The app's transport says how much of a file has come, ending with all of it")
+    func transportReports() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drift-progress-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("drift.zip")
+        let bytes = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) })
+        try bytes.write(to: file)
+
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock()
+            private var reports: [UpdateProgress] = []
+            func add(_ report: UpdateProgress) { lock.withLock { reports.append(report) } }
+            var all: [UpdateProgress] { lock.withLock { reports } }
+        }
+        let seen = Seen()
+        let data = try await URLSessionUpdateTransport().fetch(UpdateRequest(url: file)) { seen.add($0) }
+        #expect(data == bytes)
+        let reports = seen.all
+        #expect(reports.last?.received == 300_000)
+        #expect(reports.map(\.received) == reports.map(\.received).sorted(), "it only grows")
+        #expect(reports.allSatisfy { $0.expected == nil || $0.expected == 300_000 })
+    }
+
     @Test("A failure says why, and offers to ask again")
     func failed() {
         let notice = UpdateNotice(.failed("The update was refused: its signature is not valid."), installed: installed)

@@ -67,6 +67,9 @@ enum TipStyle {
     static var prose: NSFont { .systemFont(ofSize: size) }
     /// The font code is in: the editor's.
     static var code: NSFont { Rice.mono(size) }
+    /// The font a slanted role's code is in: the editor's slant of
+    /// `code`, its italic or the same face leaned over.
+    static var slantedCode: NSFont { EditorTheme.slanted(code as CTFont) as NSFont }
 
     private static func font(_ font: NSFont, adding trait: NSFontTraitMask) -> NSFont {
         NSFontManager.shared.convert(font, toHaveTrait: trait)
@@ -74,7 +77,8 @@ enum TipStyle {
 
     /// `styled` as it is drawn in `theme`: prose in the system's font,
     /// code in the editor's, a fenced block colored as its language
-    /// where `colors` knows the language, a link to a web page linked.
+    /// and slanted where the theme slants a role, where `colors` knows
+    /// the language, a link to a web page linked.
     /// Text that is not Markdown is all code.
     static func attributed(
         _ styled: StyledText, markdown: Bool = true, theme: EditorTheme,
@@ -104,6 +108,10 @@ enum TipStyle {
                     let colored = NSRange(location: range.location + stretch.range.lowerBound, length: stretch.range.count)
                     guard NSMaxRange(colored) <= NSMaxRange(range) else { continue }
                     whole.addAttribute(.foregroundColor, value: theme.syntax[stretch.role.number], range: colored)
+                    // Slanted where the editor slants it: a parameter.
+                    if theme.slanted.contains(stretch.role) {
+                        whole.addAttribute(.font, value: slantedCode, range: colored)
+                    }
                 }
             case .table:
                 whole.addAttribute(.font, value: code, range: range)
