@@ -942,6 +942,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             if let folder = promoted.workspace?.root { noteRecent(folder, folder: true) }
             scheduleSessionSave()
         }
+        // And one whose file's folder already has a window joins it.
+        controller.windowOnFolder = { [weak self, weak controller] path in
+            self?.editors.first { $0 !== controller && !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
+        }
         reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label
         controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }

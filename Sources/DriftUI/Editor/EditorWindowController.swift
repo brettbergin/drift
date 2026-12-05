@@ -100,6 +100,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public internal(set) var isQuickEdit = false
     /// Called when a Quick Edit window has become a window of the IDE.
     public var onPromote: ((EditorWindowController) -> Void)?
+    /// Answers with the window of the IDE whose folder holds the file
+    /// at a path, if there is one: where Open in Full Window puts a
+    /// Quick Edit window's file, so that a project keeps one window.
+    public var windowOnFolder: ((_ path: String) -> EditorWindowController?)?
 
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
