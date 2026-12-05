@@ -1227,18 +1227,20 @@ Still owed before M1 is finished:
   method that asks where its text is drawn is told where that text
   starts, not where the caret has got to, which is where it hangs its
   candidates.
-- **Large files:** a load reads the whole file into memory, and the
-  window is not up until it has. The rope is now built on up to eight
-  threads, and a file that is plain UTF-8 (no byte order mark, no
-  carriage returns) is checked as it is built rather than first, so the
-  load is mostly copying. On a 4-core Linux machine in the cloud a 1 GB
-  file went from 2.3 s to 1.2 s; not yet measured on this Mac, where it
-  was 0.6 s. `make bench` now holds it to 600 ms
-  (`drift-buffer --example load-budget`), what it took before. Still
-  owed: opening the window first and loading behind it (the Swift side),
-  and reading without one whole-file copy (mmap, or reading in pieces on
-  each thread). A file with CR LF endings, a byte order mark, or bytes
-  that are not UTF-8 still takes the old way.
+- **Large files:** a load of plain UTF-8 (no byte order mark, no
+  carriage returns) no longer reads the whole file into one piece: up to
+  eight threads each read their own part a megabyte at a time, with
+  positioned reads, and check and build it into the rope as they go. On
+  a 4-core Linux machine in the cloud a 1 GB file went from 2.3 s to
+  about 0.4 s at best, and the file is in memory once, not twice; not
+  yet measured on this Mac, where it was 0.6 s. `make bench` holds it to
+  600 ms (`drift-buffer --example load-budget`). A file with CR LF
+  endings, a byte order mark, or bytes that are not UTF-8 still takes the
+  old way. For the window: `file::Loading` loads on a thread of its own,
+  says how many bytes it has read, can be cancelled, and is asked whether
+  it is done or waited on; `file::peek` gives the file's first lines to
+  show meanwhile. Still owed: using them, so the window is up before the
+  load is done (the kernel's `doc.open` and the Swift side).
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
