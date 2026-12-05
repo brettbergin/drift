@@ -1112,6 +1112,10 @@ struct BranchArgs {
     /// Check a new branch out once it is made.
     #[serde(default)]
     switch: bool,
+    /// Switch to what is named with no branch checked out: a tag, or
+    /// a commit.
+    #[serde(default)]
+    detach: bool,
     #[serde(default)]
     confirmed: bool,
 }
@@ -1130,11 +1134,22 @@ fn git_branch_create(engine: &mut Engine, args: Value) -> Result<Value, CommandE
     })
 }
 
+/// Checks out a branch; or with `detach`, the commit a tag or anything
+/// else names, with no branch checked out.
 fn git_switch(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let BranchArgs {
-        workspace, name, ..
+        workspace,
+        name,
+        detach,
+        ..
     } = parse(args)?;
-    engine.git_do(workspace, move |repo| repo.switch(&name).and_then(done))
+    engine.git_do(workspace, move |repo| {
+        if detach {
+            repo.switch_detached(&name).and_then(done)
+        } else {
+            repo.switch(&name).and_then(done)
+        }
+    })
 }
 
 /// Deletes a branch. Asks first if it has commits that are nowhere

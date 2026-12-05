@@ -809,6 +809,16 @@ impl Repo {
         self.run(&["switch", "-q", name]).map(drop)
     }
 
+    /// Checks out the commit `name` is on (a tag, a commit, a branch)
+    /// with no branch checked out. git refuses if that would lose
+    /// changes.
+    pub fn switch_detached(&self, name: &str) -> Done {
+        if name.is_empty() || name.starts_with('-') {
+            return refused(&format!("{name} is not the name of a commit"));
+        }
+        self.run(&["switch", "-q", "--detach", name]).map(drop)
+    }
+
     /// Deletes the branch `name`. Without `force` git refuses if it has
     /// commits that are nowhere else; with it, they are lost.
     pub fn delete_branch(&self, name: &str, force: bool) -> Done {
