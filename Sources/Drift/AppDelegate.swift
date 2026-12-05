@@ -1015,6 +1015,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         controller.windowOnFolder = { [weak self, weak controller] path in
             self?.editors.first { $0 !== controller && !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
         }
+        // A tab taken out to a window of its own gets one as any other
+        // is made, so the session keeps it.
+        controller.newWindow = { [weak self] document in self?.show(document) }
         // A file one window renamed or moved may be a tab of another.
         controller.treeFiles.onMoved = { [weak self, weak controller] documents in
             for other in self?.editors ?? [] where other !== controller {

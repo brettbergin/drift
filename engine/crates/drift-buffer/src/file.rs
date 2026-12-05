@@ -256,6 +256,11 @@ pub fn encode(text: &Rope, format: FileFormat) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The file at `path` as it is now, to tell later whether it has changed.
+pub fn stamp(path: &Path) -> io::Result<FileStamp> {
+    Ok(FileStamp::of(&fs::metadata(path)?))
+}
+
 /// Reads a file.
 pub fn load(path: &Path) -> io::Result<Loaded> {
     load_counted(path, &AtomicU64::new(0), &AtomicBool::new(false))
