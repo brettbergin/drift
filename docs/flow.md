@@ -65,7 +65,13 @@ end at. Each hop says how it was worked out and how far to trust it.
   meant. Failing that, every function of that name in a language of
   the same family is a candidate, and the hop says "one of 3". More
   than four, and the name says too little: the call is not followed.
-  No language server is asked yet.
+- **Unless a language server said where it goes.** A look can be
+  handed what a server said calls reach (`calls`, below). Such a call
+  goes to the function the server named and to no other, and a call
+  the server says reaches nothing in the folder (a library's, or a
+  file not looked through) is not followed. A call with no answer is
+  resolved by name. The look does not ask a server itself: the shell
+  asks, and hands the answers over.
 - **Order inside a function is kept to.** Nothing is followed inside a
   function, but a sink or a call written wholly before the source is
   not reached by it, nor is one written inside the source's own
@@ -80,7 +86,9 @@ end at. Each hop says how it was worked out and how far to trust it.
 
 Trust is a number from 0 to 1: 0.9 for a call to a function by
 import, 0.8 for one to a function in the calling file by name, 0.6
-for one elsewhere, divided by the number of candidates; 0.9 for a function written inside another; and a hop that
+for one elsewhere, divided by the number of candidates; 0.95 for a
+call a server worked out, divided by the number of functions it
+named; 0.9 for a function written inside another; and a hop that
 hands back is trusted 0.7 as much as the call it goes back up. A
 path's trust is its hops' multiplied.
 
@@ -187,7 +195,7 @@ rest of the file as it is written.
 
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
-| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
+| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
 | `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, paths, truncated, problems}`: `paths` is empty until it is done |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
@@ -198,6 +206,27 @@ rest of the file as it is written.
 Nothing waits on a look: it runs on a thread of its own. A folder has
 one at a time, and starting another calls off the one before. Text
 that is open and not saved is read as it is in the editor.
+
+`calls` is what a language server said calls reach, at most 100,000:
+
+```json
+"calls": [
+  {"path": "app.py", "line": 5, "column": 4,
+   "to": {"path": "/abs/c.py", "line": 0, "column": 4}},
+  {"path": "app.py", "line": 9, "column": 4, "to": null}
+]
+```
+
+`path`, `line`, and `column` are a place in the call: in what it calls,
+as a server's `fromRanges` or the caret given `lsp.call_hierarchy` is.
+`to` is where the name of the function it reaches is, or `null` for
+nothing in the folder. A path is whole or from the folder's root, and
+anything else in `to` is let be, so an item from `lsp.call_hierarchy`
+or a call's `item` from `lsp.outgoing_calls` can be handed over as it
+came. The shell gathers them: `lsp.call_hierarchy` at a call gives
+what it reaches; `lsp.outgoing_calls` of a function gives each
+function it calls with its `sites`, one entry for each site. A call
+several entries are about reaches each function they name.
 
 A path, as `flow.poll` gives it:
 
@@ -229,8 +258,9 @@ engine. `function` is the function's name, `""` for one with no name,
 and `null` for the top of a file; `function_at` is where its name is,
 or all of it if it has none, and `null` for the top of a file. That,
 not the name, is what tells one function from another. A hop's `kind` is `calls`,
-`returns`, or `encloses`; its `resolved.how` is `name`, `import` (with `candidates`), or
-`written`.
+`returns`, or `encloses`; its `resolved.how` is `name`, `import` (with
+`candidates`), `written`, or `server` (with `candidates`, how many
+functions the server named).
 
 ## Written out
 

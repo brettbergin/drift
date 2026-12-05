@@ -119,6 +119,37 @@ pub enum Resolved {
     },
     /// By where it is written: one function is inside the other.
     Written,
+    /// By a language server: the function called is one of
+    /// `candidates` the server said the call reaches.
+    Server {
+        /// How many functions the server said it may reach.
+        candidates: usize,
+    },
+}
+
+/// A place in a file a language server named. Lines count from 0, and
+/// columns are in UTF-16 units, as in [`Place`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Spot {
+    /// The file, by the path it has among those looked through.
+    pub file: String,
+    /// Its line.
+    pub line: u32,
+    /// Its column.
+    pub column: u32,
+}
+
+/// What a language server said a call reaches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    /// Where the call is: somewhere in what it calls (the name, for
+    /// `db.run`, `run`).
+    pub at: Spot,
+    /// The name of the function it reaches. None for a call the server
+    /// says reaches nothing in the folder, as does one to a file not
+    /// looked through: a library's. A call no answer is about is
+    /// worked out by name.
+    pub to: Option<Spot>,
 }
 
 /// One step of a path.
@@ -191,6 +222,8 @@ const IMPORTED: f32 = 0.9;
 const ELSEWHERE: f32 = 0.6;
 const WRITTEN_INSIDE: f32 = 0.9;
 const HANDED_BACK: f32 = 0.7;
+/// How far a call a language server worked out is trusted.
+const BY_THE_SERVER: f32 = 0.95;
 
 /// A place data can be: a function of a file, or the top of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -343,6 +376,19 @@ struct Map<'a> {
     /// is written in, which of its file's calls it is, and how it was
     /// worked out.
     callers: HashMap<Node, Vec<(Node, usize, Target)>>,
+    /// For the calls a language server answered for, by their file and
+    /// bytes, the functions it said they reach.
+    known: HashMap<(usize, usize, usize), Vec<Node>>,
+}
+
+/// Whether `spot` is in `place`: on or after its start, before its end.
+fn holds(place: &Place, spot: &Spot) -> bool {
+    let (at, start, end) = (
+        (spot.line, spot.column),
+        (place.line, place.column),
+        (place.end_line, place.end_column),
+    );
+    start <= at && (at < end || start == end)
 }
 
 /// The function of `functions` that `bytes` is inside and that is
@@ -368,7 +414,7 @@ fn innermost(
 }
 
 impl<'a> Map<'a> {
-    fn new(files: &'a [File], bounds: &Bounds) -> Self {
+    fn new(files: &'a [File], bounds: &Bounds, known: &[Known]) -> Self {
         let mut map = Self {
             files,
             outer: Vec::new(),
@@ -378,6 +424,7 @@ impl<'a> Map<'a> {
             sinks: HashMap::new(),
             inner: HashMap::new(),
             callers: HashMap::new(),
+            known: HashMap::new(),
         };
         for (file, read) in files.iter().enumerate() {
             let functions = &read.facts.functions;
@@ -445,6 +492,45 @@ impl<'a> Map<'a> {
             }
             map.bound.push(bound);
         }
+        // What a server said, on the calls and the functions it is
+        // about. A call it answered for reaches what it said and no
+        // more: none, if that is in no file looked through.
+        let file_of = |path: &str| files.iter().position(|read| read.path == path);
+        for answer in known {
+            let Some(file) = file_of(&answer.at.file) else {
+                continue;
+            };
+            let Some(call) = files[file]
+                .facts
+                .calls
+                .iter()
+                .filter(|call| holds(&call.at, &answer.at))
+                .min_by_key(|call| call.bytes.len())
+            else {
+                continue;
+            };
+            let reached = map
+                .known
+                .entry((file, call.bytes.start, call.bytes.end))
+                .or_default();
+            let to = answer.to.as_ref().and_then(|to| {
+                let file = file_of(&to.file)?;
+                let function = files[file]
+                    .facts
+                    .functions
+                    .iter()
+                    .position(|function| holds(&function.at, to))?;
+                Some(Node {
+                    file,
+                    function: Some(function),
+                })
+            });
+            if let Some(to) = to
+                && !reached.contains(&to)
+            {
+                reached.push(to);
+            }
+        }
         // Who may call whom, the other way round.
         let mut callers: HashMap<Node, Vec<(Node, usize, Target)>> = HashMap::new();
         for (file, read) in files.iter().enumerate() {
@@ -473,6 +559,20 @@ impl<'a> Map<'a> {
     /// that, each one there is, unless there are too many for the name
     /// to say anything.
     fn targets(&self, file: usize, call: &Call, bounds: &Bounds) -> Vec<Target> {
+        if let Some(reached) = self.known.get(&(file, call.bytes.start, call.bytes.end)) {
+            let resolved = Resolved::Server {
+                candidates: reached.len(),
+            };
+            let confidence = BY_THE_SERVER / reached.len().max(1) as f32;
+            return reached
+                .iter()
+                .map(|&node| Target {
+                    node,
+                    resolved,
+                    confidence,
+                })
+                .collect();
+        }
         let Some(name) = last_name(&call.callee) else {
             return Vec::new();
         };
@@ -628,7 +728,14 @@ struct Step {
 /// path never goes through one function twice.
 #[must_use]
 pub fn paths(files: &[File], bounds: &Bounds) -> Found {
-    let map = Map::new(files, bounds);
+    paths_with(files, bounds, &[])
+}
+
+/// The paths, as [`paths`] finds them, with the calls `known` is about
+/// taken to reach what a language server said they do.
+#[must_use]
+pub fn paths_with(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
+    let map = Map::new(files, bounds, known);
     let mut found: Vec<Path> = Vec::new();
     let mut truncated = false;
     let mut taken = 0_usize;

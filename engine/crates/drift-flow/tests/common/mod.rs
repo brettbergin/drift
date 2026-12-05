@@ -197,6 +197,8 @@ pub fn resolved(hop: &Hop) -> String {
         Resolved::Import { candidates: 1 } => "imported".to_string(),
         Resolved::Import { candidates } => format!("one of {candidates} imported"),
         Resolved::Written => "written inside".to_string(),
+        Resolved::Server { candidates: 1 } => "the server".to_string(),
+        Resolved::Server { candidates } => format!("one of {candidates} the server says"),
     }
 }
 

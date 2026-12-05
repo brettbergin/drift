@@ -56,6 +56,10 @@ fn worked_out(hop: &Hop) -> String {
             "By import: one of {candidates} functions of that name in the file it is imported from."
         ),
         Resolved::Written => "Written inside it.".to_string(),
+        Resolved::Server { candidates: 1 } => "By the language server.".to_string(),
+        Resolved::Server { candidates } => {
+            format!("By the language server: one of {candidates} it says the call may reach.")
+        }
     }
 }
 
