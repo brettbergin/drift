@@ -59,7 +59,9 @@ terminal split an editor.
 | `tree.new_file` | New File in Folder: make an empty file beside what is selected in the tree (in the folder itself with nothing selected), and ask its name there. Named, it opens | |
 | `tree.new_folder` | New Folder: the same, for a folder | |
 | `tree.rename` | Rename File...: ask, in the tree, for another name for what is selected there, which is the file being looked at unless you moved the selection. A document open on it keeps its tab and what was typed | |
-| `tree.trash` | Move to Trash: move what is selected in the tree to the Trash, asking first | |
+| `tree.duplicate` | Duplicate: copy what is selected in the tree beside itself, as `name copy.ext`, then `name copy 2.ext`; a folder with everything in it. Nothing is written over, and the copy is selected, not opened | |
+| `tree.trash` | Move to Trash: move what is selected in the tree to the Trash, asking first: once, for all of them, when several rows are selected | |
+| `tree.reveal` | Reveal in Finder: show what is selected in the tree in Finder, or the folder itself with nothing selected | |
 | `file.save` | Save | `cmd+s` |
 | `file.save_as` | Save As... | `cmd+shift+s` |
 | `file.revert` | Revert to Saved | |
@@ -208,16 +210,24 @@ does not change them.
   it; Left closes it, or goes out to the folder a row is in.
 - Return opens the selected file, or opens or closes the selected
   folder. It does not rename, as it does in Finder.
+- Shift with Up or Down extends the selection a row at a time, from
+  the row it started on. A Cmd-click adds a row to what is selected, or
+  takes it out; a Shift-click selects every row from where the
+  selection started to the one clicked. Neither opens anything.
 - F2 renames the selected row: its name becomes a field, with all but
   the extension selected. Return gives it the name; Escape leaves it as
-  it was. (In the text, F2 is Rename Symbol.)
-- Cmd+Delete moves the selected row to the Trash, asking first.
+  it was. (In the text, F2 is Rename Symbol.) With several rows
+  selected it is the one selected last.
+- Cmd+Delete moves what is selected to the Trash, asking first: once,
+  for all of them, when several rows are selected.
 
-A right click on a row offers New File, New Folder, Rename..., and Move
-to Trash; below the rows, the first two, for the folder itself. A row
-dragged onto a folder moves there, and a file dragged in from Finder is
-copied in. Nothing is written over without being asked about, and what
-is replaced goes to the Trash.
+A right click on a row offers New File, New Folder, Rename...,
+Duplicate, Move to Trash, and Reveal in Finder; below the rows, the
+first two, for the folder itself. On one of several selected rows it
+is for all of them, and has no Rename. A row dragged onto a folder
+moves there, with the other selected rows if it is one of several, and
+a file dragged in from Finder is copied in. Nothing is written over
+without being asked about, and what is replaced goes to the Trash.
 
 ## Features' commands
 

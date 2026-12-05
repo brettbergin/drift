@@ -2,7 +2,7 @@ import AppKit
 import DriftCore
 
 // What the tree does to the folder's files: a new file, a new folder,
-// a new name, a move, and the Trash. The tree says what was asked for
+// a new name, a move, a copy, the Trash, and showing them in Finder. The tree says what was asked for
 // (FileTreeView), `TreeFiles` in DriftCore checks it and does it on
 // disk, and this is what the window does around that: asks before
 // anything goes to the Trash or is written over, keeps the documents
@@ -15,17 +15,24 @@ import DriftCore
 public struct TreeFileActions {
     /// What is asked before something goes to the Trash.
     public struct TrashQuestion: Equatable, Sendable {
-        /// The name of the file or folder.
+        /// The name of the file or folder: of the first, if there
+        /// are several.
         public var name: String
+        /// Whether it is a folder, or one of them is.
         public var isFolder: Bool
         /// How many documents open on it, or on something in it, have
         /// changes that are not saved. Those stay open.
         public var unsaved: Int
 
-        public init(name: String, isFolder: Bool, unsaved: Int) {
+        /// How many files and folders are to go: 1 unless several
+        /// rows were selected, which are asked about together.
+        public var count: Int
+
+        public init(name: String, isFolder: Bool, unsaved: Int, count: Int = 1) {
             self.name = name
             self.isFolder = isFolder
             self.unsaved = unsaved
+            self.count = count
         }
     }
 
@@ -36,14 +43,24 @@ public struct TreeFileActions {
     public var askToTrash: (TrashQuestion) -> Bool = { question in
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Move \"\(question.name)\" to the Trash?"
-        var detail = question.isFolder
-            ? "The folder and everything in it can be put back from the Trash."
-            : "It can be put back from the Trash."
+        let several = question.count > 1
+        alert.messageText = several
+            ? "Move \(question.count) items to the Trash?"
+            : "Move \"\(question.name)\" to the Trash?"
+        var detail = if several {
+            question.isFolder
+                ? "They, and everything in the folders, can be put back from the Trash."
+                : "They can be put back from the Trash."
+        } else {
+            question.isFolder
+                ? "The folder and everything in it can be put back from the Trash."
+                : "It can be put back from the Trash."
+        }
+        let on = several ? "them" : "it"
         if question.unsaved == 1 {
-            detail += " One document open on it has changes that are not saved; it stays open, with its text."
+            detail += " One document open on \(on) has changes that are not saved; it stays open, with its text."
         } else if question.unsaved > 1 {
-            detail += " \(question.unsaved) documents open on it have changes that are not saved; they stay open, with their text."
+            detail += " \(question.unsaved) documents open on \(on) have changes that are not saved; they stay open, with their text."
         }
         alert.informativeText = detail
         alert.addButton(withTitle: "Move to Trash")
@@ -68,6 +85,24 @@ public struct TreeFileActions {
     /// (`documentsWereMoved`).
     public var onMoved: (([DocumentID]) -> Void)?
 
+    /// Asks, once, whether several things of these names, already
+    /// there, are all to be replaced: what several files moved or
+    /// copied together are in the way of. What is replaced goes to the
+    /// Trash.
+    public var askToReplaceAll: (_ names: [String]) -> Bool = { names in
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "There are already \(names.count) things with these names there. Replace them?"
+        alert.informativeText = names.map { "\"\($0)\"" }.joined(separator: ", ")
+            + ". What is there now goes to the Trash, from where it can be put back."
+        alert.addButton(withTitle: "Replace")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Shows the files at these URLs in Finder.
+    public var reveal: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
+
     public init() {}
 }
 
@@ -84,6 +119,9 @@ extension EditorWindowController {
         fileTree.onNewFolder = { [weak self] folder in self?.newFolder(in: folder) }
         fileTree.onRename = { [weak self] entry, name, isNew in self?.rename(entry, to: name, isNew: isNew) }
         fileTree.onTrash = { [weak self] entry in self?.moveToTrash(entry) }
+        fileTree.onTrashSeveral = { [weak self] entries in self?.moveToTrash(entries) }
+        fileTree.onDuplicate = { [weak self] entries in self?.duplicate(entries) }
+        fileTree.onReveal = { [weak self] entries in self?.revealInFinder(entries) }
         fileTree.onDrop = { [weak self] paths, folder in self?.drop(paths, into: folder) }
     }
 
@@ -108,9 +146,23 @@ extension EditorWindowController {
         fileTree.beginRename(row: row)
     }
 
+    /// File > Move to Trash: everything selected in the tree, asked
+    /// about once.
     @objc public func moveToTrashInTree(_: Any?) {
-        guard workspace != nil, let entry = fileTree.tree.selected else { return }
-        moveToTrash(entry)
+        guard workspace != nil else { return }
+        moveToTrash(fileTree.actedOn)
+    }
+
+    /// File > Duplicate: copies what is selected in the tree, each
+    /// beside itself.
+    @objc public func duplicateInTree(_: Any?) {
+        duplicate(fileTree.actedOn)
+    }
+
+    /// File > Reveal in Finder: shows what is selected in the tree in
+    /// Finder, or with nothing selected the folder itself.
+    @objc public func revealInFinderFromTree(_: Any?) {
+        revealInFinder(fileTree.tree.selectedEntries)
     }
 
     /// Whether one of the commands above can be chosen. Nil for a
@@ -119,7 +171,9 @@ extension EditorWindowController {
         switch item.action {
         case #selector(newFileInTree(_:)), #selector(newFolderInTree(_:)):
             workspace != nil
-        case #selector(renameInTree(_:)), #selector(moveToTrashInTree(_:)):
+        case #selector(revealInFinderFromTree(_:)):
+            workspace != nil
+        case #selector(renameInTree(_:)), #selector(moveToTrashInTree(_:)), #selector(duplicateInTree(_:)):
             workspace != nil && fileTree.tree.selection != nil
         default:
             nil
@@ -227,34 +281,113 @@ extension EditorWindowController {
         }
     }
 
+    /// Something dropped on the tree that is yet to go where it was
+    /// dropped, because something of its name is there.
+    private struct InTheWay {
+        var name: String
+        /// Where it would go, a path from the root.
+        var destination: String
+        /// What was being done, for saying it could not be.
+        var what: String
+        /// Does it, trashing what is there first, and answers with
+        /// where it went.
+        var replace: () throws -> String?
+    }
+
     /// Takes what was dropped on the tree into `folder`, a path from
     /// the root: what is the folder's own is moved, and what comes
-    /// from anywhere else is copied in.
+    /// from anywhere else is copied in. Where things of the same names
+    /// are there already, that is asked about: once for one, and once
+    /// for them all if there are several.
     public func drop(_ paths: [String], into folder: String) {
-        guard let workspace else { return }
+        guard let workspace, let files else { return }
         var last: String?
+        var inTheWay: [InTheWay] = []
         for whole in paths {
             let name = (whole as NSString).lastPathComponent
-            let destination = TreeFiles.path(in: folder, named: name)
+            let what: String
+            let put: (_ replacing: Bool) throws -> String?
             if let path = workspace.relativePath(of: whole), !path.isEmpty {
-                let change = relocate(to: destination, what: "move \"\(name)\"") { files, replacing in
-                    try files.move(path, into: folder, replacing: replacing)
-                }
-                if let change {
+                what = "move \"\(name)\""
+                put = { [self] replacing in
+                    guard let change = try files.move(path, into: folder, replacing: replacing) else { return nil }
                     filesMoved(change)
-                    last = change.to
+                    return change.to
                 }
             } else {
-                var copied: String?
-                _ = relocate(to: destination, what: "copy \"\(name)\" in") { files, replacing in
-                    copied = try files.copyIn(whole, into: folder, replacing: replacing)
-                    return nil
-                }
-                last = copied ?? last
+                what = "copy \"\(name)\" in"
+                put = { replacing in try files.copyIn(whole, into: folder, replacing: replacing) }
+            }
+            do {
+                last = try put(false) ?? last
+            } catch TreeFiles.Problem.exists {
+                inTheWay.append(InTheWay(
+                    name: name, destination: TreeFiles.path(in: folder, named: name), what: what, replace: { try put(true) }
+                ))
+            } catch {
+                say(error, doing: what)
             }
         }
+        last = replace(inTheWay) ?? last
         reloadFolder()
         if let last { fileTree.tree.reveal(last) }
+    }
+
+    /// Asks about what is in the way of `waiting`, once, and on a yes
+    /// replaces it: never something open with changes that are not
+    /// saved, which is said instead. Answers with where the last one
+    /// went, if any did.
+    private func replace(_ waiting: [InTheWay]) -> String? {
+        let asking = waiting.filter { item in
+            guard let unsaved = tabs(under: item.destination).first(where: \.isDirty) else { return true }
+            tell(
+                "drift could not \(item.what).",
+                "\"\(unsaved.title)\" is open there with unsaved changes. Save it or close it first."
+            )
+            return false
+        }
+        guard let first = asking.first else { return nil }
+        let agreed = asking.count == 1 ? treeFiles.askToReplace(first.name) : treeFiles.askToReplaceAll(asking.map(\.name))
+        guard agreed else { return nil }
+        var last: String?
+        for item in asking {
+            // What is replaced is no longer what its tabs show.
+            closeWithoutAsking(tabs(under: item.destination))
+            do {
+                last = try item.replace() ?? last
+            } catch {
+                say(error, doing: item.what)
+            }
+        }
+        return last
+    }
+
+    // MARK: Duplicate and Reveal in Finder
+
+    /// Copies each of `entries` beside itself, as `name copy`, and
+    /// selects the copies in the tree. A copy is of the file as it is
+    /// on disk, and is not opened.
+    public func duplicate(_ entries: [Workspace.Entry]) {
+        guard let files else { return }
+        let outer = TreeFiles.outermost(entries.map(\.path))
+        var copies: [String] = []
+        for path in outer {
+            do {
+                copies.append(try files.duplicate(path))
+            } catch {
+                say(error, doing: "duplicate \"\(TreeFiles.name(of: path))\"")
+            }
+        }
+        guard !copies.isEmpty else { return }
+        reloadFolder()
+        fileTree.tree.select(paths: copies)
+    }
+
+    /// Shows `entries` in Finder, or with none the folder itself.
+    public func revealInFinder(_ entries: [Workspace.Entry]) {
+        guard let workspace else { return }
+        let paths = entries.isEmpty ? [workspace.root] : entries.map { workspace.path(of: $0.path) }
+        treeFiles.reveal(paths.map { URL(fileURLWithPath: $0) })
     }
 
     /// What was at `change.from` is at `change.to`: the documents open
@@ -313,19 +446,38 @@ extension EditorWindowController {
     /// on it close, except those with changes that are not saved,
     /// which stay open with their text.
     public func moveToTrash(_ entry: Workspace.Entry) {
-        guard let files else { return }
-        let open = tabs(under: entry.path)
+        moveToTrash([entry])
+    }
+
+    /// Asks once, and on a yes moves every one of `entries` to the
+    /// Trash, as `moveToTrash` does one. What is in a folder that is
+    /// going too goes with its folder.
+    public func moveToTrash(_ entries: [Workspace.Entry]) {
+        let outer = Set(TreeFiles.outermost(entries.map(\.path)))
+        var seen: Set<String> = []
+        let going = entries.filter { outer.contains($0.path) && seen.insert($0.path).inserted }
+        guard let files, let first = going.first else { return }
+        var open: [WindowTab] = []
+        for entry in going {
+            open += tabs(under: entry.path).filter { tab in !open.contains { $0 === tab } }
+        }
         let question = TreeFileActions.TrashQuestion(
-            name: entry.name, isFolder: entry.kind == .folder, unsaved: open.filter(\.isDirty).count
+            name: first.name, isFolder: going.contains { $0.kind == .folder },
+            unsaved: open.filter(\.isDirty).count, count: going.count
         )
         guard treeFiles.askToTrash(question) else { return }
-        do {
-            try files.moveToTrash(entry.path)
-        } catch {
-            say(error, doing: "move \"\(entry.name)\" to the Trash")
-            return
+        // The tabs of what did go, should one of them not.
+        var gone: [WindowTab] = []
+        for entry in going {
+            let onIt = tabs(under: entry.path)
+            do {
+                try files.moveToTrash(entry.path)
+                gone += onIt
+            } catch {
+                say(error, doing: "move \"\(entry.name)\" to the Trash")
+            }
         }
-        closeWithoutAsking(open.filter { !$0.isDirty })
+        closeWithoutAsking(gone.filter { !$0.isDirty })
         reloadFolder()
     }
 }
