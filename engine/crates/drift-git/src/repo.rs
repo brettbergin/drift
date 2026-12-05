@@ -28,6 +28,10 @@ pub struct Branch {
     pub name: String,
     /// Whether it is a remote's.
     pub remote: bool,
+    /// For a remote's, the remote's own name: `origin`, or
+    /// `team/origin`. What follows it and a `/` in `name` is the
+    /// branch's name there.
+    pub remote_name: Option<String>,
     /// Whether it is the one checked out here.
     pub current: bool,
     /// The commit it is at.
@@ -538,6 +542,8 @@ impl Repo {
             "refs/heads",
             "refs/remotes",
         ])?;
+        let remotes = text(&self.run(&["remote"])?);
+        let remotes: Vec<&str> = remotes.lines().collect();
         Ok(text(&printed)
             .lines()
             .filter_map(|line| {
@@ -557,9 +563,11 @@ impl Repo {
                     .filter(|upstream| !upstream.is_empty())
                     .map(str::to_string);
                 let (ahead, behind) = track(parts.next()?);
+                let remote_name = remote.then(|| remote_of(name, &remotes));
                 Some(Branch {
                     name: name.to_string(),
                     remote,
+                    remote_name,
                     current: parts.next()? == "*",
                     commit,
                     upstream,
@@ -855,6 +863,22 @@ impl Repo {
         self.run_on(&["checkout", side], &[path])?;
         self.run_on(&["add"], &[path]).map(drop)
     }
+}
+
+/// Which of `remotes` the remote's branch `name` (`origin/main`) is
+/// on: the longest whose name and a `/` start it, since a remote's own
+/// name can have a `/` in it. One that is no longer set up, whose
+/// branches git has kept, is taken to end at the first `/`.
+fn remote_of(name: &str, remotes: &[&str]) -> String {
+    remotes
+        .iter()
+        .filter(|remote| {
+            name.strip_prefix(**remote)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .max_by_key(|remote| remote.len())
+        .map(|remote| remote.to_string())
+        .unwrap_or_else(|| name.split('/').next().unwrap_or(name).to_string())
 }
 
 /// How far ahead and behind `said` says a branch is: `ahead 2, behind

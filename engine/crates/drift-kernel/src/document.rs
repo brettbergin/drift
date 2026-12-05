@@ -342,6 +342,16 @@ impl Document {
         }
     }
 
+    /// The innermost fold that `line` is one of the lines of, leaving
+    /// out one that starts on it: what is around what `line` starts.
+    pub fn fold_outside(&self, line: usize) -> Option<Fold> {
+        let (text, tab) = (self.buffer.text(), self.tab_width());
+        match self.syntax.borrow().as_ref() {
+            Some(syntax) => syntax.fold_outside(text, line, tab),
+            None => generic::fold_outside(text, line, tab),
+        }
+    }
+
     /// Every fold there could be in the document, in the order of the
     /// lines they start on.
     pub fn every_fold(&self) -> Vec<Fold> {

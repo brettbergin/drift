@@ -92,6 +92,42 @@ fn python_s_classes_and_functions_are_listed_with_what_is_inside_what() {
 }
 
 #[test]
+fn each_thing_says_where_all_of_it_starts_and_ends() {
+    let mut engine = engine();
+    let view = run(&mut engine, "doc.new", json!({"text": PYTHON}))["view"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "doc.set_language",
+        json!({"view": view, "language": "python"}),
+    );
+    let symbols = run(&mut engine, "syntax.outline", json!({"view": view}))["symbols"].clone();
+    let extents: Vec<(&str, Value, Value)> = symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|symbol| {
+            (
+                symbol["name"].as_str().unwrap(),
+                symbol["start"].clone(),
+                symbol["end"].clone(),
+            )
+        })
+        .collect();
+    let at = |line: u64, column: u64| json!({"line": line, "column": column});
+    assert_eq!(
+        extents,
+        vec![
+            ("Greeter", at(2, 0), at(6, 20)),
+            ("greet", at(3, 4), at(6, 20)),
+            ("inner", at(4, 8), at(5, 16)),
+            ("main", at(8, 0), at(9, 21)),
+        ]
+    );
+}
+
+#[test]
 fn a_name_s_place_is_in_utf16_columns() {
     // An e with an acute is two bytes and one column; the clef is four
     // bytes and two columns.
@@ -171,4 +207,48 @@ fn the_outline_follows_the_text() {
         .map(|symbol| symbol["name"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(names, vec!["one", "two"]);
+}
+
+#[test]
+fn the_outline_says_whether_a_parse_is_still_owed() {
+    let mut engine = engine();
+    let view = run(&mut engine, "doc.new", json!({"text": PYTHON}))["view"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "doc.set_language",
+        json!({"view": view, "language": "python"}),
+    );
+    let answer = run(&mut engine, "syntax.outline", json!({"view": view}));
+    assert_eq!(
+        answer["pending"],
+        json!(false),
+        "a small text is parsed at once"
+    );
+
+    // A text too large to parse while typing is parsed elsewhere, and
+    // until then its outline is from the tree before the edit.
+    let large = "def f():\n    pass\n".repeat(20_000);
+    assert!(large.len() > drift_kernel::PARSE_NOW_BYTES);
+    let view = run(&mut engine, "doc.new", json!({"text": large}))["view"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut engine,
+        "doc.set_language",
+        json!({"view": view, "language": "python"}),
+    );
+    run(&mut engine, "syntax.wait", json!({"view": view}));
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "def g(): pass\n"}),
+    );
+    let answer = run(&mut engine, "syntax.outline", json!({"view": view}));
+    assert_eq!(answer["pending"], json!(true), "just after an edit");
+    run(&mut engine, "syntax.wait", json!({"view": view}));
+    let answer = run(&mut engine, "syntax.outline", json!({"view": view}));
+    assert_eq!(answer["pending"], json!(false));
+    assert_eq!(answer["symbols"][0]["name"], json!("g"));
 }

@@ -18,3 +18,6 @@ type: str
 type: Greeter
 operator: is
 escape: \n
+variable: def scale(value, {{MAX_SIZE}})
+variable: return value * {{MAX_SIZE}}
+constant: print({{MAX_SIZE}})

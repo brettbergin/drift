@@ -2,9 +2,10 @@
 
 Each pack's `queries/` began as the queries its grammar's repository
 ships, at the commit the pack's `language.toml` pins. Where drift
-changed one, the file says so at its top. The grammars themselves are
-not in this repository: `make grammars` fetches each at its pinned
-commit and builds it.
+changed one, the file says so at its top, and so does a file that is
+drift's own (Python's and Rust's `locals.scm`, whose grammars have
+none). The grammars themselves are not in this repository: `make
+grammars` fetches each at its pinned commit and builds it.
 
 Every one of these repositories is under the MIT License, below.
 

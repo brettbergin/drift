@@ -13,3 +13,8 @@ class Greeter:
         return f"hello {name}\n" + os.path.join("a", 'b')
 
 print(len("x"), 3.14, True)
+
+def scale(value, MAX_SIZE):
+    return value * MAX_SIZE
+
+print(MAX_SIZE)

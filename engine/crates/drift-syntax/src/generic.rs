@@ -145,6 +145,17 @@ pub fn fold_around(text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
     if let Some(own) = folds(text, line..line + 1, tab_width).first() {
         return Some(*own);
     }
+    fold_outside(text, line, tab_width)
+}
+
+/// The innermost fold that `line` is one of the lines of, leaving out
+/// one that starts on it, by indentation: what is around what `line`
+/// starts. None for a line that is in nothing.
+#[must_use]
+pub fn fold_outside(text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
+    if line >= text.len_lines() {
+        return None;
+    }
     // Going up: only a line indented less than every line passed so far
     // can have this line under it.
     let mut limit = indent_of(text, line, tab_width).unwrap_or(usize::MAX);

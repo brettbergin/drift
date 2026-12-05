@@ -13,3 +13,11 @@ export function Heading({ title }: Props): JSX.Element {
     </h1>
   );
 }
+
+const MAX_SIZE = 42;
+
+function scale(value: number, MAX_SIZE: number): number {
+  return value * MAX_SIZE;
+}
+
+console.log(MAX_SIZE);

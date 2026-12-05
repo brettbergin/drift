@@ -47,6 +47,11 @@ pub struct Symbol {
     pub at: usize,
     /// How many of the things listed before it it is inside.
     pub depth: usize,
+    /// The byte all of it starts at: its first word, which may come
+    /// before its name (`pub fn`, `class`).
+    pub start: usize,
+    /// The byte after the last of it.
+    pub end: usize,
 }
 
 /// How deep languages inside languages are followed: Markdown holding
@@ -116,6 +121,46 @@ impl Tags {
     }
 }
 
+/// The query that says where names are declared and used, and what its
+/// captures are: `@local.scope` is a stretch a name declared in it does
+/// not leave, `@local.definition` (or one of its kinds, such as
+/// `@local.definition.function`) declares a name, and
+/// `@local.reference` uses one. A use of a name declared in a scope it
+/// is in, before it, is colored as the name was where it was declared.
+struct Locals {
+    query: Query,
+    scope: Option<u32>,
+    /// For each capture, whether it declares a name.
+    definitions: Vec<bool>,
+    reference: Option<u32>,
+}
+
+impl Locals {
+    /// None for a query that declares nothing or uses nothing.
+    fn new(query: Query) -> Option<Self> {
+        let scope = query.capture_index_for_name("local.scope");
+        let reference = query.capture_index_for_name("local.reference");
+        let definitions: Vec<bool> = query
+            .capture_names()
+            .iter()
+            .map(|name| *name == "local.definition" || name.starts_with("local.definition."))
+            .collect();
+        (reference.is_some() && definitions.contains(&true)).then_some(Self {
+            query,
+            scope,
+            definitions,
+            reference,
+        })
+    }
+}
+
+/// How far back from what is to be colored names are looked for, in
+/// bytes. Colors are found for what is on screen, and a use there can
+/// name a parameter declared above it; this is how far above. A use
+/// whose declaration is further up than this is colored by its
+/// spelling alone.
+const LOCALS_LOOKBACK_BYTES: usize = 16 * 1024;
+
 /// A query read for one language's trees ([`Language::pattern`]), to
 /// be run over a parsed file ([`Syntax::find`]).
 pub struct Pattern {
@@ -181,6 +226,11 @@ pub struct Language {
     /// The query that names what folds where indentation does not say,
     /// and which of its captures is `@fold`.
     folds: Option<(Query, u32)>,
+    locals: Option<Locals>,
+    /// For each pattern of `highlights`, whether it is for a name that
+    /// is not local, `(#is-not? local)`: a builtin's name, which a
+    /// parameter can have too.
+    not_local: Vec<bool>,
 }
 
 impl Language {
@@ -337,6 +387,15 @@ impl Language {
             let fold = query.capture_index_for_name("fold")?;
             Some((query, fold))
         });
+        let locals = compile(&pack.queries.locals, "locals.scm")?.and_then(Locals::new);
+        let not_local = (0..highlights.pattern_count())
+            .map(|pattern| {
+                highlights
+                    .property_predicates(pattern)
+                    .iter()
+                    .any(|(property, is)| !is && &*property.key == "local")
+            })
+            .collect();
         Ok(Some(Self {
             name: pack.name.clone(),
             grammar,
@@ -345,6 +404,8 @@ impl Language {
             injections,
             tags,
             folds,
+            locals,
+            not_local,
         }))
     }
 
@@ -686,10 +747,31 @@ impl Syntax {
         if let Some(own) = named.iter().find(|fold| fold.line == line) {
             return Some(*own);
         }
-        let by_indent = generic::fold_around(text, line, tab_width);
-        if by_indent.is_some_and(|fold| fold.line == line) {
-            return by_indent;
+        if let Some(own) = generic::folds(text, line..line.saturating_add(1), tab_width).first() {
+            return Some(*own);
         }
+        Self::innermost_outside(&named, text, line, tab_width)
+    }
+
+    /// The innermost fold that `line` is one of the lines of, leaving
+    /// out one that starts on it: what is around what `line` starts.
+    /// None for a line that is in nothing.
+    #[must_use]
+    pub fn fold_outside(&self, text: &Rope, line: usize, tab_width: usize) -> Option<Fold> {
+        let named = self.named_folds(text, line..line.saturating_add(1));
+        Self::innermost_outside(&named, text, line, tab_width)
+    }
+
+    /// Of what the pack names that touches `line` (`named`) and of what
+    /// folds by indentation, the innermost fold that starts above `line`
+    /// and goes on to it.
+    fn innermost_outside(
+        named: &[Fold],
+        text: &Rope,
+        line: usize,
+        tab_width: usize,
+    ) -> Option<Fold> {
+        let by_indent = generic::fold_outside(text, line, tab_width);
         let around = named
             .iter()
             .filter(|fold| fold.line < line && fold.last >= line)
@@ -739,12 +821,15 @@ impl Syntax {
         found.sort_by(|a, b| a.0.start.cmp(&b.0.start).then(a.1.cmp(&b.1)));
         found.dedup_by(|later, first| later.0.start == first.0.start);
 
-        let mut symbols = Vec::new();
+        let mut symbols: Vec<Symbol> = Vec::new();
         // The things the one being looked at is inside, outermost first:
         // by where they are in the tree, and, for things with levels, by
         // level.
         let mut around: Vec<Range<usize>> = Vec::new();
-        let mut levels: Vec<usize> = Vec::new();
+        // And, for things with levels, each one's level and where it is
+        // in the list: a heading's section goes on until the next
+        // heading as high as it or higher, which is when it is let go.
+        let mut levels: Vec<(usize, usize)> = Vec::new();
         for (name, _, whole, (kind, level)) in found {
             let end = name.end.min(text.len_bytes());
             let shown = text.slice_to_string(name.start.min(end)..end);
@@ -764,10 +849,13 @@ impl Syntax {
             }
             let depth = match level {
                 Some(level) => {
-                    while levels.last().is_some_and(|outer| outer >= level) {
+                    while let Some(&(outer, index)) = levels.last()
+                        && outer >= *level
+                    {
+                        symbols[index].end = whole.start;
                         levels.pop();
                     }
-                    levels.push(*level);
+                    levels.push((*level, symbols.len()));
                     levels.len() - 1
                 }
                 None => {
@@ -776,7 +864,7 @@ impl Syntax {
                     }) {
                         around.pop();
                     }
-                    around.push(whole);
+                    around.push(whole.clone());
                     around.len() - 1
                 }
             };
@@ -785,7 +873,13 @@ impl Syntax {
                 kind: kind.clone(),
                 at,
                 depth,
+                start: whole.start,
+                end: whole.end,
             });
+        }
+        // The sections still open go on to the end of the text.
+        for (_, index) in levels {
+            symbols[index].end = text.len_bytes();
         }
         symbols
     }
@@ -971,6 +1065,13 @@ impl Syntax {
         depth: usize,
         paint: &mut Paint,
     ) {
+        // The names in the range that were declared in a scope they are
+        // in, and what each is colored as where it was declared.
+        let local = language
+            .locals
+            .as_ref()
+            .map(|locals| local_names(language, locals, tree, text, range.clone()))
+            .unwrap_or_default();
         // Every capture that touches the range. A capture inside another
         // paints over it, and of two on the same node the one whose
         // pattern comes later in the query wins: outer first, then by
@@ -981,6 +1082,13 @@ impl Syntax {
         let mut captures = cursor.captures(&language.highlights, tree.root_node(), RopeText(text));
         while let Some((matched, index)) = captures.next() {
             let capture = matched.captures()[*index];
+            if language.not_local[matched.pattern_index]
+                && local
+                    .binary_search_by_key(&capture.node.start_byte(), |name| name.0.start)
+                    .is_ok_and(|at| local[at].0 == capture.node.byte_range())
+            {
+                continue;
+            }
             if let Some(role) = language.paints[capture.index as usize] {
                 found.push((
                     capture.node.start_byte(),
@@ -993,6 +1101,11 @@ impl Syntax {
         found.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
         for (start, end, _, role) in found {
             paint.fill(start..end, role);
+        }
+        for (name, role) in local {
+            if let Some(role) = role {
+                paint.fill(name, role);
+            }
         }
 
         let Some(injections) = &language.injections else {
@@ -1061,6 +1174,136 @@ impl Syntax {
             }
         }
     }
+}
+
+/// A name declared in a scope: what it is, and what it is colored as
+/// there, worked out when it is first used.
+struct Declared<'tree> {
+    name: String,
+    node: Node<'tree>,
+    role: Option<Option<Role>>,
+}
+
+/// The names in `range` that a pack's locals query (`locals`) finds
+/// declared, or used where a scope around them declared them before:
+/// for each, where it is and what it is colored as where it was
+/// declared, if anything. In the order of the text, each once.
+///
+/// What is declared outside every scope is not looked at: the file's
+/// own names are whatever their spelling makes them.
+fn local_names(
+    language: &Language,
+    locals: &Locals,
+    tree: &Tree,
+    text: &Rope,
+    range: Range<usize>,
+) -> Vec<(Range<usize>, Option<Role>)> {
+    let root = tree.root_node();
+    // From the start of the outermost thing the range starts in, so
+    // that what was declared above the range is seen; but not from
+    // further back than the lookback.
+    let mut from = root
+        .first_child_for_byte(range.start)
+        .map_or(range.start, |top| top.start_byte().min(range.start));
+    from = from.max(range.start.saturating_sub(LOCALS_LOOKBACK_BYTES));
+    // What is captured, each node once with the first that took it:
+    // a scope before what starts with it, and of the rest, a
+    // declaration before a use.
+    let mut captured: Vec<(Node, u32)> = Vec::new();
+    let mut cursor = QueryCursor::new();
+    cursor.set_byte_range(from..range.end);
+    let mut captures = cursor.captures(&locals.query, root, RopeText(text));
+    while let Some((matched, index)) = captures.next() {
+        let capture = matched.captures()[*index];
+        captured.push((capture.node, capture.index));
+    }
+    let rank = |index: u32| {
+        if Some(index) == locals.scope {
+            0
+        } else if locals.definitions[index as usize] {
+            1
+        } else {
+            2
+        }
+    };
+    captured.sort_by(|a, b| {
+        a.0.start_byte()
+            .cmp(&b.0.start_byte())
+            .then(b.0.end_byte().cmp(&a.0.end_byte()))
+            .then(rank(a.1).cmp(&rank(b.1)))
+    });
+    captured
+        .dedup_by(|later, first| later.0 == first.0 && rank(later.1) != 0 && rank(first.1) != 0);
+
+    let mut found: Vec<(Range<usize>, Option<Role>)> = Vec::new();
+    // The scopes the node being looked at is in, innermost last: where
+    // each ends, and what is declared in it so far.
+    let mut scopes: Vec<(usize, Vec<Declared>)> = Vec::new();
+    for (node, index) in captured {
+        let at = node.byte_range();
+        while scopes.last().is_some_and(|(end, _)| at.start >= *end) {
+            scopes.pop();
+        }
+        match rank(index) {
+            0 => scopes.push((at.end, Vec::new())),
+            1 => {
+                let Some((_, declared)) = scopes.last_mut() else {
+                    continue;
+                };
+                let mut name = Declared {
+                    name: text.slice_to_string(at.clone()),
+                    node,
+                    role: None,
+                };
+                if at.start >= range.start {
+                    let role = declared_role(language, tree, text, node);
+                    name.role = Some(role);
+                    found.push((at, role));
+                }
+                declared.push(name);
+            }
+            _ if Some(index) == locals.reference && at.start >= range.start => {
+                let name = text.slice_to_string(at.clone());
+                let declared = scopes.iter_mut().rev().find_map(|(_, declared)| {
+                    declared
+                        .iter_mut()
+                        .rev()
+                        .find(|declared| declared.name == name)
+                });
+                if let Some(declared) = declared {
+                    let role = *declared
+                        .role
+                        .get_or_insert_with(|| declared_role(language, tree, text, declared.node));
+                    found.push((at, role));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// What the highlights query colors `node` as, all of it: of the
+/// patterns that take that very node, the one that comes last, leaving
+/// out those for names that are not local. None if none colors it.
+fn declared_role(language: &Language, tree: &Tree, text: &Rope, node: Node) -> Option<Role> {
+    let mut cursor = QueryCursor::new();
+    cursor.set_byte_range(node.byte_range());
+    let mut best: Option<(usize, Role)> = None;
+    let mut captures = cursor.captures(&language.highlights, tree.root_node(), RopeText(text));
+    while let Some((matched, index)) = captures.next() {
+        let capture = matched.captures()[*index];
+        if capture.node != node || language.not_local[matched.pattern_index] {
+            continue;
+        }
+        if let Some(role) = language.paints[capture.index as usize]
+            && best.is_none_or(|(pattern, _)| matched.pattern_index >= pattern)
+        {
+            best = Some((matched.pattern_index, role));
+        }
+    }
+    best.map(|(_, role)| role)
+        .filter(|role| *role != Role::Plain)
 }
 
 /// The parts of `node` that are text in another language: all of it, or

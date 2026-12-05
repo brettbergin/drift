@@ -123,7 +123,10 @@ pub fn initialize_params(root: &Path, name: &str, version: &str) -> Value {
         "capabilities": {
             "general": {
                 // Columns as the editor counts them.
-                "positionEncodings": ["utf-16"],
+                "positionEncodings": crate::sync::Encoding::OFFERED
+                    .iter()
+                    .map(|offered| offered.name())
+                    .collect::<Vec<_>>(),
             },
             "window": {"workDoneProgress": true},
             "workspace": {

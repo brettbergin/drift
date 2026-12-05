@@ -1,11 +1,19 @@
 //! Real language servers, in small projects made for the test: the
 //! servers the repository's packs name, started the way the packs say,
-//! asked where a name is defined, where it is used, and who calls it.
+//! asked where a name is defined, where it is used, and who calls it,
+//! and of the Python, TypeScript, and C ones also what a name is, what
+//! could be typed, what is wrong, and to rename.
 //!
 //! A server that is not installed is not a failure: its test says so on
 //! standard error and passes, because drift does not fetch servers and
-//! neither do its tests. On the Mac this was written on, that is the
-//! Python and TypeScript servers; the C and Swift ones come with Xcode.
+//! neither do its tests. The C and Swift ones come with Xcode. The
+//! Python and TypeScript ones can be installed into a folder of their
+//! own and put on the search path for a run:
+//!
+//! ```sh
+//! npm install --prefix ~/lsp-servers pyright typescript-language-server typescript@6
+//! PATH=~/lsp-servers/node_modules/.bin:$PATH cargo test -p drift-kernel --test lsp_real
+//! ```
 //!
 //! These need the packs' grammars built: `make grammars`.
 
@@ -264,6 +272,109 @@ impl Real {
             );
         }
     }
+
+    /// What the server says it finds wrong with the open file, once it
+    /// has said anything: servers say it on their own, not when asked.
+    fn wrong(&mut self) -> Value {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            run(&mut self.engine, "lsp.wait", json!({"timeout_ms": 500}));
+            let found = run(
+                &mut self.engine,
+                "lsp.diagnostics",
+                json!({"doc": self.doc}),
+            );
+            if found["diagnostics"]
+                .as_array()
+                .is_some_and(|found| !found.is_empty())
+            {
+                return found;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the server found nothing wrong with {}",
+                self.file
+            );
+        }
+    }
+
+    /// Checks that the first thing found wrong is an error at `line`
+    /// and `column` that names `name`.
+    fn check_wrong(&mut self, line: u64, column: u64, name: &str) {
+        let found = self.wrong();
+        let first = &found["diagnostics"][0];
+        assert_eq!(first["severity"], "error", "{first}");
+        assert_eq!(first["line"], line, "{first}");
+        assert_eq!(first["column"], column, "{first}");
+        assert!(first["message"].as_str().unwrap().contains(name), "{first}");
+    }
+
+    /// What the server says of the occurrence of `word` numbered
+    /// `which`: it must say `said`.
+    fn check_hover(&mut self, word: &str, which: usize, said: &str) {
+        let (line, column) = self.place(word, which);
+        let answer = self.ask_until(
+            "lsp.hover",
+            &json!({"view": self.view, "line": line, "column": column}),
+            |result| !result.is_null(),
+        );
+        assert!(
+            answer["text"].as_str().unwrap().contains(said),
+            "the hover over {word} does not say {said}: {answer}"
+        );
+    }
+
+    /// Asks what could be typed with the caret `typed` characters into
+    /// the occurrence of `word` numbered `which`: `word` must be offered.
+    fn check_completion(&mut self, word: &str, which: usize, typed: u64) {
+        let (line, column) = self.place(word, which);
+        let at = json!({"view": self.view, "line": line, "column": column + typed});
+        let offered = self.ask_until("lsp.completion", &at, |result| {
+            result["items"]
+                .as_array()
+                .is_some_and(|found| !found.is_empty())
+        });
+        let labels: Vec<&str> = offered["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert!(
+            labels.contains(&word),
+            "{word} is not offered after {typed} of its letters: {labels:?}"
+        );
+    }
+
+    /// Renames `word` from its definition to `to`, which must change
+    /// every place it is in the open file and nothing else, then makes
+    /// the rename and checks the text.
+    fn check_rename(&mut self, word: &str, to: &str) {
+        let (line, column) = self.place(word, 0);
+        let renamed = self.ask(
+            "lsp.rename",
+            json!({"view": self.view, "line": line, "column": column, "name": to}),
+        );
+        let files = renamed["edit"]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{renamed}");
+        assert_eq!(
+            files[0]["edits"].as_array().unwrap().len(),
+            self.text.matches(word).count(),
+            "{renamed}"
+        );
+        let applied = run(
+            &mut self.engine,
+            "lsp.apply",
+            json!({"edit": renamed["edit"]}),
+        );
+        assert_eq!(applied["changed"], json!([self.doc]), "{applied}");
+        let text = run(
+            &mut self.engine,
+            "doc.text",
+            json!({"doc": self.doc, "start": 0, "end": 1_000_000}),
+        );
+        assert_eq!(text.as_str().unwrap(), self.text.replace(word, to));
+    }
 }
 
 impl Drop for Real {
@@ -297,35 +408,9 @@ fn clangd_goes_to_a_definition_finds_uses_and_follows_calls() {
     real.check_navigation("helper", 3, &["twice", "main"]);
 
     // And what it says of a name.
-    let (line, column) = real.place("twice", 1);
-    let said = real.ask_until(
-        "lsp.hover",
-        &json!({"view": real.view, "line": line, "column": column}),
-        |result| !result.is_null(),
-    );
-    assert!(said["text"].as_str().unwrap().contains("twice"), "{said}");
-
+    real.check_hover("twice", 1, "twice");
     // And a rename, which changes nothing until it is made.
-    let (line, column) = real.place("helper", 0);
-    let renamed = real.ask(
-        "lsp.rename",
-        json!({"view": real.view, "line": line, "column": column, "name": "doubled"}),
-    );
-    let files = renamed["edit"]["files"].as_array().unwrap();
-    assert_eq!(files.len(), 1, "{renamed}");
-    assert_eq!(files[0]["edits"].as_array().unwrap().len(), 4);
-    let applied = run(
-        &mut real.engine,
-        "lsp.apply",
-        json!({"edit": renamed["edit"]}),
-    );
-    assert_eq!(applied["changed"], json!([real.doc]), "{applied}");
-    let text = run(
-        &mut real.engine,
-        "doc.text",
-        json!({"doc": real.doc, "start": 0, "end": 1_000_000}),
-    );
-    assert_eq!(text.as_str().unwrap(), C.replace("helper", "doubled"));
+    real.check_rename("helper", "doubled");
 }
 
 #[test]
@@ -342,33 +427,7 @@ fn clangd_says_what_is_wrong() {
     ) else {
         return;
     };
-    let deadline = Instant::now() + PATIENCE;
-    let found = loop {
-        run(&mut real.engine, "lsp.wait", json!({"timeout_ms": 500}));
-        let found = run(
-            &mut real.engine,
-            "lsp.diagnostics",
-            json!({"doc": real.doc}),
-        );
-        if found["diagnostics"]
-            .as_array()
-            .is_some_and(|found| !found.is_empty())
-        {
-            break found;
-        }
-        assert!(Instant::now() < deadline, "clangd found nothing wrong");
-    };
-    let first = &found["diagnostics"][0];
-    assert_eq!(first["severity"], "error", "{first}");
-    assert_eq!(first["line"], 1, "{first}");
-    assert_eq!(first["column"], 11, "{first}");
-    assert!(
-        first["message"]
-            .as_str()
-            .unwrap()
-            .contains("undefined_name"),
-        "{first}"
-    );
+    real.check_wrong(1, 11, "undefined_name");
 }
 
 const SWIFT: &str = "func helper(_ value: Int) -> Int {
@@ -446,4 +505,55 @@ fn the_typescript_server_goes_to_a_definition_finds_uses_and_follows_calls() {
         return;
     };
     real.check_navigation("helper", 3, &["twice"]);
+}
+
+#[test]
+fn a_python_server_says_what_a_name_is_offers_it_and_renames_it() {
+    let Some(mut real) = Real::open(&[("app.py", PYTHON)], "app.py") else {
+        return;
+    };
+    real.check_hover("twice", 1, "twice");
+    real.check_completion("helper", 3, 3);
+    real.check_rename("helper", "doubled");
+}
+
+#[test]
+fn a_python_server_says_what_is_wrong() {
+    let Some(mut real) = Real::open(
+        &[("bad.py", "def broken():\n    return undefined_name\n")],
+        "bad.py",
+    ) else {
+        return;
+    };
+    real.check_wrong(1, 11, "undefined_name");
+}
+
+#[test]
+fn the_typescript_server_says_what_a_name_is_offers_it_and_renames_it() {
+    let Some(mut real) = Real::open(
+        &[("main.ts", TYPESCRIPT), ("tsconfig.json", "{}\n")],
+        "main.ts",
+    ) else {
+        return;
+    };
+    real.check_hover("twice", 1, "twice");
+    real.check_completion("helper", 3, 3);
+    real.check_rename("helper", "doubled");
+}
+
+#[test]
+fn the_typescript_server_says_what_is_wrong() {
+    let Some(mut real) = Real::open(
+        &[
+            (
+                "bad.ts",
+                "function broken(): number {\n    return undefined_name;\n}\n",
+            ),
+            ("tsconfig.json", "{}\n"),
+        ],
+        "bad.ts",
+    ) else {
+        return;
+    };
+    real.check_wrong(1, 11, "undefined_name");
 }

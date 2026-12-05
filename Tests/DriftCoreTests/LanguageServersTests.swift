@@ -561,10 +561,32 @@ struct LanguageServersTests {
         #expect(try document.text() == "const total = 1\nprint(total)\n")
     }
 
-    @Test("A server that dies is an event with why, and can be started again")
+    @Test("A server that dies is started again, under the same number, and serves what it served")
+    func startedAgain() throws {
+        let (_, servers, document) = try served(
+            capabilities: "{\"hoverProvider\": true, \"definitionProvider\": true}",
+            replies: "{\"textDocument/hover\": {\"result\": null}, \"textDocument/definition\": {\"exit\": 7}}"
+        )
+        try servers.waitForEvents(timeout: 10) { $0.contains { if case .server(_, _, .running, _) = $0 { true } else { false } } }
+        let server = try #require(servers.server(for: document)?.id)
+        var seen: [LanguageServers.Event] = []
+        let watching = servers.observe { seen.append(contentsOf: $0) }
+        defer { servers.stopObserving(watching) }
+        try servers.places(.definition, in: document, at: nil) { _ in }
+        try servers.waitForEvents(timeout: 10) { $0.contains { if case .server(_, _, .running, _) = $0 { true } else { false } } }
+        let why = seen.compactMap { if case let .server(id, _, .starting, message?) = $0, id == server { message } else { nil } }.first
+        #expect(why?.contains("status 7") == true, "said why, and that it is starting again")
+        #expect(!seen.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } })
+        #expect(servers.isServing(document))
+        #expect(servers.server(for: document)?.id == server)
+        let again = try answered(servers) { try servers.hover(in: document, at: nil, then: $0) }
+        #expect(try again.get() == nil)
+    }
+
+    @Test("A server that keeps dying is given up on, with why, and can be started again by hand")
     func dying() throws {
         let (project, servers, document) = try served(
-            capabilities: "{\"hoverProvider\": true}", replies: "{\"textDocument/hover\": {\"exit\": 7}}"
+            capabilities: "{\"hoverProvider\": true}", after: "{\"initialized\": [{\"exit\": 7}]}"
         )
         var seen: [LanguageServers.Event] = []
         let watching = servers.observe { seen.append(contentsOf: $0) }
@@ -602,7 +624,7 @@ struct LanguageServersTests {
     @Test("Listening stops when the last server has gone")
     func listeningStops() throws {
         let (_, servers, document) = try served(
-            capabilities: "{\"hoverProvider\": true}", replies: "{\"textDocument/hover\": {\"exit\": 7}}"
+            capabilities: "{\"hoverProvider\": true}", after: "{\"initialized\": [{\"exit\": 7}]}"
         )
         servers.listen(every: 0.01)
         defer { servers.stopListening() }

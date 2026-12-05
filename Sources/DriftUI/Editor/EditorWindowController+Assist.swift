@@ -276,7 +276,9 @@ extension EditorWindowController {
     /// Something was typed in `view`: a key, not a paste.
     func typed(_ text: String, in view: EditorView) {
         guard view === editor, text.count == 1, let key = text.first, servers.isServing(editorDocument) else { return }
-        if key == "(" || key == "," {
+        // The keys the server wants to hear of, or the usual ones.
+        let keys = AssistKeys(servers.server(for: editorDocument)?.triggers)
+        if keys.asksSignature(text, showing: assist.tip == .signature) {
             askSignature()
         } else if key == ")", assist.tip == .signature {
             closeTip()
@@ -285,8 +287,8 @@ extension EditorWindowController {
             // A list that is all of it only narrows, which the change
             // itself has done; one that is not is asked for again.
             if assist.completions == nil || assist.completions?.incomplete == true { askCompletion(trigger: nil) }
-        } else if key == "." {
-            askCompletion(trigger: ".")
+        } else if keys.asksCompletion(text) {
+            askCompletion(trigger: text)
         } else {
             closeCompletions()
         }

@@ -441,10 +441,10 @@ struct LanguageServerWindowTests {
 
     // MARK: What a server does
 
-    @Test("A server that dies says so in the status line")
+    @Test("A server that keeps dying, and is given up on, says so in the status line")
     func dying() throws {
         let folder = try ServedFolder(
-            script: "{\"capabilities\": {\"hoverProvider\": true}, \"stderr\": \"demo: cannot go on\", \"replies\": {\"textDocument/hover\": {\"exit\": 7}}}",
+            script: "{\"capabilities\": {\"hoverProvider\": true}, \"stderr\": \"demo: cannot go on\", \"after\": {\"initialized\": [{\"exit\": 7}]}}",
             files: ["a.demo": text]
         )
         let controller = try folder.window()

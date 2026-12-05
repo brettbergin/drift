@@ -22,3 +22,11 @@ fn main() {
     let lookup: HashMap<&str, f64> = HashMap::new();
     println!("{}", 3.14);
 }
+
+fn scale(value: usize, MAX_SIZE: usize) -> usize {
+    value * MAX_SIZE
+}
+
+fn limit() -> usize {
+    MAX_SIZE + 1
+}
