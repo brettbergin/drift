@@ -27,9 +27,11 @@ mod facts;
 mod graph;
 mod readers;
 
-pub use catalog::{Catalog, Project, Rule, names};
+pub use catalog::{Catalog, Defined, Project, Rule, names};
 pub use catalogs::Catalogs;
 pub use export::{markdown, sarif};
-pub use facts::{Call, Facts, Function, Place, Reader, Site, shown};
-pub use graph::{Bounds, End, File, Found, Hop, HopKind, Path, Resolved, paths};
+pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, shown};
+pub use graph::{
+    Bounds, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
+};
 pub use readers::Readers;

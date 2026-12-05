@@ -94,6 +94,7 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.fieldHeight),
             styleMask: [.borderless], backing: .buffered, defer: true
         )
+        TestWindows.keepOffScreen()
         super.init()
         panel.isOpaque = false
         panel.backgroundColor = .clear

@@ -43,10 +43,10 @@ struct FlowTests {
         try #require(found.paths.count == 1)
         let path = found.paths[0]
         #expect(path.title == "Flask request data to SQL execution")
-        #expect(path.summary == "1 hop, trust 0.60")
+        #expect(path.summary == "1 hop, trust 0.90")
         #expect(path.steps.map(\.place) == ["app.py:7", "app.py:8", "store/db.py:2"])
         #expect(path.steps.map(\.title) == ["Source: Flask request data", "Calls run_query", "Sink: SQL execution"])
-        #expect(path.steps.map(\.detail) == ["in search", "by name: the only function of that name", "in run_query"])
+        #expect(path.steps.map(\.detail) == ["in search", "by import: the function of that name in the file it is imported from", "in run_query"])
         #expect(path.steps.map(\.text) == ["q = request.args.get('q')", "return db.run_query(q)", "cursor.execute(q)"])
         #expect(path.source.kind == "request")
         #expect(path.source.at == Flow.Place(line: 6, column: 8, endLine: 6, endColumn: 20))
@@ -57,7 +57,7 @@ struct FlowTests {
         #expect(path.hops[0].from == "search")
         #expect(path.hops[0].toFile == "store/db.py")
         #expect(path.hops[0].toAt.start == TextPosition(line: 0, column: 4))
-        #expect(path.hops[0].resolved == Flow.Resolved(how: "name", candidates: 1, sameFile: false))
+        #expect(path.hops[0].resolved == Flow.Resolved(how: "import", candidates: 1, sameFile: nil))
     }
 
     @Test("The top of a file and a function with no name are told apart")
@@ -130,7 +130,7 @@ struct FlowTests {
         try folder.write("disable = [\"Code evaluation\"]\n", to: ".drift/flow.toml")
         let catalog = try open(folder).flowCatalog()
         #expect(catalog.problems == [])
-        #expect(catalog.languages.map(\.pack) == ["javascript", "python", "tsx", "typescript"])
+        #expect(catalog.languages.map(\.pack) == ["bash", "go", "javascript", "python", "rust", "tsx", "typescript"])
         let python = try #require(catalog.languages.first { $0.pack == "python" })
         #expect(python.family == "python")
         #expect(python.sinks.contains(Flow.Rule(name: "SQL execution", kind: "sql", framework: nil)))

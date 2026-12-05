@@ -77,7 +77,8 @@ fn token_role(kind: &str, modifiers: &[String]) -> Option<Role> {
         "variable" | "parameter" if modifiers.iter().any(|also| also == "readonly") => {
             Role::Constant
         }
-        "variable" | "parameter" => Role::Variable,
+        "variable" => Role::Variable,
+        "parameter" => Role::Parameter,
         "property" | "event" => Role::Property,
         "enumMember" => Role::Constant,
         "function" | "method" | "macro" => Role::Function,

@@ -3,9 +3,9 @@
 //! whatever it is called, and the same name outside the function is
 //! what it would have been anyway.
 //!
-//! drift paints a parameter as a variable, so these tell the two apart
-//! with names that, by their spelling alone, are something else: all
-//! capitals is a constant.
+//! A parameter has a role of its own. The names here are ones that, by
+//! their spelling alone, would be something else (all capitals is a
+//! constant), so that what is not the parameter shows as that.
 //!
 //! They need the packs' grammars built: `make grammars`.
 
@@ -42,8 +42,8 @@ def other():
     return LIMIT
 ";
     let spans = spans_of("python", source);
-    assert_eq!(nth(&spans, source, "LIMIT", 0), Role::Variable, "declared");
-    assert_eq!(nth(&spans, source, "LIMIT", 1), Role::Variable, "inner");
+    assert_eq!(nth(&spans, source, "LIMIT", 0), Role::Parameter, "declared");
+    assert_eq!(nth(&spans, source, "LIMIT", 1), Role::Parameter, "inner");
     assert_eq!(
         nth(&spans, source, "LIMIT", 2),
         Role::Constant,
@@ -63,7 +63,7 @@ g = lambda G_SEVEN: G_SEVEN
     for name in [
         "A_ONE", "B_TWO", "C_THREE", "D_FOUR", "E_FIVE", "F_SIX", "G_SEVEN",
     ] {
-        assert_eq!(nth(&spans, source, name, 1), Role::Variable, "{name}");
+        assert_eq!(nth(&spans, source, name, 1), Role::Parameter, "{name}");
     }
 }
 
@@ -82,7 +82,7 @@ fn a_stretch_colored_alone_knows_a_parameter_declared_above_it() {
     // Only the last lines, as a screen scrolled to the bottom asks.
     let from = source.find("    return LIMIT").unwrap();
     let spans = syntax.highlight(&rope, from..rope.len_bytes(), &mut languages);
-    assert_eq!(nth(&spans, &source, "LIMIT", 1), Role::Variable);
+    assert_eq!(nth(&spans, &source, "LIMIT", 1), Role::Parameter);
     assert_eq!(nth(&spans, &source, "LIMIT", 2), Role::Constant);
 }
 
@@ -100,10 +100,10 @@ console.log(LIMIT);
 ";
     let spans = spans_of("javascript", source);
     assert_eq!(nth(&spans, source, "LIMIT", 0), Role::Constant);
-    assert_eq!(nth(&spans, source, "LIMIT", 2), Role::Variable, "arrow");
+    assert_eq!(nth(&spans, source, "LIMIT", 2), Role::Parameter, "arrow");
     assert_eq!(
         nth(&spans, source, "LIMIT", 4),
-        Role::Variable,
+        Role::Parameter,
         "in a block"
     );
     assert_eq!(nth(&spans, source, "LIMIT", 5), Role::Constant, "global");
@@ -119,7 +119,7 @@ function load(require) {
 const fs = require;
 ";
     let spans = spans_of("javascript", source);
-    assert_eq!(nth(&spans, source, "require", 1), Role::Variable);
+    assert_eq!(nth(&spans, source, "require", 1), Role::Parameter);
     assert_eq!(nth(&spans, source, "require", 2), Role::Function);
 }
 
@@ -135,12 +135,12 @@ const n = LIMIT;
         let spans = spans_of(language, source);
         assert_eq!(
             nth(&spans, source, "LIMIT", 1),
-            Role::Variable,
+            Role::Parameter,
             "{language}"
         );
         assert_eq!(
             nth(&spans, source, "OTHER", 1),
-            Role::Variable,
+            Role::Parameter,
             "{language}"
         );
         assert_eq!(
@@ -166,17 +166,17 @@ fn h() -> u32 {
     let spans = spans_of("rust", source);
     assert_eq!(
         nth(&spans, source, "LIMIT", 1),
-        Role::Variable,
+        Role::Parameter,
         "in a closure"
     );
     assert_eq!(
         nth(&spans, source, "STEP", 1),
-        Role::Variable,
+        Role::Parameter,
         "closure's own"
     );
     assert_eq!(
         nth(&spans, source, "LIMIT", 2),
-        Role::Variable,
+        Role::Parameter,
         "an argument"
     );
     assert_eq!(nth(&spans, source, "LIMIT", 3), Role::Constant, "elsewhere");

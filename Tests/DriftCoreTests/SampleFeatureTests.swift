@@ -56,7 +56,7 @@ struct SampleFeatureTests {
         #expect(FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("todo-list.py").path), "it can be run as it is")
         let tested = try run("python3", ["-m", "unittest", "test_todo_list.py"], in: folder)
         #expect(tested.status == 0, "\(tested.said)")
-        #expect(tested.said.contains("Ran 8 tests"), "\(tested.said)")
+        #expect(tested.said.contains("Ran 13 tests"), "\(tested.said)")
     }
 
     @Test("make feature makes one where it is told to, and says how to ask when it is given no name")
@@ -246,5 +246,86 @@ struct ControlCommandLineTests {
             #expect(wrong.status == 64, "\(words)")
             #expect(wrong.complaint.contains("usage: drift ctl"), "\(words)")
         }
+    }
+}
+
+extension SampleFeatureTests {
+    @Test("The feature it makes shows its items as a tree and a table, adds one from its form, says how many are left, marks a saved file, and goes by its settings")
+    func everythingElse() throws {
+        let outside = try Outside()
+        #expect(try run("bash", ["Scripts/feature.sh", "todo-list", outside.url.path]).status == 0)
+        let drift = try ListeningDrift()
+        // Its settings: what its feature.toml declares, with what a
+        // settings file gives in their place.
+        let found = FeatureFolder(directory: outside.url).programs()
+        #expect(found.problems.isEmpty, "\(found.problems)")
+        #expect(found.programs.map(\.id) == ["todo-list"])
+        let file = TOMLDocument.parse("[features.todo-list]\nitem = \"Task\"\n")
+        let resolved = FeatureSettings.resolve(programs: found.programs, file: file)
+        #expect(resolved.problems.isEmpty, "\(resolved.problems)")
+        #expect(resolved.settings == ["todo-list": ["item": .string("Task"), "mark_saved": .bool(true)]])
+        drift.onQueue { drift.server.setFeatureSettings(resolved.settings) }
+
+        let runner = FeatureRunner(
+            programs: found.programs, socket: drift.path, environment: ProcessInfo.processInfo.environment, queue: DispatchQueue(label: "features")
+        )
+        runner.start()
+        defer { runner.stop() }
+        let features = drift.server.features
+        drift.wait("its panels") { features.panels.map(\.id) == ["todo-list.list", "todo-list.new", "todo-list.table", "todo-list.tree"] }
+        #expect(drift.onQueue { features.panels.map(\.kind) } == [.list, .form, .table, .tree])
+        drift.wait("its form") { features.panel("todo-list.new")?.fields.map(\.id) == ["title", "done"] }
+        #expect(drift.onQueue { features.panel("todo-list.new")?.submit } == "Add")
+
+        // Its command names the item as its settings say, and the
+        // status item counts it.
+        #expect(drift.onQueue { drift.server.invoke("todo-list.add") })
+        drift.wait("an item, named as the settings say") { features.panel("todo-list.list")?.items.map(\.title) == ["Task 1"] }
+        drift.wait("its status item") { features.statuses.map(\.text) == ["1 to do"] }
+
+        // Its form is submitted: an item with what was typed, done.
+        #expect(drift.onQueue { drift.server.submit(["title": .string("Write it down"), "done": .bool(true)], in: "todo-list.new") })
+        drift.wait("the form's item") { features.panel("todo-list.list")?.items.map(\.title) == ["Task 1", "Write it down"] }
+        drift.wait("the table") {
+            features.panel("todo-list.table")?.items.map(\.cells) == [["Task 1", "to do"], ["Write it down", "done"]]
+        }
+        #expect(drift.onQueue { features.panel("todo-list.table")?.columns } == ["Item", "State"])
+        drift.wait("the tree") {
+            let tree = features.panel("todo-list.tree")?.items ?? []
+            return tree.map(\.title) == ["To do", "Done"] && tree.map { $0.children.map(\.title) } == [["Task 1"], ["Write it down"]]
+        }
+        #expect(drift.onQueue { features.statuses.map(\.text) } == ["1 to do"])
+
+        // A file is saved: its first line is marked, until its item is
+        // chosen, which marks it done.
+        let client = try drift.client()
+        let made = try client.ask("doc.new", ["text": "one\ntwo\n"])
+        let doc = try #require((made["result"] as? [String: Any])?["id"] as? Int)
+        func marks() throws -> [[String: Any]] {
+            (try client.ask("marks.list", ["doc": doc])["result"] as? [String: Any])?["marks"] as? [[String: Any]] ?? []
+        }
+        func waitForMarks(_ count: Int, _ what: String) throws {
+            let deadline = Date().addingTimeInterval(30)
+            while try marks().count != count, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+            #expect(try marks().count == count, "\(what)")
+        }
+        drift.onQueue { drift.server.documentSaved(UInt64(doc), path: "/code/app/app.py") }
+        try waitForMarks(1, "the saved file's mark")
+        let mark = try #require(try marks().first)
+        #expect(mark["owner"] as? String == "todo-list")
+        #expect(mark["line"] as? Int == 0)
+        #expect(mark["color"] as? String == "yellow")
+        #expect((mark["note"] as? String)?.contains("look this over") == true)
+        #expect(drift.onQueue { drift.server.choose("2", in: "todo-list.table") })
+        try waitForMarks(0, "the mark going when its item is done")
+
+        // Its settings change while it runs: it is told, and goes by them.
+        drift.onQueue { drift.server.setFeatureSettings(["todo-list": ["item": .string("Chore"), "mark_saved": .bool(false)]]) }
+        #expect(drift.onQueue { drift.server.invoke("todo-list.add") })
+        drift.wait("an item, named as the settings say now") { features.panel("todo-list.list")?.items.last?.title == "Chore 4" }
+
+        // It stops: its status item goes with the rest.
+        runner.stop()
+        drift.wait("what it added going") { features.panels.isEmpty && features.statuses.isEmpty }
     }
 }

@@ -71,3 +71,19 @@ typeCheckingMode = "strict"
   someone else's folder does not choose what is run on your machine.
 - These are not in the table above: they have no value of their own
   without the file.
+
+## A feature's settings
+
+A feature that declares settings ([extending.md](extending.md)) has
+them changed here, in a table named for it:
+
+```toml
+[features.todo]
+item = "Task"
+mark_saved = false
+```
+
+What it may hold is the feature's to say, in its `feature.toml`. A
+value that is not the kind of thing the feature's own is, and a name
+the feature does not declare, is left out and said in the log. The
+feature is told as soon as the file is saved.

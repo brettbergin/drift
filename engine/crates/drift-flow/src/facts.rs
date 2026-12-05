@@ -8,7 +8,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::Serialize;
 
-use crate::{Catalog, Rule, names};
+use crate::{Catalog, Defined, Rule, names};
 
 /// Where something is in a file. Lines count from 0, and columns are in
 /// UTF-16 units, as an editor counts them.
@@ -47,6 +47,17 @@ pub struct Call {
     pub at: Place,
 }
 
+/// A name a file takes from another, or from a library.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Import {
+    /// What the file calls it: `run`, `db`, `pkg.db`.
+    pub local: String,
+    /// The module it is from, as written: `pkg.db`, `.db`, `./db`.
+    pub module: String,
+    /// The name it has there. None if it is the module itself.
+    pub name: Option<String>,
+}
+
 /// A place that is a source or a sink.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Site {
@@ -62,6 +73,10 @@ pub struct Site {
     /// The line it starts on, to show: without the space the line
     /// starts with, and cut short if it is long.
     pub text: String,
+    /// The function a call has to be to for this to be one, if the
+    /// rule is tied to one ([`crate::Rule::defined`]). A look keeps the
+    /// place only where the call is worked out to be to it.
+    pub defined: Option<Defined>,
 }
 
 /// What a catalog finds in one file. Everything is in the order of the
@@ -72,6 +87,8 @@ pub struct Facts {
     pub functions: Vec<Function>,
     /// Its calls.
     pub calls: Vec<Call>,
+    /// What it imports.
+    pub imports: Vec<Import>,
     /// The places data comes in.
     pub sources: Vec<Site>,
     /// The places it must not reach.
@@ -99,6 +116,15 @@ struct Calls {
     callee: usize,
 }
 
+/// The query that finds imports, and which of its captures is the
+/// module, the name taken from it, and the name it is known by.
+struct Imports {
+    pattern: Pattern,
+    module: usize,
+    name: Option<usize>,
+    local: Option<usize>,
+}
+
 /// A rule, ready: its query read, and which of the query's captures is
 /// the place.
 struct Finder {
@@ -110,6 +136,7 @@ struct Finder {
 pub struct Reader {
     functions: Option<Functions>,
     calls: Option<Calls>,
+    imports: Option<Imports>,
     sources: Vec<Finder>,
     sinks: Vec<Finder>,
 }
@@ -237,12 +264,27 @@ impl Reader {
                 }
             }
         });
+        let imports = catalog.imports.as_deref().and_then(|source| {
+            match pattern(language, source, &["module"]) {
+                Ok((pattern, captures)) => Some(Imports {
+                    module: captures[0],
+                    name: pattern.capture("name"),
+                    local: pattern.capture("local"),
+                    pattern,
+                }),
+                Err(why) => {
+                    problems.push(format!("imports: {why}"));
+                    None
+                }
+            }
+        });
         let sources = finders(language, "source", &catalog.sources, &mut problems);
         let sinks = finders(language, "sink", &catalog.sinks, &mut problems);
         (
             Self {
                 functions,
                 calls,
+                imports,
                 sources,
                 sinks,
             },
@@ -266,6 +308,7 @@ impl Reader {
                     bytes,
                     at,
                     text: line_shown(text, at.line),
+                    defined: finder.rule.defined.clone(),
                 };
                 let mut places: Vec<Site> = Vec::new();
                 if let Some((pattern, capture)) = &finder.query {
@@ -303,6 +346,7 @@ impl Reader {
         Facts {
             functions,
             calls,
+            imports: self.imports(syntax, text),
             sources,
             sinks,
         }
@@ -335,6 +379,41 @@ impl Reader {
         }
         found.sort_by_key(|function| (function.bytes.start, Reverse(function.bytes.end)));
         found
+    }
+
+    fn imports(&self, syntax: &Syntax, text: &Rope) -> Vec<Import> {
+        let Some(imports) = &self.imports else {
+            return Vec::new();
+        };
+        let mut found: Vec<(usize, Import)> = Vec::new();
+        for matched in syntax.find(&imports.pattern, text) {
+            let Some(module) = matched.get(imports.module) else {
+                continue;
+            };
+            let written = |capture: Option<usize>| {
+                capture
+                    .and_then(|capture| matched.get(capture))
+                    .map(|bytes| (bytes.start, text.slice_to_string(bytes)))
+            };
+            let name = written(imports.name);
+            // Known by its own name, or the module's, if by no other.
+            let Some((at, local)) = written(imports.local)
+                .or_else(|| name.clone())
+                .or_else(|| Some((module.start, text.slice_to_string(module.clone()))))
+            else {
+                continue;
+            };
+            let import = Import {
+                local,
+                module: text.slice_to_string(module),
+                name: name.map(|(_, name)| name),
+            };
+            if !found.iter().any(|(_, had)| *had == import) {
+                found.push((at, import));
+            }
+        }
+        found.sort_by_key(|(at, _)| *at);
+        found.into_iter().map(|(_, import)| import).collect()
     }
 
     fn calls(&self, syntax: &Syntax, text: &Rope) -> Vec<Call> {

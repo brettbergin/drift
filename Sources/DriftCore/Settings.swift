@@ -133,6 +133,10 @@ public struct Settings: Equatable, Sendable {
                         line: entry.line, message: "a server has command and settings: there is no \(path)"
                     ))
                 }
+            case let path where path.hasPrefix("features.") && path.dropFirst("features.".count).contains("."):
+                // A feature's own setting (`[features.<id>]`): its
+                // feature.toml says what it may be (`FeatureSettings`).
+                break
             default:
                 problems.append(Diagnostic(line: entry.line, message: "there is no setting named \(entry.path)"))
             }
