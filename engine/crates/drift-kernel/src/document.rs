@@ -96,6 +96,9 @@ pub struct Document {
     /// The line each mark was on when the revision was last worked out,
     /// in the order of the marks.
     pub marks_lines: Vec<usize>,
+    /// The buffer's revision when those lines were worked out: while
+    /// it is still that, they are not worked out again.
+    pub marks_seen_at: Option<u64>,
 }
 
 /// `base` with `over` laid on top: where the two disagree about a
@@ -184,6 +187,7 @@ impl Document {
             marks: Vec::new(),
             marks_revision: 0,
             marks_lines: Vec::new(),
+            marks_seen_at: None,
         }
     }
 

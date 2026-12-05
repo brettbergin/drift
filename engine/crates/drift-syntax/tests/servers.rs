@@ -64,11 +64,13 @@ command = ["pylsp"]
                 name: "pyright".to_string(),
                 command: vec!["pyright-langserver".to_string(), "--stdio".to_string()],
                 install: Some("npm install -g pyright".to_string()),
+                settings: serde_json::Value::Null,
             },
             Server {
                 name: "pylsp".to_string(),
                 command: vec!["pylsp".to_string()],
                 install: None,
+                settings: serde_json::Value::Null,
             },
         ]
     );
@@ -196,4 +198,34 @@ fn a_pack_no_file_is_in_by_itself_names_no_server() {
             pack.name
         );
     }
+}
+
+#[test]
+fn a_pack_keeps_settings_for_a_server() {
+    let (packs, problems) = one_pack(
+        "python",
+        r#"
+name = "python"
+title = "Python"
+
+[[lsp.servers]]
+name = "pyright"
+command = ["pyright-langserver", "--stdio"]
+
+[lsp.servers.settings.python.analysis]
+typeCheckingMode = "strict"
+extraPaths = ["src"]
+
+[[lsp.servers]]
+name = "pylsp"
+command = ["pylsp"]
+"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let pack = packs.pack("python").expect("the pack loads");
+    assert_eq!(
+        pack.lsp.servers[0].settings,
+        serde_json::json!({"python": {"analysis": {"typeCheckingMode": "strict", "extraPaths": ["src"]}}})
+    );
+    assert!(pack.lsp.servers[1].settings.is_null());
 }

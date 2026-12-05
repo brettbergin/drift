@@ -116,7 +116,16 @@ install = "npm install -g pyright"
 name = "pylsp"
 command = ["pylsp"]
 install = "pip install python-lsp-server"
+
+[lsp.servers.settings.pylsp.plugins.pycodestyle]   # optional: settings
+enabled = false                                    # for the server above
 ```
+
+A server's `settings` are given to it as its options when it starts
+(`initializationOptions`), and when it asks for its configuration it is
+answered from them by section: `pylsp.plugins` is the table under
+`pylsp` and then `plugins`, no section is all of them, and a section
+that is not there is answered with nothing.
 
 The program is looked for in the project (`node_modules/.bin`,
 `.venv/bin`, `venv/bin`) and then on your shell's search path. Given

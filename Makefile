@@ -90,6 +90,7 @@ bench:
 	@# once, under build/bench/flow). Needs the grammars: make grammars.
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-kernel --example flow-budget
 	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-buffer --example load-budget
+	$(CARGO) run $(CARGO_FLAGS) --release --quiet -p drift-git --example log-budget
 
 # What drift has reported to the system log lately: each start, and
 # anything that went wrong. `make logs MINUTES=60` for the last hour.
