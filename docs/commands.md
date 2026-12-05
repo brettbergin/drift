@@ -1,0 +1,2182 @@
+# The engine's commands
+
+What each command of the engine takes and gives. This file is written
+by the engine from the same descriptions `commands.describe` answers
+with (`drift ctl commands.describe`), and a test fails when the two
+differ: do not edit it by hand. To write it again:
+
+```
+DRIFT_WRITE_DOCS=1 cargo test --manifest-path engine/Cargo.toml -p drift-kernel --test describe
+```
+
+How to send one is in [extending.md](extending.md), with the commands
+that are the shell's (`app.*`, `feature.*`, `panel.*`). There too is
+what **Access** means for a feature: what it must be allowed in order
+to send the command. **Changes** is what drift's windows take in
+again after a program outside drift has sent it.
+
+Numbers that are places count from 0. A `line` and a `column` are a
+line and a UTF-16 column in it; a `start` and an `end` are UTF-16
+offsets into the whole text.
+
+## commands
+
+### `commands.describe`
+
+Describe Commands: What each command takes and gives, as data: every command, or the one named.
+
+- Access: `always`
+- Changes: nothing
+- Gives: `{commands}`: each a `name`, a `title`, what it is `about`, the `access` it needs, what it `changes`, its `params` (each a `name`, a `type`, whether it is `required`, what it is `about`, and where they apply `one_of`, `items` and `fields`), and its `result` in words.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `command` | string |  | The one command to describe. Every command when left out. |
+
+### `commands.list`
+
+List Commands: Every command the engine has, by name, with its title.
+
+- Access: `read`
+- Changes: nothing
+- Gives: A list of `{name, title}`, in order of name.
+- Takes: nothing
+
+## cursor
+
+### `cursor.add`
+
+Add Cursor: Adds a cursor at a place, beside the ones the view has.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number | yes | The line, from 0. |
+| `column` | number | yes | The column, in UTF-16 units from 0. |
+| `extend` | boolean |  | Whether what is selected grows to there, as with Shift held. |
+
+### `cursor.add_vertically`
+
+Add Cursor Above or Below: Adds a cursor on the line above or below each cursor.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `direction` | number | yes | Below for a number above 0, above for one below it. |
+
+### `cursor.keep_primary`
+
+Keep Only the Main Cursor: Lets go of every cursor but the main one.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `cursor.list`
+
+List Cursors: Every cursor of a view, in the order of the text: where each is anchored, where its caret is, and which one the view follows.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{primary, cursors}`: each cursor an `anchor` and a `head`, each of those a `line` and a `column`; and which of them the view follows.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `cursor.matching_bracket`
+
+Go to Matching Bracket: Each cursor that is by a bracket goes to just before that bracket's partner, and lets go of what it had selected.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `cursor.move`
+
+Move Cursor: Moves every cursor of a view: by a character, a word, a line, a page, or to an end.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `motion` | string | yes | Where the cursors go. One of `left`, `right`, `word_left`, `word_right`, `line_start`, `line_end`, `up`, `down`, `page_up`, `page_down`, `document_start`, `document_end`. |
+| `extend` | boolean |  | Whether what is selected grows to there, as with Shift held. |
+| `lines` | number |  | For `page_up` and `page_down`: how many lines a page is. |
+
+### `cursor.select_all`
+
+Select All: Selects the whole text.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `cursor.select_line`
+
+Select Line: Selects the whole line a place is on.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number | yes | The line, from 0. |
+| `column` | number | yes | The column, in UTF-16 units from 0. |
+| `extend` | boolean |  | Whether what is selected grows to there, as with Shift held. |
+
+### `cursor.select_next_occurrence`
+
+Select Next Occurrence: Selects the word at the main cursor; or, with something selected, adds a cursor at the next place that text is.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `cursor.select_word`
+
+Select Word: Selects the word at a place.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number | yes | The line, from 0. |
+| `column` | number | yes | The column, in UTF-16 units from 0. |
+| `extend` | boolean |  | Whether what is selected grows to there, as with Shift held. |
+
+### `cursor.set`
+
+Set Cursor: Puts the one cursor at a place; or, extending, selects from where it was to there.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number | yes | The line, from 0. |
+| `column` | number | yes | The column, in UTF-16 units from 0. |
+| `extend` | boolean |  | Whether what is selected grows to there, as with Shift held. |
+
+### `cursor.set_all`
+
+Set Every Cursor: Puts every cursor of a view where the caller says, in place of the cursors it had. They may come in any order; ones that overlap become one.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `cursors` | array of object | yes | The cursors, each an `anchor` and a `head`, as `cursor.list` gives them. |
+| `cursors.anchor` | object | yes | Where the selection starts: a `line` and a `column`. |
+| `cursors.anchor.line` | number | yes | The line, from 0. |
+| `cursors.anchor.column` | number | yes | The column, in UTF-16 units from 0. |
+| `cursors.head` | object | yes | Where the caret is: a `line` and a `column`. |
+| `cursors.head.line` | number | yes | The line, from 0. |
+| `cursors.head.column` | number | yes | The column, in UTF-16 units from 0. |
+| `primary` | number |  | Which of `cursors` the view follows. |
+
+### `cursor.set_range`
+
+Set Selection: Selects a range of the text, and nothing else.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `start` | number | yes | Where the range starts, as a UTF-16 offset into the whole text. |
+| `end` | number | yes | Where the range ends, as a UTF-16 offset into the whole text. |
+
+## doc
+
+### `doc.close`
+
+Close Document: Closes a document and its views. What was not saved is gone: it is the caller's to ask first.
+
+- Access: `edit`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `doc.info`
+
+Document Information: Everything about a document that is shown around its text.
+
+- Access: `read`
+- Changes: nothing
+- Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `doc.new`
+
+New Document: A new document with no file, in the engine and in no window. Given `text`, it starts with that text, which counts as unsaved. Given `like`, it is in the language a file of that name would be.
+
+- Access: `edit`
+- Changes: nothing
+- Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `text` | string |  | Text for the document to start with. |
+| `like` | string |  | The name of a file the text is to be taken as the text of, for its language: a path or just a name. The document still has no file. |
+
+### `doc.open`
+
+Open File: Opens a file as a document in the engine. It is in no window: `app.open` is what shows a file to a person.
+
+- Access: `files`
+- Changes: nothing
+- Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `path` | string | yes | The file to open, by its path. |
+
+### `doc.reload`
+
+Reload from Disk: Reads a document's file again, in place of its text.
+
+- Access: `files`
+- Changes: document
+- Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `doc.save`
+
+Save: Writes a document to its file, or to another, which becomes its file.
+
+- Access: `files`
+- Changes: document
+- Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `path` | string |  | Where to save it. Left out, the file it has. |
+
+### `doc.selected_text`
+
+Selected Text: The text each cursor of a view has selected.
+
+- Access: `read`
+- Changes: nothing
+- Gives: A list of strings, one for each cursor in the order of the text.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `doc.set_language`
+
+Set Language: Puts a document in a language whatever its file is called, or with no language named, back to what its file says.
+
+- Access: `edit`
+- Changes: document
+- Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `language` | string |  | The language, by its pack's name. Left out, the language its file's name says. |
+
+### `doc.text`
+
+Text in Range: The text of a range of a document.
+
+- Access: `read`
+- Changes: nothing
+- Gives: The text, a string.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `start` | number | yes | Where the range starts, as a UTF-16 offset into the whole text. |
+| `end` | number | yes | Where the range ends, as a UTF-16 offset into the whole text. |
+
+## edit
+
+### `edit.begin_group`
+
+Begin Undo Group: Starts a run of edits that one undo takes back together.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `edit.delete`
+
+Delete: Deletes what each cursor has selected; or, with nothing selected, a character, a word, or to an end of the line.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `what` | string | yes | How much to delete, from each cursor. One of `backward`, `forward`, `word_backward`, `word_forward`, `to_line_start`, `to_line_end`. |
+
+### `edit.delete_to`
+
+Delete to a Place: Deletes from each caret to the place named for it: what the shell does for the start or end of a row of a wrapped line.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `to` | array of object | yes | Where each cursor's deletion stops, in the order of `cursor.list`. |
+| `to.line` | number | yes | The line, from 0. |
+| `to.column` | number | yes | The column, in UTF-16 units from 0. |
+| `direction` | string | yes | Which way a caret already at its place deletes a character. One of `backward`, `forward`. |
+
+### `edit.end_group`
+
+End Undo Group: Ends a run of edits that one undo takes back together.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `edit.indent`
+
+Indent: Indents the lines the cursors are on by a level.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `edit.insert`
+
+Insert Text: Types text at every cursor.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `text` | string | yes | What to put at every cursor, in place of what each has selected. |
+
+### `edit.newline`
+
+New Line: Return: a new line under the one each cursor left, indented as the document's language would have it.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `edit.outdent`
+
+Outdent: Takes a level of indentation off the lines the cursors are on.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `edit.paste`
+
+Paste: Pastes text at every cursor.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `text` | string | yes | What to paste. Text of as many lines as there are cursors goes a line to each. |
+
+### `edit.redo`
+
+Redo: Does again the last change that was undone.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `edit.replace`
+
+Replace Range: Puts text in place of a range of a document, wherever the cursors are.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `start` | number | yes | Where the range starts, as a UTF-16 offset into the whole text. |
+| `end` | number | yes | Where the range ends, as a UTF-16 offset into the whole text. |
+| `text` | string | yes | What to put in place of the range. |
+
+### `edit.toggle_comment`
+
+Toggle Comment: Comments out the lines the cursors are on, or brings them back, in the way the document's language writes a comment. Text in no language has no comment to toggle.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `edit.undo`
+
+Undo: Takes back the last change.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+## find
+
+### `find.next`
+
+Find Next: Selects the next match of a pattern in a document, after the selection or before it, going round at the ends.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds. And whether a match was `found`, whether looking went round an end (`wrapped`), the `count` of matches, and the `index` of the one selected, from 1.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `pattern` | string | yes | What to look for. |
+| `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
+| `case_sensitive` | boolean |  | Whether capitals matter. |
+| `whole_word` | boolean |  | Whether only whole words match. |
+| `backward` | boolean |  | Toward the start of the text. |
+| `incremental` | boolean |  | Whether the pattern is still being typed: the match is looked for from where the selection starts, so that it stays put while it grows, and not from where it ends. |
+| `within` | boolean |  | Only in what the find is kept to (`find.within`). |
+
+### `find.replace`
+
+Replace: Replaces the selected match with something else and selects the next one; or, with `all`, replaces every match in the document in one step. With no match selected it only finds the next.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds. And how many were `replaced`, with what `find.next` says of the match selected next.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `pattern` | string | yes | What to look for. |
+| `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
+| `case_sensitive` | boolean |  | Whether capitals matter. |
+| `whole_word` | boolean |  | Whether only whole words match. |
+| `replacement` | string | yes | What to put in place of each match. |
+| `all` | boolean |  | Every match in the document, in one step to undo. |
+| `within` | boolean |  | Only in what the find is kept to (`find.within`). |
+
+### `find.within`
+
+Find in Selection: Keeps the finds in a document to what is selected through one of its views, from now on and through the edits to come; or lets go of that.
+
+- Access: `edit`
+- Changes: document
+- Gives: `{stretches}`: how many stretches of text the finds are kept to.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `keep` | boolean | yes | Keep finds to what is selected now; or, false, let go of that. |
+
+## flow
+
+### `flow.cancel`
+
+Stop Looking for Flows: Calls a look off and forgets it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `flow` | number | yes | The look, by the number `flow.start` gave it. |
+
+### `flow.catalog`
+
+What Flow Looks For: What is looked for in a folder: for each language that has a catalog, its sources and sinks, with the folder's own rules over the pack's.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{languages, problems}`: for each language its `sources` and `sinks`, and what is wrong with the folder's own rules.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `flow.export`
+
+Write Out Flows: What a look found, written out.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{text}`: the report, as Markdown or as SARIF.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `flow` | number | yes | The look, by the number `flow.start` gave it. |
+| `format` | string | yes | `markdown` or `sarif`. |
+
+### `flow.mark`
+
+Mark a Name as a Source or a Sink: Adds a rule to a folder's own that makes calls of a name sources, or sinks.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{path, changed}`: the rules file, and whether it was changed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The name whose calls are to be sources, or sinks. |
+| `as` | string | yes | `source` or `sink`. |
+
+### `flow.poll`
+
+Flows Found So Far: How a look is getting on; and, once it is done, what it found.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, the `paths` found, whether they were `truncated`, and `problems`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `flow` | number | yes | The look, by the number `flow.start` gave it. |
+
+### `flow.start`
+
+Look for Flows in a Folder: Sets a look through a folder going. Whatever look that folder had is called off.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{flow, listing}`: the look's number, and whether the folder was still being listed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `depth` | number |  | The most hops a path may have. |
+| `returns` | number |  | The most of them that may go back to a caller. |
+| `each` | number |  | The most paths kept from one source to one sink. |
+| `limit` | number |  | The most paths kept in all. |
+
+### `flow.wait`
+
+Wait for Flows: Does not answer until a look is over. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `flow` | number | yes | The look, by the number `flow.start` gave it. |
+
+## fold
+
+### `fold.all`
+
+Fold All: Folds everything that can be, at every depth: opening one fold then shows the folds inside it.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors. |
+
+### `fold.at`
+
+Fold: Folds what a line starts, or the innermost thing it is in; or, if that is folded already, the innermost thing around it that is not.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors. |
+
+### `fold.none`
+
+Unfold All: Shows every line.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors. |
+
+### `fold.open`
+
+Unfold: Shows what is folded under a line; or, for a line that is itself folded away, shows it.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | The line to fold or unfold at, from 0. Left out, it is the line of each of the view's cursors. |
+
+### `fold.toggle`
+
+Fold or Unfold: What a click in a line's margin does: unfolds what is folded under the line, or else folds what the line starts.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number | yes | The line clicked beside, from 0. |
+
+## git
+
+### `git.blame`
+
+Blame: Which commit each line of a file is from.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{lines}`: for each line, the commit it is from.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `doc` | number |  | The open document to lay to commits as it is now, saved or not, in place of the file as it is on disk. |
+
+### `git.branch_create`
+
+New Branch: Makes a branch, and checks it out if asked.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The branch's name. |
+| `base` | string |  | The commit or branch to start a new branch from. |
+| `switch` | boolean |  | Check a new branch out once it is made. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.branch_delete`
+
+Delete Branch: Deletes a branch. Asks first if it has commits that are nowhere else.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The branch's name. |
+| `base` | string |  | The commit or branch to start a new branch from. |
+| `switch` | boolean |  | Check a new branch out once it is made. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.branch_rename`
+
+Rename Branch: Gives a branch another name.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `from` | string | yes | What the branch is called now. |
+| `to` | string | yes | What it is to be called. |
+
+### `git.branches`
+
+List Branches: The branches, local and remote.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{branches}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.commit`
+
+Commit: Commits what is staged. Its answer is the commit. Amending with an empty message keeps the message the last commit had.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the commit that was made.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `message` | string | yes | The commit's message. |
+| `amend` | boolean |  | Put it in place of the last commit. |
+
+### `git.configure`
+
+Say Where git Is: Says where git is, or is to be looked for.
+
+- Access: `run`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `path` | array of string |  | The folders to look for git in, before the search path. |
+| `program` | string |  | The program to run, wherever it is. |
+| `env` | object |  | What every run of git is also told. For tests, which keep a person's own settings out of what they make. |
+
+### `git.diff`
+
+Changes to a File: The changes to a file: what is not staged, what is, or what a commit did.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the file's hunks, each with its lines.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `staged` | boolean |  | What is staged, rather than what is not. |
+| `commit` | string |  | What this commit did to the file, rather than what has changed since the last. |
+| `from` | string |  | What the file was called before the commit, if it renamed it. |
+
+### `git.discard`
+
+Discard Changes: Throws away what is not staged of some files. Asks first.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `paths` | array of string | yes | The files, by their paths from the repository's root. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.discard_hunk`
+
+Discard a Change: Throws away one hunk of what is not staged of a file. Asks first.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `hunk` | number | yes | Which hunk of the file's changes, from 0. |
+| `lines` | array of number |  | Which lines of the hunk, counting every one of its lines from 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.discard_lines`
+
+Discard Lines: Throws away some lines of a hunk of what is not staged of a file. Asks first.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `hunk` | number | yes | Which hunk of the file's changes, from 0. |
+| `lines` | array of number |  | Which lines of the hunk, counting every one of its lines from 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.fetch`
+
+Fetch: Fetches from the remote.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.lines`
+
+Changed Lines: The runs of an open document's lines that are not as the index has them, as last compared; and whether that was of the text as it is now. Answers at once.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{tracked, current, changes}`: whether the document is tracked, whether the comparison is of the text as it is now, and the runs of changed lines.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number | yes | The open document, by its number. |
+
+### `git.log`
+
+Log: The log, and where each of its commits goes in a drawing of it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{graph, commits}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `count` | number |  | How many to give at most. |
+| `skip` | number |  | How many of the newest to pass over. |
+| `all` | boolean |  | Of every branch, not only the one checked out. |
+| `path` | string |  | Only the commits that changed this file. |
+
+### `git.poll`
+
+What git Has Said: What has happened since events were last asked for: answers, and repositories that may have changed. An event is handed over once: a program that asks takes them from the window that would have.
+
+- Access: `read`
+- Changes: everything
+- Gives: `{events, busy}`: each event an answer (`type: "answer"`, `request`, and `result` or `error`) or a change (`type: "changed"`, `workspace`); and whether a comparison is still going on.
+- Takes: nothing
+
+### `git.pull`
+
+Pull: Pulls the branch that is checked out.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.push`
+
+Push: Pushes the branch that is checked out. Asks first if told to overwrite.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `force` | boolean |  | Overwrite what the remote has, if it is still what was last seen there. There is no overwriting without that check. |
+| `set_upstream` | boolean |  | Push to a branch of the same name, and follow it. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.reflog`
+
+Where the Checkout Has Been: Where the checkout has been, newest first.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{entries}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `count` | number |  | How many to give at most. |
+
+### `git.resolve`
+
+Take One Side of a Conflict: Settles a conflict by taking one side of it whole. Asks first.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file in conflict, by its path from the repository's root. |
+| `side` | string | yes | `ours` or `theirs`. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.show`
+
+Show a Commit: A commit: itself as the log lists it, its whole message, and the files it changed.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the commit, its whole message, and the files it changed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `commit` | string | yes | The commit, by its hash or any name git knows it by. |
+
+### `git.stage`
+
+Stage: Stages files.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `paths` | array of string | yes | The files, by their paths from the repository's root. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.stage_all`
+
+Stage Everything: Stages everything that has changed.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.stage_hunk`
+
+Stage a Change: Stages one hunk of a file's changes.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `hunk` | number | yes | Which hunk of the file's changes, from 0. |
+| `lines` | array of number |  | Which lines of the hunk, counting every one of its lines from 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.stage_lines`
+
+Stage Lines: Stages some lines of a hunk.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `hunk` | number | yes | Which hunk of the file's changes, from 0. |
+| `lines` | array of number |  | Which lines of the hunk, counting every one of its lines from 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.stash`
+
+Stash: Puts away what has changed. Says whether there was anything.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{stashed}`: whether there was anything to put away.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `message` | string |  | What to say of it. |
+| `untracked` | boolean |  | Put away the files git does not know too. |
+
+### `git.stash_apply`
+
+Apply a Stash: Brings back what a stash holds, and keeps the stash.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `index` | number | yes | Which stash, the newest 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.stash_drop`
+
+Drop a Stash: Lets a stash go. Asks first.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `index` | number | yes | Which stash, the newest 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.stash_pop`
+
+Pop a Stash: Brings back what a stash holds, and lets the stash go.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `index` | number | yes | Which stash, the newest 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.stashes`
+
+List Stashes: The stashes, newest first.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{stashes}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.status`
+
+What Has Changed: Where the checkout is and what has changed in it. A folder that is in no repository answers `{"repository": false}`.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the branch, how it stands against its remote, and the files that have changed; or `{repository: false}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.switch`
+
+Switch Branch: Checks a branch out.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The branch's name. |
+| `base` | string |  | The commit or branch to start a new branch from. |
+| `switch` | boolean |  | Check a new branch out once it is made. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.track`
+
+Compare a Document with the Index: Has the engine keep what the index holds of an open document's file, and from then on mark the document's lines with how they stand against it.
+
+- Access: `read`
+- Changes: document
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{tracked}`: whether git knows the file.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `doc` | number | yes | The open document, by its number. |
+
+### `git.unstage`
+
+Unstage: Takes files out of what is staged.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `paths` | array of string | yes | The files, by their paths from the repository's root. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.unstage_all`
+
+Unstage Everything: Takes everything out of what is staged.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.unstage_hunk`
+
+Unstage a Change: Takes one hunk out of what is staged.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `hunk` | number | yes | Which hunk of the file's changes, from 0. |
+| `lines` | array of number |  | Which lines of the hunk, counting every one of its lines from 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.unstage_lines`
+
+Unstage Lines: Takes some lines of a hunk out of what is staged.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `hunk` | number | yes | Which hunk of the file's changes, from 0. |
+| `lines` | array of number |  | Which lines of the hunk, counting every one of its lines from 0. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.wait`
+
+Wait for git: Does not answer until a request has been answered, or something has happened, or the time is up. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: everything
+- Gives: What `git.poll` gives.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `request` | number |  | The request to wait for. Without one, anything. |
+| `lines` | number |  | A document, by its number, to wait for a comparison of. |
+| `timeout_ms` | number |  | How long to wait at most, in milliseconds. |
+
+### `git.worktree_add`
+
+New Worktree: Makes a worktree: on a new `branch` (from `base`), of an `existing` branch, or of a commit `detached`. One of the three.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The folder to make it in. |
+| `branch` | string |  | A new branch to make for it. |
+| `base` | string |  | Where to start that branch from. |
+| `existing` | string |  | A branch there already is, to check out in it. |
+| `detached` | string |  | A commit to check out in it by itself. |
+
+### `git.worktree_lock`
+
+Lock a Worktree: Locks a worktree, so that it is not pruned.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The worktree's folder. |
+| `reason` | string |  | Why it is being locked. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.worktree_prune`
+
+Prune Worktrees: Forgets the worktrees whose folders have gone.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.worktree_remove`
+
+Remove a Worktree: Removes a worktree's folder. Asks first if work in it would be lost.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The worktree's folder. |
+| `reason` | string |  | Why it is being locked. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.worktree_unlock`
+
+Unlock a Worktree: Unlocks a worktree.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The worktree's folder. |
+| `reason` | string |  | Why it is being locked. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.worktrees`
+
+List Worktrees: The repository's worktrees.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{worktrees}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+## highlight
+
+### `highlight.clear`
+
+Clear a Highlight: Stops picking out what a slot picked out.
+
+- Access: `edit`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `slot` | number | yes | Which highlight: 0 is what is being looked for, 1 and up are pins. |
+| `scope` | number |  | Who is looking: a number of the caller's own, a window's. 0 when left out. |
+
+### `highlight.list`
+
+List Highlights: What a scope draws: what it is looking for, and the pins.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{highlights}`: each with its `slot` and what it looks for.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `scope` | number |  | Who is looking: a number of the caller's own, a window's. 0 when left out. |
+
+### `highlight.set`
+
+Highlight Text: Picks text out in every document: slot 0 is what is being looked for, by the scope that is looking, and the slots after it are pins, which every scope draws.
+
+- Access: `edit`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `slot` | number | yes | Which highlight: 0 is what is being looked for, 1 and up are pins. |
+| `scope` | number |  | Who is looking, for slot 0: each window has its own. |
+| `within` | number |  | A document: only in it, in what its find is kept to. |
+| `pattern` | string | yes | What to look for. |
+| `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
+| `case_sensitive` | boolean |  | Whether capitals matter. |
+| `whole_word` | boolean |  | Whether only whole words match. |
+
+## lsp
+
+### `lsp.apply`
+
+Make an Edit Across Files: Makes an edit across files: what a rename answered with, or a code action holds.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{changed, written, failed}`: the open documents changed, the files written, and the files that could not be, each with `why`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `edit` | object | yes | The edit, as the answer to `lsp.rename` or a code action holds it. |
+| `edit.files` | array of object | yes | The files that change, each with its `path` and its `edits`. |
+| `edit.unsupported` | array of string |  | What the server asked for that drift does not do, in words. |
+
+### `lsp.call_hierarchy`
+
+Start a Call Hierarchy: Asks the document's server for the function at a place, to ask who calls it and whom it calls.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.cancel`
+
+Call a Request Off: Calls a request off. There will be no answer.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `request` | number | yes | The request, by the number its command answered with. |
+
+### `lsp.code_actions`
+
+What Can Be Done Here: Asks the document's server what can be done at a place: fixes and refactorings.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.completion`
+
+What Could Be Typed Here: Asks the document's server what could be typed at a place.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.configure`
+
+Configure Language Servers: Says where language servers are looked for, and how long one is given to answer.
+
+- Access: `run`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `path` | array of string |  | The folders to look for servers' programs in, after a project's own. |
+| `timeout_ms` | number |  | How long a server is given to answer. |
+
+### `lsp.definition`
+
+Where a Name Is Defined, by Its Server: Asks the document's server where the name at a place is defined.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.diagnostics`
+
+What Is Wrong With a Document: What is wrong with a document, where its text is now.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{diagnostics}`: what is wrong with the document, where its text is now.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `lsp.execute`
+
+Run a Server's Command: Has a server run one of its own commands: what a code action that is a command asks for.
+
+- Access: `run`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `server` | number | yes | The server, by its number in `lsp.status`. |
+| `command` | string | yes | The server's command, by its name. |
+| `arguments` | any |  | What the server's command takes, as the code action gave it. |
+
+### `lsp.format`
+
+Format a Document: Asks for the document to be laid out as its language's formatter would. The answer is made to the text when it comes, as one step, unless more has been typed by then.
+
+- Access: `edit`
+- Changes: document
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.hover`
+
+What a Server Says of a Name: Asks the document's server what it knows of the name at a place.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.implementation`
+
+Where a Name Is Implemented: Asks the document's server where the name at a place is implemented.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.incoming_calls`
+
+Who Calls a Function: Asks a server who calls a function `lsp.call_hierarchy` gave.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `server` | number | yes | The server, by its number in `lsp.status`. |
+| `item` | any | yes | The function, as the server gave it (`raw`). |
+
+### `lsp.open`
+
+Show a Document to Its Server: Shows a document to the server for its language, starting one if need be.
+
+- Access: `run`
+- Changes: everything
+- Gives: The server shown the document, with its number, name, and state; or the one that is missing, with how to get it; or `null` where the language has none.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `lsp.outgoing_calls`
+
+Whom a Function Calls: Asks a server whom a function `lsp.call_hierarchy` gave calls.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `server` | number | yes | The server, by its number in `lsp.status`. |
+| `item` | any | yes | The function, as the server gave it (`raw`). |
+
+### `lsp.poll`
+
+What Language Servers Have Said: What has happened since the last time: answers, what is wrong, servers starting and failing, what they say. An event is handed over once: a program that asks takes them from the window that would have.
+
+- Access: `read`
+- Changes: everything
+- Gives: `{events}`: each with a `type`; an answer has the `request` it answers.
+- Takes: nothing
+
+### `lsp.problems`
+
+What Is Wrong, in Every File: What is wrong, in every file a server has said anything about.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{files}`: each a `path`, its count of `errors` and `warnings`, and its `diagnostics`.
+- Takes: nothing
+
+### `lsp.references`
+
+Where a Name Is Used, by Its Server: Asks the document's server where the name at a place is used.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.rename`
+
+What a Rename Would Change: Asks what a rename would change. It changes nothing: the answer is the edit, for `lsp.apply`.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | What to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.resolve_completion`
+
+More About a Completion: Asks the server of the last list of completions for more about one of them: its documentation, which a server may leave out of a list.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `request` | number | yes | The request the list of completions answered. |
+| `index` | number | yes | Which of its items, in the order it listed them. |
+
+### `lsp.restart`
+
+Restart a Language Server: Lets a server go and starts it again, with what it had been shown.
+
+- Access: `run`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `server` | number |  | The server, by its number in `lsp.status`. |
+
+### `lsp.signature_help`
+
+How a Function Is Called: Asks the document's server what the call at a place takes.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.status`
+
+Language Server Status: The servers that have been started, and the ones that are missing.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{servers, missing}`.
+- Takes: nothing
+
+### `lsp.stop`
+
+Stop a Language Server: Lets a server go, or all of them.
+
+- Access: `run`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `server` | number |  | The server, by its number in `lsp.status`. |
+
+### `lsp.type_definition`
+
+Where a Name's Type Is Defined: Asks the document's server where the type of the name at a place is defined.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `lsp.poll` with that `request`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | Where to ask about: the view's caret, unless both are given. |
+| `column` | number |  | The column, in UTF-16 units from 0. |
+| `name` | string |  | For a rename: what to call it. |
+| `trigger` | string |  | For a completion: the key that asked for it, if a key did. |
+| `include_declaration` | boolean |  | For references: whether the definition is one of them. |
+
+### `lsp.wait`
+
+Wait for a Language Server: Does not answer until something has happened, or the answer to one request has come, or the time is up. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: everything
+- Gives: What `lsp.poll` gives.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `request` | number |  | Wait for the answer to this; without it, for anything at all. |
+| `timeout_ms` | number |  | How long to wait at most, in milliseconds. |
+
+## search
+
+### `search.cancel`
+
+Call Off a Search: Calls a search off and forgets it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `search` | number | yes | The search, by the number `search.start` gave it. |
+| `after` | number |  | How many files with matches the caller has already: the answer starts after them. |
+
+### `search.poll`
+
+Search Results: What a search has found: the files with matches after the first `after` of them, and how far it has got.
+
+- Access: `read`
+- Changes: nothing
+- Gives: The files with matches after the first `after`, each with its matches (`line`, `column`, `length`, `text`), and how far the search has got.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `search` | number | yes | The search, by the number `search.start` gave it. |
+| `after` | number |  | How many files with matches the caller has already: the answer starts after them. |
+
+### `search.replace`
+
+Replace in Files: Replaces every match in a folder's files with something else, in the files themselves.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{files, replacements, skipped, failed, reloaded}`: how many files were changed and matches replaced, the files passed over, the ones that could not be written, and the open documents read again.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `pattern` | string | yes | What to look for. |
+| `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
+| `case_sensitive` | boolean |  | Whether capitals matter. |
+| `whole_word` | boolean |  | Whether only whole words match. |
+| `include` | array of string |  | Patterns of paths to keep to, as .gitignore writes them. Every file when empty. |
+| `exclude` | array of string |  | Patterns of paths to leave out, as .gitignore writes them. |
+| `replacement` | string | yes | What to put in place of each match. |
+| `files` | array of string |  | The files to change, by their paths from the root. All that match, when left out. |
+
+### `search.start`
+
+Search in Files: Sets a search of a folder going. Whatever search that folder had is called off.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{search}`: the search's number, for `search.poll`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `pattern` | string | yes | What to look for. |
+| `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
+| `case_sensitive` | boolean |  | Whether capitals matter. |
+| `whole_word` | boolean |  | Whether only whole words match. |
+| `include` | array of string |  | Patterns of paths to keep to, as .gitignore writes them. Every file when empty. |
+| `exclude` | array of string |  | Patterns of paths to leave out, as .gitignore writes them. |
+| `replacement` | string |  | What each match would become: the answer then shows each line as it would be. |
+| `limit` | number |  | The most matches to find before stopping. |
+
+### `search.wait`
+
+Finish a Search: Does not answer until a search is over. For tests and measurements: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `search` | number | yes | The search, by the number `search.start` gave it. |
+| `after` | number |  | How many files with matches the caller has already: the answer starts after them. |
+
+## selection
+
+### `selection.expand`
+
+Expand Selection: Grows each selection to the next thing around it in the document's syntax.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `selection.shrink`
+
+Shrink Selection: Takes each selection back to what it was before it last grew.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+## symbols
+
+### `symbols.definitions`
+
+Where a Name Is Defined: Where a name is defined: every file that defines it, the file it was asked from first.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{definitions, indexing}`: each definition with its file and place, and whether more may be coming.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The name, whole and as it is written. |
+| `near` | string |  | The file it is asked from, by its path from the folder's root: what that file defines comes first, then files of its kind. |
+
+### `symbols.find`
+
+Find a Symbol: The names that what was typed fits best, best first; with nothing typed, every name in order.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{symbols, total, indexing}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `query` | string |  | What was typed. |
+| `limit` | number |  | The most to give. |
+
+### `symbols.status`
+
+Symbol Index Status: How far the folder's index has got.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{indexing, files, symbols}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `symbols.wait`
+
+Finish Indexing Symbols: Does not answer until every file has been asked what it defines. For tests and measurements: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{indexing, files, symbols}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `symbols.word`
+
+The Name Under the Caret: The name under the main caret of a view: the word the caret is in or at the end of; or, if something is selected on one line, that.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{word}`: the name, or `null` where there is none.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+## syntax
+
+### `syntax.configure`
+
+Find Language Packs: Tells the engine where the language packs and their built grammars are. Documents already open get their languages.
+
+- Access: `run`
+- Changes: everything
+- Gives: `{packs, problems}`: the packs found, by name, and what is wrong with any.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `packs` | string | yes | The folder the language packs are in. |
+| `grammars` | string | yes | The folder the packs' built grammars are in. |
+
+### `syntax.languages`
+
+Languages: The languages there are packs for.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{languages}`: each a `name` and a `title`.
+- Takes: nothing
+
+### `syntax.outline`
+
+Outline: What a document defines, in the order of its text.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{symbols, pending}`: each symbol with its `name`, `kind`, `depth`, `start` and `end`; and whether the document is still being parsed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `syntax.problems`
+
+Language Pack Problems: What went wrong loading languages since this was last asked, for the shell to report.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{problems}`: what went wrong loading languages since this was last asked.
+- Takes: nothing
+
+### `syntax.roles`
+
+Syntax Roles: The name of each role a stretch of text can be colored as, by number.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{roles}`: the names, in the order of their numbers.
+- Takes: nothing
+
+### `syntax.wait`
+
+Finish Parsing: Does not answer until the document's tree is the tree of its text. For tests and measurements.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{pending}`: whether there is still parsing to do.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+## view
+
+### `view.close`
+
+Close View: Closes one view of a document that has others. The document's last view goes when the document is closed.
+
+- Access: `edit`
+- Changes: document
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `view` | number | yes | The view to close, by its number. |
+
+### `view.open`
+
+Open Another View: Another view of a document, with its cursors where those of the view it was opened from are: what a split shows at first.
+
+- Access: `edit`
+- Changes: document
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+### `view.state`
+
+View State: How a view stands: its cursors and what it has folded.
+
+- Access: `read`
+- Changes: nothing
+- Gives: How the view stands now: `view`, whether anything `changed`, the text's `revision`, how many `lines`, whether it is `dirty`, how many `cursors`, the main `caret` (`line`, `column`), its `selection` (`start`, `end`, UTF-16 offsets) and the stretches of lines that are `hidden` in folds.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
+## workspace
+
+### `workspace.children`
+
+List a Folder: One folder's entries: folders first, then files, each by name.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{entries}`: each a `name`, a `path`, its `kind` (`folder` or `file`), and whether it is `ignored`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `folder` | string |  | The folder to list, from the root. The root itself when left out. |
+
+### `workspace.close`
+
+Close Folder: Lets go of an open folder, and of its searches, its index, and what git was asked about it.
+
+- Access: `files`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `workspace.find`
+
+Find a File: The files that what was typed fits best, best first.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{matches, total, indexing}`: each match a `path` and the `positions` in it that fit what was typed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `query` | string | yes | What was typed. |
+| `limit` | number |  | The most to give. |
+
+### `workspace.open`
+
+Open Folder: Opens a folder. The same folder opened again is the same workspace.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{id, root, name}`: the number commands know the folder by, its path, and its name.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `path` | string | yes | The folder to open, by its path. |
+
+### `workspace.profile`
+
+Project Profile: What kind of project a folder is: the projects in it, and its files counted by language.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{projects, languages, indexing}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `workspace.refresh`
+
+Look at a Folder Again: Gathers a folder's files again: something under it has changed.
+
+- Access: `read`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `workspace.status`
+
+Folder Status: How far the gathering of a folder's files has got.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{indexing, files, truncated}`: whether its files are still being gathered, how many there are, and whether there were too many to list.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `workspace.wait`
+
+Finish Gathering Files: Does not answer until a folder's files have been gathered. For tests and measurements: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{indexing, files, truncated}`: whether its files are still being gathered, how many there are, and whether there were too many to list.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
