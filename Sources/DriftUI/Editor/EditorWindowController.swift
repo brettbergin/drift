@@ -903,6 +903,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // is said of the document being looked at.
         attachToServer(tab)
         trackForGit(tab.document)
+        control?.documentOpened(tab.id, path: tab.path)
         return tab
     }
 
@@ -1035,6 +1036,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         jumps.forget { $0.path == nil && $0.document == tab.id }
         // Closing the document closes every view of it.
         try? tab.document.close()
+        control?.documentClosed(tab.id, path: tab.path)
         tabs.remove(at: index)
         refresh()
         onStateChange?()
@@ -1358,6 +1360,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func refresh() {
         guard let window, let info = try? editorDocument.info() else { return }
         lastInfo = info
+        control?.caretMoved(in: editorDocument.id, path: info.path, line: info.caret.line, column: info.caret.column)
         // Whichever file a pane shows now has its own steps marked.
         updateFlowMarks()
         // A file that was only being looked at, once typed in, is open
@@ -2107,6 +2110,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             try tab.document.save(to: path)
             tab.askedAboutDiskChange = false
             tab.info = try? tab.document.info()
+            control?.documentSaved(tab.id, path: tab.path)
             refresh()
             return true
         } catch {
@@ -2194,6 +2198,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // Closing a document closes every pane's view of it.
         for tab in tabs {
             try? tab.document.close()
+            control?.documentClosed(tab.id, path: tab.path)
         }
         onClose?(self)
         onClose = nil

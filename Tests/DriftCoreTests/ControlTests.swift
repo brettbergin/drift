@@ -16,6 +16,9 @@ final class ListeningDrift: @unchecked Sendable {
     private(set) var ran: [String] = []
     private(set) var shown: [String] = []
     private(set) var changes = 0
+    /// What the shell has been asked to run and has not finished: the
+    /// slow command's, which is finished when a test says.
+    private var unfinished: [() -> Void] = []
     /// What the shell was asked to open, and how often it was told
     /// that the engine had been asked something.
     private(set) var opened: [String] = []
@@ -37,10 +40,12 @@ final class ListeningDrift: @unchecked Sendable {
         var shell = ControlShell(
             say: { [weak self] in self?.said.append($0) },
             commands: { [ControlShell.Command(id: "file.save", title: "Save", key: "cmd+s")] },
-            run: { [weak self] id in
-                guard id == "file.save" || id == "edit.undo" else { return .noSuchCommand }
-                guard id == "file.save" else { return .notNow }
+            run: { [weak self] id, done in
+                guard ["file.save", "edit.undo", "file.slow"].contains(id) else { return .noSuchCommand }
+                guard id != "edit.undo" else { return .notNow }
                 self?.ran.append(id)
+                // Saving is done at once; the slow one when a test says.
+                if id == "file.slow" { self?.unfinished.append(done) } else { done() }
                 return .ran
             },
             showPanel: { [weak self] in self?.shown.append($0) }
@@ -59,6 +64,15 @@ final class ListeningDrift: @unchecked Sendable {
             // itself being let go of.
             server.features.onChange = { [weak self] in self?.changes += 1 }
             return server
+        }
+    }
+
+    /// Finishes what the shell was asked to run and has not finished.
+    func finish() {
+        queue.sync {
+            let finishing = unfinished
+            unfinished = []
+            for done in finishing { done() }
         }
     }
 
@@ -397,9 +411,150 @@ struct ControlTests {
         // What nobody added cannot be run.
         #expect(!drift.onQueue { drift.server.invoke("todo.nothing") })
         #expect(!drift.onQueue { drift.server.choose("3", in: "no.panel") })
-        // Another program can run a feature's command too, by its name.
-        #expect(outcome(try other.ask("app.run", ["command": "todo.clear"])) == "ok")
+        // Another program can run a feature's command too, by its name;
+        // here without waiting for it to be done.
+        #expect(outcome(try other.ask("app.run", ["command": "todo.clear", "wait": false])) == "ok")
         #expect(try feature.event()["command"] as? String == "todo.clear")
+    }
+
+    /// The next line `client` is sent, read.
+    private func line(_ client: ControlClient, timeout: TimeInterval = 10) throws -> [String: Any] {
+        (try JSONSerialization.jsonObject(with: try client.receive(timeout: timeout)) as? [String: Any]) ?? [:]
+    }
+
+    /// Whether nothing comes to `client` for a while.
+    private func nothingComes(_ client: ControlClient) -> Bool {
+        do {
+            _ = try client.receive(timeout: 0.3)
+            return false
+        } catch ControlSocketError.timedOut {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func send(_ client: ControlClient, _ cmd: String, _ args: [String: Any], id: Int) throws {
+        try client.send(JSONSerialization.data(withJSONObject: ["id": id, "cmd": cmd, "args": args]))
+    }
+
+    @Test("app.run is answered when the command is done, not when it is handed over; and at once if it is asked not to wait")
+    func runningToTheEnd() throws {
+        let drift = try ListeningDrift()
+        let client = try drift.client()
+        try send(client, "app.run", ["command": "file.slow"], id: 5)
+        drift.wait("it to be run") { drift.ran == ["file.slow"] }
+        #expect(nothingComes(client), "it is not done yet")
+        drift.finish()
+        let answer = try line(client)
+        #expect(answer["id"] as? Int == 5)
+        #expect(outcome(answer) == "ok")
+
+        // Asked not to wait, it is answered once it is handed over, and
+        // nothing more is said when it is done.
+        #expect(outcome(try client.ask("app.run", ["command": "file.slow", "wait": false])) == "ok")
+        drift.finish()
+        #expect(nothingComes(client))
+        // One that is done at once is answered at once, once.
+        #expect(outcome(try client.ask("app.run", ["command": "file.save"])) == "ok")
+        #expect(nothingComes(client))
+        #expect(outcome(try client.ask("app.run", ["command": "file.save", "wait": "no"])) == "bad_arguments")
+    }
+
+    @Test("A feature's command run by app.run is answered when the feature says it is done, or refused if the feature goes first")
+    func runningAFeatureToTheEnd() throws {
+        let drift = try ListeningDrift()
+        let (feature, asker) = (try drift.client(), try drift.client())
+        #expect(outcome(try feature.ask("feature.register", Self.todo)) == "ok")
+        try send(asker, "app.run", ["command": "todo.add"], id: 9)
+        let told = try feature.event()
+        #expect(told["event"] as? String == "command")
+        #expect(told["command"] as? String == "todo.add")
+        let run = try #require(told["run"] as? Int, "the feature is told which run it is: \(told)")
+        #expect(nothingComes(asker), "the feature has not said it is done")
+
+        // Only the feature that was told can say it is done.
+        #expect(outcome(try asker.ask("command.done", ["run": run])) == "not_yours")
+        #expect(outcome(try feature.ask("command.done", ["run": run, "result": ["added": 1]])) == "ok")
+        let answer = try line(asker)
+        #expect(answer["id"] as? Int == 9)
+        #expect(outcome(answer) == "ok")
+        #expect((answer["result"] as? [String: Any])?["added"] as? Int == 1, "what the feature gave is the answer")
+
+        // A run nobody waits on, or one said done before, is done.
+        #expect(drift.onQueue { drift.server.invoke("todo.clear") })
+        let fromTheMenu = try #require(try feature.event()["run"] as? Int)
+        #expect(fromTheMenu != run, "each run has a number of its own")
+        #expect(outcome(try feature.ask("command.done", ["run": fromTheMenu])) == "ok")
+        #expect(outcome(try feature.ask("command.done", ["run": run])) == "ok")
+        #expect(outcome(try feature.ask("command.done")) == "bad_arguments")
+
+        // Not waiting, it is answered at once, and the feature is told.
+        #expect(outcome(try asker.ask("app.run", ["command": "todo.add", "wait": false])) == "ok")
+        #expect(try feature.event()["command"] as? String == "todo.add")
+
+        // A feature that goes before it is done leaves no one waiting.
+        try send(asker, "app.run", ["command": "todo.clear"], id: 10)
+        _ = try feature.event()
+        feature.close()
+        let refused = try line(asker)
+        #expect(refused["id"] as? Int == 10)
+        #expect(outcome(refused) == "feature_gone")
+    }
+
+    @Test("A program that asks is told when a document is opened, saved, or closed, and where the caret comes to rest; one that does not is told nothing")
+    func happenings() throws {
+        let drift = try ListeningDrift()
+        let (program, saves, quiet) = (try drift.client(), try drift.client(), try drift.client())
+        let everything = ["doc.opened", "doc.saved", "doc.closed", "caret.moved"]
+        let subscribed = try program.ask("events.subscribe", ["events": everything])
+        #expect(outcome(subscribed) == "ok")
+        #expect((subscribed["result"] as? [String: Any])?["events"] as? [String] == everything.sorted())
+        #expect(outcome(try saves.ask("events.subscribe", ["events": ["doc.saved"]])) == "ok")
+        #expect(outcome(try program.ask("events.subscribe", ["events": ["doc.typed"]])) == "bad_arguments")
+        #expect(outcome(try program.ask("events.subscribe", ["events": "doc.saved"])) == "bad_arguments")
+        #expect(outcome(try program.ask("events.subscribe")) == "bad_arguments")
+
+        drift.onQueue { drift.server.documentOpened(12, path: "/code/app/app.py") }
+        var told = try program.event()
+        #expect(told["event"] as? String == "doc.opened")
+        #expect(told["doc"] as? Int == 12)
+        #expect(told["path"] as? String == "/code/app/app.py")
+        drift.onQueue { drift.server.documentOpened(15, path: nil) }
+        told = try program.event()
+        #expect(told["doc"] as? Int == 15)
+        #expect(told["path"] == nil, "a document with no file has no path")
+        drift.onQueue { drift.server.documentSaved(12, path: "/code/app/app.py") }
+        #expect(try program.event()["event"] as? String == "doc.saved")
+        told = try saves.event()
+        #expect(told["event"] as? String == "doc.saved", "the one that asked only for saves is told of them")
+        #expect(told["doc"] as? Int == 12)
+
+        // The caret is said where it comes to rest, not on its way.
+        drift.onQueue {
+            for column in 0..<5 { drift.server.caretMoved(in: 12, path: "/code/app/app.py", line: 3, column: UInt64(column)) }
+        }
+        told = try program.event()
+        #expect(told["event"] as? String == "caret.moved")
+        #expect(told["doc"] as? Int == 12)
+        #expect(told["line"] as? Int == 3)
+        #expect(told["column"] as? Int == 4)
+        // Where it is already said to be is not said again.
+        drift.onQueue { drift.server.caretMoved(in: 12, path: "/code/app/app.py", line: 3, column: 4) }
+        drift.onQueue { drift.server.documentClosed(12, path: "/code/app/app.py") }
+        told = try program.event()
+        #expect(told["event"] as? String == "doc.closed", "\(told)")
+        #expect(told["doc"] as? Int == 12)
+
+        // Asking again replaces what was asked for; nothing is nothing.
+        #expect(outcome(try program.ask("events.subscribe", ["events": [String]()])) == "ok")
+        drift.onQueue { drift.server.documentSaved(15, path: "/tmp/b.txt") }
+        #expect(try saves.event()["doc"] as? Int == 15)
+        var heard: [[String: Any]] = []
+        _ = try program.ask("app.commands", events: &heard)
+        #expect(heard.isEmpty, "\(heard)")
+        _ = try quiet.ask("app.commands", events: &heard)
+        #expect(heard.isEmpty, "a program that never asked is told nothing")
     }
 
     @Test("A feature says what its panels show: a list's items, a text's text; and only its own")

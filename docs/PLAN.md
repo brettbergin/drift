@@ -284,8 +284,10 @@ commands in the kernel's own table. What held is the bullet above:
 every engine command is a name and JSON, so the socket carries all of
 them with no code for any one. `make feature NAME=todo` makes a
 Python program that adds a command and a panel, in `features/todo`
-where it is run or wherever `DIR` says. Of the contributions listed,
-a feature has commands and panels; of the panel kinds, list and text.
+where it is run or wherever `DIR` says, and drift starts the ones in
+its features folder. Of the contributions listed, a feature has
+commands (and keys for them, from `keys.toml`) and panels; of the
+panel kinds, list and text.
 
 ## 7. Feature designs
 
@@ -1988,24 +1990,54 @@ windows are on, and a program that had stopped reading would have
 stopped them for good. A program that takes nothing for two seconds
 is now let go, and a test holds that the sending comes back.
 
+Done since, each with tests written first:
+- **drift starts features** (`FeatureFolder`, `FeatureRunner`): each
+  folder in `~/.config/drift/features` (or `DRIFT_FEATURES_DIR`)
+  whose `feature.toml` has `run` is run from its folder once drift
+  listens and knows the person's search path, with `DRIFT_SOCKET`
+  set. One that stops is started again, at once if it had run ten
+  seconds, otherwise after a wait that doubles from a second to a
+  minute; that it did not start is said once in the status line and
+  the log, with the last line it wrote to standard error; and they
+  are stopped when drift quits or stops listening. `make feature`'s
+  `feature.toml` is the one drift reads.
+- **A feature's command has a key** if `keys.toml` gives it one by its
+  id. A line naming no command of drift's is kept for a feature when
+  it is a feature's command's shape and starts with none of drift's
+  names; the key is on the item in the Features menu.
+- **Events**: `events.subscribe` asks for any of `doc.opened`,
+  `doc.saved`, `doc.closed`, and `caret.moved`, which the windows
+  tell the control channel of. The caret is said where it comes to
+  rest, a fifth of a second after it stops, and not where it already
+  was. `make feature`'s feature asks for saves, and adds an item for
+  each file saved.
+- **`app.run` is answered when the command is done**: a menu command
+  when the shell has done it, a feature's when the feature sends
+  `command.done` with the `run` number its event carried (refused
+  `feature_gone` if it goes first). `"wait": false` is the old
+  answer on handing over. `make feature`'s feature says when it is
+  done.
+
 Still owed:
-- **drift does not start a feature**, and looks in no folder for
-  them: a person runs the program, and what it added goes when it
-  stops. So nothing a feature adds is there when drift starts.
+- **The features folder is read once**, when drift starts listening:
+  a feature put there later waits for the next drift, and one taken
+  away goes on running until drift quits.
 - **Panels are lists and text.** Tree, table, diff, graph, and form
   are not kinds. A feature cannot draw in the editor: no marks, no
   highlights of its own, no text between lines, no status item.
-- **A feature's command has no key**, and `keys.toml` cannot give it
-  one; and a feature has no settings.
-- **A feature is told two things**: that its command was run and that
-  a row of its panel was chosen. Not that a file was opened or saved,
-  or that the caret moved; it can ask, and is not told.
+- **A feature cannot give its command a default key**, only
+  `keys.toml` can; and a feature has no settings.
+- **A feature is told four things besides its own commands and
+  panels**: that a document was opened, saved, or closed, and where
+  the caret came to rest. Not that text was typed, the selection
+  changed, or git's state did; it can ask, and is not told.
 - **Whoever can open the socket can do anything drift can**: there is
   no permission narrower than being the user. A command that would
   lose work answers with its question first, and a program can
   answer it itself.
-- **`app.run` is answered when the command is handed over**, so a
-  program cannot tell that a command that took time has finished.
+- **A feature that never says its command is done** keeps whoever ran
+  it with `app.run` waiting until it goes; nothing times it out but
+  `drift ctl`'s minute.
 - **The engine's commands are described nowhere but in the engine**:
   `commands.list` gives their names and titles, and what each takes
   is read from `engine/crates/drift-kernel`. There is no schema.

@@ -100,6 +100,26 @@ class FeatureTests(unittest.TestCase):
         self.feature.handle(chosen)
         self.assertEqual(self.asked("panel.set")[-1]["items"][0]["detail"], "")
 
+    def test_it_asks_to_be_told_when_a_file_is_saved(self):
+        self.feature.register()
+        self.assertEqual(self.asked("events.subscribe"), [{"events": ["doc.saved"]}])
+
+    def test_a_file_saved_adds_an_item_to_look_it_over(self):
+        self.feature.register()
+        self.feature.handle({"event": "doc.saved", "doc": 12, "path": "/code/app/app.py"})
+        self.assertEqual(
+            self.asked("panel.set")[-1]["items"], [{"id": "0", "title": "Look over app.py", "detail": ""}]
+        )
+
+    def test_it_says_when_its_command_is_done(self):
+        self.feature.register()
+        self.feature.handle({"event": "command", "command": "__NAME__.add", "run": 7})
+        self.assertEqual(self.asked("command.done"), [{"run": 7}])
+        # Said after what the command does, so that whoever ran it
+        # finds it done.
+        commands = [request["cmd"] for request in self.drift.asked]
+        self.assertLess(commands.index("panel.show"), commands.index("command.done"))
+
     def test_what_drift_refuses_is_raised_with_its_code(self):
         self.drift.refused.add("panel.set")
         with self.assertRaisesRegex(RuntimeError, "panel.set: no_such_panel: there is no panel"):

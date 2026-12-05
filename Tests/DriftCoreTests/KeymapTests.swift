@@ -147,6 +147,25 @@ struct KeymapTests {
         #expect(keymap.diagnostics[1].message.contains("shift+s"))
     }
 
+    @Test("A feature's command is given a key by its id, though no feature has said it yet; a name that is drift's is still a mistake")
+    func featureCommands() throws {
+        let keymap = keymap("""
+        todo.add = "ctrl+t"
+        file.sav = "cmd+k"
+
+        [notes]
+        new-note = "cmd+s"
+        """)
+        #expect(key(keymap, "todo.add") == "ctrl+t")
+        #expect(key(keymap, "notes.new-note") == "cmd+s")
+        #expect(key(keymap, "file.save") == nil, "the key was given to the feature's command")
+        #expect(keymap.bindings["todo.add"]?.description == "ctrl+t")
+        // file is drift's: file.sav is a mistake, not a feature's.
+        try #require(keymap.diagnostics.count == 1)
+        #expect(keymap.diagnostics[0].line == 2)
+        #expect(keymap.diagnostics[0].message.contains("file.sav"))
+    }
+
     @Test("The same key for two commands goes to the first, and the second says so")
     func conflict() {
         let keymap = keymap("""

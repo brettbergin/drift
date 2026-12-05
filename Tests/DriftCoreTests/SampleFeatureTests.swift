@@ -56,7 +56,7 @@ struct SampleFeatureTests {
         #expect(FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("todo-list.py").path), "it can be run as it is")
         let tested = try run("python3", ["-m", "unittest", "test_todo_list.py"], in: folder)
         #expect(tested.status == 0, "\(tested.said)")
-        #expect(tested.said.contains("Ran 5 tests"), "\(tested.said)")
+        #expect(tested.said.contains("Ran 8 tests"), "\(tested.said)")
     }
 
     @Test("make feature makes one where it is told to, and says how to ask when it is given no name")
@@ -121,12 +121,39 @@ struct SampleFeatureTests {
         #expect(listed.status == 0)
         #expect(listed.output.contains("\"todo-list.add\""), "\(listed.output)")
         #expect(ControlCommandLine.run(["app.run", "{\"command\": \"todo-list.add\"}"], environment: ["DRIFT_SOCKET": drift.path]).status == 0)
-        drift.wait("a second item") { drift.server.features.panel("todo-list.list")?.items.count == 2 }
+        #expect(
+            drift.onQueue { drift.server.features.panel("todo-list.list")?.items.count } == 2,
+            "app.run is answered when the feature has done what its command does"
+        )
+
+        // It is told when a file is saved, and adds an item for it.
+        drift.onQueue { drift.server.documentSaved(12, path: "/code/app/app.py") }
+        drift.wait("an item for the file") {
+            drift.server.features.panel("todo-list.list")?.items.map(\.title).last == "Look over app.py"
+        }
 
         // It stops: what it added goes.
         feature.terminate()
         feature.waitUntilExit()
         drift.wait("its command going") { drift.server.features.commands.isEmpty && drift.server.features.panels.isEmpty }
+    }
+
+    @Test("Put in the features folder, the feature it makes is started by drift, adds what it adds, and is stopped with drift")
+    func startedByDrift() throws {
+        let outside = try Outside()
+        #expect(try run("bash", ["Scripts/feature.sh", "todo-list", outside.url.path]).status == 0)
+        let drift = try ListeningDrift()
+        let found = FeatureFolder(directory: outside.url).programs()
+        #expect(found.problems.isEmpty, "\(found.problems)")
+        #expect(found.programs.map(\.name) == ["todo-list"])
+        let runner = FeatureRunner(
+            programs: found.programs, socket: drift.path, environment: ProcessInfo.processInfo.environment, queue: DispatchQueue(label: "features")
+        )
+        runner.start()
+        defer { runner.stop() }
+        drift.wait("its command") { drift.server.features.commands.map(\.id) == ["todo-list.add"] }
+        runner.stop()
+        drift.wait("its command going") { drift.server.features.commands.isEmpty }
     }
 }
 
