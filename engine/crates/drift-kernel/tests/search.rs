@@ -781,6 +781,126 @@ fn find_and_replace_run_across_lines_when_the_pattern_says_where_a_line_ends() {
 }
 
 #[test]
+fn a_find_can_be_kept_to_what_was_selected_and_that_follows_the_edits() {
+    let mut engine = Engine::new();
+    let opened = run(
+        &mut engine,
+        "doc.new",
+        json!({"text": "one two\none two\none two\n"}),
+    );
+    let (doc, view) = (
+        opened["id"].as_u64().unwrap(),
+        opened["view"].as_u64().unwrap(),
+    );
+    let other = document(&mut engine, "one\n");
+    // Nothing selected is nothing to keep to.
+    assert_eq!(
+        run(
+            &mut engine,
+            "find.within",
+            json!({"view": view, "keep": true})
+        ),
+        json!({"stretches": 0})
+    );
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 0}),
+    );
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 2, "column": 0, "extend": true}),
+    );
+    assert_eq!(
+        run(
+            &mut engine,
+            "find.within",
+            json!({"view": view, "keep": true})
+        ),
+        json!({"stretches": 1})
+    );
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 0, "column": 0}),
+    );
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "within": true}),
+    );
+    assert_eq!(found["count"], json!(1));
+    assert_eq!(selection(&mut engine, view), (8, 11));
+    let again = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "within": true}),
+    );
+    assert_eq!(again["wrapped"], json!(true));
+    assert_eq!(selection(&mut engine, view), (8, 11));
+    // Without it, the whole document.
+    let all = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one"}),
+    );
+    assert_eq!(all["count"], json!(3));
+    // Replace All keeps to it too, and what is kept grows and shrinks
+    // with what is replaced in it.
+    let done = run(
+        &mut engine,
+        "find.replace",
+        json!({"view": view, "pattern": "two", "replacement": "2", "all": true, "within": true}),
+    );
+    assert_eq!(done["replaced"], json!(1));
+    assert_eq!(
+        run(
+            &mut engine,
+            "doc.text",
+            json!({"view": view, "start": 0, "end": 100})
+        ),
+        json!("one two\none 2\none two\n")
+    );
+    let found = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": r"one 2\n", "regex": true, "within": true}),
+    );
+    assert_eq!(
+        found["count"],
+        json!(1),
+        "the kept stretch is the line it was"
+    );
+    // Picked out, it is in that document and in what is kept only.
+    run(
+        &mut engine,
+        "highlight.set",
+        json!({"slot": 0, "pattern": "one", "within": doc}),
+    );
+    assert_eq!(
+        marks(&engine, view, 3),
+        vec![vec![], vec![(0, 3, MARK_FOUND)], vec![]]
+    );
+    assert_eq!(marks(&engine, other, 1), vec![vec![]]);
+    // Let go of, nothing is kept, and a find kept to it finds nothing.
+    assert_eq!(
+        run(
+            &mut engine,
+            "find.within",
+            json!({"view": view, "keep": false})
+        ),
+        json!({"stretches": 0})
+    );
+    let none = run(
+        &mut engine,
+        "find.next",
+        json!({"view": view, "pattern": "one", "within": true}),
+    );
+    assert_eq!(none["count"], json!(0));
+}
+
+#[test]
 fn replace_in_a_document_changes_the_selected_match_and_moves_on() {
     let mut engine = Engine::new();
     let view = document(&mut engine, "one two one\n");

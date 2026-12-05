@@ -16,7 +16,7 @@ use drift_syntax::{Fold, Languages, Role, Span, generic};
 use serde_json::{Value, json};
 
 use crate::lsp::LAYER_TOKENS;
-use crate::search::Highlight;
+use crate::search::{Highlight, LAYER_FIND};
 
 /// How far before and after the lines on screen a match that may run
 /// across lines is looked for: one that starts further up than this is
@@ -423,15 +423,20 @@ impl Document {
             marked.push((near..near + 1, MARK_BRACKET));
             marked.push((partner..partner + 1, MARK_BRACKET));
         }
+        // One kept to another document is not picked out in this one.
         let (one_line, across): (Vec<_>, Vec<_>) = highlights
             .iter()
+            .filter(|(_, highlight)| highlight.within.is_none_or(|doc| doc == self.id))
             .partition(|(_, highlight)| !highlight.pattern.crosses_lines());
         if !one_line.is_empty() {
             for line in viewport.lines.iter().filter(|line| !line.long) {
                 let (bytes, text) = (line.bytes(), viewport.text(line).as_bytes());
                 for (slot, highlight) in &one_line {
                     for (start, end) in highlight.pattern.matches(text) {
-                        marked.push((bytes.start + start..bytes.start + end, MARK_FOUND + slot));
+                        let range = bytes.start + start..bytes.start + end;
+                        if self.keeps(highlight, &range) {
+                            marked.push((range, MARK_FOUND + slot));
+                        }
                     }
                 }
             }
@@ -460,6 +465,18 @@ impl Document {
         viewport.mark(&marked);
     }
 
+    /// Whether a match of `highlight` at `range` is picked out: always,
+    /// unless it is kept to what this document's find is kept to and
+    /// lies outside that.
+    fn keeps(&self, highlight: &Highlight, range: &Range<usize>) -> bool {
+        highlight.within.is_none()
+            || self
+                .buffer
+                .tracked(LAYER_FIND)
+                .iter()
+                .any(|stretch| stretch.start <= range.start && range.end <= stretch.end)
+    }
+
     /// Adds to `marked` the matches of `highlights`, which may run from
     /// one line into the next, that touch `viewport`'s lines: looked
     /// for in each stretch of lines with nothing folded between them,
@@ -484,7 +501,7 @@ impl Document {
             for (slot, highlight) in highlights {
                 for (start, end) in highlight.pattern.matches(around.as_bytes()) {
                     let (start, end) = (from + start, from + end);
-                    if start < run.end && run.start < end {
+                    if start < run.end && run.start < end && self.keeps(highlight, &(start..end)) {
                         marked.push((start..end, MARK_FOUND + slot));
                     }
                 }

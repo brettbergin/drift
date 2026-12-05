@@ -254,6 +254,7 @@ extension EngineSession {
     private struct Set: Encodable {
         var slot: Int
         var scope: UInt64
+        var within: DocumentID?
         var pattern: String
         var regex: Bool
         var caseSensitive: Bool
@@ -284,11 +285,16 @@ extension EngineSession {
     /// that scope (`withViewport(view:scope:)`): each window has one of
     /// its own. Slots 1 to `pinSlots` are pins, each drawn in a color
     /// of its own for every scope; a pin has no scope.
-    public func setHighlight(_ query: SearchQuery, slot: Int, scope: UInt64 = 0) throws(EngineError) {
+    ///
+    /// With `within`, it is picked out in that document only, and
+    /// there only in what its find is kept to (`keepFind(toSelection:)`).
+    public func setHighlight(
+        _ query: SearchQuery, slot: Int, scope: UInt64 = 0, within: DocumentID? = nil
+    ) throws(EngineError) {
         let _: Nothing = try run(
             .highlightSet,
             Set(
-                slot: slot, scope: scope, pattern: query.pattern, regex: query.regex,
+                slot: slot, scope: scope, within: within, pattern: query.pattern, regex: query.regex,
                 caseSensitive: query.caseSensitive, wholeWord: query.wholeWord
             )
         )
@@ -340,6 +346,7 @@ extension EditorDocument {
         var wholeWord: Bool
         var backward: Bool
         var incremental: Bool
+        var within: Bool
     }
 
     private struct Replace: Encodable {
@@ -351,19 +358,44 @@ extension EditorDocument {
         var wholeWord: Bool
         var replacement: String
         var all: Bool
+        var within: Bool
+    }
+
+    private struct Within: Encodable {
+        var doc: DocumentID
+        var view: ViewID
+        var keep: Bool
+    }
+
+    private struct Stretches: Decodable {
+        var stretches: Int
+    }
+
+    /// Keeps finds in this document (those asked `within`) to what is
+    /// selected through this view now, every selection with something
+    /// in it, as it moves with the edits to come; or, with false, lets
+    /// go of that. Says how many stretches finds are kept to: none,
+    /// with nothing selected.
+    @discardableResult
+    public func keepFind(toSelection keep: Bool) throws(EngineError) -> Int {
+        let kept: Stretches = try session.run(.findWithin, Within(doc: id, view: view, keep: keep))
+        return kept.stretches
     }
 
     /// Selects the next match of `query` after the selection, or with
     /// `backward` the one before it, going round at the ends. With
     /// `incremental` the match is looked for from where the selection
-    /// starts: for a pattern that is still being typed.
+    /// starts: for a pattern that is still being typed. With `within`,
+    /// only what finds are kept to is looked in (`keepFind(toSelection:)`).
     @discardableResult
-    public func find(_ query: SearchQuery, backward: Bool = false, incremental: Bool = false) throws(EngineError) -> FindResult {
+    public func find(
+        _ query: SearchQuery, backward: Bool = false, incremental: Bool = false, within: Bool = false
+    ) throws(EngineError) -> FindResult {
         let result: FindResult = try session.run(
             .findNext,
             Find(
                 doc: id, view: view, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
-                wholeWord: query.wholeWord, backward: backward, incremental: incremental
+                wholeWord: query.wholeWord, backward: backward, incremental: incremental, within: within
             )
         )
         try refresh()
@@ -373,13 +405,16 @@ extension EditorDocument {
     /// Replaces the selected match of `query` with `replacement` and
     /// selects the next; or, with `all`, every match in the document in
     /// one step to undo. With no match selected it only finds the next.
+    /// With `within`, only what finds are kept to is looked in.
     @discardableResult
-    public func replace(_ query: SearchQuery, with replacement: String, all: Bool = false) throws(EngineError) -> FindResult {
+    public func replace(
+        _ query: SearchQuery, with replacement: String, all: Bool = false, within: Bool = false
+    ) throws(EngineError) -> FindResult {
         let result: FindResult = try session.run(
             .findReplace,
             Replace(
                 doc: id, view: view, pattern: query.pattern, regex: query.regex, caseSensitive: query.caseSensitive,
-                wholeWord: query.wholeWord, replacement: replacement, all: all
+                wholeWord: query.wholeWord, replacement: replacement, all: all, within: within
             )
         )
         try refresh()

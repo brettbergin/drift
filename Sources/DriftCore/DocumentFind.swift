@@ -23,6 +23,9 @@ public struct DocumentFind: Equatable, Sendable {
     /// find bar its own, so that what one window finds does not change
     /// what another shows.
     public var scope: UInt64 = 0
+    /// Whether finds are kept to what was selected when this was
+    /// turned on (`keepToSelection`).
+    public private(set) var inSelection = false
     /// What the last find found. Nil before there has been one, and
     /// with nothing to look for.
     public private(set) var result: FindResult?
@@ -98,33 +101,34 @@ public struct DocumentFind: Equatable, Sendable {
         }
         let query = query
         // A pattern that cannot be looked for picks nothing out.
-        if (try? document.session.setHighlight(query, slot: 0, scope: scope)) == nil {
+        if !highlight(in: document) {
             end(in: document.session)
         }
-        ask { () throws(EngineError) in try document.find(query, incremental: true) }
+        let inSelection = inSelection
+        ask { () throws(EngineError) in try document.find(query, incremental: true, within: inSelection) }
     }
 
     /// Selects the next match after the selection, or with `backward`
     /// the one before it, going round at the ends.
     public mutating func next(in document: EditorDocument, backward: Bool = false) {
         guard !pattern.isEmpty else { return }
-        let query = query
-        ask { () throws(EngineError) in try document.find(query, backward: backward) }
+        let (query, inSelection) = (query, inSelection)
+        ask { () throws(EngineError) in try document.find(query, backward: backward, within: inSelection) }
     }
 
     /// Replaces the selected match and selects the next. With no match
     /// selected, it only selects the next.
     public mutating func replace(in document: EditorDocument) {
         guard !pattern.isEmpty else { return }
-        let (query, replacement) = (query, replacement)
-        ask { () throws(EngineError) in try document.replace(query, with: replacement) }
+        let (query, replacement, inSelection) = (query, replacement, inSelection)
+        ask { () throws(EngineError) in try document.replace(query, with: replacement, within: inSelection) }
     }
 
     /// Replaces every match in the document, in one step to undo.
     public mutating func replaceAll(in document: EditorDocument) {
         guard !pattern.isEmpty else { return }
-        let (query, replacement) = (query, replacement)
-        ask { () throws(EngineError) in try document.replace(query, with: replacement, all: true) }
+        let (query, replacement, inSelection) = (query, replacement, inSelection)
+        ask { () throws(EngineError) in try document.replace(query, with: replacement, all: true, within: inSelection) }
         replacedAll = result?.replaced
     }
 
@@ -139,6 +143,34 @@ public struct DocumentFind: Equatable, Sendable {
         else { return false }
         pattern = regex ? NSRegularExpression.escapedPattern(for: text) : text
         return true
+    }
+
+    /// Keeps finds to what is selected in `document` now, as it moves
+    /// with the edits to come: Find in Selection. False, with finds
+    /// left as they were, with nothing selected. What was being looked
+    /// for is looked for again in what is kept.
+    @discardableResult
+    public mutating func keepToSelection(in document: EditorDocument) -> Bool {
+        let kept = (try? document.keepFind(toSelection: true)) ?? 0
+        guard kept > 0 else { return false }
+        inSelection = true
+        return true
+    }
+
+    /// Lets go of what finds were kept to: they look through all of
+    /// the document again.
+    public mutating func letGoOfSelection(in document: EditorDocument) {
+        _ = try? document.keepFind(toSelection: false)
+        inSelection = false
+    }
+
+    /// Picks the matches out in every document, for this find's scope;
+    /// kept to the selection, in `document`'s kept selection only.
+    /// False if the pattern cannot be looked for.
+    @discardableResult
+    public func highlight(in document: EditorDocument) -> Bool {
+        let within = inSelection ? document.id : nil
+        return (try? document.session.setHighlight(query, slot: 0, scope: scope, within: within)) != nil
     }
 
     /// Stops picking the matches out, for this find's scope. What was

@@ -223,6 +223,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case editUndo = "edit.undo"
     case findNext = "find.next"
     case findReplace = "find.replace"
+    case findWithin = "find.within"
     case flowCancel = "flow.cancel"
     case flowCatalog = "flow.catalog"
     case flowExport = "flow.export"

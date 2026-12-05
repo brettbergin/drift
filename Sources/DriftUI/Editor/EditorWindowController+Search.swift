@@ -78,7 +78,7 @@ extension EditorWindowController {
         if searchHas, preferringSearch || !findHas {
             search.highlight()
         } else if findHas {
-            try? session.setHighlight(find.query, slot: 0, scope: highlightScope)
+            find.highlight(in: editorDocument)
         } else {
             try? session.clearHighlight(slot: 0, scope: highlightScope)
         }

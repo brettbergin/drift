@@ -74,6 +74,7 @@ terminal split an editor.
 | `find.next` | Find Next: the next match of what was last looked for, with the bar up or not | `cmd+g` |
 | `find.previous` | Find Previous | `cmd+shift+g` |
 | `find.use_selection` | Use Selection for Find: what is selected becomes what Find Next looks for, without showing the bar | `cmd+e` |
+| `find.in_selection` | Find in Selection: keep the find bar to what is selected, as the edits move it, or let go of that; the bar shows, and the switch on the bar beside Regular Expression does the same. With nothing selected it stays off | `cmd+opt+l` |
 | `find.in_files` | Find in Files...: search the folder, in a panel where its tree was; the arrows go through the results and show each in the editor, Return opens one, and Replace All asks before it writes | `cmd+shift+f` |
 | `pin.add` | Pin Selection: keep what is selected (or, from the find bar or the search panel, what that is looking for) picked out in every file, in a color of its own; up to eight at once. Clicking a pin's chip in the status line lets go of it | `cmd+shift+h` |
 | `pin.clear` | Clear Pins: let go of every pin | |

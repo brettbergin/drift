@@ -1207,6 +1207,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // Checked while the window wraps.
             item.state = wrapsLines ? .on : .off
             return true
+        case #selector(findInSelection(_:)):
+            item.state = find.inSelection ? .on : .off
+            return true
         default:
             return true
         }

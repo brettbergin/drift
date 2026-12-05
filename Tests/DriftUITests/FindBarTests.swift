@@ -253,6 +253,38 @@ struct FindBarTests {
         #expect(bar.field.intrinsicContentSize.height == height)
     }
 
+    @Test("Find in Selection keeps the bar to what was selected, from its button or the menu; with nothing selected it stays off")
+    func inSelection() throws {
+        let controller = try window("one two\none two\none two\n")
+        let bar = controller.findBar
+        controller.showFind(nil)
+        bar.selectionButton.performClick(nil)
+        #expect(!bar.selectionButton.isOn, "nothing is selected to keep to")
+        try controller.editorDocument.setSelection(TextRange(start: 8, end: 16))
+        controller.editor.documentDidChangeElsewhere()
+        bar.selectionButton.performClick(nil)
+        #expect(bar.selectionButton.isOn)
+        type("one", into: bar.field, of: bar)
+        #expect(bar.countLabel.stringValue == "1 of 1")
+        #expect(try selection(controller) == TextRange(start: 8, end: 11))
+        #expect(drawn(by: controller.editor).isEmpty, "the first line is not in what is kept, and nothing on it is picked out")
+        controller.findNext(nil)
+        #expect(drawn(by: controller.editor).isEmpty, "nor after stepping")
+        let item = NSMenuItem(title: "", action: #selector(EditorWindowController.findInSelection(_:)), keyEquivalent: "")
+        #expect(controller.validateMenuItem(item))
+        #expect(item.state == .on)
+        controller.findInSelection(nil)
+        #expect(!bar.selectionButton.isOn)
+        #expect(bar.countLabel.stringValue == "2 of 3", "the whole document again, from the match selected")
+        // From the menu with the bar away, it shows the bar too.
+        controller.hideFind(nil)
+        try controller.editorDocument.setSelection(TextRange(start: 0, end: 16))
+        controller.findInSelection(nil)
+        #expect(!bar.isHidden)
+        #expect(bar.selectionButton.isOn)
+        #expect(bar.countLabel.stringValue == "1 of 2")
+    }
+
     @Test("Find and Replace shows a second row, and replaces one match or all of them")
     func replacing() throws {
         let controller = try window()

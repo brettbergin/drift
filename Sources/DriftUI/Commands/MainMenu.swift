@@ -89,6 +89,7 @@ public enum MainMenu {
             ShellCommand("find.next", "Find Next", #selector(EditorWindowController.findNext(_:)), "cmd+g"),
             ShellCommand("find.previous", "Find Previous", #selector(EditorWindowController.findPrevious(_:)), "cmd+shift+g"),
             ShellCommand("find.use_selection", "Use Selection for Find", #selector(EditorWindowController.useSelectionForFind(_:)), "cmd+e"),
+            ShellCommand("find.in_selection", "Find in Selection", #selector(EditorWindowController.findInSelection(_:)), "cmd+opt+l"),
             ShellCommand("find.in_files", "Find in Files...", #selector(EditorWindowController.showFindInFiles(_:)), "cmd+shift+f"),
             nil,
             ShellCommand("pin.add", "Pin Selection", #selector(EditorWindowController.pinSelection(_:)), "cmd+shift+h"),
