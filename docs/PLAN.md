@@ -1836,7 +1836,8 @@ Still owed by the editor's use of servers:
 Still owed by the half that needs no server:
 - **Peek is not built.**
 - **The breadcrumbs know only what the outline knows.** A Rust `impl`
-  block is not in it, so a method's crumbs skip it; a thing's crumb
+  block is in it now, as an `implementation` named for its type (the
+  window has no title or picture for that kind yet); a thing's crumb
   goes to it and does not list what is beside it, as a folder's does;
   and the mark that stands for crumbs that gave way cannot be clicked.
   The bar cannot be put away.
