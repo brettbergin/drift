@@ -118,17 +118,47 @@ public final class TaskRun: @unchecked Sendable {
         process.environment = environment
 
         // Read on a thread of its own until the pipe closes, which is
-        // when the command and everything it started have let go of it.
+        // when the command and everything it started have let go of it;
+        // or until the command and its group are gone, whoever else
+        // still holds the pipe. Something outside the group can: a
+        // process another part of drift started in the moment before
+        // the pipe's ends were marked, which no system call here can
+        // close up, has its own copy for as long as it runs.
         let reading = pipe.fileHandleForReading
         let process = process
         let reader = Thread { [weak self] in
             var joiner = Joiner()
-            while true {
-                let piece = reading.availableData
-                if piece.isEmpty { break }
-                let text = joiner.take(piece)
+            let descriptor = reading.fileDescriptor
+            var buffer = [UInt8](repeating: 0, count: 65536)
+            /// Hands over what one read brings; false at the end.
+            func readPiece() -> Bool {
+                let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+                if count < 0 { return errno == EINTR || errno == EAGAIN }
+                if count == 0 { return false }
+                let text = joiner.take(Data(buffer[0..<count]))
                 if !text.isEmpty {
                     DispatchQueue.main.async { MainActor.assumeIsolated { onOutput(text) } }
+                }
+                return true
+            }
+            /// Whether the command and everything in its group have ended.
+            func allGone() -> Bool {
+                !process.isRunning && kill(-process.processIdentifier, 0) != 0 && errno == ESRCH
+            }
+            var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            reading: while true {
+                let ready = poll(&waiting, 1, 100)
+                if ready > 0 {
+                    if !readPiece() { break }
+                } else if ready == 0, allGone() {
+                    // Nobody who could write is left: what is in the
+                    // pipe is all there will be.
+                    while poll(&waiting, 1, 0) > 0 {
+                        if !readPiece() { break reading }
+                    }
+                    break
+                } else if ready < 0, errno != EINTR {
+                    break
                 }
             }
             let rest = joiner.finish()
@@ -199,14 +229,27 @@ public final class TaskRun: @unchecked Sendable {
     /// Ends the command, if it is still running.
     public func stop() {
         lock.lock()
-        let running = started && process.isRunning
+        let started = started
         lock.unlock()
-        guard running else { return }
-        // The shell and what it started: the whole group, if the shell
-        // made one, and the shell itself in any case.
-        kill(-process.processIdentifier, SIGTERM)
-        process.terminate()
+        guard started else { return }
+        // The shell and what it started: the whole group, and the shell
+        // itself in any case. What it started may outlive the shell.
+        let group = process.processIdentifier
+        guard process.isRunning || kill(-group, 0) == 0 else { return }
+        kill(-group, SIGTERM)
+        if process.isRunning { process.terminate() }
+        // Whatever in the group has not ended a moment later, because
+        // it ignores the signal or was started just as it was sent, is
+        // ended outright: Stop means stopped. A group that is gone by
+        // then has nothing to kill, and the system does not give its
+        // number to another so soon.
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.firmly) {
+            kill(-group, SIGKILL)
+        }
     }
+
+    /// How long a stopped command has to end before it is killed.
+    static let firmly: TimeInterval = 2
 
     /// `text` without what a terminal would have acted on and not
     /// shown: colors, cursor moves, a window title. A line ending is

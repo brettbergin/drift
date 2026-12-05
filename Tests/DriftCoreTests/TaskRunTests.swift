@@ -183,6 +183,49 @@ struct TaskRunTests {
         #expect(seen.status == 7)
     }
 
+    /// Waits for `done` for as long as thirty seconds, returning as
+    /// soon as it is.
+    @MainActor
+    private func waitLong(until done: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(30)
+        while !done(), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test("A command has ended once it and what it started have, though something outside it still holds its output")
+    @MainActor
+    func heldOutside() async throws {
+        // The other process leaves the command's group, as one that
+        // another part of drift started, holding the command's output,
+        // would be outside it; and it would hold it for half a minute.
+        let (_, seen) = try start(
+            "perl -e 'use POSIX; setsid(); sleep 30' & echo \"other $!\"; echo done"
+        )
+        try await waitLong { seen.output.contains("done") }
+        let other = try #require(seen.output.split(separator: "\n").first.flatMap { Int32($0.dropFirst(6)) })
+        defer { kill(other, SIGKILL) }
+        let started = Date()
+        try await waitLong { seen.status != nil }
+        #expect(seen.status == 0, "it ended, with the other still holding its output")
+        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(kill(other, 0) == 0, "the other was still there")
+    }
+
+    @Test("Stopping ends a command that does not end when it is asked to")
+    @MainActor
+    func stoppingFirmly() async throws {
+        // What it starts ignores the polite signal too, as something
+        // that missed it would go on.
+        let (task, seen) = try start("trap '' TERM; echo started; sleep 30; echo finished")
+        try await waitLong { seen.output.contains("started") }
+        task.stop()
+        try await waitLong { seen.status != nil }
+        #expect(seen.status != nil, "it ended")
+        #expect(seen.status != 0)
+        #expect(!seen.output.contains("finished"))
+    }
+
     @Test("Output in pieces is put together without breaking a character in two")
     func pieces() {
         var joiner = TaskRun.Joiner()
