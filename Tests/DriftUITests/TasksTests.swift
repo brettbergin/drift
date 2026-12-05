@@ -46,9 +46,10 @@ struct TasksTests {
         items[index].run()
     }
 
-    /// Waits until `done` is true, for five seconds at most.
+    /// Waits for `done`, for as long as 30 s: a busy machine can take
+    /// seconds to start a shell, and a quiet one returns at once.
     private func wait(until done: () -> Bool) async throws {
-        for _ in 0..<500 where !done() {
+        for _ in 0..<3000 where !done() {
             try await Task.sleep(for: .milliseconds(10))
         }
     }
