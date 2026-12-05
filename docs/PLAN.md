@@ -1556,9 +1556,14 @@ Still owed:
   panel does not ask it or offer to search again. A file the search
   found nothing in and that matches now is not noticed. There is no
   history of searches.
-- **A document over 64 MB is not searched by the find bar**, which
-  says so: finding copies the text out whole. The search of a folder
-  has no such limit.
+- **The find bar searches a document of any size** for a pattern on
+  one line: past 4 MB it looks through windows of whole lines, about
+  4 MB each, on up to eight threads, without copying the text out
+  whole (a 1.1 GB log: 110 to 150 ms a find on a 4-core Linux machine
+  in the cloud, not yet timed on this Mac). A pattern that may run
+  across lines (it has `\n` in it), or a regular expression with `\A`
+  or `\z`, still copies the text out whole, so over 64 MB it is still
+  refused as too large, and the find bar says so.
 - **Not tried:** a real checkout of a gigabyte in the app (the search
   is measured on a made-up one, by itself), a cold disk, and a list
   of twenty thousand results, which is where a search stops.
