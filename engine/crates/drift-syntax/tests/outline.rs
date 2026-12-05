@@ -115,6 +115,77 @@ Under
     );
 }
 
+/// The outline as `name: all of it`, each thing with the text it
+/// spans.
+fn spans(language: &str, source: &str) -> Vec<String> {
+    outline(language, source)
+        .iter()
+        .map(|symbol| format!("{}: {}", symbol.name, &source[symbol.start..symbol.end]))
+        .collect()
+}
+
+#[test]
+fn a_thing_spans_all_of_itself_from_its_first_word_to_its_last() {
+    let source = "LIMIT = 10
+
+class Greeter:
+    def greet(self):
+        return 1
+
+def main():
+    pass
+";
+    assert_eq!(
+        spans("python", source),
+        vec![
+            "LIMIT: LIMIT = 10",
+            "Greeter: class Greeter:\n    def greet(self):\n        return 1",
+            "greet: def greet(self):\n        return 1",
+            "main: def main():\n    pass",
+        ]
+    );
+}
+
+#[test]
+fn a_thing_starts_where_it_does_and_not_where_its_name_does() {
+    let source = "pub fn run() {\n    let x = 1;\n}\n";
+    let found = outline("rust", source);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].start, 0, "from `pub`");
+    assert_eq!(found[0].at, 7);
+    assert_eq!(found[0].end, source.len() - 1, "to its closing brace");
+}
+
+#[test]
+fn a_heading_spans_its_section_up_to_the_next_heading_as_high_or_higher() {
+    let source = "# One
+
+text
+
+## Two
+
+more
+
+### Three
+
+## Four
+
+# Five
+
+last
+";
+    assert_eq!(
+        spans("markdown", source),
+        vec![
+            "One: # One\n\ntext\n\n## Two\n\nmore\n\n### Three\n\n## Four\n\n",
+            "Two: ## Two\n\nmore\n\n### Three\n\n",
+            "Three: ### Three\n\n",
+            "Four: ## Four\n\n",
+            "Five: # Five\n\nlast\n",
+        ]
+    );
+}
+
 #[test]
 fn a_name_is_one_line_without_the_space_around_it() {
     let found = outline("markdown", "#   Spaced out   \n\ntext\n");

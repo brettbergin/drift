@@ -15,13 +15,25 @@ public struct OutlineSymbol: Decodable, Equatable, Sendable {
     /// Where its name starts.
     public var line: UInt64
     public var column: UInt64
+    /// Where all of it starts: its first word, which may come before
+    /// its name (`pub fn`, `class`).
+    public var start: TextPosition
+    /// Just after the last of it. A heading's is its section's: up to
+    /// the next heading as high or higher.
+    public var end: TextPosition
 
-    public init(name: String, kind: String, depth: Int, line: UInt64, column: UInt64) {
+    /// A thing given no `start` or `end` is only its name's place.
+    public init(
+        name: String, kind: String, depth: Int, line: UInt64, column: UInt64,
+        start: TextPosition? = nil, end: TextPosition? = nil
+    ) {
         self.name = name
         self.kind = kind
         self.depth = depth
         self.line = line
         self.column = column
+        self.start = start ?? TextPosition(line: line, column: column)
+        self.end = end ?? TextPosition(line: line, column: column)
     }
 
     public var position: TextPosition { TextPosition(line: line, column: column) }
@@ -63,12 +75,21 @@ extension EditorDocument {
 
     private struct Answer: Decodable {
         var symbols: [OutlineSymbol]
+        var pending: Bool
     }
 
     /// What the document defines, in the order of its text. Empty for a
     /// document in no language, or in one whose pack names nothing.
     public func outline() throws(EngineError) -> [OutlineSymbol] {
+        try outlineSoFar().symbols
+    }
+
+    /// What the document defines, as `outline` says, and whether a
+    /// parse is still owed. While one is, what it defines may change
+    /// without the text changing: asked again once the parse is done,
+    /// the outline is of the text as it is.
+    public func outlineSoFar() throws(EngineError) -> (symbols: [OutlineSymbol], pending: Bool) {
         let answer: Answer = try session.run(.syntaxOutline, Asked(doc: id, view: view))
-        return answer.symbols
+        return (answer.symbols, answer.pending)
     }
 }
