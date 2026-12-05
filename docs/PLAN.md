@@ -2922,24 +2922,21 @@ Still owed:
 - **`make check`** is the one canonical gate: cargo fmt, clippy with
   warnings as errors, cargo test, benchmarks against budgets, swift
   build, swift test, shellcheck, assemble the app.
-- **CI:** berg-runner, as ghostgrid does. The engine has no macOS-only
-  code outside small adapters (file watching), so it builds and tests in
-  a Linux container. The app is checked by `make check` on a Mac until
-  there is a Mac agent. berg-runner has not run the job on an agent
-  yet; `ci.yaml` passes `berg-runner ci validate`. Its steps were run by hand on 2026-12-01,
-  in the image it pins (Docker on this Mac, linux/aarch64, as root), on
-  `main` at 148e6d0: format, clippy, the packs' grammars, and 1020
-  tests passed, with none failed or ignored. The Mac runs one test
-  more, which is the Mac's alone by `cfg` (writing to a server that has
-  gone, `drift-lsp/tests/broken_pipe.rs`). On 2026-12-05 the job ran
-  on x86-64 too, under a CI agent's limits (2 CPUs, 2 GB, no
-  capabilities), with the cache volumes and the pinned Python and
-  TypeScript language servers the job now has: 1394 tests passed, the
-  real-server tests for both included; memory peaked at 1.3 GB and a
-  cold run took about 6 minutes. Clippy flagged `Matcher` there
+- **CI:** berg-runner (`.berg-runner/ci.yaml`), as ghostgrid does. The
+  engine has no macOS-only code outside small adapters (file watching),
+  so it builds and tests in a Linux container: format, clippy, the
+  packs' grammars, the pinned Python and TypeScript language servers,
+  and every engine test. The app is checked by `make check` on a Mac.
+  The job's steps were first run by hand on 2026-12-01 (Docker on this
+  Mac, linux/aarch64): 1020 tests passed. The Mac runs one test more,
+  which is the Mac's alone by `cfg` (writing to a server that has gone,
+  `drift-lsp/tests/broken_pipe.rs`). On 2026-12-05 it ran on x86-64 in
+  a container with 2 CPUs, 2 GB and no capabilities: 1394 tests passed,
+  the real-server tests for Python and TypeScript included, with memory
+  at 1.3 GB at most. Clippy flagged `Matcher` there
   (`large_enum_variant`: memchr's `Finder` is bigger on x86-64), now
-  allowed with the reason. The homelab's CI agents are arm64; enrolling
-  the repository in the runner's server config is what connects it.
+  allowed with the reason. CI has run it on every push to `main` since
+  then.
 
 ## 11. Risks
 
