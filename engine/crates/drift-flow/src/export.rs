@@ -49,6 +49,15 @@ fn worked_out(hop: &Hop) -> String {
             candidates,
             same_file: false,
         } => format!("By name: one of {candidates} functions of that name."),
+        Resolved::Import { candidates: 1 } => {
+            "By what this file imports: the function of that name in the module it names."
+                .to_string()
+        }
+        Resolved::Import { candidates } => format!(
+            "By what this file imports: one of {candidates} functions of that name in the module \
+             it names."
+        ),
+        Resolved::Server => "By the language server: it says this is what is called.".to_string(),
         Resolved::Written => "Written inside it.".to_string(),
     }
 }

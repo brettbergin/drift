@@ -30,6 +30,9 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
         inherits: None,
         functions: own.functions.clone().or_else(|| base.functions.clone()),
         calls: own.calls.clone().or_else(|| base.calls.clone()),
+        imports: own.imports.clone().or_else(|| base.imports.clone()),
+        exports: own.exports.clone().or_else(|| base.exports.clone()),
+        modules: own.modules.or(base.modules),
         sources: rules(&base.sources, &own.sources),
         sinks: rules(&base.sinks, &own.sinks),
     }

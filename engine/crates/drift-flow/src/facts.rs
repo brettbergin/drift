@@ -8,7 +8,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::Serialize;
 
-use crate::{Catalog, Rule, names};
+use crate::{Catalog, Modules, Rule, names};
 
 /// Where something is in a file. Lines count from 0, and columns are in
 /// UTF-16 units, as an editor counts them.
@@ -64,6 +64,44 @@ pub struct Site {
     pub text: String,
 }
 
+/// What of a module an import is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Imported {
+    /// All of it: `import db`, `import * as db from './db'`,
+    /// `const db = require('./db')`.
+    Module,
+    /// What it hands out as its default: `import db from './db'`.
+    Default,
+    /// One name of it: `from db import run`.
+    Name(String),
+}
+
+/// Something a file imports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Import {
+    /// What the file calls it: `go` of `from db import run as go`,
+    /// and `a.b` of `import a.b`.
+    pub local: String,
+    /// The module it is from, as it is written, without quotes:
+    /// `store.db`, `..db`, `./lib/db`.
+    pub module: String,
+    /// What of the module it is.
+    pub what: Imported,
+}
+
+/// Something a file hands out under a name that is not the one it is
+/// written under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Export {
+    /// The name it is handed out under. None for the file's default.
+    pub name: Option<String>,
+    /// Which of the file's functions it is, if what is handed out is
+    /// a function written there and then.
+    pub function: Option<usize>,
+    /// Failing that, what it is called in the file.
+    pub local: String,
+}
+
 /// What a catalog finds in one file. Everything is in the order of the
 /// file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -76,6 +114,14 @@ pub struct Facts {
     pub sources: Vec<Site>,
     /// The places it must not reach.
     pub sinks: Vec<Site>,
+    /// What it imports.
+    pub imports: Vec<Import>,
+    /// What it hands out under another name.
+    pub exports: Vec<Export>,
+    /// How the name of a module it imports finds the module's file.
+    /// None if the catalog does not say: its calls are then matched
+    /// by name alone.
+    pub modules: Option<Modules>,
 }
 
 /// The most of what is called that is kept, in bytes, and the most of
@@ -99,6 +145,25 @@ struct Calls {
     callee: usize,
 }
 
+/// The query that finds imports, and which of its captures is what.
+struct Imports {
+    pattern: Pattern,
+    module: usize,
+    namespace: Option<usize>,
+    default: Option<usize>,
+    name: Option<usize>,
+    local: Option<usize>,
+}
+
+/// The query that finds what is handed out under another name, and
+/// which of its captures is what.
+struct Exports {
+    pattern: Pattern,
+    default: Option<usize>,
+    name: Option<usize>,
+    local: Option<usize>,
+}
+
 /// A rule, ready: its query read, and which of the query's captures is
 /// the place.
 struct Finder {
@@ -110,6 +175,9 @@ struct Finder {
 pub struct Reader {
     functions: Option<Functions>,
     calls: Option<Calls>,
+    imports: Option<Imports>,
+    exports: Option<Exports>,
+    modules: Option<Modules>,
     sources: Vec<Finder>,
     sinks: Vec<Finder>,
 }
@@ -196,6 +264,15 @@ pub fn shown(line: &str) -> String {
     cut
 }
 
+/// `bytes` of `text` as a name is written: without space, and without
+/// the quotes a module's name may be in.
+fn written(text: &Rope, bytes: Range<usize>) -> String {
+    text.slice_to_string(bytes)
+        .chars()
+        .filter(|character| !character.is_whitespace() && !"'\"`".contains(*character))
+        .collect()
+}
+
 /// Line `line` of `text`, to show.
 fn line_shown(text: &Rope, line: u32) -> String {
     shown(&text.slice_to_string(text.line_range(line as usize)))
@@ -237,12 +314,47 @@ impl Reader {
                 }
             }
         });
+        let imports = catalog.imports.as_deref().and_then(|source| {
+            match pattern(language, source, &["module"]) {
+                Ok((pattern, captures)) => Some(Imports {
+                    module: captures[0],
+                    namespace: pattern.capture("namespace"),
+                    default: pattern.capture("default"),
+                    name: pattern.capture("name"),
+                    local: pattern.capture("local"),
+                    pattern,
+                }),
+                Err(why) => {
+                    problems.push(format!("imports: {why}"));
+                    None
+                }
+            }
+        });
+        let exports =
+            catalog
+                .exports
+                .as_deref()
+                .and_then(|source| match pattern(language, source, &[]) {
+                    Ok((pattern, _)) => Some(Exports {
+                        default: pattern.capture("default"),
+                        name: pattern.capture("name"),
+                        local: pattern.capture("local"),
+                        pattern,
+                    }),
+                    Err(why) => {
+                        problems.push(format!("exports: {why}"));
+                        None
+                    }
+                });
         let sources = finders(language, "source", &catalog.sources, &mut problems);
         let sinks = finders(language, "sink", &catalog.sinks, &mut problems);
         (
             Self {
                 functions,
                 calls,
+                imports,
+                exports,
+                modules: catalog.modules,
                 sources,
                 sinks,
             },
@@ -300,12 +412,107 @@ impl Reader {
             found.into_iter().map(|(_, site)| site).collect()
         };
         let (sources, sinks) = (sites(&self.sources), sites(&self.sinks));
+        let imports = self.imports(syntax, text);
+        let exports = self.exports(syntax, text, &functions);
         Facts {
             functions,
             calls,
             sources,
             sinks,
+            imports,
+            exports,
+            modules: self.modules,
         }
+    }
+
+    fn imports(&self, syntax: &Syntax, text: &Rope) -> Vec<Import> {
+        let Some(imports) = &self.imports else {
+            return Vec::new();
+        };
+        // Each, and where what the file calls it is written: they are
+        // kept in that order.
+        let mut found: Vec<(usize, Import)> = Vec::new();
+        for matched in syntax.find(&imports.pattern, text) {
+            let taken = |capture: Option<usize>| capture.and_then(|capture| matched.get(capture));
+            let said = |capture: Option<usize>| {
+                taken(capture)
+                    .map(|bytes| written(text, bytes))
+                    .filter(|said| !said.is_empty())
+            };
+            let Some(module) = said(Some(imports.module)) else {
+                continue;
+            };
+            let at = [
+                imports.namespace,
+                imports.default,
+                imports.local,
+                imports.name,
+            ]
+            .into_iter()
+            .find_map(taken)
+            .map_or(0, |bytes| bytes.start);
+            let (local, what) = if let Some(local) = said(imports.namespace) {
+                (local, Imported::Module)
+            } else if let Some(local) = said(imports.default) {
+                (local, Imported::Default)
+            } else if let Some(name) = said(imports.name) {
+                let local = said(imports.local).unwrap_or_else(|| name.clone());
+                // `import { default as db }` is the default by another
+                // way of writing it.
+                let what = if name == "default" {
+                    Imported::Default
+                } else {
+                    Imported::Name(name)
+                };
+                (local, what)
+            } else {
+                continue;
+            };
+            let import = Import {
+                local,
+                module,
+                what,
+            };
+            if !found.iter().any(|(_, had)| *had == import) {
+                found.push((at, import));
+            }
+        }
+        found.sort_by_key(|(at, _)| *at);
+        found.into_iter().map(|(_, import)| import).collect()
+    }
+
+    fn exports(&self, syntax: &Syntax, text: &Rope, functions: &[Function]) -> Vec<Export> {
+        let Some(exports) = &self.exports else {
+            return Vec::new();
+        };
+        let mut found: Vec<Export> = Vec::new();
+        for matched in syntax.find(&exports.pattern, text) {
+            let taken = |capture: Option<usize>| capture.and_then(|capture| matched.get(capture));
+            let (name, what) = if let Some(what) = taken(exports.default) {
+                (None, what)
+            } else if let (Some(name), Some(what)) = (taken(exports.name), taken(exports.local)) {
+                // `export { run as default }` is the default by
+                // another way of writing it.
+                let name = Some(written(text, name)).filter(|name| name != "default");
+                (name, what)
+            } else {
+                continue;
+            };
+            let function = functions.iter().position(|function| function.bytes == what);
+            let export = Export {
+                name,
+                function,
+                local: if function.is_some() || what.len() > MOST_CALLEE_BYTES {
+                    String::new()
+                } else {
+                    written(text, what)
+                },
+            };
+            if !found.contains(&export) {
+                found.push(export);
+            }
+        }
+        found
     }
 
     fn functions(&self, syntax: &Syntax, text: &Rope) -> Vec<Function> {

@@ -21,6 +21,19 @@ pub struct Rule {
     pub symbols: Vec<String>,
 }
 
+/// How a module's name finds its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Modules {
+    /// As Python does: `a.b` is `a/b.py` or `a/b/__init__.py`, from
+    /// the folder of the file that imports it or one above; and a
+    /// name that starts with dots is from the package the file is in.
+    Python,
+    /// As Node does: `./a` is `a.js`, or the like, or `a/index.js`,
+    /// from the folder of the file that imports it. A name that does
+    /// not start with a dot is a package, which is not in the folder.
+    Node,
+}
+
 /// What a pack's `flow.toml` says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
@@ -32,6 +45,20 @@ pub struct Catalog {
     /// The query that finds calls: all of one as `@call`, and what is
     /// called as `@callee`.
     pub calls: Option<String>,
+    /// The query that finds what a file imports: the module as
+    /// `@module`, and what the file calls what it has from it. All of
+    /// the module is `@namespace`, its default is `@default`, and one
+    /// name of it is `@name`, called `@local` here if that is
+    /// captured and by its own name if not.
+    pub imports: Option<String>,
+    /// The query that finds what a file hands out under a name that
+    /// is not the one it is written under: its default as `@default`,
+    /// and what is written `@local` and handed out as `@name`. What is
+    /// captured as `@default` or `@local` is a function, or the name
+    /// of one.
+    pub exports: Option<String>,
+    /// How a module's name finds its file.
+    pub modules: Option<Modules>,
     /// Where a stranger's data comes in.
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
@@ -69,6 +96,9 @@ struct CatalogFile {
     inherits: Option<String>,
     functions: Option<String>,
     calls: Option<String>,
+    imports: Option<String>,
+    exports: Option<String>,
+    modules: Option<String>,
     #[serde(default, rename = "source")]
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
@@ -156,10 +186,24 @@ impl Catalog {
             no_two_alike(what, rules.iter())?;
             Ok(rules)
         };
+        let modules = match file.modules.as_deref() {
+            None => None,
+            Some("python") => Some(Modules::Python),
+            Some("node") => Some(Modules::Node),
+            Some(other) => {
+                return Err(format!(
+                    "modules is \"python\" or \"node\", not \"{other}\": how a module's name \
+                     finds its file"
+                ));
+            }
+        };
         Ok(Self {
             inherits: file.inherits,
             functions: file.functions,
             calls: file.calls,
+            imports: file.imports,
+            exports: file.exports,
+            modules,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
         })

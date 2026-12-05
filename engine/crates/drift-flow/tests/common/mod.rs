@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use drift_flow::{
-    Bounds, Catalog, Facts, File, Found, Hop, HopKind, Path, Reader, Resolved, paths,
+    Bounds, Catalog, Catalogs, Facts, File, Found, Hop, HopKind, Path, Reader, Readers, paths,
 };
 use drift_rope::Rope;
 use drift_syntax::{Languages, Packs, Syntax};
@@ -129,6 +129,7 @@ pub fn files(sources: &[(&str, &str)]) -> Vec<File> {
             File {
                 path: (*path).to_string(),
                 family: language.to_string(),
+                language: language.to_string(),
                 facts: read_with(reader, language, source),
             }
         })
@@ -145,26 +146,22 @@ pub fn told(sources: &[(&str, &str)]) -> Vec<Vec<String>> {
     found(sources).paths.iter().map(lines).collect()
 }
 
-/// How a hop was worked out, in a few words.
+/// How a hop was worked out, in a few words: read from what a hop
+/// says of itself as JSON, which is what a window is handed.
 pub fn resolved(hop: &Hop) -> String {
-    match hop.resolved {
-        Resolved::Name {
-            candidates: 1,
-            same_file: true,
-        } => "in this file".to_string(),
-        Resolved::Name {
-            candidates,
-            same_file: true,
-        } => format!("one of {candidates} in this file"),
-        Resolved::Name {
-            candidates: 1,
-            same_file: false,
-        } => "the only one".to_string(),
-        Resolved::Name {
-            candidates,
-            same_file: false,
-        } => format!("one of {candidates}"),
-        Resolved::Written => "written inside".to_string(),
+    let said = serde_json::to_value(hop.resolved).expect("it is JSON");
+    let candidates = said["candidates"].as_u64().unwrap_or(1);
+    let same_file = said["same_file"] == true;
+    match (said["how"].as_str().expect("how"), candidates, same_file) {
+        ("name", 1, true) => "in this file".to_string(),
+        ("name", candidates, true) => format!("one of {candidates} in this file"),
+        ("name", 1, false) => "the only one".to_string(),
+        ("name", candidates, false) => format!("one of {candidates}"),
+        ("written", _, _) => "written inside".to_string(),
+        ("import", 1, _) => "imported".to_string(),
+        ("import", candidates, _) => format!("one of {candidates} imported"),
+        ("server", _, _) => "the server says".to_string(),
+        (how, _, _) => panic!("a hop worked out by {how}"),
     }
 }
 
@@ -210,4 +207,71 @@ fn within(function: Option<&str>) -> &str {
         Some("") => "a function",
         Some(name) => name,
     }
+}
+
+/// Files as the engine takes them: each read by the catalog its
+/// language's pack really has, its language told from its name.
+pub fn real(sources: &[(&str, &str)]) -> Vec<File> {
+    let mut languages = languages();
+    let (catalogs, problems) = Catalogs::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut readers = Readers::new(catalogs);
+    let files = sources
+        .iter()
+        .map(|(path, source)| {
+            readers
+                .read(&mut languages, path, source)
+                .unwrap_or_else(|| panic!("{path} is not read"))
+        })
+        .collect();
+    assert_eq!(readers.take_problems(), Vec::<String>::new());
+    files
+}
+
+/// The paths through `sources`, read by the packs' own catalogs, each
+/// as its lines.
+pub fn really_told(sources: &[(&str, &str)]) -> Vec<Vec<String>> {
+    paths(&real(sources), &Bounds::default())
+        .paths
+        .iter()
+        .map(lines)
+        .collect()
+}
+
+/// Every file under `folder`, in order of path, with its text.
+pub fn under(folder: &std::path::Path) -> Vec<(String, String)> {
+    fn each(top: &std::path::Path, folder: &std::path::Path, found: &mut Vec<(String, String)>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(folder)
+            .unwrap_or_else(|why| panic!("{}: {why}", folder.display()))
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                each(top, &entry, found);
+            } else {
+                let inside = entry.strip_prefix(top).expect("it is under the folder");
+                let text = std::fs::read_to_string(&entry).expect("a fixture is text");
+                found.push((inside.to_string_lossy().into_owned(), text));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    each(folder, folder, &mut found);
+    found
+}
+
+/// The paths through the fixture app `name` (`tests/apps`), each as
+/// its lines.
+pub fn app_told(name: &str) -> Vec<Vec<String>> {
+    let folder = root()
+        .join("engine/crates/drift-flow/tests/apps")
+        .join(name);
+    let files = under(&folder);
+    let sources: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    really_told(&sources)
 }
