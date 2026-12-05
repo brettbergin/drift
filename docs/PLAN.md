@@ -2330,7 +2330,11 @@ Still owed:
   feature has marks: one engine command for each pane. The engine now
   says when nothing moved (an edit's answer carries the marks'
   revision as `marks`, and `marks.list` takes `since`), but the window
-  does not use it yet. It has not been timed with thousands of marks.
+  does not use it yet. Timed in the engine with 10,000 marks in
+  100,000 lines (`tests/marks.rs`; a 4-core Linux machine in the
+  cloud, not this Mac): setting them 23 ms, listing them 28 ms, a key
+  typed 2.3 ms with them there, and `marks.list` with `since` when
+  nothing moved 5 microseconds. Not timed: drawing them.
 - **A file read again from disk keeps its marks** in the engine, each
   on its text or its line, but the window is not asked to draw them
   again and the feature is not told that some moved or went.

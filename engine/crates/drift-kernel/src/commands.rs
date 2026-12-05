@@ -271,6 +271,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         marks: Vec::new(),
         marks_revision: 0,
         marks_lines: Vec::new(),
+        marks_seen_at: None,
     };
     document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
