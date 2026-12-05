@@ -1,7 +1,7 @@
 # Several folders in one window: a plan
 
-Status: a plan, not built. Written 2026-12-05 to be agreed before any
-of it is.
+Status: agreed 2026-12-05, not built yet. The three questions at the
+end were answered then (see "Settled").
 
 Today a drift window is on one folder or on none. Open Folder and Close
 Folder (`file.open_folder`, `file.close_folder`) change which folder
@@ -28,7 +28,11 @@ uses, or a repository and the documents beside it.
 | Remove Folder from Window | On a folder's top row in the tree (context menu), or from a list of the window's folders. Tabs of its files stay open as plain files. If a task is running in it, drift asks first. Removing the last folder is Close Folder. |
 | Open Folder... | As now: the window goes onto that one folder alone. If the window has several, it asks first, since all of them go. |
 | Close Folder | As now, for all of the window's folders at once. |
-| Save Workspace As... (phase 4) | Writes the window's folders to a `.drift-workspace` file. Opening that file, with Open or from Finder, opens a window on those folders. |
+
+There are no saved workspace files: the session remembers each window's
+folders, and that is enough. A folder opened from Finder or dropped on
+the Dock icon opens a window of its own, as today; Add Folder to Window
+is the way to put a second folder in a window.
 
 From the command line, `drift --add <folder>` adds a folder to the
 window in front, as `code --add` does in VS Code.
@@ -125,16 +129,12 @@ headless.
    and Run Task across folders.
 3. **Git and flows.** The changes panel by repository, the status
    line's branch per file, and flows per folder.
-4. **Workspace files.** Save Workspace As... and opening
-   `.drift-workspace` files.
 
-## Questions to settle before building
+## Settled
 
-1. Are saved `.drift-workspace` files wanted (phase 4), or is the
-   session remembering each window's folders enough?
-2. When a folder is dropped on the Dock icon or opened from Finder while
-   a window is in front, should it still open a new window (today's
-   behaviour, which I would keep), with Add Folder as the only way to
-   add one?
-3. Adding a folder that lies inside one already open: show it in the
-   tree (proposed), or allow it as a root of its own?
+1. No `.drift-workspace` files: the session remembering each window's
+   folders is enough.
+2. A folder opened from Finder or dropped on the Dock icon still opens a
+   window of its own; Add Folder to Window is the only way to add one.
+3. Adding a folder that lies inside one already open shows it in the
+   tree and selects it; it does not become a root of its own.
