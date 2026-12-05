@@ -797,6 +797,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         pane.onType = { [weak self] view, text in self?.typed(text, in: view) }
         pane.onAssistKey = { [weak self] view, key in self?.assistKey(key, in: view) ?? false }
         pane.onPointerRest = { [weak self] view, position in self?.pointerRested(at: position, in: view) }
+        pane.onKey = { [weak self] view, event in self?.taskKey(event, in: view) ?? false }
     }
 
     /// Only one pane among several fades when it loses the keyboard.
@@ -1475,11 +1476,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public var taskShell: String?
 
     /// A task that is running: the run, and whether it was told to stop.
-    private final class Running {
+    final class Running {
         let run: TaskRun
         var stopped = false
         /// What the task has printed so far, read as a terminal would.
         var reader = TerminalText()
+        /// The line being typed to the task, not yet sent: at the end
+        /// of the tab's text, after what the task has printed.
+        var typed = ""
         /// The window the task's tab is in, which it writes to; another
         /// one if the tab is moved.
         weak var owner: EditorWindowController?
@@ -1490,7 +1494,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     /// The tasks that are running, by the document their output is in.
-    private var running: [DocumentID: Running] = [:]
+    var running: [DocumentID: Running] = [:]
 
     /// Whether a task started from this window is still running.
     public var isRunningTask: Bool { !running.isEmpty }
@@ -1564,14 +1568,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tab.outputStyles[UInt64(run.line), default: []].append(run)
         }
         guard !output.text.isEmpty else { return }
-        write(output.text, to: tab)
+        // Above the line being typed, if one is.
+        write(output.text, to: tab, before: running[tab.id]?.typed ?? "")
     }
 
-    /// Adds `text` to the end of `tab`'s document, and keeps the panes
-    /// that show it at its end.
-    private func write(_ text: String, to tab: WindowTab) {
+    /// Adds `text` to the end of `tab`'s document, or just before
+    /// `end` there, and keeps the panes that show it at its end.
+    func write(_ text: String, to tab: WindowTab, before end: String = "") {
         guard let length = try? tab.document.info().length else { return }
-        _ = try? tab.document.replace(TextRange(start: length, end: length), with: text)
+        let at = length - min(length, UInt64(end.utf16.count))
+        _ = try? tab.document.replace(TextRange(start: at, end: at), with: text)
         for pane in editors where pane.document.id == tab.id {
             _ = try? pane.document.move(.documentEnd)
             pane.documentDidChangeElsewhere()

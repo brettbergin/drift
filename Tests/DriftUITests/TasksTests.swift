@@ -217,6 +217,97 @@ struct TasksTests {
         return (red, green, white)
     }
 
+    // MARK: Typing to a task
+
+    /// Presses a key in the pane with the keyboard: `characters`, with
+    /// `modifiers` held.
+    private func press(
+        _ characters: String, keyCode: UInt16 = 0, modifiers: NSEvent.ModifierFlags = [], in controller: EditorWindowController
+    ) throws {
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ))
+        controller.editor.keyDown(with: event)
+    }
+
+    private func type(_ text: String, in controller: EditorWindowController) throws {
+        for character in text {
+            try press(String(character), in: controller)
+        }
+    }
+
+    private func pressReturn(in controller: EditorWindowController) throws {
+        try press("\r", keyCode: 36, in: controller)
+    }
+
+    @Test("What is typed in a running task's tab shows at its end, and Return sends the line to the task")
+    func typing() async throws {
+        let (controller, folder) = try window(["Makefile": "ask:\n\t@echo name?; read name; echo \"hello $$name\"\n"])
+        _ = folder
+        try run(0, in: controller)
+        try await wait { (try? shown(controller))?.contains("name?") == true }
+        try type("bop", in: controller)
+        try press("\u{7f}", keyCode: 51, in: controller)
+        try type("b", in: controller)
+        #expect(try shown(controller) == "$ make ask\nname?\nbob")
+        #expect(controller.isRunningTask, "nothing is sent before Return")
+        try pressReturn(in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make ask\nname?\nbob\nhello bob\n\n[finished]\n")
+    }
+
+    @Test("What the task prints while a line is being typed goes above the line")
+    func printingWhileTyping() async throws {
+        let (controller, folder) = try window([
+            "Makefile": "ask:\n\t@echo ready; sleep 0.4; echo later; read x; echo \"got $$x\"\n",
+        ])
+        _ = folder
+        try run(0, in: controller)
+        try await wait { (try? shown(controller))?.contains("ready") == true }
+        try type("abc", in: controller)
+        try await wait { (try? shown(controller))?.contains("later") == true }
+        #expect(try shown(controller) == "$ make ask\nready\nlater\nabc")
+        try pressReturn(in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make ask\nready\nlater\nabc\ngot abc\n\n[finished]\n")
+    }
+
+    @Test("Control-D ends the task's input; Control-C interrupts it")
+    func controlKeys() async throws {
+        let (controller, folder) = try window([
+            "Makefile": "echo:\n\t@cat; echo done\n\nslow:\n\t@echo started; sleep 30\n",
+        ])
+        _ = folder
+        try run(0, in: controller)
+        try type("hi", in: controller)
+        try pressReturn(in: controller)
+        try await wait { (try? shown(controller))?.hasSuffix("hi\nhi\n") == true }
+        #expect(controller.isRunningTask, "cat reads on until its input ends")
+        try press("d", keyCode: 2, modifiers: .control, in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(try shown(controller) == "$ make echo\nhi\nhi\ndone\n\n[finished]\n")
+
+        try run(1, in: controller)
+        try await wait { (try? shown(controller))?.contains("started") == true }
+        try press("c", keyCode: 8, modifiers: .control, in: controller)
+        try await wait { controller.isRunningTask == false }
+        #expect(!controller.isRunningTask, "interrupted")
+        let text = try shown(controller)
+        #expect(!text.contains("[finished]") && !text.contains("[stopped]"), "it ended of itself, interrupted: \(text)")
+    }
+
+    @Test("Once the task has ended, keys edit the tab's text as anywhere else")
+    func afterEnding() async throws {
+        let (controller, folder) = try window(project)
+        _ = folder
+        try run(0, in: controller)
+        try await wait { controller.isRunningTask == false }
+        try type("x", in: controller)
+        #expect(try shown(controller) == "$ make hello\nhello from make\n\n[finished]\nx")
+    }
+
     // MARK: Open Recent
 
     @Test("Open Recent lists what the app says was opened lately, and choosing one asks the app to open it")

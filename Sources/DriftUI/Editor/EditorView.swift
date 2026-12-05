@@ -45,6 +45,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// (`moveDown:`): true if whoever listens used the key, as a list
     /// of completions under the caret does.
     public var onAssistKey: ((EditorView, String) -> Bool)?
+    /// Asked first about each key pressed in the view: true if whoever
+    /// listens used it, as a running task's tab does.
+    public var onKey: ((EditorView, NSEvent) -> Bool)?
     /// Called when the pointer has rested over the text for a moment,
     /// with where in the text it is.
     public var onPointerRest: ((EditorView, TextPosition) -> Void)?
@@ -1827,6 +1830,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     // MARK: Keys
 
     override public func keyDown(with event: NSEvent) {
+        // A task's tab sends keys to the task.
+        if let onKey, onKey(self, event) { return }
         // Through the input context: input methods and the system's key
         // bindings turn the event into insertText or a command selector.
         interpretKeyEvents([event])

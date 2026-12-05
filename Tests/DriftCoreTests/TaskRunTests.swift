@@ -93,6 +93,64 @@ struct TaskRunTests {
         #expect(done.output == "xterm-256color unset 1 1")
     }
 
+    /// Starts `command`, and a way to wait until what it has printed
+    /// says something.
+    @MainActor
+    private func start(_ command: String) throws -> (task: TaskRun, seen: Seen) {
+        let seen = Seen()
+        let task = TaskRun(command: command, folder: NSTemporaryDirectory(), shell: "/bin/sh")
+        try task.start(onOutput: { seen.output += $0 }, onExit: { seen.status = $0 })
+        return (task, seen)
+    }
+
+    @MainActor
+    private func wait(for seen: Seen, until done: () -> Bool) async throws {
+        for _ in 0..<500 where !done() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test("What is sent goes to the command's input, a line at a time as it asks")
+    @MainActor
+    func input() async throws {
+        let (task, seen) = try start("read line; echo \"got $line\"; read again; echo \"and $again\"")
+        task.send("one\n")
+        try await wait(for: seen) { seen.output.contains("got one") }
+        #expect(seen.output == "got one\n")
+        #expect(seen.status == nil, "still waiting for its second line")
+        task.send("two\n")
+        try await wait(for: seen) { seen.status != nil }
+        #expect(seen.output == "got one\nand two\n")
+        #expect(seen.status == 0)
+    }
+
+    @Test("Closing the input ends a command that reads to its end")
+    @MainActor
+    func endOfInput() async throws {
+        let (task, seen) = try start("cat; echo done")
+        task.send("a line\n")
+        try await wait(for: seen) { seen.output.contains("a line") }
+        #expect(seen.status == nil)
+        task.endInput()
+        try await wait(for: seen) { seen.status != nil }
+        #expect(seen.output == "a line\ndone\n")
+        #expect(seen.status == 0)
+        // Sending after that, or after it has ended, is nothing.
+        task.send("more\n")
+        task.endInput()
+    }
+
+    @Test("An interrupt is what Control-C sends, which a command may catch")
+    @MainActor
+    func interrupt() async throws {
+        let (task, seen) = try start("trap 'echo interrupted; kill $!; exit 7' INT; echo ready; sleep 30 & wait")
+        try await wait(for: seen) { seen.output.contains("ready") }
+        task.interrupt()
+        try await wait(for: seen) { seen.status != nil }
+        #expect(seen.output == "ready\ninterrupted\n")
+        #expect(seen.status == 7)
+    }
+
     @Test("Output in pieces is put together without breaking a character in two")
     func pieces() {
         var joiner = TaskRun.Joiner()

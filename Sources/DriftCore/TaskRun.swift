@@ -13,6 +13,12 @@ public final class TaskRun: @unchecked Sendable {
     private let process = Process()
     private let lock = NSLock()
     private var started = false
+    /// Where what is sent to the command is written, until its input
+    /// is closed.
+    private var input: FileHandle?
+    /// Writes to the input in order, off the main thread: a command
+    /// that is not reading may keep a write waiting.
+    private let writing = DispatchQueue(label: "drift-task-input")
 
     public enum Failure: Error, Equatable {
         /// The folder to run in is not a folder.
@@ -76,7 +82,11 @@ public final class TaskRun: @unchecked Sendable {
         process.currentDirectoryURL = URL(fileURLWithPath: folder)
         process.standardOutput = pipe
         process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
+        let inputPipe = Pipe()
+        process.standardInput = inputPipe
+        // A command that has stopped reading is no reason for drift to
+        // be sent SIGPIPE: the write fails, and that is all.
+        _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         var environment = ProcessInfo.processInfo.environment
         // There is no terminal here, but colors are shown (see
         // `TerminalText`): tools that ask are told one that has them,
@@ -92,7 +102,7 @@ public final class TaskRun: @unchecked Sendable {
         // when the command and everything it started have let go of it.
         let reading = pipe.fileHandleForReading
         let process = process
-        let reader = Thread {
+        let reader = Thread { [weak self] in
             var joiner = Joiner()
             while true {
                 let piece = reading.availableData
@@ -104,6 +114,8 @@ public final class TaskRun: @unchecked Sendable {
             }
             let rest = joiner.finish()
             process.waitUntilExit()
+            // Nothing is reading what would be sent.
+            self?.endInput()
             let status = process.terminationReason == .uncaughtSignal ? -process.terminationStatus : process.terminationStatus
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -114,10 +126,55 @@ public final class TaskRun: @unchecked Sendable {
         }
         reader.name = "drift-task"
         try process.run()
+        // The command has its own copy of the reading end.
+        try? inputPipe.fileHandleForReading.close()
         lock.lock()
         started = true
+        input = inputPipe.fileHandleForWriting
         lock.unlock()
         reader.start()
+    }
+
+    /// Writes `text` to the command's input. Nothing, once the input
+    /// is closed.
+    public func send(_ text: String) {
+        lock.lock()
+        let input = input
+        lock.unlock()
+        guard let input else { return }
+        writing.async {
+            try? input.write(contentsOf: Data(text.utf8))
+        }
+    }
+
+    /// Closes the command's input: what it reads next is the end, once
+    /// it has read what was sent before.
+    public func endInput() {
+        lock.lock()
+        let input = input
+        self.input = nil
+        lock.unlock()
+        guard let input else { return }
+        writing.async {
+            try? input.close()
+        }
+    }
+
+    /// Interrupts the command, as Control-C in a terminal does: SIGINT,
+    /// to the whole group if the shell made one and to the shell.
+    public func interrupt() {
+        signal(SIGINT)
+    }
+
+    private func signal(_ number: Int32) {
+        lock.lock()
+        let running = started && process.isRunning
+        lock.unlock()
+        guard running else { return }
+        // The group, if the shell made one; the shell, if not.
+        if kill(-process.processIdentifier, number) != 0 {
+            kill(process.processIdentifier, number)
+        }
     }
 
     /// Ends the command, if it is still running.
