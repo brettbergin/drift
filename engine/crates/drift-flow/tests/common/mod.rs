@@ -165,6 +165,8 @@ pub fn resolved(hop: &Hop) -> String {
             same_file: false,
         } => format!("one of {candidates}"),
         Resolved::Written => "written inside".to_string(),
+        Resolved::Server { candidates: 1 } => "the server".to_string(),
+        Resolved::Server { candidates } => format!("one of {candidates} the server says"),
     }
 }
 
