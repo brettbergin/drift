@@ -107,6 +107,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public let tabBar = TabBarView(theme: .standard)
     /// How tall the tab bar is: nothing while it is hidden.
     private var tabBarHeight: NSLayoutConstraint?
+    /// Where the caret is, over the panes: the folders down to the file
+    /// in front and the things in it the caret is inside (see
+    /// EditorWindowController+Breadcrumbs.swift).
+    public let breadcrumbBar = BreadcrumbBarView(theme: .standard)
+    /// The outline the crumbs come from, and the rest the window keeps
+    /// for them.
+    var crumbState = BreadcrumbState()
     /// The folder this window is on, if it is on one.
     public private(set) var workspace: Workspace?
     /// The folder's tree, down the left side while the window is on a
@@ -571,6 +578,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
         tabBar.theme = theme
         tabBar.isHidden = true
+        breadcrumbBar.theme = theme
+        breadcrumbBar.isHidden = true
         fileTree.theme = theme
         fileTree.autoresizingMask = [.width]
         sidebar.documentView = fileTree
@@ -592,7 +601,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         featurePanel.theme = theme
         featurePanel.isHidden = true
         pinBar.theme = theme
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, grid, findBar, status, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, breadcrumbBar, grid, findBar, status, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -650,7 +659,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             tabBarHeight,
-            grid.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            // Then the breadcrumbs, when there are any.
+            grid.topAnchor.constraint(equalTo: breadcrumbBar.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             // Under the panes, the find bar when it is wanted.
@@ -696,6 +706,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         wireChanges()
         wireFlows()
         wireFeatures()
+        wireBreadcrumbs()
         refresh()
     }
 
@@ -739,6 +750,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 for view in views.values { view.theme = newValue }
             }
             tabBar.theme = newValue
+            breadcrumbBar.theme = newValue
             fileTree.theme = newValue
             // The find bar is under the panes, and keeps its size.
             findBar.theme = newValue.unscaled
@@ -750,10 +762,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             pinBar.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
-            // The side, the tab bar, and the status line are as big as
-            // the look makes them.
+            // The side, the tab bar, the breadcrumbs, and the status
+            // line are as big as the look makes them.
             layOutSidebar()
             if !tabBar.isHidden { tabBarHeight?.constant = tabBar.barHeight }
+            layOutBreadcrumbs()
             layOutStatus()
         }
     }
@@ -1232,6 +1245,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
         fitStatus()
         reloadTabBar()
+        updateBreadcrumbs(info)
         revealCurrent()
         updateFindLabel()
         onTabsChange?()
