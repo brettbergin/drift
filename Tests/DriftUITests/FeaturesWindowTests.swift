@@ -46,7 +46,7 @@ final class WindowDrift {
         folder = URL(fileURLWithPath: "/tmp/drift-ui-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         path = folder.appendingPathComponent("ctl.sock").path
-        let shell = ControlShell(say: { _ in }, commands: { [] }, run: { _ in .noSuchCommand }, showPanel: { _ in })
+        let shell = ControlShell(say: { _ in }, commands: { [] }, run: { _, _ in .noSuchCommand }, showPanel: { _ in })
         server = try ControlServer(path: path, session: try session ?? EngineSession(), shell: shell, deliver: { [inbox] in inbox.put($0) })
     }
 
@@ -100,6 +100,11 @@ final class WindowDrift {
     func event(_ client: ControlClient) throws -> [String: String] {
         let told = kept.isEmpty ? try line(to: client, "an event") : kept.removeFirst()
         return told.compactMapValues { $0 as? String }
+    }
+
+    /// The next thing `client` is told, numbers and all.
+    func told(_ client: ControlClient) throws -> [String: Any] {
+        kept.isEmpty ? try line(to: client, "an event") : kept.removeFirst()
     }
 
     /// Whether `client` has been told anything it has not been asked
@@ -260,6 +265,76 @@ struct FeaturesWindowTests {
         try drift.ask(program, "feature.unregister", ["id": "todo"])
         #expect(NSApplication.shared.sendAction(try #require(item.action), to: item.target, from: item))
         #expect(try drift.hasToldNothing(program))
+    }
+
+    @Test("A feature's command has the key the keys file gives it by its id, and pressing the key runs it")
+    func keys() throws {
+        let (drift, menuBar, menu) = try drift()
+        menu.keymap = keymap("todo.add = \"cmd+ctrl+t\"")
+        let program = try drift.client()
+        try drift.ask(program, "feature.register", Self.todo)
+        let items = try #require(features(menuBar)).items
+        let add = try #require(items.first { $0.title == "Add to Todo" })
+        #expect(add.keyEquivalent == "t")
+        #expect(add.keyEquivalentModifierMask == [.command, .control])
+        #expect(try #require(items.first { $0.title == "Clear Todo" }).keyEquivalent.isEmpty, "a command the file names not has no key")
+
+        // Command+Control+T, as a US keyboard sends it.
+        let made = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 17, keyDown: true))
+        made.flags = [.maskCommand, .maskControl]
+        #expect(menuBar.performKeyEquivalent(with: try #require(NSEvent(cgEvent: made))))
+        #expect(try drift.event(program) == ["event": "command", "command": "todo.add"])
+
+        // The file read again, without the key, takes it away.
+        menu.keymap = keymap()
+        menu.update(menuBar)
+        #expect(try #require(features(menuBar)?.items.first { $0.title == "Add to Todo" }).keyEquivalent.isEmpty)
+    }
+
+    @Test("A window tells a program that asks when it opens, saves, or closes a document, and where its caret comes to rest")
+    func happenings() throws {
+        let controller = try window("one\ntwo\n")
+        let (drift, _, _) = try drift(controller)
+        let (documents, caret) = (try drift.client(), try drift.client())
+        try drift.ask(documents, "events.subscribe", ["events": ["doc.opened", "doc.saved", "doc.closed"]])
+        try drift.ask(caret, "events.subscribe", ["events": ["caret.moved"]])
+        let first = controller.editorDocument.id
+
+        try controller.editorDocument.setCursor(TextPosition(line: 1, column: 2))
+        controller.refresh()
+        var told = try drift.told(caret)
+        #expect(told["event"] as? String == "caret.moved")
+        #expect(told["doc"] as? UInt64 == first)
+        #expect(told["line"] as? Int == 1)
+        #expect(told["column"] as? Int == 2)
+
+        let opened = try EditorDocument.untitled(in: controller.editorDocument.session, text: "x")
+        controller.open(opened)
+        told = try drift.told(documents)
+        #expect(told["event"] as? String == "doc.opened")
+        #expect(told["doc"] as? UInt64 == opened.id)
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drift-saved-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("saved.txt").path
+        #expect(controller.write(to: file))
+        told = try drift.told(documents)
+        #expect(told["event"] as? String == "doc.saved")
+        #expect(told["doc"] as? UInt64 == opened.id)
+        #expect(told["path"] as? String == controller.currentTab.path)
+        #expect((told["path"] as? String)?.hasSuffix("/saved.txt") == true)
+
+        #expect(controller.close(controller.currentTab))
+        told = try drift.told(documents)
+        #expect(told["event"] as? String == "doc.closed")
+        #expect(told["doc"] as? UInt64 == opened.id)
+
+        // A window that closes closes what it showed.
+        controller.window?.close()
+        told = try drift.told(documents)
+        #expect(told["event"] as? String == "doc.closed")
+        #expect(told["doc"] as? UInt64 == first)
     }
 
     // MARK: A panel

@@ -72,6 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private var featuresMenu: FeaturesMenu?
     /// Whether this run listens at all: not a smoke check or a benchmark.
     private var mayListen = false
+    /// The features drift starts from its features folder, while it
+    /// listens. Nil until it listens and knows where tools are.
+    private var featureRunner: FeatureRunner?
+    /// Where the person's shell looks for programs, once it has said:
+    /// where a feature's program is looked for.
+    private var toolFolders: [String]?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // False when drift was started to open something: a file, which
@@ -239,7 +245,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     }
 
     func applicationWillTerminate(_: Notification) {
-        // The socket's file goes with the drift that made it.
+        // The features drift started stop with it, and the socket's
+        // file goes with the drift that made it.
+        featureRunner?.stop()
         control?.stop()
         saveSession()
         // Whoever is waiting on a window has waited long enough.
@@ -297,7 +305,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             let menu = MainMenu.build(keymap: keymap)
             NSApp.mainMenu = menu
             NSApp.windowsMenu = menu.items.first { $0.submenu?.title == "Window" }?.submenu
-            // A bar made again has what features added put back in it.
+            // A bar made again has what features added put back in it,
+            // on the keys the file gives them.
+            featuresMenu?.keymap = keymap
             featuresMenu?.update(menu)
         }
 
@@ -361,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 commands: { [weak self] in
                     MainMenu.described(keymap: self?.keymap ?? Keymap(defaults: MainMenu.keymapDefaults, file: nil))
                 },
-                run: { [weak self] id in self?.runFromOutside(id) ?? .notNow },
+                run: { [weak self] id, done in self?.runFromOutside(id, then: done) ?? .notNow },
                 // A program's asking does not take the keyboard from
                 // whoever is typing.
                 showPanel: { [weak self] id in self?.frontEditor()?.showFeaturePanel(id: id, takingKeyboard: false) }
@@ -381,22 +391,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 let server = try ControlServer(path: Control.socketPath(), session: session, shell: shell)
                 server.features.onChange = { [weak self] in self?.featuresChanged() }
                 control = server
-                featuresMenu = FeaturesMenu(server: server)
+                let menu = FeaturesMenu(server: server)
+                menu.keymap = keymap
+                featuresMenu = menu
                 for editor in editors { editor.control = server }
                 DriftLog.note("listening for programs on the socket", category: "control")
+                startFeatures()
             } catch {
                 // Another drift may have it: this one goes on without.
                 DriftLog.problem("not listening for programs on the socket", detail: "\(error)", category: "control")
             }
         } else if !wanted, let server = control {
             // What programs had added goes, and with it the menu and
-            // any panel a window showed.
+            // any panel a window showed; and the features drift started.
+            featureRunner?.stop()
+            featureRunner = nil
             server.stop()
             control = nil
             featuresMenu = nil
             for editor in editors { editor.control = nil }
             DriftLog.note("stopped listening for programs on the socket", category: "control")
         }
+    }
+
+    /// Starts the features in the features folder, once drift listens
+    /// and knows where the person's tools are: a feature is run as
+    /// their shell would run it.
+    private func startFeatures() {
+        guard featureRunner == nil, let control, knowsWhereToolsAre else { return }
+        let folder = FeatureFolder.locate()
+        let found = folder.programs()
+        for problem in found.problems { featureDidNotStart(problem.name, problem.message) }
+        guard !found.programs.isEmpty else { return }
+        var environment = ProcessInfo.processInfo.environment
+        if let toolFolders { environment["PATH"] = toolFolders.joined(separator: ":") }
+        let runner = FeatureRunner(programs: found.programs, socket: control.path, environment: environment)
+        runner.onFailure = { [weak self] name, why in
+            MainActor.assumeIsolated { self?.featureDidNotStart(name, why) }
+        }
+        featureRunner = runner
+        runner.start()
+        DriftLog.note("starting \(found.programs.count) feature(s) from \(folder.directory.path)", category: "control")
+    }
+
+    /// Says, in the log and the status line, that a feature did not
+    /// start. The runner says so once for each.
+    private func featureDidNotStart(_ name: String, _ why: String) {
+        DriftLog.problem("the feature \(name) did not start: \(why)", category: "control")
+        frontEditor()?.say("The feature \(name) did not start: \(why)")
     }
 
     /// What features have added has changed: the menu and the windows
@@ -419,14 +461,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// behind other apps when it is asked, with no window the key one,
     /// so the asking starts at that window's view with the keyboard.
     ///
-    /// The command is done a moment after it is said to be run: one
-    /// that puts up a sheet, or ends drift, does not keep whoever asked
-    /// waiting for the answer.
-    private func runFromOutside(_ id: String) -> ControlShell.Ran {
+    /// The command is done a moment after it is said to be run, and
+    /// `done` is called when it has been: one that puts up a sheet has
+    /// been done when the sheet is up, and one that ends drift never is.
+    private func runFromOutside(_ id: String, then done: @escaping () -> Void) -> ControlShell.Ran {
         guard let menu = NSApp.mainMenu else { return .notNow }
         let window = frontEditor()?.window
         return MainMenu.run(id, in: menu, from: window?.firstResponder ?? window) { work in
-            DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    work()
+                    done()
+                }
+            }
         }
     }
 
@@ -461,8 +508,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                     } else {
                         DriftLog.note("the shell did not say where tools are; servers are looked for on the app's own path", category: "lsp")
                     }
+                    self.toolFolders = folders
                     self.knowsWhereToolsAre = true
                     self.useLanguageServers()
+                    self.startFeatures()
                 }
             }
         }

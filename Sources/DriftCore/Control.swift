@@ -14,7 +14,10 @@ import Foundation
 // A program that adds a feature is sent events, a JSON object to a
 // line with an `"event"` and no id: that one of its commands was run,
 // that an item of one of its panels was chosen. What it added is there
-// for as long as it stays connected, and goes when it goes.
+// for as long as it stays connected, and goes when it goes. Any
+// program can ask to be told of what happens in the windows as well:
+// that a document was opened, saved, or closed, and where the caret
+// came to rest.
 
 /// The control channel's words.
 public enum Control {
@@ -43,6 +46,14 @@ public enum Control {
         var id: JSONValue
         var why: Failure
     }
+
+    /// What happens in the windows that a program can ask to be told
+    /// of (`events.subscribe`).
+    public static let happenings: Set<String> = ["doc.opened", "doc.saved", "doc.closed", "caret.moved"]
+
+    /// How long the caret is still before where it came to rest is
+    /// said: it is said where it stops, not on its way.
+    public static let caretQuiet: TimeInterval = 0.2
 
     /// Reads a line as a request, or says why it is not one.
     static func request(_ line: Data) -> Result<Request, Refused> {
@@ -173,13 +184,14 @@ public struct ControlShell {
     public var say: (String) -> Void
     /// The shell's commands.
     public var commands: () -> [Command]
-    /// Run one of them, in the window in front.
-    public var run: (String) -> Ran
+    /// Run one of them, in the window in front, and call the closure
+    /// it is given when it has been done.
+    public var run: (String, @escaping () -> Void) -> Ran
     /// Show a feature's panel.
     public var showPanel: (String) -> Void
 
     public init(
-        say: @escaping (String) -> Void, commands: @escaping () -> [Command], run: @escaping (String) -> Ran,
+        say: @escaping (String) -> Void, commands: @escaping () -> [Command], run: @escaping (String, @escaping () -> Void) -> Ran,
         showPanel: @escaping (String) -> Void
     ) {
         self.say = say
@@ -425,6 +437,36 @@ public final class ControlServer {
     private let session: EngineSession
     private let shell: ControlShell
     private var socket: ControlSocket?
+    private let deliver: @Sendable (@escaping @Sendable () -> Void) -> Void
+
+    /// A run of a feature's command that someone is waiting on: who
+    /// asked, by which request, and the feature that was told.
+    private struct Waiting {
+        var asker: ControlSocket.Connection
+        var request: JSONValue
+        var feature: ControlSocket.Connection
+    }
+
+    /// How many runs of features' commands there have been: each is
+    /// known by its number.
+    private var runs = 0
+    private var waiting: [Int: Waiting] = [:]
+    /// What each connection has asked to be told of.
+    private var subscriptions: [ControlSocket.Connection: Set<String>] = [:]
+
+    /// Where the caret is in a document, as it was last said or is
+    /// waiting to be.
+    private struct Caret: Equatable {
+        var path: String?
+        var line: UInt64
+        var column: UInt64
+    }
+
+    private var caretSaid: [DocumentID: Caret] = [:]
+    /// Where the caret has moved to and not been said, and how many
+    /// times it has moved: only the last of a quick run is said.
+    private var caretMoving: [DocumentID: (caret: Caret, move: Int)] = [:]
+    private var caretMoves = 0
 
     /// Where it listens.
     public let path: String
@@ -437,13 +479,14 @@ public final class ControlServer {
         self.path = path
         self.session = session
         self.shell = shell
+        self.deliver = deliver
         // The socket's threads know this server only as something to
         // hand lines to, where `deliver` says; it may be gone by then.
         let handing = Handing()
         socket = try ControlSocket(
             path: path, deliver: deliver,
             onLine: { connection, line in handing.server?.received(line, from: connection) },
-            onClose: { connection in handing.server?.features.closed(connection) }
+            onClose: { connection in handing.server?.closed(connection) }
         )
         handing.server = self
     }
@@ -463,11 +506,21 @@ public final class ControlServer {
     public func stop() {
         socket?.close()
         socket = nil
+        waiting = [:]
+        subscriptions = [:]
         features.closedAll()
     }
 
     private func send(_ line: Data, to connection: ControlSocket.Connection) {
         socket?.send(line, to: connection)
+    }
+
+    /// Answers request `id` of `connection` with what came of it.
+    private func answer(_ id: JSONValue, _ outcome: Result<JSONValue, Control.Failure>, to connection: ControlSocket.Connection) {
+        switch outcome {
+        case let .success(result): send(Control.answer(id, result), to: connection)
+        case let .failure(why): send(Control.refusal(id, why), to: connection)
+        }
     }
 
     /// Deals with a line that came down `connection`, and answers it.
@@ -476,11 +529,166 @@ public final class ControlServer {
         case let .failure(refused):
             send(Control.refusal(refused.id, refused.why), to: connection)
         case let .success(request):
-            switch run(request, from: connection) {
-            case let .success(result): send(Control.answer(request.id, result), to: connection)
-            case let .failure(why): send(Control.refusal(request.id, why), to: connection)
-            }
+            // Answered when the command is done, which may be later.
+            if request.cmd == "app.run" { return runCommand(request, from: connection) }
+            answer(request.id, run(request, from: connection), to: connection)
         }
+    }
+
+    /// `connection` has closed: what it added goes, what it asked to be
+    /// told of is forgotten, and whoever waits on a run of its
+    /// feature's commands is told it will not be done.
+    private func closed(_ connection: ControlSocket.Connection) {
+        subscriptions[connection] = nil
+        for (run, waiter) in waiting where waiter.asker == connection || waiter.feature == connection {
+            waiting[run] = nil
+            guard waiter.asker != connection else { continue }
+            let why = Control.Failure("feature_gone", "the program whose command it was went before it said it was done")
+            answer(waiter.request, .failure(why), to: waiter.asker)
+        }
+        features.closed(connection)
+    }
+
+    /// Runs a menu command or a feature's for `app.run`, and answers
+    /// when it has been done; or, with `"wait": false`, as soon as it
+    /// has been handed over.
+    private func runCommand(_ request: Control.Request, from connection: ControlSocket.Connection) {
+        let id = request.id
+        guard let command = request.args["command"]?.string else {
+            return answer(id, .failure(Control.Failure("bad_arguments", "which command: \"command\"")), to: connection)
+        }
+        let waits: Bool
+        switch request.args["wait"] {
+        case nil: waits = true
+        case let .bool(wanted): waits = wanted
+        default: return answer(id, .failure(Control.Failure("bad_arguments", "\"wait\" is true or false")), to: connection)
+        }
+        // A feature's: done when the feature says so.
+        if let (run, feature) = tell(command) {
+            if waits {
+                waiting[run] = Waiting(asker: connection, request: id, feature: feature)
+            } else {
+                answer(id, .success(.object([:])), to: connection)
+            }
+            return
+        }
+        // A menu's: done when the shell says so, which may be before
+        // it says it was run.
+        var handedOver = false
+        var done = false
+        let ran = shell.run(command) { [weak self] in
+            done = true
+            if waits, handedOver { self?.answer(id, .success(.object([:])), to: connection) }
+        }
+        switch ran {
+        case .ran:
+            handedOver = true
+            if !waits || done { answer(id, .success(.object([:])), to: connection) }
+        case .noSuchCommand:
+            answer(id, .failure(Control.Failure("no_such_command", "there is no command called \(command)")), to: connection)
+        case .notNow:
+            answer(id, .failure(Control.Failure("not_now", "\(command) has nothing to act on now")), to: connection)
+        }
+    }
+
+    /// A feature says a run of its command is done: whoever waits on
+    /// it is answered, with the result the feature gives, if any.
+    private func commandDone(_ args: JSONValue, from connection: ControlSocket.Connection) -> Result<JSONValue, Control.Failure> {
+        guard let number = args["run"]?.number, let run = Int(exactly: number) else {
+            return .failure(Control.Failure("bad_arguments", "which run of a command: \"run\", the number it was told"))
+        }
+        // A run nobody waits on is done as well.
+        guard let waiter = waiting[run] else { return .success(.object([:])) }
+        guard waiter.feature == connection else {
+            return .failure(Control.Failure("not_yours", "run \(run) is of another program's command"))
+        }
+        waiting[run] = nil
+        answer(waiter.request, .success(args["result"] ?? .object([:])), to: waiter.asker)
+        return .success(.object([:]))
+    }
+
+    /// Sets what `connection` is told of to what `args["events"]` names.
+    private func subscribe(_ args: JSONValue, for connection: ControlSocket.Connection) -> Result<JSONValue, Control.Failure> {
+        let known = Control.happenings.sorted().joined(separator: ", ")
+        guard let names = args["events"]?.array else {
+            return .failure(Control.Failure("bad_arguments", "what to be told of: \"events\", a list of any of \(known)"))
+        }
+        var wanted: Set<String> = []
+        for name in names {
+            guard let name = name.string, Control.happenings.contains(name) else {
+                return .failure(Control.Failure("bad_arguments", "there is no event called \(name.string ?? "that"): there are \(known)"))
+            }
+            wanted.insert(name)
+        }
+        subscriptions[connection] = wanted.isEmpty ? nil : wanted
+        return .success(.object(["events": .array(wanted.sorted().map(JSONValue.string))]))
+    }
+
+    /// Tells every program that asked to be told of `event`.
+    private func happened(_ event: String, _ about: [String: JSONValue]) {
+        let line = Control.event(event, about)
+        for (connection, wanted) in subscriptions where wanted.contains(event) {
+            send(line, to: connection)
+        }
+    }
+
+    private func hears(_ event: String) -> Bool {
+        subscriptions.values.contains { $0.contains(event) }
+    }
+
+    private static func about(_ doc: DocumentID, _ path: String?) -> [String: JSONValue] {
+        var about: [String: JSONValue] = ["doc": .number(Double(doc))]
+        if let path { about["path"] = .string(path) }
+        return about
+    }
+
+    /// A window has opened document `doc`, whose file is at `path`.
+    public func documentOpened(_ doc: DocumentID, path: String?) {
+        happened("doc.opened", Self.about(doc, path))
+    }
+
+    /// A window has saved document `doc` to its file, at `path`.
+    public func documentSaved(_ doc: DocumentID, path: String?) {
+        happened("doc.saved", Self.about(doc, path))
+    }
+
+    /// A window has closed document `doc`.
+    public func documentClosed(_ doc: DocumentID, path: String?) {
+        caretSaid[doc] = nil
+        caretMoving[doc] = nil
+        happened("doc.closed", Self.about(doc, path))
+    }
+
+    /// The caret in document `doc` is at `line` and `column`, counted
+    /// from 0. It is said once it has been still a moment, and only if
+    /// that is somewhere else than it was last said to be.
+    public func caretMoved(in doc: DocumentID, path: String?, line: UInt64, column: UInt64) {
+        guard hears("caret.moved") else { return }
+        let caret = Caret(path: path, line: line, column: column)
+        guard caretMoving[doc]?.caret != caret else { return }
+        if caretMoving[doc] == nil, caretSaid[doc] == caret { return }
+        caretMoves += 1
+        let move = caretMoves
+        caretMoving[doc] = (caret, move)
+        let deliver = deliver
+        let handing = Handing()
+        handing.server = self
+        DispatchQueue.global().asyncAfter(deadline: .now() + Control.caretQuiet) {
+            deliver { handing.server?.caretStill(in: doc, after: move) }
+        }
+    }
+
+    /// The caret in `doc` has not moved since `move`, if that was its
+    /// last: where it is, is said.
+    private func caretStill(in doc: DocumentID, after move: Int) {
+        guard let moving = caretMoving[doc], moving.move == move else { return }
+        caretMoving[doc] = nil
+        guard caretSaid[doc] != moving.caret else { return }
+        caretSaid[doc] = moving.caret
+        var about = Self.about(doc, moving.caret.path)
+        about["line"] = .number(Double(moving.caret.line))
+        about["column"] = .number(Double(moving.caret.column))
+        happened("caret.moved", about)
     }
 
     /// Runs a request: the shell's own commands and the ones that add
@@ -494,6 +702,10 @@ public final class ControlServer {
             return features.unregister(args, for: connection)
         case "panel.set":
             return features.setPanel(args, for: connection)
+        case "command.done":
+            return commandDone(args, from: connection)
+        case "events.subscribe":
+            return subscribe(args, for: connection)
         case "panel.show":
             guard let panel = args["panel"]?.string else {
                 return .failure(Control.Failure("bad_arguments", "which panel: \"panel\""))
@@ -547,18 +759,6 @@ public final class ControlServer {
                 .object(["id": .string(command.id), "title": .string(command.title), "feature": .string(command.feature)])
             }
             return .success(.object(["commands": .array(ours + added)]))
-        case "app.run":
-            guard let command = args["command"]?.string else {
-                return .failure(Control.Failure("bad_arguments", "which command: \"command\""))
-            }
-            if invoke(command) { return .success(.object([:])) }
-            switch shell.run(command) {
-            case .ran: return .success(.object([:]))
-            case .noSuchCommand:
-                return .failure(Control.Failure("no_such_command", "there is no command called \(command)"))
-            case .notNow:
-                return .failure(Control.Failure("not_now", "\(command) has nothing to act on now"))
-            }
         default:
             let result: JSONValue
             do {
@@ -578,9 +778,17 @@ public final class ControlServer {
     /// Whether there is such a command.
     @discardableResult
     public func invoke(_ command: String) -> Bool {
-        guard let owner = features.owner(ofCommand: command) else { return false }
-        send(Control.event("command", ["command": .string(command)]), to: owner)
-        return true
+        tell(command) != nil
+    }
+
+    /// Tells the program that added `command` that it is run, and
+    /// which run it is: the number it says is done. The number, and
+    /// whom it told; nil if no feature has such a command.
+    private func tell(_ command: String) -> (run: Int, feature: ControlSocket.Connection)? {
+        guard let owner = features.owner(ofCommand: command) else { return nil }
+        runs += 1
+        send(Control.event("command", ["command": .string(command), "run": .number(Double(runs))]), to: owner)
+        return (runs, owner)
     }
 
     /// Tells the program that added `panel` that `item` of it was
