@@ -13,7 +13,7 @@ use ignore::{Match, WalkBuilder};
 
 use crate::find::{Ranked, rank};
 use crate::profile::{Profile, profile};
-use crate::search::{self, Query, Replaced, Search};
+use crate::search::{self, Query, Replaced, Restored, Search, Written};
 
 /// The most files a workspace lists. A folder with more (someone
 /// opened their home folder) is listed as far as this.
@@ -382,6 +382,13 @@ impl Workspace {
         leave: &HashSet<String>,
     ) -> Result<Replaced, String> {
         search::replace(&self.root, &self.files(), query, only, leave)
+    }
+
+    /// Undoes a replace: puts back each file it wrote as it was, if it
+    /// is still what the replace wrote, and never one named in `leave`.
+    #[must_use]
+    pub fn restore(&self, written: &[Written], leave: &HashSet<String>) -> Restored {
+        search::restore(&self.root, written, leave)
     }
 
     /// The `limit` files that `query` fits best (see [`crate::rank`]).

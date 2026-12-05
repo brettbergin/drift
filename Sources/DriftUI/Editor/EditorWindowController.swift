@@ -231,6 +231,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var gitAsked: Set<Git.RequestID> = []
     /// Tells this window when a repository changes.
     var gitObserver: Git.ObserverID?
+    /// Watches the repository's own files when they are not in the
+    /// folder (`Git.repositoryFolders`), and which folders those are.
+    var repositoryWatcher: DirectoryWatcher?
+    var repositoryWatched: [String] = []
+    /// The worktree the folder is in, as git last said, if it is in
+    /// one other than the repository's own folder: kept when git can
+    /// no longer say, so that the window knows when it is removed.
+    var worktreeRoot: String?
     /// Whether git has been asked how the repository stands and has
     /// not said yet; and whether it is to be asked again when it has.
     var isAskingGitStatus = false
@@ -254,12 +262,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var gitNaming: PaletteModel?
     /// Whether it has been said that there is no git.
     var toldNoGit = false
-    /// Whether this window asks git anything.
-    public var usesGit = true
+    /// Whether this window asks git anything (`git.enabled`).
+    public var usesGit = true {
+        didSet { if usesGit != oldValue { gitWasTurned() } }
+    }
     /// Puts a question to the person before something that cannot be
     /// undone, and says whether they agreed. A test answers for them.
     lazy var confirmGit: (Git.Question) -> Bool = { [weak self] question in
         EditorWindowController.askInAnAlert(question, over: self?.window)
+    }
+    /// Asks where a new folder is to go, offering `suggested` first,
+    /// and gives back its path, or nil if none was chosen. A test
+    /// answers for the person.
+    lazy var chooseFolder: (_ suggested: String) -> String? = { suggested in
+        EditorWindowController.askForFolder(suggested)
     }
 
     /// How wide the sidebar is now: nothing while it is hidden.
@@ -435,7 +451,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Reads the folder again: something in it has changed.
     public func reloadFolder() {
-        guard let workspace else { return }
+        guard let workspace, !closesIfWorktreeIsGone() else { return }
         fileTree.tree.reload()
         // One gathering at a time: a build writes thousands of files,
         // and each change would start another.
@@ -1300,7 +1316,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(amendCommit(_:)), #selector(stageChange(_:)), #selector(discardChange(_:)):
             // Only a repository has anything to stage or commit.
             return gitStatus != nil
-        case #selector(switchBranch(_:)), #selector(newBranch(_:)), #selector(deleteBranch(_:)),
+        case #selector(switchBranch(_:)), #selector(newBranch(_:)), #selector(deleteBranch(_:)), #selector(renameBranch(_:)),
              #selector(stashChanges(_:)), #selector(stashEverything(_:)), #selector(popStash(_:)),
              #selector(applyStash(_:)), #selector(dropStash(_:)), #selector(fetch(_:)), #selector(pull(_:)),
              #selector(push(_:)), #selector(pushOverwriting(_:)), #selector(showLog(_:)),
@@ -2218,6 +2234,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     // MARK: Changes made by something else
 
     public func windowDidBecomeKey(_: Notification) {
+        if closesIfWorktreeIsGone() { return }
         // What was done to the repository while the window was away:
         // in a terminal, as like as not.
         refreshGit()

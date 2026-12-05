@@ -768,7 +768,10 @@ As built so far, in the editor:
   git's hunk, which joins changes that are near each other.
   `FileDiff.change(at:)` finds the run's lines in the hunk, and they
   are staged or discarded by line. git works on the file on disk, so
-  a file with unsaved text has to be saved first.
+  a file with unsaved text is saved first, once that has been asked
+  (Git.Question, put as the engine's are); declined, nothing is done.
+  So is a whole file open with unsaved text that is staged or
+  discarded.
 - **Files git writes are read again** if they are open and have
   nothing unsaved in them; one with unsaved text is left as it is.
 - **A command that has choices lists them.** Switch Branch, Delete
@@ -820,10 +823,30 @@ As built so far, in the editor:
   asks for a branch, makes it where the window's checkout is, or
   checks it out if there is one already, and opens it. Whatever the
   branch is called, the folder is one folder and beside the
-  repository (`Git.worktreePlace`).
+  repository (`Git.worktreePlace`). Each answer has a second row that
+  chooses: where a new branch starts (any branch, here or on a
+  remote), then whether the folder goes there or somewhere chosen in
+  a panel.
+- **A window on a worktree that is removed closes**, when it sees its
+  folder change, or comes to the front: one window to
+  a worktree, and its worktree is gone. A window on the main checkout
+  would be a second window on that folder, so it is not moved there.
+  One with unsaved text stays, says its folder is gone, and closes
+  once that text is saved elsewhere.
 - **Remove, Lock, and Unlock Worktree list what they can act on**: not
   the repository's own folder, and not, for removing, the window's
-  own. Prune Worktrees forgets those whose folders are gone.
+  own. Lock asks why, and nothing need be said. Prune Worktrees
+  forgets those whose folders are gone.
+- **A command that asks for words** (New Branch, Rename Branch, the
+  stash commands, New Worktree, Lock Worktree) puts up one row saying
+  what would be done with what is typed (`askForWords`).
+- **A window watches the repository's own files** (`HEAD`, the index,
+  refs) where its folder does not hold them: on a folder inside a
+  repository, or on a worktree, whose are elsewhere
+  (`Git.repositoryFolders`, from `.git` and `commondir`).
+- **git can be turned off** (`git.enabled`): every window forgets what
+  it showed of its repository and asks git nothing, and the engine
+  lets go of each open file's index text (`git.untrack`).
 - **A row of a list is one line** (`PaletteRow`). A title too long for
   its row is cut at its end with a mark; with something said beside
   it, the title has what it needs up to six tenths of the row.
@@ -1452,11 +1475,22 @@ Done, each with tests written first:
   screen, and in the search of a folder and its replace, within `make
   bench`'s limits. A result across lines is listed on its first line
   and shown selected whole. `\s` and the like keep to one line.
+- Undo for a replace across files, in the engine: `search.replace`
+  answers with an `undo`, and `search.undo` puts each file it wrote
+  back as it was, once. A file changed since (on disk, or gone) is
+  left alone and named, as is one open with unsaved changes; one open
+  and unchanged is read again. The last eight replaces of a folder are
+  kept, in memory, while the engine runs.
+- Out-of-date results, in the engine: `search.stale` names the files a
+  search found matches in whose text is not what it searched any more:
+  changed on disk, gone, or (open and unsaved) changed in the editor.
 
 Still owed:
-- **A replace across files cannot be undone from drift**, only by git
-  or by hand, and it is all of the results or none: a result or a file
-  cannot be left out of it, except by a glob.
+- **A replace across files is undone only in the engine.** The search
+  panel has no Undo Replace yet (`search.undo`), and the undo is gone
+  when the app quits. It is all of the results or none: a result or a
+  file cannot be left out of it, except by a glob, though the engine
+  takes the files to change (`files`).
 - **Find in Selection is plain.** What it keeps to is not shaded, and
   it stays with the document it was turned on in: in another, the bar
   finds nothing until it is turned off and on again.
@@ -1465,9 +1499,11 @@ Still owed:
   searched as they are on disk, so in a file with Windows line endings
   `\n` does not match (`\r\n` does); a document is searched with them
   as `\n`.
-- **Results go stale.** They are as the files were when the search
-  ran, until what is asked for changes; there is no history of
-  searches.
+- **Results go stale, and the panel does not say so.** The engine
+  names the result files that have changed (`search.stale`), but the
+  panel does not ask it or offer to search again. A file the search
+  found nothing in and that matches now is not noticed. There is no
+  history of searches.
 - **A document over 64 MB is not searched by the find bar**, which
   says so: finding copies the text out whole. The search of a folder
   has no such limit.
@@ -1852,31 +1888,45 @@ having kept the width it had before its window was laid out. It now
 follows its window, and was looked at again, mended. Staging from the
 view was not done there; tests do it.
 
+Done since, each with tests written first; not yet looked at in the
+running app:
+- A file with unsaved text has a change staged or discarded once it is
+  saved, which is asked first, and so does a whole file that is open
+  with unsaved text. Declined, nothing is done.
+- New Worktree chooses where a new branch starts (this checkout, or any
+  branch here or on a remote) and where the folder goes (beside the
+  repository, or somewhere chosen in a panel).
+- Lock Worktree asks why. A window on a worktree that is removed, from
+  another window or in a terminal, closes: there is one window to a
+  worktree, and moving it to the main checkout would make a second
+  window there. One with unsaved text stays and says so.
+- New Branch can start a branch from any other branch, and Rename
+  Branch (Git menu) renames one, the one checked out too.
+- Stash Changes and Stash Changes and New Files ask what to call the
+  stash (nothing typed leaves it to git), and the lists of stashes say
+  how many files each holds and which (the engine's `git.stashes`
+  gives each stash's files).
+- `git.enabled = false` in config.toml turns drift's git off: windows
+  ask git nothing and forget what they showed, git's views close, and
+  the margin's marks go (`git.untrack` in the engine). True brings it
+  back.
+- A window on a folder inside a repository, or on a worktree, watches
+  the repository's own files too, so a commit made in a terminal shows
+  without the window coming to the front.
+
 Still owed by the editor's use of git:
 - **The diff view has no syntax color**, and is a window beside the
   editor's, not a tab. What is staged is unstaged a hunk at a time
   from it, not a run of lines within a hunk, and nothing there takes
   some lines of a hunk.
-- **A file with unsaved text cannot have a change staged or discarded
-  from it** until it is saved: git works on the file on disk.
-- **A new worktree's branch starts where the window's checkout is**,
-  and its folder is beside the repository: neither can be chosen from
-  a window, though the engine takes both.
-- **A worktree is locked with no reason given**, and a window on a
-  worktree that is removed is left on a folder that is gone.
+- **Staging from text not yet saved saves it**: there is no staging
+  of the text in the window while the file on disk is left as it was,
+  which would need the engine to stage text git has not got.
 - **The drawn log is its first 200 commits**, and reads no more as it
   is scrolled; nothing is found in it by typing.
 - **Blame is a window of its own**, not a gutter in the editor, and is
   of the text as it was when it was asked for: it is not read again
   as the text changes.
-- **A branch is made where the checkout is**, and cannot be renamed
-  from a window, though the engine can do both.
-- **A stash is made with git's own words for it**, and a list of
-  stashes does not say what each holds.
-- **Nothing turns git off**: there is no setting for it.
-- **A window on a folder inside a repository does not see a commit
-  made in a terminal** until it comes to the front: the folder it
-  watches does not hold the repository's own files.
 
 Still owed by the engine's half:
 - **The lines of a changed run are paired by order**, the first gone
