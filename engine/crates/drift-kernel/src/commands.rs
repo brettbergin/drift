@@ -271,6 +271,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         marks: Vec::new(),
         marks_revision: 0,
         marks_lines: Vec::new(),
+        marks_seen_at: None,
     };
     document.detect_language(engine.languages.get_mut());
     let info = document.info(0);
@@ -405,6 +406,7 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
     };
     let loaded = file::load(&path).map_err(|error| io_error(&error))?;
     let marks = document.marks_before_reload();
+    let folds = document.folds_before_reload();
     // Every view keeps its caret near where it was.
     let carets: Vec<usize> = (0..document.buffer.view_count())
         .map(|view| document.selections(view).primary().head)
@@ -430,6 +432,9 @@ pub(crate) fn reload(document: &mut Document) -> Result<(), CommandError> {
     if let Some(syntax) = document.syntax.get_mut() {
         syntax.restart(&mut document.buffer);
     }
+    // What was folded stays folded, where the line it was folded
+    // under is still there.
+    document.folds_after_reload(folds);
     document.file = Some(FileState {
         path,
         stamp: loaded.stamp,
@@ -986,7 +991,7 @@ fn syntax_languages(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
         .packs()
         .offered()
         .iter()
-        .map(|pack| json!({"name": pack.name, "title": pack.title}))
+        .map(|pack| json!({"name": pack.name, "title": pack.title, "names": pack.names()}))
         .collect();
     Ok(json!({"languages": listed}))
 }

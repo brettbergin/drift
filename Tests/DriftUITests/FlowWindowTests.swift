@@ -472,4 +472,239 @@ struct FlowWindowTests {
         #expect(controller.flowCanvas == nil)
         #expect(!graph.isVisible, "its graph goes with it")
     }
+
+    // MARK: One path in the graph
+
+    @Test("The graph picks out the path the list is on and dims the rest, and marks the step it is at")
+    func picked() throws {
+        let (controller, _) = try window()
+        try find(controller)
+        controller.showFlowGraph(nil)
+        let canvas = try #require(controller.flowCanvas)
+        let list = controller.flowPanel.list
+        // The first path is `ping`'s alone; the second goes from
+        // `search` to `run_query`.
+        #expect(canvas.picked == FlowCanvasView.Picked(path: 0, step: nil))
+        #expect(canvas.graph.nodes.indices.map(canvas.emphasis(ofNode:)) == [.lit, .dim, .dim])
+        #expect(canvas.emphasis(ofEdge: 0) == .dim)
+        list.select(3)
+        #expect(canvas.picked == FlowCanvasView.Picked(path: 1, step: nil), "on the row of a path that is closed")
+        #expect(canvas.graph.nodes.indices.map(canvas.emphasis(ofNode:)) == [.dim, .lit, .lit])
+        #expect(canvas.emphasis(ofEdge: 0) == .lit)
+        controller.nextFlowStep(nil)
+        #expect(canvas.graph.nodes.indices.map(canvas.emphasis(ofNode:)) == [.dim, .current, .lit], "at its source")
+        controller.nextFlowStep(nil)
+        #expect(canvas.emphasis(ofEdge: 0) == .current, "at its hop")
+        #expect(canvas.graph.nodes.indices.map(canvas.emphasis(ofNode:)) == [.dim, .lit, .lit])
+        controller.nextFlowStep(nil)
+        #expect(canvas.graph.nodes.indices.map(canvas.emphasis(ofNode:)) == [.dim, .lit, .current], "at its sink")
+        #expect(canvas.emphasis(ofEdge: 0) == .lit)
+        // With nothing picked, nothing is dimmed.
+        canvas.picked = nil
+        #expect(canvas.graph.nodes.indices.map(canvas.emphasis(ofNode:)) == [.plain, .plain, .plain])
+        #expect(canvas.emphasis(ofEdge: 0) == .plain)
+    }
+
+    @Test("A graph that is opened, or made again by another look, picks out the path the list is on")
+    func pickedFromTheStart() throws {
+        let (controller, _) = try window()
+        try find(controller)
+        let list = controller.flowPanel.list
+        list.select(3)
+        list.walk(by: 1)
+        list.walk(by: 1)
+        controller.showFlowGraph(nil)
+        let canvas = try #require(controller.flowCanvas)
+        #expect(canvas.picked == FlowCanvasView.Picked(path: 1, step: 1))
+        #expect(canvas.emphasis(ofEdge: 0) == .current)
+        try find(controller)
+        #expect(canvas.picked == FlowCanvasView.Picked(path: 1, step: 1), "the same step of the same path")
+        #expect(canvas.emphasis(ofEdge: 0) == .current)
+    }
+
+    @Test("Clicking a hop's line in the graph selects that hop in the list and shows its line in the editor")
+    func choosingAHop() throws {
+        let (controller, _) = try window()
+        try find(controller)
+        controller.showFlowGraph(nil)
+        let canvas = try #require(controller.flowCanvas)
+        let list = controller.flowPanel.list
+        #expect(list.flows.selected == .path(0))
+        let middle = canvas.edgeMiddle(0)
+        #expect(canvas.edge(at: middle) == 0)
+        // The line runs across at its middle: off it is above or under.
+        #expect(canvas.edge(at: CGPoint(x: middle.x, y: middle.y + 16)) == nil, "well off the line")
+        #expect(canvas.edge(at: CGPoint(x: middle.x, y: middle.y - 16)) == nil)
+        canvas.click(at: CGPoint(x: middle.x + 2, y: middle.y))
+        #expect(list.flows.open == 1, "the path that makes the hop is opened")
+        #expect(list.flows.selected == .step(path: 1, step: 1))
+        #expect(front(controller) == "app.py")
+        #expect(caret(controller) == TextPosition(line: 7, column: 11), "at the call")
+        #expect(canvas.emphasis(ofEdge: 0) == .current)
+        #expect(controller.window?.firstResponder !== controller.editor, "the editor is shown the line, not given the keyboard")
+        // A click on nothing does nothing.
+        canvas.click(at: CGPoint(x: canvas.bounds.maxX - 1, y: canvas.bounds.maxY - 1))
+        #expect(list.flows.selected == .step(path: 1, step: 1))
+    }
+
+    @Test("In the graph the arrows step along the path, and the editor follows")
+    func arrowsInTheGraph() throws {
+        let (controller, _) = try window()
+        try find(controller)
+        controller.showFlowGraph(nil)
+        let canvas = try #require(controller.flowCanvas)
+        let list = controller.flowPanel.list
+        list.select(3)
+        func press(_ key: Int, _ code: UInt16) throws {
+            let pressed = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: String(UnicodeScalar(key)!), charactersIgnoringModifiers: String(UnicodeScalar(key)!),
+                isARepeat: false, keyCode: code
+            ))
+            canvas.keyDown(with: pressed)
+        }
+        #expect(canvas.acceptsFirstResponder)
+        try press(NSDownArrowFunctionKey, 125)
+        #expect(list.flows.selected == .step(path: 1, step: 0))
+        #expect(caret(controller) == TextPosition(line: 6, column: 8), "at the source")
+        try press(NSRightArrowFunctionKey, 124)
+        #expect(list.flows.selected == .step(path: 1, step: 1))
+        #expect(caret(controller) == TextPosition(line: 7, column: 11), "at the call")
+        try press(NSDownArrowFunctionKey, 125)
+        #expect(front(controller) == "db.py")
+        try press(NSDownArrowFunctionKey, 125)
+        #expect(list.flows.selected == .step(path: 1, step: 2))
+        #expect(controller.statusText.hasPrefix("The path ends here   "), "\(controller.statusText)")
+        try press(NSUpArrowFunctionKey, 126)
+        try press(NSLeftArrowFunctionKey, 123)
+        #expect(list.flows.selected == .step(path: 1, step: 0))
+        #expect(front(controller) == "app.py")
+    }
+
+    // MARK: The folder's own rules, from a window
+
+    @Test("Remove a Mark lists what is marked, and choosing one takes it out of the folder's rules and looks again")
+    func removingAMark() throws {
+        let (controller, folder) = try window(["app.py": "def handle(message):\n    audit(read_queue())\n"])
+        #expect(isOn(controller, #selector(EditorWindowController.removeFlowMark(_:))))
+        #expect(controller.flowMarkItems().isEmpty)
+        try folder.write(".drift/flow.toml", "# Ours.\ndisable = [\"Template rendering\"]\n")
+        try find(controller)
+        controller.openFile("app.py")
+        controller.goTo(TextPosition(line: 1, column: 6))
+        controller.markAsFlowSink(nil)
+        controller.goTo(TextPosition(line: 1, column: 12))
+        controller.markAsFlowSource(nil)
+        try controller.finishLookingForFlows()
+        #expect(controller.flowPanel.list.flows.paths.count == 1)
+        // The mark of the name at the caret comes first.
+        let items = controller.flowMarkItems()
+        #expect(items.map(\.title) == ["read_queue", "audit"])
+        #expect(items.map(\.detail) == ["marked as a source", "marked as a sink"])
+        controller.removeFlowMark(nil)
+        #expect(controller.isShowingPalette)
+        controller.dismissPalette()
+        try #require(items.count == 2)
+        items[1].run()
+        #expect(controller.statusText.hasPrefix("audit is no longer marked as a sink   "), "\(controller.statusText)")
+        #expect(!folder.read(".drift/flow.toml").contains("audit"))
+        #expect(folder.read(".drift/flow.toml").hasPrefix("# Ours.\ndisable = [\"Template rendering\"]\n\n[[source]]\nname = \"read_queue (marked)\""))
+        // Having looked before, it looks again by itself.
+        try controller.finishLookingForFlows()
+        #expect(controller.flowPanel.list.flows.paths.isEmpty)
+        #expect(controller.flowMarkItems().map(\.title) == ["read_queue"])
+        controller.flowMarkItems()[0].run()
+        #expect(folder.read(".drift/flow.toml") == "# Ours.\ndisable = [\"Template rendering\"]\n")
+        // A mark that was taken back since the list was made.
+        items[1].run()
+        #expect(controller.statusText.hasPrefix("audit is not marked as a sink   "), "\(controller.statusText)")
+    }
+
+    @Test("Choosing a rule in What Flow Looks For switches it off, and choosing it again on; the lists follow")
+    func switchingARule() throws {
+        let (controller, folder) = try window()
+        try find(controller)
+        #expect(controller.flowPanel.list.flows.paths.count == 2)
+        let eval = try #require(controller.flowCatalogItems().first { $0.title == "Code evaluation" && $0.detail.hasPrefix("python") })
+        eval.run()
+        #expect(folder.read(".drift/flow.toml") == "disable = [\"Code evaluation\"]\n")
+        #expect(controller.statusText.hasPrefix("Code evaluation is switched off   "), "\(controller.statusText)")
+        #expect(controller.isShowingPalette, "the list is up again, as it now is")
+        controller.dismissPalette()
+        let off = controller.flowCatalogItems().filter { $0.title == "Code evaluation" }
+        #expect(off.count > 1, "by name, in every language that has it")
+        #expect(off.allSatisfy { $0.detail.hasSuffix("   switched off") })
+        #expect(off.contains { $0.detail == "python   sink   eval   switched off" }, "each with its language and its kind")
+        #expect(controller.flowCatalogItems().contains { $0.title == "SQL execution" && $0.detail == "python   sink   sql" })
+        // Having looked before, it looks again by itself.
+        try controller.finishLookingForFlows()
+        #expect(controller.flowPanel.list.flows.paths.map(\.title) == ["Flask request data to SQL execution"])
+        off[0].run()
+        #expect(folder.read(".drift/flow.toml") == "disable = []\n")
+        #expect(controller.statusText.hasPrefix("Code evaluation is switched on   "), "\(controller.statusText)")
+        controller.dismissPalette()
+        #expect(controller.flowCatalogItems().contains { $0.title == "Code evaluation" && $0.detail == "python   sink   eval" })
+        try controller.finishLookingForFlows()
+        #expect(controller.flowPanel.list.flows.paths.count == 2)
+        // A name in `disable` that no rule has is still listed, to
+        // be taken out.
+        try folder.write(".drift/flow.toml", "disable = [\"No such rule\"]\n")
+        let stray = controller.flowCatalogItems().filter { $0.title == "No such rule" }
+        #expect(stray.map(\.detail) == ["switched off"])
+        stray.first?.run()
+        #expect(folder.read(".drift/flow.toml") == "disable = []\n")
+        controller.dismissPalette()
+        // A `disable` that cannot be read is said, and left.
+        try folder.write(".drift/flow.toml", "disable = [\"a\", 2]\n")
+        eval.run()
+        #expect(controller.statusText.hasPrefix("Code evaluation could not be switched off: "), "\(controller.statusText)")
+        #expect(folder.read(".drift/flow.toml") == "disable = [\"a\", 2]\n")
+    }
+
+    @Test("Mark This Definition asks for a mark of the one thing the name at the caret is, and says what was made")
+    func markingADefinition() throws {
+        let (controller, folder) = try window([
+            "app.py": "import db\n\n\ndef handle(message):\n    db.audit(message)\n    nothing_here(message)\n",
+            "db.py": "def audit(what):\n    pass\n",
+        ])
+        try controller.workspace?.finishIndexingSymbols()
+        #expect(isOn(controller, #selector(EditorWindowController.markDefinitionAsFlowSink(_:))))
+        #expect(isOn(controller, #selector(EditorWindowController.markDefinitionAsFlowSource(_:))))
+        controller.openFile("app.py")
+        controller.goTo(TextPosition(line: 4, column: 9))
+        controller.markDefinitionAsFlowSink(nil)
+        #expect(controller.statusText.hasPrefix("Marked audit, the one in db.py, as a sink   "), "\(controller.statusText)")
+        #expect(controller.flowMarkItems().map(\.title) == ["audit"])
+        #expect(controller.flowMarkItems().map(\.detail) == ["marked as a sink, the one at db.py:1"])
+        controller.markDefinitionAsFlowSink(nil)
+        #expect(controller.statusText.hasPrefix("audit, the one in db.py, is marked as a sink already   "), "\(controller.statusText)")
+        // What nothing in the folder defines is not marked.
+        let written = folder.read(".drift/flow.toml")
+        controller.goTo(TextPosition(line: 5, column: 6))
+        controller.markDefinitionAsFlowSource(nil)
+        #expect(controller.statusText.hasPrefix("No definition of nothing_here in this folder   "), "\(controller.statusText)")
+        #expect(folder.read(".drift/flow.toml") == written)
+        // On the definition itself, it is that one.
+        controller.goTo(TextPosition(line: 3, column: 6))
+        controller.markDefinitionAsFlowSource(nil)
+        #expect(controller.statusText.hasPrefix("Marked handle, the one in app.py, as a source   "), "\(controller.statusText)")
+    }
+
+    // MARK: The dot's room
+
+    @Test("The dot in the margin has room of its own: clear of the widest line number, however many lines and however little padding")
+    func dotRoom() throws {
+        let long = String(repeating: "x = 1\n", count: 12000)
+        let (controller, _) = try window(["app.py": long])
+        controller.openFile("app.py")
+        let view = controller.editor
+        for padding in [CGFloat(0), 2, 6, 12, 24] {
+            var theme = EditorTheme.standard
+            theme.padding.x = padding
+            controller.theme = theme
+            let dot = view.flowMarkFrame(top: 0)
+            #expect(dot.maxX + 1 <= view.lineNumberLeft, "padding \(padding): the dot ends at \(dot.maxX), a number of five figures starts at \(view.lineNumberLeft)")
+            #expect(dot.minX >= 4, "clear of the bar that says how the line stands against git")
+        }
+    }
 }

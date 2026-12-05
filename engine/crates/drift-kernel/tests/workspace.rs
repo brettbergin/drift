@@ -315,3 +315,64 @@ fn with_no_packs_a_profile_has_no_languages() {
     assert_eq!(profile["languages"], json!([]));
     assert_eq!(profile["projects"], json!([]));
 }
+
+#[test]
+fn a_script_with_no_extension_is_counted_by_its_shebang_line() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let tree = Tree::new(&[
+        ("a.py", ""),
+        ("bin/deploy", "#!/usr/bin/env python3\nprint('hi')\n"),
+        ("bin/setup", "#!/bin/bash\necho hi\n"),
+        ("notes", "just words\n"),
+        ("data.xyz", "#!/bin/bash\n"),
+    ]);
+    let mut engine = Engine::new();
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": root.join("packs"), "grammars": root.join("build/grammars")}),
+    );
+    let id = tree.open(&mut engine);
+    let profile = run(&mut engine, "workspace.profile", json!({"workspace": id}));
+    // A name with an extension no pack knows is not looked into.
+    assert_eq!(
+        profile["languages"],
+        json!([
+            {"name": "python", "title": "Python", "files": 2, "share": 2.0 / 3.0},
+            {"name": "bash", "title": "Shell", "files": 1, "share": 1.0 / 3.0},
+        ])
+    );
+}
+
+#[test]
+fn a_kind_of_project_a_pack_declares_is_in_the_profile() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let tree = Tree::new(&[
+        ("CMakeLists.txt", "project(tool C)\n"),
+        ("src/main.c", "int main(void) { return 0; }\n"),
+        ("vendor/lib/CMakeLists.txt", ""),
+    ]);
+    let mut engine = Engine::new();
+    // With no packs, the folder is no project.
+    let id = tree.open(&mut engine);
+    let profile = run(&mut engine, "workspace.profile", json!({"workspace": id}));
+    assert_eq!(profile["projects"], json!([]));
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": root.join("packs"), "grammars": root.join("build/grammars")}),
+    );
+    let profile = run(&mut engine, "workspace.profile", json!({"workspace": id}));
+    assert_eq!(
+        profile["projects"],
+        json!([{
+            "path": "", "kind": "cmake", "name": null, "manager": null,
+            "runtime": null, "environment": null, "workspace": false,
+            "frameworks": [], "tools": [],
+            "tasks": [
+                {"name": "build", "command": "cmake -B build && cmake --build build"},
+                {"name": "test", "command": "ctest --test-dir build"},
+            ],
+        }])
+    );
+}

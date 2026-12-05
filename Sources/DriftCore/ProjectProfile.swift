@@ -100,7 +100,7 @@ public struct ProjectProfile: Decodable, Equatable, Sendable {
     /// What a person calls a kind of project.
     private static let kinds = [
         "python": "Python", "node": "Node", "rust": "Rust", "go": "Go", "swift": "Swift", "make": "Make",
-        "docker": "Docker",
+        "docker": "Docker", "cmake": "CMake",
     ]
 
     /// What a person calls a framework. One not here is shown as it is

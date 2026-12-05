@@ -440,6 +440,55 @@ fn stashing_can_take_what_git_does_not_know_too() {
 }
 
 #[test]
+fn a_stash_of_some_files_is_git_stash_push_with_those_paths() {
+    let (ours, gits) = twins(|fixture| {
+        with_changes(fixture);
+        fixture.write("b.txt", "two, changed\n");
+    });
+    assert!(
+        ours.repo()
+            .stash_some(Some("just a"), false, &["a.txt".to_string()])
+            .unwrap()
+    );
+    gits.git(&["stash", "push", "-q", "-m", "just a", "--", "a.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert_eq!(ours.read("a.txt"), "one\n", "the file named is put away");
+    assert_eq!(ours.read("b.txt"), "two, changed\n", "the other is left");
+    assert_eq!(ours.repo().stashes().unwrap()[0].files, vec!["a.txt"]);
+}
+
+#[test]
+fn a_stash_of_some_files_can_take_a_new_file_and_leave_the_rest() {
+    let (ours, gits) = twins(|fixture| {
+        with_changes(fixture);
+        fixture.write("other.txt", "also new\n");
+    });
+    assert!(
+        ours.repo()
+            .stash_some(None, true, &["new.txt".to_string()])
+            .unwrap()
+    );
+    gits.git(&["stash", "push", "-q", "-u", "--", "new.txt"]);
+    assert_eq!(ours.state(), gits.state());
+    assert!(!ours.root().join("new.txt").exists());
+    assert!(ours.root().join("other.txt").exists());
+    assert_eq!(ours.read("a.txt"), "one, changed\n");
+}
+
+#[test]
+fn a_stash_of_files_with_nothing_changed_in_them_puts_nothing_away() {
+    let (ours, gits) = twins(with_changes);
+    assert!(
+        !ours
+            .repo()
+            .stash_some(None, false, &["b.txt".to_string()])
+            .unwrap()
+    );
+    assert_eq!(ours.repo().stashes().unwrap(), vec![]);
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
 fn with_nothing_changed_there_is_nothing_to_stash() {
     let (ours, gits) = twins(one_commit);
     assert!(!ours.repo().stash(Some("nothing"), false).unwrap());
