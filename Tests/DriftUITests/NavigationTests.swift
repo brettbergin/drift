@@ -465,6 +465,43 @@ struct NavigationTests {
         #expect(try place(controller) == "src/app.py 1:2")
     }
 
+    @Test("The list of symbols fills as the folder is read, with nothing typed again")
+    func symbolsFillAsTheFolderIsRead() throws {
+        let controller = try window(files)
+        let model = controller.symbolFinder()
+        #expect(model.stillFilling?() == false, "a folder that has been read has no more to say")
+        model.query = "latecomer"
+        #expect(model.results.isEmpty)
+        // A file arrives, and the folder is read again.
+        try #require(kept.folders.last).write("def latecomer():\n    pass\n", to: "src/late.py")
+        controller.reloadFolder()
+        #expect(model.stillFilling?() == true, "the folder is being read")
+        // What a list on screen does, a fifth of a second apart.
+        let deadline = Date().addingTimeInterval(30)
+        while model.refill(), Date() < deadline {
+            usleep(10000)
+        }
+        #expect(model.results.map(\.item.title) == ["latecomer"])
+        #expect(model.results.first?.item.detail == "function   src/late.py:1")
+        #expect(model.query == "latecomer")
+    }
+
+    @Test("Go to File's list fills as the folder is read, too")
+    func filesFillAsTheFolderIsRead() throws {
+        let controller = try window(files)
+        let model = controller.fileFinder()
+        #expect(model.stillFilling?() == false)
+        model.query = "late"
+        #expect(model.results.isEmpty)
+        try #require(kept.folders.last).write("x = 1\n", to: "src/late.py")
+        controller.reloadFolder()
+        let deadline = Date().addingTimeInterval(30)
+        while model.refill(), Date() < deadline {
+            usleep(10000)
+        }
+        #expect(model.results.map(\.item.title) == ["late.py"])
+    }
+
     @Test("With nothing typed it lists every name in order")
     func everySymbol() throws {
         let controller = try window(files)

@@ -1543,6 +1543,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return PaletteModel(items: [], emptyMessage: "Open a folder to find files in it")
         }
         let model = PaletteModel { [weak self] query in self?.fileResults(query) ?? [] }
+        // While the folder's files are being gathered, the list fills.
+        model.stillFilling = { [weak self] in (try? self?.workspace?.status())?.indexing ?? false }
         model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         return model
     }

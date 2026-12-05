@@ -246,12 +246,15 @@ extension EditorWindowController {
     }
 
     /// What Go to Symbol in Folder shows: a list that asks the folder
-    /// what it defines as you type.
+    /// what it defines as you type, and again by itself while the
+    /// folder is still being read.
     func symbolFinder() -> PaletteModel {
         guard workspace != nil else {
             return PaletteModel(items: [], emptyMessage: "Open a folder to find what it defines")
         }
         let model = PaletteModel { [weak self] query in self?.folderSymbolResults(query) ?? [] }
+        // While the folder is being read, the list fills as it is.
+        model.stillFilling = { [weak self] in (try? self?.workspace?.symbolStatus())?.indexing ?? false }
         model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         return model
     }
