@@ -18,10 +18,13 @@
 //! is converted on the way in and back on the way out. A file that mixes
 //! the two is left exactly as it is.
 
-use std::fs::{self, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::JoinHandle;
 use std::time::SystemTime;
 
 use drift_rope::Rope;
@@ -255,16 +258,240 @@ pub fn encode(text: &Rope, format: FileFormat) -> Option<Vec<u8>> {
 
 /// Reads a file.
 pub fn load(path: &Path) -> io::Result<Loaded> {
+    load_counted(path, &AtomicU64::new(0), &AtomicBool::new(false))
+}
+
+/// [`load`], adding each byte read to `read` and stopping, as
+/// `Interrupted`, once `cancelled` is set.
+fn load_counted(path: &Path, read: &AtomicU64, cancelled: &AtomicBool) -> io::Result<Loaded> {
     // Stamp first: if the file changes while it is being read, the stamp
     // is the older one and the change is still noticed.
-    let stamp = FileStamp::of(&fs::metadata(path)?);
-    let decoded = decode_owned(fs::read(path)?);
+    let metadata = fs::metadata(path)?;
+    if metadata.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            "is a directory",
+        ));
+    }
+    let stamp = FileStamp::of(&metadata);
+    let file = File::open(path)?;
+    if let Some(loaded) = load_plain_utf8(&file, metadata.len(), stamp, read, cancelled)? {
+        return Ok(loaded);
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let bytes = fs::read(path)?;
+    read.store(bytes.len() as u64, Ordering::Relaxed);
+    let decoded = decode_owned(bytes);
     Ok(Loaded {
         text: Rope::from(decoded.text.as_str()),
         format: decoded.format,
         is_binary: decoded.is_binary,
         stamp,
     })
+}
+
+/// The quick way through [`load`] for what most files are: UTF-8 with no
+/// byte order mark and no carriage returns, which [`decode_owned`] would
+/// leave as it is. The file is read straight into the rope, on several
+/// threads, each reading its own part a chunk at a time and checking it as
+/// it goes: it is never held whole in one piece, nor checked as a whole
+/// first. None for anything else, which takes the usual way.
+fn load_plain_utf8(
+    file: &File,
+    len: u64,
+    stamp: FileStamp,
+    read: &AtomicU64,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<Loaded>> {
+    let mut head = vec![0; usize::try_from(len.min(8192)).unwrap_or(8192)];
+    let mut filled = 0;
+    while filled < head.len() {
+        match file.read_at(&mut head[filled..], filled as u64)? {
+            0 => break,
+            more => filled += more,
+        }
+    }
+    head.truncate(filled);
+    let marked = [UTF8_BOM, UTF16_LE_BOM, UTF16_BE_BOM]
+        .iter()
+        .any(|mark| head.starts_with(mark));
+    if marked {
+        return Ok(None);
+    }
+    let text = Rope::read_utf8(
+        len,
+        |at, into| {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let more = file.read_at(into, at)?;
+            read.fetch_add(more as u64, Ordering::Relaxed);
+            Ok(more)
+        },
+        |text| memchr::memchr(b'\r', text.as_bytes()).is_none(),
+    )?;
+    Ok(text.map(|text| Loaded {
+        text,
+        format: FileFormat {
+            encoding: Encoding::Utf8,
+            line_ending: LineEnding::Lf,
+        },
+        is_binary: head.contains(&0),
+        stamp,
+    }))
+}
+
+/// A [`load`] on a thread of its own, so a window can be up, and show the
+/// file's start ([`peek`]) and how far the load has got, before the file
+/// is all there.
+///
+/// Dropping it cancels the load.
+pub struct Loading {
+    total: Option<u64>,
+    read: Arc<AtomicU64>,
+    cancelled: Arc<AtomicBool>,
+    state: State,
+}
+
+enum State {
+    Running(JoinHandle<io::Result<Loaded>>),
+    /// The thread could not be started.
+    Failed(io::Error),
+    Given,
+}
+
+impl Loading {
+    /// Starts loading the file at `path`.
+    #[must_use]
+    pub fn start(path: &Path) -> Loading {
+        let read = Arc::new(AtomicU64::new(0));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (path, read, cancelled) = (
+                path.to_path_buf(),
+                Arc::clone(&read),
+                Arc::clone(&cancelled),
+            );
+            std::thread::Builder::new()
+                .name("drift-load".into())
+                .spawn(move || load_counted(&path, &read, &cancelled))
+        };
+        Loading {
+            total: fs::metadata(path).ok().map(|metadata| metadata.len()),
+            read,
+            cancelled,
+            state: thread.map_or_else(State::Failed, State::Running),
+        }
+    }
+
+    /// The file's size in bytes when the load started, if it could be read.
+    #[must_use]
+    pub fn total(&self) -> Option<u64> {
+        self.total
+    }
+
+    /// How many bytes have been read so far. A file that is not plain
+    /// UTF-8 (see [`load`]) is read in one go and counts nothing until it
+    /// has been.
+    #[must_use]
+    pub fn read(&self) -> u64 {
+        self.read.load(Ordering::Relaxed)
+    }
+
+    /// Asks the load to stop. It then ends as an `Interrupted` error,
+    /// unless it was already done.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// The load's result if it has ended, without waiting. It is given
+    /// once; after that this is always None.
+    pub fn try_finish(&mut self) -> Option<io::Result<Loaded>> {
+        if matches!(&self.state, State::Running(thread) if !thread.is_finished()) {
+            return None;
+        }
+        self.take()
+    }
+
+    /// Waits for the load to end.
+    pub fn wait(mut self) -> io::Result<Loaded> {
+        self.take()
+            .unwrap_or_else(|| Err(io::ErrorKind::Interrupted.into()))
+    }
+
+    fn take(&mut self) -> Option<io::Result<Loaded>> {
+        match std::mem::replace(&mut self.state, State::Given) {
+            State::Running(thread) => Some(
+                thread
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("the load failed"))),
+            ),
+            State::Failed(error) => Some(Err(error)),
+            State::Given => None,
+        }
+    }
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        if matches!(self.state, State::Running(_)) {
+            self.cancel();
+        }
+    }
+}
+
+/// The start of the file at `path`, at most `max_bytes` of it read, as
+/// whole lines when there is a line break in that much: something to show
+/// while the rest loads. Decoded as [`decode`] would, so line endings are
+/// `\n`.
+pub fn peek(path: &Path, max_bytes: usize) -> io::Result<String> {
+    let file = File::open(path)?;
+    let mut bytes = vec![0; max_bytes];
+    let mut filled = 0;
+    while filled < bytes.len() {
+        match file.read_at(&mut bytes[filled..], filled as u64)? {
+            0 => break,
+            more => filled += more,
+        }
+    }
+    bytes.truncate(filled);
+    let utf16 = [UTF16_LE_BOM, UTF16_BE_BOM]
+        .iter()
+        .any(|mark| bytes.starts_with(mark));
+    if utf16 {
+        let little = bytes.starts_with(UTF16_LE_BOM);
+        let (pairs, _) = bytes[2..].as_chunks::<2>();
+        let units: Vec<u16> = pairs
+            .iter()
+            .map(|&pair| {
+                if little {
+                    u16::from_le_bytes(pair)
+                } else {
+                    u16::from_be_bytes(pair)
+                }
+            })
+            .collect();
+        let end = units
+            .iter()
+            .rposition(|&unit| unit == 0x0A)
+            .map_or(units.len(), |at| at + 1);
+        return Ok(String::from_utf16_lossy(&units[..end]).replace("\r\n", "\n"));
+    }
+    match memchr::memrchr(b'\n', &bytes) {
+        Some(at) => bytes.truncate(at + 1),
+        // One long line: as much of it as is whole characters.
+        None => {
+            let whole =
+                std::str::from_utf8(&bytes).map_or_else(|error| error.valid_up_to(), str::len);
+            if whole > 0 {
+                bytes.truncate(whole);
+            }
+        }
+    }
+    let text = decode_owned(bytes).text;
+    Ok(text)
 }
 
 /// Writes `text` to `path` in `format`, replacing the file in one step.

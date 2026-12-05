@@ -86,6 +86,9 @@ pub struct Document {
     /// stands against it, once the engine has been asked to keep that
     /// (`git.track`).
     pub tracked: Option<crate::git::Tracked>,
+    /// What programs outside the engine have marked, one for each of
+    /// the buffer's tracked ranges of that layer (`marks.set`).
+    pub marks: Vec<crate::marks::Mark>,
 }
 
 /// `base` with `over` laid on top: where the two disagree about a
@@ -171,6 +174,7 @@ impl Document {
             problems: Vec::new(),
             token_roles: Vec::new(),
             tracked: None,
+            marks: Vec::new(),
         }
     }
 

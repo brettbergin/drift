@@ -602,7 +602,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         self.pasteboard = pasteboard
         font = theme.font as CTFont
         boldFont = Self.variant(of: theme.font as CTFont, .traitBold)
-        italicFont = Self.variant(of: theme.font as CTFont, .traitItalic)
+        italicFont = EditorTheme.slanted(theme.font as CTFont)
         super.init(frame: .zero)
         wantsLayer = true
         // Lines are drawn a little past the bottom edge; without this they
@@ -631,7 +631,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     private func themeDidChange() {
         font = theme.font as CTFont
         boldFont = Self.variant(of: font, .traitBold)
-        italicFont = Self.variant(of: font, .traitItalic)
+        italicFont = EditorTheme.slanted(font)
         let natural = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
         lineHeight = (natural * (1 + theme.lineSpacing)).rounded() + theme.lineExtra.rounded()
         ascent = (CTFontGetAscent(font) + (lineHeight - natural) / 2).rounded()
@@ -760,6 +760,14 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         return hash
     }
 
+    /// Line `number`'s text with the colors and fonts it is drawn in.
+    /// Nil past the end.
+    func shownLine(_ number: UInt64) -> NSAttributedString? {
+        document.session.withViewport(view: document.view, scope: highlightScope, firstLine: number, count: 1) { viewport -> NSAttributedString? in
+            viewport.line_count > 0 ? self.colored(viewport.lines[0]) : nil
+        } ?? nil
+    }
+
     /// `line`'s text in the theme's font, each stretch of it in its
     /// role's color, then in the styles `lineStyles` gives it. A role
     /// the theme has no color for is plain.
@@ -784,7 +792,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             }
             if role.isBold {
                 attributed.addAttribute(fontKey, value: boldFont, range: range)
-            } else if role.isItalic {
+            } else if theme.slanted.contains(role) {
                 attributed.addAttribute(fontKey, value: italicFont, range: range)
             }
         }
@@ -1239,6 +1247,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                 drawFoldMark(line.fold, top: lineTop, in: context)
                 drawChangeMark(line.change, top: lineTop, height: lineHeight, in: context)
                 drawFlowMark(number, top: lineTop, in: context)
+                drawFeatureMark(number, top: lineTop, in: context)
 
                 if line.is_long {
                     drawLongLine(
@@ -1349,6 +1358,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                 drawFoldMark(line.fold, top: lineTop, in: context)
                 drawChangeMark(line.change, top: lineTop, height: CGFloat(rows) * lineHeight, in: context)
                 drawFlowMark(number, top: lineTop, in: context)
+                drawFeatureMark(number, top: lineTop, in: context)
 
                 let spans = UnsafeBufferPointer(start: line.spans, count: Int(line.span_count))
                 let carets = UnsafeBufferPointer(start: line.carets, count: Int(line.caret_count))
@@ -1478,6 +1488,28 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// what each is: marked in the margin. By line, counted from 0.
     public var flowMarks: [UInt64: Flow.StepKind] = [:] {
         didSet { if flowMarks != oldValue { needsDisplay = true } }
+    }
+
+    /// The lines features have marked (`marks.set`), and what each
+    /// mark is: a dot in the margin, with a note for the pointer. By
+    /// line, counted from 0.
+    public var featureMarks: [UInt64: FeatureMark] = [:] {
+        didSet { if featureMarks != oldValue { needsDisplay = true } }
+    }
+
+    /// Draws a feature's mark of a line, where a flow's step is marked:
+    /// a line that is a step of the open path shows that and not this.
+    private func drawFeatureMark(_ line: UInt64, top lineTop: CGFloat, in context: CGContext) {
+        guard let mark = featureMarks[line], flowMarks[line] == nil else { return }
+        context.setFillColor(mark.drawn.cgColor)
+        context.fillEllipse(in: flowMarkFrame(top: lineTop))
+    }
+
+    /// What features' marks say of the line at `point`, if the point
+    /// is in the margin and the line is marked.
+    func markNote(at point: NSPoint) -> String? {
+        guard point.x < textOrigin.x, bounds.contains(point), let mark = featureMarks[position(at: point).line] else { return nil }
+        return mark.note.isEmpty ? nil : mark.note
     }
 
     /// Where a line's flow mark is drawn: a dot in the margin, inside
@@ -2239,6 +2271,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     override public func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         isPointerInMargin = point.x < textOrigin.x
+        // Over a line a feature marked, the pointer is told its note.
+        let note = markNote(at: point)
+        if toolTip != note { toolTip = note }
         // Resting on the text for a moment asks about what is there.
         restTimer?.invalidate()
         restTimer = nil

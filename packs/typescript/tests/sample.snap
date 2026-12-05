@@ -42,10 +42,10 @@ export function distance(a: Point, b: Point): number {
        ^^^^^^^^ keyword
                 ^^^^^^^^ function
                         ^ punctuation
-                         ^ variable
+                         ^ parameter
                             ^^^^^ type
                                  ^ punctuation
-                                   ^ variable
+                                   ^ parameter
                                       ^^^^^ type
                                            ^ punctuation
                                               ^^^^^^ type
@@ -55,11 +55,11 @@ export function distance(a: Point, b: Point): number {
         ^^ variable
             ^^^^^^ type
                    ^ operator
-                     ^ variable
+                     ^ parameter
                       ^ punctuation
                        ^ property
                          ^ operator
-                           ^ variable
+                           ^ parameter
                             ^ punctuation
                              ^ property
                               ^ punctuation
@@ -94,7 +94,7 @@ abstract class Shape implements Named {
   ^^^^^^^^^^^ function
              ^ punctuation
               ^^^^^^ keyword
-                     ^^^^^ variable
+                     ^^^^^ parameter
                             ^^^^^^ type
                                   ^ punctuation
                                     ^^ punctuation
@@ -121,19 +121,19 @@ function scale(value: number, MAX_SIZE: number): number {
 ^^^^^^^^ keyword
          ^^^^^ function
               ^ punctuation
-               ^^^^^ variable
+               ^^^^^ parameter
                       ^^^^^^ type
                             ^ punctuation
-                              ^^^^^^^^ variable
+                              ^^^^^^^^ parameter
                                         ^^^^^^ type
                                               ^ punctuation
                                                  ^^^^^^ type
                                                         ^ punctuation
   return value * MAX_SIZE;
   ^^^^^^ keyword
-         ^^^^^ variable
+         ^^^^^ parameter
                ^ operator
-                 ^^^^^^^^ variable
+                 ^^^^^^^^ parameter
                          ^ punctuation
 }
 ^ punctuation

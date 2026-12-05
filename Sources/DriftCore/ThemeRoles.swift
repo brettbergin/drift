@@ -24,6 +24,7 @@
 //     link          6   cyan              #94e2d5 teal
 //     emphasis      foreground            #cdd6f4 text      italic
 //     strong        foreground            #cdd6f4 text      bold
+//     parameter     as variable           #cdd6f4 text      italic
 //     Accents
 //     focus         4   blue              #89b4fa blue
 //     success       2   green             #a6e3a1 green
@@ -101,6 +102,8 @@ public enum SyntaxRole: String, CaseIterable, Sendable {
     case emphasis
     /// Prose with strong emphasis.
     case strong
+    /// A parameter, where it is declared and where it is used.
+    case parameter
 
     /// The number the engine knows this role by.
     public var number: Int {
@@ -117,13 +120,15 @@ public enum SyntaxRole: String, CaseIterable, Sendable {
     /// Whether text in this role is drawn bold.
     public var isBold: Bool { self == .heading || self == .strong }
 
-    /// Whether text in this role is drawn slanted.
-    public var isItalic: Bool { self == .emphasis }
+    /// Whether text in this role is drawn slanted, unless theme.toml
+    /// says otherwise (`ThemeOverrides.isItalic`). A parameter is: it
+    /// has a variable's color, and the slant is what sets it apart.
+    public var isItalic: Bool { self == .emphasis || self == .parameter }
 
     /// This role's row of the table at the top of this file.
     public var source: ColorSource {
         switch self {
-        case .plain, .variable, .emphasis, .strong: .foreground
+        case .plain, .variable, .emphasis, .strong, .parameter: .foreground
         case .property: .palette(12)
         case .tag: .palette(1)
         case .attribute: .palette(3)

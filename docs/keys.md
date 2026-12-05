@@ -56,6 +56,10 @@ terminal split an editor.
 | `file.open` | Open...: files, each as a tab of the window in front, or a folder, as a window on it | `cmd+o` |
 | `file.open_recent` | Open Recent...: a list of the folders and files opened lately | `ctrl+r` |
 | `file.open_in_full_window` | Open in Full Window: make a Quick Edit window (the small one a file opened from Finder or from the space-bar preview gets) a window of the IDE, on the file's project. Escape closes a Quick Edit window | `cmd+return` |
+| `tree.new_file` | New File in Folder: make an empty file beside what is selected in the tree (in the folder itself with nothing selected), and ask its name there. Named, it opens | |
+| `tree.new_folder` | New Folder: the same, for a folder | |
+| `tree.rename` | Rename File...: ask, in the tree, for another name for what is selected there, which is the file being looked at unless you moved the selection. A document open on it keeps its tab and what was typed | |
+| `tree.trash` | Move to Trash: move what is selected in the tree to the Trash, asking first | |
 | `file.save` | Save | `cmd+s` |
 | `file.save_as` | Save As... | `cmd+shift+s` |
 | `file.revert` | Revert to Saved | |
@@ -190,6 +194,27 @@ terminal split an editor.
 | `window.zoom` | Zoom | |
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |
 | `tab.previous` | Show Previous Tab | `cmd+shift+[` |
+
+## In the tree
+
+With the keyboard in the folder's tree, these keys are the tree's own,
+whatever the menus have them as. They are not commands, and `keys.toml`
+does not change them.
+
+- Up and Down move the selection; Right opens a folder, then goes into
+  it; Left closes it, or goes out to the folder a row is in.
+- Return opens the selected file, or opens or closes the selected
+  folder. It does not rename, as it does in Finder.
+- F2 renames the selected row: its name becomes a field, with all but
+  the extension selected. Return gives it the name; Escape leaves it as
+  it was. (In the text, F2 is Rename Symbol.)
+- Cmd+Delete moves the selected row to the Trash, asking first.
+
+A right click on a row offers New File, New Folder, Rename..., and Move
+to Trash; below the rows, the first two, for the folder itself. A row
+dragged onto a folder moves there, and a file dragged in from Finder is
+copied in. Nothing is written over without being asked about, and what
+is replaced goes to the Trash.
 
 ## Features' commands
 

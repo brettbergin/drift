@@ -51,7 +51,10 @@ public enum Flow {
 
     /// How a hop was worked out: by `name` (the function called is one
     /// of `candidates` of that name, all in the calling file if
-    /// `sameFile`), or as `written` (one function is inside another).
+    /// `sameFile`), by `import` (one of `candidates` of the name in the
+    /// file it is imported from), by `server` (one of `candidates` a
+    /// language server named), or as `written` (one function is inside
+    /// another).
     public struct Resolved: Decodable, Equatable, Sendable {
         public var how: String
         public var candidates: Int?
@@ -138,6 +141,18 @@ extension Flow.Hop {
 
     /// How it was worked out, in a few words.
     public var workedOut: String {
+        if resolved.how == "import" {
+            let many = resolved.candidates ?? 1
+            return many == 1
+                ? "by import: the function of that name in the file it is imported from"
+                : "by import: one of \(many) functions of that name in the file it is imported from"
+        }
+        if resolved.how == "server" {
+            let many = resolved.candidates ?? 1
+            return many == 1
+                ? "by the language server: the function it says is called"
+                : "by the language server: one of \(many) functions it says may be called"
+        }
         guard resolved.how == "name" else { return "written inside it" }
         let here = resolved.sameFile == true
         switch (resolved.candidates ?? 1, here) {

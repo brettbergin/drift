@@ -19,6 +19,21 @@ pub struct Rule {
     pub query: Option<String>,
     /// Names of things whose calls are its places ([`names`]).
     pub symbols: Vec<String>,
+    /// The one function its calls are to be calls of, if it is tied to
+    /// one: a call of its name to another is not its place. A folder's
+    /// own rules only, made by marking a definition.
+    pub defined: Option<Defined>,
+}
+
+/// Where a function is defined: the file, by its path from the folder,
+/// and the line its name is on, from 0.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Defined {
+    /// The file, from the folder: `store/db.py`.
+    pub file: String,
+    /// The line its name is on, from 0.
+    pub line: u32,
 }
 
 /// What a pack's `flow.toml` says.
@@ -32,6 +47,10 @@ pub struct Catalog {
     /// The query that finds calls: all of one as `@call`, and what is
     /// called as `@callee`.
     pub calls: Option<String>,
+    /// The query that finds imports: the module named as `@module`,
+    /// the name taken from it, if one is, as `@name`, and the name it
+    /// is known by in the file, if another, as `@local`.
+    pub imports: Option<String>,
     /// Where a stranger's data comes in.
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
@@ -61,6 +80,7 @@ struct ProjectRuleFile {
     #[serde(default)]
     symbols: Vec<String>,
     language: Option<String>,
+    defined: Option<Defined>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +89,7 @@ struct CatalogFile {
     inherits: Option<String>,
     functions: Option<String>,
     calls: Option<String>,
+    imports: Option<String>,
     #[serde(default, rename = "source")]
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
@@ -136,6 +157,7 @@ impl From<RuleFile> for Rule {
             framework: file.framework,
             query: file.query,
             symbols: file.symbols,
+            defined: None,
         }
     }
 }
@@ -160,6 +182,7 @@ impl Catalog {
             inherits: file.inherits,
             functions: file.functions,
             calls: file.calls,
+            imports: file.imports,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
         })
@@ -204,6 +227,7 @@ impl Project {
                     framework: rule.framework,
                     query: rule.query,
                     symbols: rule.symbols,
+                    defined: rule.defined,
                 };
                 read.push((language, checked(what, rule)?));
             }
@@ -220,7 +244,28 @@ impl Project {
     /// the language added and the rules it switches off taken out. A
     /// rule of the project's takes the place of one of the same name.
     #[must_use]
-    pub fn over(&self, mut catalog: Catalog, language: &str) -> Catalog {
+    pub fn over(&self, catalog: Catalog, language: &str) -> Catalog {
+        self.with(catalog, language, true)
+    }
+
+    /// The rules of `catalog`, which is `language`'s, that this project
+    /// switches off: its sources, then its sinks. A rule of the
+    /// project's own that it switches off is one of them.
+    #[must_use]
+    pub fn disabled(&self, catalog: Catalog, language: &str) -> (Vec<Rule>, Vec<Rule>) {
+        let all = self.with(catalog, language, false);
+        let off = |rules: Vec<Rule>| -> Vec<Rule> {
+            rules
+                .into_iter()
+                .filter(|rule| self.disable.contains(&rule.name))
+                .collect()
+        };
+        (off(all.sources), off(all.sinks))
+    }
+
+    /// `catalog` with this project's rules for `language` over it, and
+    /// those it switches off taken out if `disable`.
+    fn with(&self, mut catalog: Catalog, language: &str, disable: bool) -> Catalog {
         let over = |rules: &mut Vec<Rule>, ours: &[ProjectRule]| {
             let ours = ours
                 .iter()
@@ -230,7 +275,9 @@ impl Project {
                 rules.retain(|theirs| theirs.name != rule.name);
                 rules.push(rule.clone());
             }
-            rules.retain(|rule| !self.disable.contains(&rule.name));
+            if disable {
+                rules.retain(|rule| !self.disable.contains(&rule.name));
+            }
         };
         over(&mut catalog.sources, &self.sources);
         over(&mut catalog.sinks, &self.sinks);
@@ -241,7 +288,18 @@ impl Project {
     /// `name` sinks, or sources. Nothing if it has one already. What
     /// the file holds is left as it is written.
     pub fn mark(text: &mut String, name: &str, sink: bool) {
-        let called = format!("{name} (marked)");
+        Self::mark_defined(text, name, sink, None);
+    }
+
+    /// As [`Project::mark`], and if `defined` says where a function is,
+    /// of calls of `name` that are calls of it only. Such a rule has a
+    /// name of its own, so that one name can be marked at more than one
+    /// definition, and alone.
+    pub fn mark_defined(text: &mut String, name: &str, sink: bool, defined: Option<&Defined>) {
+        let called = match defined {
+            Some(at) => format!("{name} (marked at {}:{})", at.file, at.line + 1),
+            None => format!("{name} (marked)"),
+        };
         if let Ok(project) = Self::parse(text) {
             let rules = if sink {
                 &project.sinks
@@ -266,6 +324,13 @@ impl Project {
             quoted(name),
             quoted(&format!("*.{name}")),
         ));
+        if let Some(at) = defined {
+            text.push_str(&format!(
+                "defined = {{ file = {}, line = {} }}\n",
+                quoted(&at.file),
+                at.line
+            ));
+        }
     }
 }
 
