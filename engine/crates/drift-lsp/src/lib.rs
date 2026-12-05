@@ -20,4 +20,5 @@ pub mod fake;
 pub mod framing;
 pub mod pipe;
 pub mod read;
+pub mod sync;
 pub mod uri;
