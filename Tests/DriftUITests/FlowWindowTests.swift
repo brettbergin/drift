@@ -632,12 +632,13 @@ struct FlowWindowTests {
         #expect(controller.isShowingPalette, "the list is up again, as it now is")
         controller.dismissPalette()
         let off = controller.flowCatalogItems().filter { $0.title == "Code evaluation" }
-        #expect(off.map(\.detail) == ["switched off"], "by name, in every language that has it")
+        #expect(off.count > 1, "by name, in every language that has it")
+        #expect(off.allSatisfy { $0.detail.hasSuffix("   switched off") })
+        #expect(off.contains { $0.detail == "python   sink   eval   switched off" }, "each with its language and its kind")
         #expect(controller.flowCatalogItems().contains { $0.title == "SQL execution" && $0.detail == "python   sink   sql" })
         // Having looked before, it looks again by itself.
         try controller.finishLookingForFlows()
         #expect(controller.flowPanel.list.flows.paths.map(\.title) == ["Flask request data to SQL execution"])
-        try #require(off.count == 1)
         off[0].run()
         #expect(folder.read(".drift/flow.toml") == "disable = []\n")
         #expect(controller.statusText.hasPrefix("Code evaluation is switched on   "), "\(controller.statusText)")
@@ -645,6 +646,14 @@ struct FlowWindowTests {
         #expect(controller.flowCatalogItems().contains { $0.title == "Code evaluation" && $0.detail == "python   sink   eval" })
         try controller.finishLookingForFlows()
         #expect(controller.flowPanel.list.flows.paths.count == 2)
+        // A name in `disable` that no rule has is still listed, to
+        // be taken out.
+        try folder.write(".drift/flow.toml", "disable = [\"No such rule\"]\n")
+        let stray = controller.flowCatalogItems().filter { $0.title == "No such rule" }
+        #expect(stray.map(\.detail) == ["switched off"])
+        stray.first?.run()
+        #expect(folder.read(".drift/flow.toml") == "disable = []\n")
+        controller.dismissPalette()
         // A `disable` that cannot be read is said, and left.
         try folder.write(".drift/flow.toml", "disable = [\"a\", 2]\n")
         eval.run()
@@ -664,14 +673,11 @@ struct FlowWindowTests {
         controller.openFile("app.py")
         controller.goTo(TextPosition(line: 4, column: 9))
         controller.markDefinitionAsFlowSink(nil)
-        // Which it says is the engine's to answer: one that tells
-        // calls apart by name marks the name, and that is said.
-        #expect(
-            controller.statusText.hasPrefix("Marked audit, the one in db.py, as a sink   ")
-                || controller.statusText.hasPrefix("Marked audit as a sink by name: the engine cannot yet tell the one in db.py from others of its name   "),
-            "\(controller.statusText)"
-        )
-        #expect(controller.flowMarkItems().map(\.detail) == ["marked as a sink"])
+        #expect(controller.statusText.hasPrefix("Marked audit, the one in db.py, as a sink   "), "\(controller.statusText)")
+        #expect(controller.flowMarkItems().map(\.title) == ["audit"])
+        #expect(controller.flowMarkItems().map(\.detail) == ["marked as a sink, the one at db.py:1"])
+        controller.markDefinitionAsFlowSink(nil)
+        #expect(controller.statusText.hasPrefix("audit, the one in db.py, is marked as a sink already   "), "\(controller.statusText)")
         // What nothing in the folder defines is not marked.
         let written = folder.read(".drift/flow.toml")
         controller.goTo(TextPosition(line: 5, column: 6))
@@ -681,8 +687,7 @@ struct FlowWindowTests {
         // On the definition itself, it is that one.
         controller.goTo(TextPosition(line: 3, column: 6))
         controller.markDefinitionAsFlowSource(nil)
-        #expect(controller.statusText.hasPrefix("Marked handle"), "\(controller.statusText)")
-        #expect(controller.statusText.contains("the one in app.py"), "\(controller.statusText)")
+        #expect(controller.statusText.hasPrefix("Marked handle, the one in app.py, as a source   "), "\(controller.statusText)")
     }
 
     // MARK: The dot's room

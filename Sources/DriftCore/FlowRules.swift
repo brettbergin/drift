@@ -26,11 +26,25 @@ public enum FlowRules {
             self.what = what
         }
 
-        /// The name that was marked: the rule's, without what the
-        /// engine adds to say that it is a mark.
-        public var name: String {
-            rule.hasSuffix(" (marked)") ? String(rule.dropLast(" (marked)".count)) : rule
+        /// The name that was marked, and where the one definition it
+        /// is a mark of is, if it is of one: the rule's name, taken
+        /// apart from what the engine adds to it (`run (marked)`,
+        /// `run (marked at store/db.py:12)`).
+        private var parts: (name: String, place: String?) {
+            if rule.hasSuffix(" (marked)") { return (String(rule.dropLast(" (marked)".count)), nil) }
+            if rule.hasSuffix(")"), let at = rule.range(of: " (marked at ", options: .backwards) {
+                return (String(rule[..<at.lowerBound]), String(rule[at.upperBound...].dropLast()))
+            }
+            return (rule, nil)
         }
+
+        /// The name that was marked.
+        public var name: String { parts.name }
+
+        /// Where the one definition is that the mark is of, as a
+        /// person writes it: `store/db.py:12`. Nil for a mark of the
+        /// name wherever it is defined.
+        public var place: String? { parts.place }
     }
 
     /// A `disable` that cannot be changed, since it cannot be read:

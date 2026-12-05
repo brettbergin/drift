@@ -2042,19 +2042,6 @@ both.
 Still owed by the editor's use of flow:
 - **A look is made when it is asked for**, not when a file changes:
   what is listed is as the folder was.
-- **A mark of one definition is asked for and not yet made.** Mark
-  This Definition finds the one thing the name at the caret is, by
-  the folder's index of names, and asks `flow.mark` for a mark of it
-  (`defined`: its file and line). The engine tells calls apart by
-  name alone, so it marks the name, and the editor says so. What is
-  left is the engine's: a rule that is of one definition, a call
-  matched to it only where the call is worked out to be of that
-  definition, and `defined: true` in the answer. The editor's side
-  needs nothing more: it says "the one in db.py" once that is
-  answered, and Remove a Mark knows any rule of the kind `marked`.
-- **A rule that is switched off is listed by its name alone**, not
-  with its language and kind: the engine lists the rules in force,
-  and the names switched off are read from the file.
 - **The folder's rules are changed on disk.** A `.drift/flow.toml`
   that is open in a tab and not saved is not what is changed, by
   marking or by these.
@@ -2082,6 +2069,17 @@ Done since, of what the editor's use of flow owed:
   arrays of tables, so this is not built on it: it finds where the
   tables start, minding a query's brackets inside a string that goes
   on over lines, and reads only a rule's own keys and `disable`.
+- **A mark is of the one definition, where that is asked for.** Mark
+  This Definition finds the one thing the name at the caret is, by
+  the folder's index of names (the one the caret is on, the only one,
+  or one chosen from several), and asks `flow.mark` for a mark of it
+  (`defined`: its file and line), which the engine makes and answers
+  for. It is listed in Remove a Mark with where it is, apart from a
+  mark of the name alone, and is taken back whole.
+- **A rule that is switched off is listed with its language and its
+  kind**, as `flow.catalog` now says them, one row for each language
+  that has a rule of that name. A name in `disable` that no rule has
+  is still listed, by itself, to be taken out.
 - **The dot in the margin has room of its own.** The margin is wider
   by what the padding and the space before the numbers do not already
   give the marks at its outer edge: nothing at the usual padding, a

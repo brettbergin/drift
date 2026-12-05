@@ -224,12 +224,12 @@ are, and switching it on takes it out; a file with no `disable` is
 given one above its first rule. A `disable` that is not a list of
 names is not written over.
 
-A mark of one definition is asked for with `flow.mark`'s `defined`,
-`{file, line}`: the file, from the folder's root, and the line,
-counted from 0, where the thing is defined. An engine that makes
-such a mark answers `defined: true`. This one does not yet: calls
-are told apart by name alone, so it ignores `defined`, marks the
-name, and the editor says that it did.
+Mark This Definition asks for such a mark with `flow.mark`'s
+`defined`, and says "the one in store/db.py" when the answer has
+`defined: true`. Only an engine that does not answer so has marked
+the name, and then the editor says that instead. Remove a Mark lists
+a mark of one definition with where it is, and takes its rule out
+with the line that ties it there.
 
 ## Commands
 

@@ -58,6 +58,11 @@ struct FlowRulesTests {
         #expect(FlowRules.Mark(rule: "audit (marked)", what: .sink).name == "audit")
         #expect(FlowRules.Mark(rule: "db.run (marked)", what: .source).name == "db.run")
         #expect(FlowRules.Mark(rule: "renamed by hand", what: .source).name == "renamed by hand")
+        // A mark of one definition says where that is.
+        let one = FlowRules.Mark(rule: "run (marked at store/db.py:12)", what: .sink)
+        #expect(one.name == "run")
+        #expect(one.place == "store/db.py:12")
+        #expect(FlowRules.Mark(rule: "audit (marked)", what: .sink).place == nil)
     }
 
     @Test("Taking a mark back takes its rule out, and leaves the rest of the file as it is written")
@@ -73,6 +78,15 @@ struct FlowRulesTests {
         #expect(neither.contains("# Our own shell.\n[[sink]]\nname = \"Our own shell\""))
         #expect(neither.contains("disable = [\"Template rendering\"]   # too noisy here"))
         #expect(FlowRules.marks(in: neither) == [])
+    }
+
+    @Test("A mark of one definition is read, and taken back with the line that ties it to the definition")
+    func definitions() {
+        let tied = "[[sink]]\nname = \"run (marked at store/db.py:12)\"\nkind = \"marked\"\nsymbols = [\"run\", \"*.run\"]\ndefined = { file = \"store/db.py\", line = 11 }\n"
+        let text = "disable = []\n\n" + tied + "\n[[sink]]\nname = \"run (marked)\"\nkind = \"marked\"\nsymbols = [\"run\", \"*.run\"]\n"
+        let one = FlowRules.Mark(rule: "run (marked at store/db.py:12)", what: .sink)
+        #expect(FlowRules.marks(in: text) == [one, FlowRules.Mark(rule: "run (marked)", what: .sink)])
+        #expect(FlowRules.removing(one, from: text) == text.replacingOccurrences(of: tied + "\n", with: ""))
     }
 
     @Test("A mark that is not there is not taken back; nor is a source by the name of a sink")

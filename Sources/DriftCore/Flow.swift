@@ -383,7 +383,7 @@ extension Flow {
     }
 
     /// What a name is marked as.
-    public enum Mark: String, Encodable, Sendable {
+    public enum Mark: String, Codable, Sendable {
         case source
         case sink
     }
@@ -409,7 +409,28 @@ extension Flow {
     /// What is looked for in a folder.
     public struct Catalog: Decodable, Equatable, Sendable {
         public var languages: [Language]
+        /// The rules the folder switches off, each with what it is.
+        /// Nil from an engine that does not say.
+        public var disabled: [Disabled]?
         public var problems: [String]
+    }
+
+    /// A rule the folder switches off: what it is called, the language
+    /// it is of, its kind, and whether it is of sources or of sinks.
+    public struct Disabled: Decodable, Equatable, Sendable {
+        public var name: String
+        public var language: String
+        public var kind: String
+        public var framework: String?
+        public var `as`: Mark
+
+        public init(name: String, language: String, kind: String, framework: String?, as what: Mark) {
+            self.name = name
+            self.language = language
+            self.kind = kind
+            self.framework = framework
+            self.as = what
+        }
     }
 
     /// What marking a name did: the file the rule is in, and whether

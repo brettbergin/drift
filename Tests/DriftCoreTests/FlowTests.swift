@@ -210,6 +210,10 @@ struct FlowTests {
         #expect(workspace.flowRules() == "disable = [\"SQL execution\"]\n")
         #expect(workspace.flowRulesOff() == ["SQL execution"])
         #expect(try !sinks().contains("SQL execution"))
+        // What is switched off is still said, with what it is.
+        #expect(try workspace.flowCatalog().disabled?.contains(
+            Flow.Disabled(name: "SQL execution", language: "python", kind: "sql", framework: nil, as: .sink)
+        ) == true)
         #expect(try found(in: workspace).paths.isEmpty)
         #expect(try !workspace.setFlowRule("SQL execution", off: true), "it is off already")
         #expect(try workspace.setFlowRule("Code evaluation", off: true))
@@ -224,7 +228,7 @@ struct FlowTests {
         #expect(workspace.flowRules() == "disable = \"all\"\n")
     }
 
-    @Test("A mark may be asked for of the one definition; the answer says whether it is of that one, or of the name")
+    @Test("A mark asked for of the one definition is of that one, is told from a mark of the name, and is taken back")
     func markingOne() throws {
         let folder = try ScratchFolder([
             "app.py": "import db\n\n\ndef handle(message):\n    db.audit(read_queue())\n",
@@ -233,13 +237,20 @@ struct FlowTests {
         let workspace = try open(folder)
         let marked = try workspace.markForFlow("audit", definedAt: Flow.Definition(file: "db.py", line: 0), as: .sink)
         #expect(marked.changed)
-        // Whichever it is, the name is marked, and can be taken back.
-        #expect(workspace.flowMarks().map(\.what) == [.sink])
-        #expect(workspace.flowMarks().first?.name.contains("audit") == true)
-        if !marked.ofDefinition {
-            // An engine that marks names: the mark is as Mark as a
-            // Sink makes it.
-            #expect(workspace.flowMarks() == [FlowRules.Mark(rule: "audit (marked)", what: .sink)])
-        }
+        #expect(marked.ofDefinition, "the engine marks the one definition, and says so")
+        let mark = FlowRules.Mark(rule: "audit (marked at db.py:1)", what: .sink)
+        #expect(workspace.flowMarks() == [mark])
+        #expect(mark.name == "audit")
+        #expect(mark.place == "db.py:1")
+        // A mark of the name alone is another rule, and says nothing
+        // of a definition.
+        #expect(try !workspace.markForFlow("audit", as: .sink).ofDefinition)
+        #expect(workspace.flowMarks().map(\.place) == ["db.py:1", nil])
+        // The mark of the one definition is taken back whole, with
+        // the line that ties it there.
+        #expect(try workspace.removeFlowMark(mark))
+        #expect(!workspace.flowRules().contains("defined"))
+        #expect(workspace.flowMarks() == [FlowRules.Mark(rule: "audit (marked)", what: .sink)])
+        #expect(try workspace.flowCatalog().problems == [])
     }
 }

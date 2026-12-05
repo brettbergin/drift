@@ -51,7 +51,8 @@ extension EditorWindowController {
         let here = (try? editorDocument.wordAtCaret()) ?? nil
         let marks = workspace.flowMarks()
         return (marks.filter { $0.name == here } + marks.filter { $0.name != here }).map { mark in
-            PaletteItem(title: mark.name, detail: "marked as a \(mark.what.rawValue)") { [weak self] in
+            let detail = "marked as a \(mark.what.rawValue)" + (mark.place.map { ", the one at \($0)" } ?? "")
+            return PaletteItem(title: mark.name, detail: detail) { [weak self] in
                 self?.takeBack(mark)
             }
         }
@@ -85,14 +86,24 @@ extension EditorWindowController {
     // MARK: Switching a rule off and on
 
     /// What What Flow Looks For lists over the rules in force: each
-    /// rule the folder's own rules switch off. Choosing one switches
-    /// it on. A rule is switched off by its name, in every language
-    /// that has one of that name, so it is listed once.
-    func flowRulesOffItems() -> [PaletteItem] {
+    /// rule the folder's own rules switch off, with its language and
+    /// its kind as the engine says them. Choosing one switches it on.
+    /// A rule is switched off by its name, so every language's rule of
+    /// that name is listed. A name in `disable` that no rule has, or
+    /// that the engine says nothing of, is listed by itself: it is
+    /// still there to be taken out.
+    func flowRulesOffItems(_ catalog: Flow.Catalog) -> [PaletteItem] {
         guard let workspace else { return [] }
-        return workspace.flowRulesOff().map { name in
-            PaletteItem(title: name, detail: "switched off") { [weak self] in self?.switchFlowRule(name, off: false) }
+        func item(_ name: String, _ detail: String) -> PaletteItem {
+            PaletteItem(title: name, detail: detail) { [weak self] in self?.switchFlowRule(name, off: false) }
         }
+        let said = catalog.disabled ?? []
+        let known = said.map { rule in
+            let detail = [rule.language, rule.as.rawValue, rule.kind, rule.framework, "switched off"].compactMap(\.self)
+            return item(rule.name, detail.joined(separator: "   "))
+        }
+        let names = Set(said.map(\.name))
+        return known + workspace.flowRulesOff().filter { !names.contains($0) }.map { item($0, "switched off") }
     }
 
     /// Switches the rule called `name` off, or on, in the folder's own
@@ -127,7 +138,9 @@ extension EditorWindowController {
             let said = switch (marked.ofDefinition, marked.changed) {
             case (true, true): "Marked \(name), \(one), as a \(what)"
             case (true, false): "\(name), \(one), is marked as a \(what) already"
-            case (false, true): "Marked \(name) as a \(what) by name: the engine cannot yet tell \(one) from others of its name"
+            // Only from an engine that does not answer for the
+            // definition: it has marked the name.
+            case (false, true): "Marked \(name) as a \(what) by name: the engine cannot tell \(one) from others of its name"
             case (false, false): "\(name) is marked as a \(what) already, by name"
             }
             say(said)

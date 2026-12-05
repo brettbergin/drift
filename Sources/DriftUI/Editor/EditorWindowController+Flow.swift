@@ -271,7 +271,7 @@ extension EditorWindowController {
         }
         // What is switched off first: it is what is come back for,
         // and the rules in force are many.
-        return flowRulesOffItems() + inForce
+        return flowRulesOffItems(catalog) + inForce
     }
 
     /// Lists the sources and sinks that are looked for in this folder,
