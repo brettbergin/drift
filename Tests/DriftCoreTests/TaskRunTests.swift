@@ -140,6 +140,38 @@ struct TaskRunTests {
         task.endInput()
     }
 
+    /// Starts `/bin/sleep 30` the way the engine starts a process: a
+    /// plain spawn, which hands the child every descriptor not marked
+    /// to be closed. Its process id, to end it with.
+    private func spawnSleeper() -> pid_t {
+        var pid: pid_t = 0
+        let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("30"), nil]
+        defer { arguments.forEach { free($0) } }
+        _ = posix_spawn(&pid, "/bin/sleep", nil, nil, arguments, environ)
+        return pid
+    }
+
+    @Test("Another process started while a command runs does not keep its input open, or its output")
+    @MainActor
+    func notHeldByOthers() async throws {
+        let (task, seen) = try start("cat; echo done")
+        task.send("a line\n")
+        try await wait(for: seen) { seen.output.contains("a line") }
+        // Something else this process starts, as the engine starts a
+        // language server or git, while the command is still running.
+        let other = spawnSleeper()
+        defer {
+            kill(other, SIGKILL)
+            var status: Int32 = 0
+            waitpid(other, &status, 0)
+        }
+        #expect(other > 0)
+        task.endInput()
+        try await wait(for: seen) { seen.status != nil }
+        #expect(seen.output == "a line\ndone\n", "the command saw its input end")
+        #expect(seen.status == 0, "and it ended, with the other still running")
+    }
+
     @Test("An interrupt is what Control-C sends, which a command may catch")
     @MainActor
     func interrupt() async throws {
