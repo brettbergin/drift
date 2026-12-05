@@ -27,9 +27,14 @@ use serde_json::{Value, json};
 use crate::commands::{Target, parse};
 use crate::{CommandError, CommandSpec, Engine};
 
-/// A file larger than this is not asked what it defines: it is a
-/// bundle or a dump, and parsing it would hold up the files after it.
-const MOST_INDEXED_BYTES: u64 = 2 * 1024 * 1024;
+/// A file larger than this is asked what it defines only after every
+/// smaller one has been, so that parsing it does not hold up the rest:
+/// what the smaller files define is there to be found while it is read.
+const LARGE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// A file larger than this is not asked what it defines at all: it is
+/// a bundle or a dump.
+const MOST_INDEXED_BYTES: u64 = 16 * 1024 * 1024;
 
 /// One thing a file defines.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,7 +200,7 @@ fn run_pass(
     let mut work: Vec<(&String, Arc<Language>)> = Vec::new();
     for file in files {
         let name = file.rsplit('/').next().unwrap_or(file);
-        let language = match by_name.get(name) {
+        let mut language = match by_name.get(name) {
             Some(language) => language.clone(),
             None => {
                 let pack = languages
@@ -207,11 +212,84 @@ fn run_pass(
                 language
             }
         };
+        // A name with no extension that no pack knows (a script) goes by
+        // how its own file begins.
+        if language.is_none()
+            && let Some(pack) = languages
+                .packs()
+                .detect_file(Path::new(name), || {
+                    drift_syntax::read_start(&root.join(file))
+                })
+                .map(|pack| pack.name.clone())
+        {
+            language = languages.get(&pack);
+        }
         if let Some(language) = language {
             work.push((file, language));
         }
     }
 
+    // The files a pack can read, as they stand now. A large one waits
+    // for the rest.
+    let mut small = Vec::new();
+    let mut large = Vec::new();
+    for (file, language) in work {
+        let Ok(metadata) = fs::metadata(root.join(file)) else {
+            continue;
+        };
+        let stamp: Stamp = (metadata.len(), metadata.modified().ok());
+        let asking = Asking {
+            file,
+            language,
+            stamp,
+        };
+        let unchanged = known.get(file).is_some_and(|had| had.stamp == stamp);
+        if metadata.len() > LARGE_BYTES && !unchanged {
+            large.push(asking);
+        } else {
+            small.push(asking);
+        }
+    }
+
+    let mut fresh = ask_all(root, &small, &known, pass);
+    if pass.cancelled.load(Ordering::Relaxed) {
+        return;
+    }
+    if large.is_empty() {
+        *table.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
+        return;
+    }
+    // What the smaller files say is wanted now. A large file keeps what
+    // it said before, if anything, until it has been read again.
+    let mut meanwhile = fresh.clone();
+    for asking in &large {
+        if let Some(had) = known.get(asking.file) {
+            meanwhile.insert(asking.file.clone(), had.clone());
+        }
+    }
+    *table.lock().unwrap_or_else(PoisonError::into_inner) = meanwhile;
+
+    fresh.extend(ask_all(root, &large, &known, pass));
+    if !pass.cancelled.load(Ordering::Relaxed) {
+        *table.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
+    }
+}
+
+/// A file to ask what it defines.
+struct Asking<'a> {
+    file: &'a String,
+    language: Arc<Language>,
+    stamp: Stamp,
+}
+
+/// What each of `work` defines, on threads of their own, from `known`
+/// where a file is as it was. Stops early if `pass` is called off.
+fn ask_all(
+    root: &Path,
+    work: &[Asking<'_>],
+    known: &HashMap<String, FileSymbols>,
+    pass: &Pass,
+) -> HashMap<String, FileSymbols> {
     let next = AtomicUsize::new(0);
     let fresh: Mutex<HashMap<String, FileSymbols>> = Mutex::new(HashMap::new());
     let threads = thread::available_parallelism()
@@ -226,33 +304,29 @@ fn run_pass(
                         return;
                     }
                     let at = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((file, language)) = work.get(at) else {
+                    let Some(asking) = work.get(at) else {
                         return;
                     };
-                    let path = root.join(file);
-                    let Ok(metadata) = fs::metadata(&path) else {
-                        continue;
-                    };
-                    let stamp: Stamp = (metadata.len(), metadata.modified().ok());
-                    let entry = match known.get(*file) {
-                        Some(had) if had.stamp == stamp => had.clone(),
+                    let entry = match known.get(asking.file) {
+                        Some(had) if had.stamp == asking.stamp => had.clone(),
                         _ => FileSymbols {
-                            stamp,
-                            symbols: Arc::new(asked(&path, metadata.len(), language)),
+                            stamp: asking.stamp,
+                            symbols: Arc::new(asked(
+                                &root.join(asking.file),
+                                asking.stamp.0,
+                                &asking.language,
+                            )),
                         },
                     };
                     fresh
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .insert((*file).clone(), entry);
+                        .insert(asking.file.clone(), entry);
                 }
             });
         }
     });
-    if !pass.cancelled.load(Ordering::Relaxed) {
-        *table.lock().unwrap_or_else(PoisonError::into_inner) =
-            fresh.into_inner().unwrap_or_else(PoisonError::into_inner);
-    }
+    fresh.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the file at `path` defines, read as `language`. Nothing for a

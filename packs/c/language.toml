@@ -20,6 +20,18 @@ name = "clangd"
 command = ["clangd"]
 install = "xcode-select --install"
 
+# A kind of project of the language: what marks one, and what it can
+# run. A task with `when` is offered only if one of those files is in
+# the project's folder.
+[[project]]
+kind = "cmake"
+markers = ["CMakeLists.txt"]
+environment = ["build"]
+tasks = [
+  { name = "build", command = "cmake -B build && cmake --build build" },
+  { name = "test", command = "ctest --test-dir build" },
+]
+
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-c"
 # v0.24.2

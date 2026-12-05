@@ -992,6 +992,44 @@ fn branches_are_listed_made_switched_to_and_renamed() {
 }
 
 #[test]
+fn a_log_read_a_page_at_a_time_is_drawn_as_it_is_read_at_once() {
+    let fixture = Fixture::new();
+    fixture.git(&["switch", "-q", "-c", "side"]);
+    fixture.write("side.txt", "side\n");
+    fixture.commit("on the side");
+    fixture.git(&["switch", "-q", "main"]);
+    fixture.write("other.txt", "main\n");
+    fixture.commit("on main");
+    fixture.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    let (mut engine, workspace) = fixture.engine();
+    let whole = ask(
+        &mut engine,
+        "git.log",
+        json!({"workspace": workspace, "count": 50}),
+    );
+    assert_eq!(
+        whole["waiting"],
+        json!([]),
+        "nothing is waited for at the end"
+    );
+    let first = ask(
+        &mut engine,
+        "git.log",
+        json!({"workspace": workspace, "count": 2}),
+    );
+    assert_eq!(first["waiting"].as_array().map(Vec::len), Some(2));
+    let second = ask(
+        &mut engine,
+        "git.log",
+        json!({"workspace": workspace, "count": 2, "skip": 2, "waiting": first["waiting"]}),
+    );
+    let rows = |log: &Value| log["graph"].as_array().expect("graph").clone();
+    let paged: Vec<Value> = rows(&first).into_iter().chain(rows(&second)).collect();
+    assert_eq!(paged, rows(&whole));
+    assert_eq!(second["waiting"], json!([]));
+}
+
+#[test]
 fn tags_are_listed_and_made_and_deleting_one_asks_first_saying_which_commit() {
     let fixture = Fixture::new();
     let first = fixture.head();
