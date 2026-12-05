@@ -1897,6 +1897,474 @@ fn an_edit_that_cannot_be_made_says_so_and_the_rest_is_made() {
     assert_eq!(text_of(&mut engine, doc), A);
 }
 
+// MARK: Changes to files themselves
+
+/// An edit that does `operations`, each before any text is changed
+/// unless it says otherwise, and changes `files`.
+fn edit_of(operations: Value, files: Value) -> Value {
+    json!({"edit": {"operations": operations, "files": files}})
+}
+
+/// A change that puts `text` at the start of the file at `path`.
+fn put(path: &str, text: &str) -> Value {
+    json!({"path": path, "edits": [{"line": 0, "column": 0, "end_line": 0, "end_column": 0, "text": text}]})
+}
+
+#[test]
+fn an_edit_may_make_a_file_and_write_in_it() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let made = project.path("deep/er/new.demo");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            json!([{"kind": "create", "path": made}]),
+            json!([put(&made, "fresh\n")]),
+        ),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(applied["created"], json!([made]));
+    assert_eq!(applied["written"], json!([made]));
+    assert!(applied.get("asked").is_none(), "nothing is lost: {applied}");
+    assert_eq!(fs::read_to_string(&made).unwrap(), "fresh\n");
+}
+
+#[test]
+fn a_file_is_not_made_where_one_is_unless_the_edit_says_what_to_do() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let there = project.path("a.demo");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(json!([{"kind": "create", "path": there}]), json!([])),
+    );
+    assert_eq!(applied["failed"][0]["path"], json!(there));
+    assert!(
+        applied["failed"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("already"),
+        "{applied}"
+    );
+    assert_eq!(fs::read_to_string(&there).unwrap(), A);
+    // Told to leave what is there, it does, and that is no failure.
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            json!([{"kind": "create", "path": there, "ignore_if_exists": true}]),
+            json!([]),
+        ),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert!(applied.get("created").is_none(), "{applied}");
+    assert!(applied.get("asked").is_none(), "{applied}");
+    assert_eq!(fs::read_to_string(&there).unwrap(), A);
+}
+
+#[test]
+fn making_a_file_over_one_that_is_there_is_asked_about_first() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "other\n")]);
+    let (mut engine, _) = project.engine();
+    let there = project.path("a.demo");
+    // Overwriting wins over leaving alone, as the protocol says.
+    let edit = edit_of(
+        json!([{"kind": "create", "path": there, "overwrite": true, "ignore_if_exists": true}]),
+        json!([put(&project.path("b.demo"), "x")]),
+    );
+    let applied = run(&mut engine, "lsp.apply", edit.clone());
+    let asked = &applied["asked"];
+    assert!(
+        asked["message"].as_str().unwrap().contains("a.demo"),
+        "{applied}"
+    );
+    assert!(
+        asked["detail"].as_str().unwrap().contains(&there),
+        "{applied}"
+    );
+    // Asking changed nothing, in that file or any other.
+    assert_eq!(applied["written"], json!([]));
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(fs::read_to_string(&there).unwrap(), A);
+    assert_eq!(
+        fs::read_to_string(project.path("b.demo")).unwrap(),
+        "other\n"
+    );
+    // Told it was asked about, it is done.
+    let mut confirmed = edit;
+    confirmed["confirmed"] = json!(true);
+    let applied = run(&mut engine, "lsp.apply", confirmed);
+    assert!(applied.get("asked").is_none(), "{applied}");
+    assert_eq!(applied["created"], json!([there]));
+    assert_eq!(fs::read_to_string(&there).unwrap(), "");
+    assert_eq!(
+        fs::read_to_string(project.path("b.demo")).unwrap(),
+        "xother\n"
+    );
+}
+
+#[test]
+fn an_edit_may_rename_a_file_and_an_open_document_goes_with_it() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "other\n")]);
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    // Typed and not saved: it is still there after.
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "// typed\n"}),
+    );
+    let (from, to) = (project.path("a.demo"), project.path("sub/renamed.demo"));
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            json!([{"kind": "rename", "path": from, "to": to}]),
+            // What follows is to the file by its new name: the open
+            // document, not the file on disk.
+            json!([put(&to, "// edited\n")]),
+        ),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(
+        applied["renamed"],
+        json!([{"from": from, "to": to, "doc": doc}])
+    );
+    assert_eq!(applied["changed"], json!([doc]));
+    assert_eq!(applied["written"], json!([]));
+    assert!(applied.get("asked").is_none(), "{applied}");
+    assert!(!Path::new(&from).exists());
+    assert_eq!(fs::read_to_string(&to).unwrap(), A, "moved as it was saved");
+    let info = run(&mut engine, "doc.info", json!({"doc": doc}));
+    assert_eq!(info["path"], json!(to));
+    assert_eq!(info["name"], "renamed.demo");
+    assert_eq!(info["dirty"], true);
+    assert_eq!(info["disk"], "unchanged");
+    assert_eq!(
+        text_of(&mut engine, doc),
+        format!("// edited\n// typed\n{A}")
+    );
+    // Saving writes the file it is now.
+    run(&mut engine, "doc.save", json!({"doc": doc}));
+    assert_eq!(
+        fs::read_to_string(&to).unwrap(),
+        format!("// edited\n// typed\n{A}")
+    );
+    assert!(!Path::new(&from).exists());
+    // Opening the new name finds the same document.
+    let again = run(&mut engine, "doc.open", json!({"path": to}));
+    assert_eq!(again["id"], json!(doc));
+    // And its server is told one document closed and another opened.
+    let opened = project.sent_of("textDocument/didOpen", 2);
+    assert_eq!(opened.len(), 2);
+    assert_eq!(
+        opened[1]["params"]["textDocument"]["uri"],
+        json!(project.uri("sub/renamed.demo"))
+    );
+    let closed = project.sent_of("textDocument/didClose", 1);
+    assert_eq!(
+        closed[0]["params"]["textDocument"]["uri"],
+        json!(project.uri("a.demo"))
+    );
+}
+
+#[test]
+fn renaming_a_folder_takes_the_documents_open_in_it() {
+    let project = Project::new(json!({}), &[("old/in/a.demo", A), ("b.demo", "other\n")]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "old/in/a.demo");
+    let (outside, _) = project.open(&mut engine, "b.demo");
+    let (from, to) = (project.path("old"), project.path("new"));
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            json!([{"kind": "rename", "path": from, "to": to}]),
+            json!([]),
+        ),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(
+        applied["renamed"],
+        json!([{"from": project.path("old/in/a.demo"), "to": project.path("new/in/a.demo"), "doc": doc}])
+    );
+    let info = run(&mut engine, "doc.info", json!({"doc": doc}));
+    assert_eq!(info["path"], json!(project.path("new/in/a.demo")));
+    let info = run(&mut engine, "doc.info", json!({"doc": outside}));
+    assert_eq!(info["path"], json!(project.path("b.demo")));
+    assert_eq!(
+        fs::read_to_string(project.path("new/in/a.demo")).unwrap(),
+        A
+    );
+}
+
+#[test]
+fn a_file_is_not_renamed_onto_another_unless_the_edit_says_what_to_do() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "other\n")]);
+    let (mut engine, _) = project.engine();
+    let (from, to) = (project.path("a.demo"), project.path("b.demo"));
+    let untouched = |why: &str| {
+        assert_eq!(fs::read_to_string(&from).unwrap(), A, "{why}");
+        assert_eq!(fs::read_to_string(&to).unwrap(), "other\n", "{why}");
+    };
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            json!([{"kind": "rename", "path": from, "to": to}]),
+            json!([]),
+        ),
+    );
+    assert_eq!(applied["failed"].as_array().unwrap().len(), 1, "{applied}");
+    assert!(applied.get("renamed").is_none(), "{applied}");
+    untouched("refused");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            json!([{"kind": "rename", "path": from, "to": to, "ignore_if_exists": true}]),
+            json!([]),
+        ),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert!(applied.get("renamed").is_none(), "{applied}");
+    untouched("left alone");
+    // Over the other is asked about first, and asking changes nothing.
+    let over = edit_of(
+        json!([{"kind": "rename", "path": from, "to": to, "overwrite": true}]),
+        json!([]),
+    );
+    let applied = run(&mut engine, "lsp.apply", over.clone());
+    assert!(
+        applied["asked"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("b.demo"),
+        "{applied}"
+    );
+    untouched("asked");
+    let mut confirmed = over;
+    confirmed["confirmed"] = json!(true);
+    let applied = run(&mut engine, "lsp.apply", confirmed);
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(
+        applied["renamed"],
+        json!([{"from": from, "to": to, "doc": null}])
+    );
+    assert!(!Path::new(&from).exists());
+    assert_eq!(fs::read_to_string(&to).unwrap(), A);
+}
+
+#[test]
+fn deleting_a_file_is_asked_about_first_and_asking_changes_nothing() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "other\n")]);
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    let gone = project.path("b.demo");
+    let edit = edit_of(
+        json!([{"kind": "delete", "path": gone, "before": 1}]),
+        json!([put(&project.path("a.demo"), "x")]),
+    );
+    let applied = run(&mut engine, "lsp.apply", edit.clone());
+    let asked = &applied["asked"];
+    assert!(
+        asked["message"].as_str().unwrap().contains("b.demo"),
+        "{applied}"
+    );
+    assert!(
+        asked["detail"].as_str().unwrap().contains(&gone),
+        "{applied}"
+    );
+    assert!(
+        asked["detail"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be undone"),
+        "{applied}"
+    );
+    assert_eq!(applied["changed"], json!([]));
+    assert_eq!(text_of(&mut engine, doc), A, "not even what it may do");
+    assert_eq!(fs::read_to_string(&gone).unwrap(), "other\n");
+    // Said to be no: still nothing.
+    let mut refused = edit.clone();
+    refused["confirmed"] = json!(false);
+    let applied = run(&mut engine, "lsp.apply", refused);
+    assert!(applied.get("asked").is_some());
+    assert_eq!(fs::read_to_string(&gone).unwrap(), "other\n");
+    let mut confirmed = edit;
+    confirmed["confirmed"] = json!(true);
+    let applied = run(&mut engine, "lsp.apply", confirmed);
+    assert!(applied.get("asked").is_none(), "{applied}");
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(applied["deleted"], json!([gone]));
+    assert_eq!(applied["changed"], json!([doc]));
+    assert!(!Path::new(&gone).exists());
+}
+
+#[test]
+fn a_folder_is_deleted_only_if_the_edit_says_with_what_is_in_it() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("old/in/b.demo", "other\n")]);
+    let (mut engine, _) = project.engine();
+    let folder = project.path("old");
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        json!({"confirmed": true, "edit": {"operations": [{"kind": "delete", "path": folder}], "files": []}}),
+    );
+    assert_eq!(applied["failed"].as_array().unwrap().len(), 1, "{applied}");
+    assert!(Path::new(&project.path("old/in/b.demo")).exists());
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        json!({"confirmed": true, "edit": {
+            "operations": [{"kind": "delete", "path": folder, "recursive": true}], "files": [],
+        }}),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(applied["deleted"], json!([folder]));
+    assert!(!Path::new(&folder).exists());
+}
+
+#[test]
+fn deleting_what_is_not_there_fails_unless_the_edit_says_it_may_be_missing() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    let missing = project.path("never.demo");
+    // Nothing would be lost, so nothing is asked.
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(json!([{"kind": "delete", "path": missing}]), json!([])),
+    );
+    assert!(applied.get("asked").is_none(), "{applied}");
+    assert_eq!(applied["failed"][0]["path"], json!(missing));
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            json!([{"kind": "delete", "path": missing, "ignore_if_not_exists": true}]),
+            json!([]),
+        ),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert!(applied.get("deleted").is_none(), "{applied}");
+}
+
+#[test]
+fn what_follows_something_that_could_not_be_done_to_a_file_is_not_done() {
+    let project = Project::new(json!({}), &[("a.demo", A), ("b.demo", "other\n")]);
+    let (mut engine, _) = project.engine();
+    let (a, b) = (project.path("a.demo"), project.path("b.demo"));
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        edit_of(
+            // b is there already, so a is not renamed to it; and what
+            // was to be written in it then is not written.
+            json!([{"kind": "rename", "path": a, "to": b, "before": 1}]),
+            json!([put(&a, "first "), put(&b, "second ")]),
+        ),
+    );
+    assert_eq!(applied["written"], json!([a]), "what came before was made");
+    let failed = applied["failed"].as_array().unwrap();
+    assert_eq!(failed.len(), 2, "{applied}");
+    assert_eq!(failed[1]["path"], json!(b));
+    assert_eq!(fs::read_to_string(&a).unwrap(), format!("first {A}"));
+    assert_eq!(fs::read_to_string(&b).unwrap(), "other\n");
+}
+
+#[test]
+fn a_server_that_asks_to_delete_a_file_is_told_no_and_the_question_is_an_event() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"executeCommandProvider": {"commands": ["demo.tidy"]}},
+            "replies": {"workspace/executeCommand": {"result": null}},
+            "after": {"workspace/executeCommand": [{"request": "workspace/applyEdit", "params": {
+                "label": "tidy",
+                "edit": {"documentChanges": [
+                    {"textDocument": {"uri": "$root/a.demo"}, "edits": [{"range": range(0, 0, 0, 3), "newText": "const"}]},
+                    {"kind": "delete", "uri": "$root/b.demo"},
+                ]},
+            }}]},
+        }),
+        &[("a.demo", A), ("b.demo", "other\n")],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+    run(
+        &mut engine,
+        "lsp.execute",
+        json!({"server": server, "command": "demo.tidy"}),
+    );
+    let events = events_until(&mut engine, |event| event["type"] == "edit_asked");
+    let asked = events.last().unwrap();
+    assert!(
+        asked["message"].as_str().unwrap().contains("b.demo"),
+        "{asked}"
+    );
+    assert_eq!(asked["label"], "tidy");
+    // Nothing was done, not the part that loses nothing either.
+    assert_eq!(text_of(&mut engine, doc), A);
+    assert!(Path::new(&project.path("b.demo")).exists());
+    let sent = project.sent(|message| message["result"].get("applied").is_some());
+    let told = sent
+        .iter()
+        .find(|message| message["result"].get("applied").is_some())
+        .expect("the server was answered");
+    assert_eq!(told["result"]["applied"], false);
+    assert!(told["result"]["failureReason"].is_string(), "{told}");
+    // The edit comes with the question, to be made once that is
+    // answered.
+    let applied = run(
+        &mut engine,
+        "lsp.apply",
+        json!({"edit": asked["edit"], "confirmed": true}),
+    );
+    assert_eq!(applied["failed"], json!([]));
+    assert_eq!(text_of(&mut engine, doc), "const total = 1\nprint(total)\n");
+    assert!(!Path::new(&project.path("b.demo")).exists());
+}
+
+#[test]
+fn a_server_may_rename_a_file_and_the_event_says_which_document_went_with_it() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"executeCommandProvider": {"commands": ["demo.move"]}},
+            "replies": {"workspace/executeCommand": {"result": null}},
+            "after": {"workspace/executeCommand": [{"request": "workspace/applyEdit", "params": {
+                "edit": {"documentChanges": [
+                    {"kind": "rename", "oldUri": "$root/a.demo", "newUri": "$root/moved.demo"},
+                ]},
+            }}]},
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, _) = project.open(&mut engine, "a.demo");
+    let server = run(&mut engine, "lsp.status", json!({}))["servers"][0]["id"].clone();
+    run(
+        &mut engine,
+        "lsp.execute",
+        json!({"server": server, "command": "demo.move"}),
+    );
+    let events = events_until(&mut engine, |event| event["type"] == "edited");
+    assert_eq!(
+        events.last().unwrap()["renamed"],
+        json!([{"from": project.path("a.demo"), "to": project.path("moved.demo"), "doc": doc}])
+    );
+    let sent = project.sent(|message| message["result"].get("applied").is_some());
+    let told = sent
+        .iter()
+        .find(|message| message["result"].get("applied").is_some())
+        .expect("the server was answered");
+    assert_eq!(told["result"], json!({"applied": true}));
+    assert!(Path::new(&project.path("moved.demo")).exists());
+}
+
 #[test]
 fn a_server_may_ask_for_an_edit_and_is_told_whether_it_was_made() {
     let project = Project::new(

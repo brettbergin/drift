@@ -32,7 +32,10 @@ use std::time::{Duration, Instant};
 
 use drift_buffer::{Buffer, IndentStyle, file};
 use drift_lsp::client::{Client, Event, RpcError, State, initialize_params};
-use drift_lsp::read::{self, Diagnostic, Location, Severity, Span, TextEdit, WorkspaceEdit};
+use drift_lsp::read::{
+    self, Diagnostic, FileOperation, Location, OperationKind, Severity, Span, TextEdit,
+    WorkspaceEdit,
+};
 use drift_lsp::sync::{Encoding, Kind, Synced};
 use drift_lsp::uri::file_uri;
 use drift_rope::Rope;
@@ -844,17 +847,155 @@ struct Applied {
     written: Vec<String>,
     /// What could not be done, and why.
     failed: Vec<(String, String)>,
+    /// The files that were made.
+    created: Vec<String>,
+    /// What was renamed: the name it had, the name it has, and the
+    /// open document that went with it, if one did. A folder's
+    /// renaming is here once for itself, with no document, unless
+    /// documents were open in it: then once for each.
+    renamed: Vec<(String, String, Option<u64>)>,
+    /// The files and folders that were deleted.
+    deleted: Vec<String>,
+    /// What to ask before the edit is made, it having not been: it
+    /// would lose something for good.
+    asked: Option<(String, String)>,
 }
 
 impl Applied {
+    /// What an answer or an event says of it. What an edit does to
+    /// files themselves is said only where it did something.
     fn described(&self) -> Value {
         let failed: Vec<Value> = self
             .failed
             .iter()
             .map(|(path, why)| json!({"path": path, "why": why}))
             .collect();
-        json!({"changed": self.changed, "written": self.written, "failed": failed})
+        let mut said = json!({"changed": self.changed, "written": self.written, "failed": failed});
+        if !self.created.is_empty() {
+            said["created"] = json!(self.created);
+        }
+        if !self.renamed.is_empty() {
+            said["renamed"] = self
+                .renamed
+                .iter()
+                .map(|(from, to, doc)| json!({"from": from, "to": to, "doc": doc}))
+                .collect();
+        }
+        if !self.deleted.is_empty() {
+            said["deleted"] = json!(self.deleted);
+        }
+        if let Some((message, detail)) = &self.asked {
+            said["asked"] = json!({"message": message, "detail": detail});
+        }
+        said
     }
+}
+
+/// Why what follows a failure was not done.
+const NOT_REACHED: &str = "what was to be done before it could not be";
+
+/// `path` with every folder above its last name followed to where it
+/// really is, so that it can be set beside a document's path. The last
+/// name is left as it is: a link is renamed or deleted itself, not
+/// what it leads to.
+fn settled(path: &Path) -> PathBuf {
+    let Some(name) = path.file_name() else {
+        return path.to_path_buf();
+    };
+    let mut above = path.parent().unwrap_or(Path::new("/")).to_path_buf();
+    let mut below = Vec::new();
+    // The nearest folder above that exists; what is under it is as
+    // it was written.
+    let real = loop {
+        if let Ok(real) = fs::canonicalize(&above) {
+            break real;
+        }
+        match (above.file_name(), above.parent()) {
+            (Some(part), Some(parent)) => {
+                below.push(part.to_os_string());
+                above = parent.to_path_buf();
+            }
+            _ => break above.clone(),
+        }
+    };
+    let mut whole = real;
+    whole.extend(below.iter().rev());
+    whole.join(name)
+}
+
+/// Whether there is anything at `path`, a link that leads nowhere
+/// included.
+fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+/// A file's name, for a question.
+fn name_of(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// What to ask before `edit` is made, if making it would lose
+/// something for good: a file or folder it deletes, or one it makes
+/// or renames another over.
+fn question_before(edit: &WorkspaceEdit) -> Option<(String, String)> {
+    let mut deleted = Vec::new();
+    let mut overwritten = Vec::new();
+    for operation in &edit.operations {
+        match operation.kind {
+            OperationKind::Delete => {
+                if is_there(&settled(Path::new(&operation.path))) {
+                    deleted.push(operation.path.clone());
+                }
+            }
+            OperationKind::Create => {
+                if operation.overwrite && is_there(&settled(Path::new(&operation.path))) {
+                    overwritten.push(operation.path.clone());
+                }
+            }
+            OperationKind::Rename => {
+                if let Some(to) = &operation.to
+                    && operation.overwrite
+                    && is_there(&settled(Path::new(to)))
+                {
+                    overwritten.push(to.clone());
+                }
+            }
+        }
+    }
+    let files = |count: usize| {
+        if count == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{count} files")
+        }
+    };
+    let message = match (deleted.as_slice(), overwritten.as_slice()) {
+        ([], []) => return None,
+        ([one], []) => format!("Delete {}?", name_of(one)),
+        ([], [one]) => format!("Overwrite {}?", name_of(one)),
+        (deleted, []) => format!("Delete {}?", files(deleted.len())),
+        ([], overwritten) => format!("Overwrite {}?", files(overwritten.len())),
+        (deleted, overwritten) => format!(
+            "Delete {} and overwrite {}?",
+            files(deleted.len()),
+            files(overwritten.len())
+        ),
+    };
+    let mut detail = String::from("A language server's change ");
+    if !deleted.is_empty() {
+        detail += &format!("deletes {}", deleted.join(", "));
+    }
+    if !overwritten.is_empty() {
+        if !deleted.is_empty() {
+            detail += " and ";
+        }
+        detail += &format!("overwrites {}", overwritten.join(", "));
+    }
+    detail += ". This cannot be undone.";
+    Some((message, detail))
 }
 
 impl Engine {
@@ -1064,10 +1205,45 @@ impl Engine {
     }
 
     /// Makes an edit across files: to what is open, in place and as one
-    /// step each; to what is not, on disk.
-    fn lsp_apply(&mut self, edit: &WorkspaceEdit) -> Applied {
+    /// step each; to what is not, on disk; and what it does to files
+    /// themselves, each in its turn.
+    ///
+    /// An edit that would lose something for good, by deleting a file
+    /// or putting one over another, is not made unless `confirmed`
+    /// says it was asked about: none of it, and what comes back is the
+    /// question.
+    ///
+    /// Once something cannot be done to a file itself, nothing after
+    /// it is done: what follows was written for a folder in which it
+    /// had been.
+    fn lsp_apply(&mut self, edit: &WorkspaceEdit, confirmed: bool) -> Applied {
         let mut applied = Applied::default();
-        for file in &edit.files {
+        if !confirmed && let Some(asked) = question_before(edit) {
+            applied.asked = Some(asked);
+            return applied;
+        }
+        let mut operations = edit.operations.iter().peekable();
+        let mut stopped = false;
+        for index in 0..=edit.files.len() {
+            while let Some(operation) = operations.next_if(|next| next.before <= index) {
+                if stopped {
+                    applied
+                        .failed
+                        .push((operation.path.clone(), NOT_REACHED.to_owned()));
+                } else if let Err(why) = self.lsp_operate(operation, &mut applied) {
+                    applied.failed.push((operation.path.clone(), why));
+                    stopped = true;
+                }
+            }
+            let Some(file) = edit.files.get(index) else {
+                break;
+            };
+            if stopped {
+                applied
+                    .failed
+                    .push((file.path.clone(), NOT_REACHED.to_owned()));
+                continue;
+            }
             let path = Path::new(&file.path);
             let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
             if let Some(document) = self
@@ -1076,7 +1252,9 @@ impl Engine {
                 .find(|document| document.path() == Some(real.as_path()))
             {
                 if document.apply_text_edits(&file.edits) {
-                    applied.changed.push(document.id);
+                    if !applied.changed.contains(&document.id) {
+                        applied.changed.push(document.id);
+                    }
                 } else {
                     applied
                         .failed
@@ -1085,18 +1263,140 @@ impl Engine {
                 continue;
             }
             match rewrite(&real, &file.edits) {
-                Ok(()) => applied.written.push(file.path.clone()),
+                Ok(()) => {
+                    if !applied.written.contains(&file.path) {
+                        applied.written.push(file.path.clone());
+                    }
+                }
                 Err(why) => applied.failed.push((file.path.clone(), why)),
             }
         }
         for wanted in &edit.unsupported {
             applied.failed.push((
                 wanted.clone(),
-                "drift does not make, rename, or delete files for a server".to_owned(),
+                "drift changes only files, and this is not one".to_owned(),
             ));
         }
         applied.changed.sort_unstable();
         applied
+    }
+
+    /// Does one thing to a file itself, and says in `applied` what it
+    /// did. An error is why it could not.
+    fn lsp_operate(
+        &mut self,
+        operation: &FileOperation,
+        applied: &mut Applied,
+    ) -> Result<(), String> {
+        let said = |error: std::io::Error| error.to_string();
+        let path = settled(Path::new(&operation.path));
+        match operation.kind {
+            OperationKind::Create => {
+                if is_there(&path) && !operation.overwrite {
+                    return if operation.ignore_if_exists {
+                        Ok(())
+                    } else {
+                        Err("it is already there".to_owned())
+                    };
+                }
+                if let Some(folder) = path.parent() {
+                    fs::create_dir_all(folder).map_err(said)?;
+                }
+                fs::write(&path, "").map_err(said)?;
+                applied.created.push(operation.path.clone());
+            }
+            OperationKind::Rename => {
+                let Some(wanted) = &operation.to else {
+                    return Err("it was not said what to rename it to".to_owned());
+                };
+                let to = settled(Path::new(wanted));
+                if !is_there(&path) {
+                    return Err("it is not there".to_owned());
+                }
+                if is_there(&to) && !operation.overwrite {
+                    return if operation.ignore_if_exists {
+                        Ok(())
+                    } else {
+                        Err(format!("{wanted} is already there"))
+                    };
+                }
+                if let Some(folder) = to.parent() {
+                    fs::create_dir_all(folder).map_err(said)?;
+                }
+                // Where it really was, to find what is open of it.
+                let before = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                fs::rename(&path, &to).map_err(said)?;
+                let after = fs::canonicalize(&to).unwrap_or(to);
+                let moved = self.lsp_follow(&before, &after);
+                if moved.is_empty() {
+                    applied
+                        .renamed
+                        .push((operation.path.clone(), wanted.clone(), None));
+                }
+                for (id, from, to) in moved {
+                    applied.renamed.push((
+                        from.to_string_lossy().into_owned(),
+                        to.to_string_lossy().into_owned(),
+                        Some(id),
+                    ));
+                }
+            }
+            OperationKind::Delete => {
+                let Ok(found) = fs::symlink_metadata(&path) else {
+                    return if operation.ignore_if_not_exists {
+                        Ok(())
+                    } else {
+                        Err("it is not there".to_owned())
+                    };
+                };
+                if !found.is_dir() {
+                    fs::remove_file(&path).map_err(said)?;
+                } else if operation.recursive {
+                    fs::remove_dir_all(&path).map_err(said)?;
+                } else {
+                    fs::remove_dir(&path).map_err(|error| {
+                        format!("it is a folder, and the change does not say to delete what is in it ({error})")
+                    })?;
+                }
+                applied.deleted.push(operation.path.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// The file or folder at `before` is now at `after`: every open
+    /// document that was that file, or a file in that folder, is of
+    /// the file where it is now, with its text and what is unsaved in
+    /// it as they were. Each one's id, the path it had, and the path it
+    /// has, in the order of the ids.
+    fn lsp_follow(&mut self, before: &Path, after: &Path) -> Vec<(u64, PathBuf, PathBuf)> {
+        let mut moved: Vec<(u64, PathBuf, PathBuf)> = self
+            .documents
+            .values()
+            .filter_map(|document| {
+                let had = document.path()?;
+                let under = had.strip_prefix(before).ok()?;
+                let has = if under.as_os_str().is_empty() {
+                    after.to_path_buf()
+                } else {
+                    after.join(under)
+                };
+                Some((document.id, had.to_path_buf(), has))
+            })
+            .collect();
+        moved.sort_by_key(|(id, _, _)| *id);
+        for (id, had, has) in &moved {
+            let _ = self.with_languages(*id, |document, languages| {
+                if let Some(file) = &mut document.file {
+                    file.path.clone_from(has);
+                }
+                // Its name may have changed, and with it what it is.
+                document.detect_language(languages);
+            });
+            // Another name is another document, to a server.
+            self.lsp_saved(*id, Some(had));
+        }
+        moved
     }
 
     /// Takes in what has happened: tells the servers what was typed,
@@ -1561,12 +1861,32 @@ impl Engine {
                 Ok(json!([{"uri": file_uri(root), "name": name}]))
             }
             "workspace/applyEdit" => {
-                let applied = self.lsp_apply(&read::workspace_edit(&params["edit"]));
-                self.lsp.events.push_back(json!({
-                    "type": "edited",
-                    "changed": applied.changed,
-                    "written": applied.written,
-                }));
+                let edit = read::workspace_edit(&params["edit"]);
+                // What would lose something is asked about first, and
+                // a server is not kept waiting on a person: it is told
+                // no, and whoever shows the question makes the edit
+                // (`lsp.apply`) if the answer is yes.
+                if let Some((message, detail)) = question_before(&edit) {
+                    self.lsp.events.push_back(json!({
+                        "type": "edit_asked",
+                        "server": self.lsp.servers[index].id,
+                        "label": params["label"],
+                        "edit": edit,
+                        "message": message,
+                        "detail": detail,
+                    }));
+                    return Ok(json!({
+                        "applied": false,
+                        "failureReason": "it deletes or overwrites a file, which drift asks its user about first",
+                    }));
+                }
+                let applied = self.lsp_apply(&edit, false);
+                let mut event = applied.described();
+                event["type"] = json!("edited");
+                if let Some(said) = event.as_object_mut() {
+                    said.remove("failed");
+                }
+                self.lsp.events.push_back(event);
                 Ok(json!({"applied": applied.failed.is_empty()}))
             }
             _ => Err(RpcError {
@@ -2004,13 +2324,18 @@ fn lsp_problems(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
 #[derive(Deserialize)]
 struct ApplyArgs {
     edit: WorkspaceEdit,
+    /// Whether what the edit would lose for good has been asked about.
+    #[serde(default)]
+    confirmed: bool,
 }
 
 /// Makes an edit across files: what a rename answered with, or a code
-/// action holds.
+/// action holds. One that deletes a file, or puts one over another,
+/// does nothing without `"confirmed": true` and answers with the
+/// question to ask: `{"asked": {"message": ..., "detail": ...}}`.
 fn lsp_apply(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let ApplyArgs { edit } = parse(args)?;
-    Ok(engine.lsp_apply(&edit).described())
+    let ApplyArgs { edit, confirmed } = parse(args)?;
+    Ok(engine.lsp_apply(&edit, confirmed).described())
 }
 
 #[derive(Deserialize)]
