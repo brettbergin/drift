@@ -282,6 +282,53 @@ fn with_the_calls_taken_out_of_the_rust_app_nothing_is_found() {
 }
 
 #[test]
+fn every_way_from_what_a_script_is_handed_to_a_shell_is_found() {
+    // Flow follows calls, not values: `notify` is handed nothing, but
+    // it is called after the script's arguments are read, and so is
+    // in their reach.
+    assert_eq!(
+        told("script/vulnerable"),
+        [
+            vec![
+                "source deploy.sh:11 What is typed in notify",
+                "sink deploy.sh:12 Command execution in notify",
+            ],
+            vec![
+                "source lib.sh:4 Command line in run_step",
+                "sink lib.sh:4 Code evaluation in run_step",
+            ],
+            vec![
+                "source deploy.sh:6 Command line in build",
+                "calls run_step at deploy.sh:7 (the only one)",
+                "sink lib.sh:4 Code evaluation in run_step",
+            ],
+            vec![
+                "source deploy.sh:15 Command line in the file",
+                "calls notify at deploy.sh:16 (in this file)",
+                "sink deploy.sh:12 Command execution in notify",
+            ],
+            vec![
+                "source deploy.sh:6 Command line in build",
+                "returns to the file at deploy.sh:15 (in this file)",
+                "calls notify at deploy.sh:16 (in this file)",
+                "sink deploy.sh:12 Command execution in notify",
+            ],
+            vec![
+                "source deploy.sh:15 Command line in the file",
+                "calls build at deploy.sh:15 (in this file)",
+                "calls run_step at deploy.sh:7 (the only one)",
+                "sink lib.sh:4 Code evaluation in run_step",
+            ],
+        ]
+    );
+}
+
+#[test]
+fn with_the_calls_taken_out_of_the_script_nothing_is_found() {
+    nothing_is_found_in("script/fixed", 3, 1);
+}
+
+#[test]
 fn what_is_found_in_the_apps_is_written_out_as_sarif_and_as_a_report() {
     for (name, kinds) in [
         (

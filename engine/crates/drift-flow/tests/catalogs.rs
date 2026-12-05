@@ -167,7 +167,15 @@ fn the_packs_own_catalogs_are_read_and_every_query_in_them_is_right() {
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(
         catalogs.packs(),
-        ["go", "javascript", "python", "rust", "tsx", "typescript"]
+        [
+            "bash",
+            "go",
+            "javascript",
+            "python",
+            "rust",
+            "tsx",
+            "typescript"
+        ]
     );
     assert_eq!(catalogs.family("go"), Some("go"));
     assert_eq!(catalogs.family("rust"), Some("rust"));
@@ -318,6 +326,44 @@ fn in_rust_a_handlers_extractors_are_sources_and_paths_are_names_either_way() {
             "7 File path",
             "8 SQL execution",
             "10 Template rendering",
+        ]
+    );
+}
+
+#[test]
+fn in_bash_what_a_script_is_handed_is_a_source_and_a_shell_handed_it_a_sink() {
+    let (sources, sinks) = found_by_the_pack(
+        "bash",
+        "#!/bin/bash
+name=\"$1\"
+all=\"${@}\"
+read -r answer
+count=$#
+deploy() {
+    eval \"$answer\"
+    bash -c \"$name\"
+    bash ./build.sh
+    psql -c \"SELECT * FROM t WHERE n = '$name'\"
+    curl \"$2\"
+}
+",
+    );
+    assert_eq!(
+        sources,
+        [
+            "2 Command line",
+            "3 Command line",
+            "4 What is typed",
+            "11 Command line",
+        ]
+    );
+    assert_eq!(
+        sinks,
+        [
+            "7 Code evaluation",
+            "8 Command execution",
+            "10 SQL execution",
+            "11 Outbound request",
         ]
     );
 }

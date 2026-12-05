@@ -508,9 +508,17 @@ fn what_is_looked_for_can_be_asked() {
         .collect();
     assert_eq!(
         packs,
-        ["go", "javascript", "python", "rust", "tsx", "typescript"]
+        [
+            "bash",
+            "go",
+            "javascript",
+            "python",
+            "rust",
+            "tsx",
+            "typescript"
+        ]
     );
-    let python = &languages[2];
+    let python = &languages[3];
     assert_eq!(python["family"], "python");
     let sinks: Vec<&str> = python["sinks"]
         .as_array()
@@ -536,6 +544,6 @@ fn what_is_looked_for_can_be_asked() {
         (&flask["kind"], &flask["framework"]),
         (&json!("request"), &json!("flask"))
     );
-    assert_eq!(languages[5]["family"], "javascript");
-    assert_eq!(languages[3]["family"], "rust");
+    assert_eq!(languages[6]["family"], "javascript");
+    assert_eq!(languages[4]["family"], "rust");
 }

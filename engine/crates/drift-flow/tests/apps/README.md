@@ -8,7 +8,10 @@ run: nothing here is installed, started, or imported.
   net/http), `axum/vulnerable` (Rust, axum): what a request brings
   reaches SQL, a shell, a file's path, and a template. The test lists
   every path drift has to find in each.
-- `flask/fixed`, `express/fixed`, `nethttp/fixed`, `axum/fixed`: the same routes, with the calls that
+- `script/vulnerable` (Bash): what a script is handed and what is
+  typed reach `eval` and `bash -c`.
+- `flask/fixed`, `express/fixed`, `nethttp/fixed`, `axum/fixed`,
+  `script/fixed`: the same routes, with the calls that
   carried a request's data to those places removed. The test asks that
   no path is found.
 
