@@ -1230,7 +1230,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "find.within",
-        about: "Keeps the finds in a document to what is selected through one of its views, from now on and through the edits to come; or lets go of that.",
+        about: "Keeps the finds in a document to what is selected through one of its views, from now on and through the edits to come; or lets go of that. While it is kept, every viewport of the document marks what it is kept to.",
         access: "edit",
         changes: "document",
         params: &[
@@ -3265,6 +3265,12 @@ const ALL: &[Described] = &[
                 "The files to change, by their paths from the root. All that match, when left out.",
             )
             .items(STRING),
+            opt(
+                "leave_out",
+                ARRAY,
+                "What to leave as it is: each `{path, hits}`, a file by its path from the root and the matches in it to leave, each `{line, column}` where a search said it starts (the line from 0, the column in UTF-16 units). The whole file, without `hits`.",
+            )
+            .items(OBJECT),
         ],
         result: "`{files, replacements, skipped, failed, reloaded, undo}`: how many files were changed and matches replaced, the files passed over, the ones that could not be written, the open documents read again, and the number `search.undo` takes it back by.",
     },

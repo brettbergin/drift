@@ -599,7 +599,7 @@ Replace: Replaces the selected match with something else and selects the next on
 
 ### `find.within`
 
-Find in Selection: Keeps the finds in a document to what is selected through one of its views, from now on and through the edits to come; or lets go of that.
+Find in Selection: Keeps the finds in a document to what is selected through one of its views, from now on and through the edits to come; or lets go of that. While it is kept, every viewport of the document marks what it is kept to.
 
 - Access: `edit`
 - Changes: document
@@ -2039,6 +2039,7 @@ Replace in Files: Replaces every match in a folder's files with something else, 
 | `exclude` | array of string |  | Patterns of paths to leave out, as .gitignore writes them. |
 | `replacement` | string | yes | What to put in place of each match. |
 | `files` | array of string |  | The files to change, by their paths from the root. All that match, when left out. |
+| `leave_out` | array of object |  | What to leave as it is: each `{path, hits}`, a file by its path from the root and the matches in it to leave, each `{line, column}` where a search said it starts (the line from 0, the column in UTF-16 units). The whole file, without `hits`. |
 
 ### `search.stale`
 
