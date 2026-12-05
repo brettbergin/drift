@@ -410,6 +410,7 @@ fn hunk(random: &mut Random) -> Hunk {
                 kind: *random.pick(&[&LineKind::Context, &LineKind::Added, &LineKind::Removed]),
                 text: String::from_utf8_lossy(raw.strip_suffix(b"\r").unwrap_or(&raw)).into_owned(),
                 no_newline: random.one_in(8),
+                within: Vec::new(),
                 raw,
             }
         })
@@ -497,6 +498,42 @@ fn a_diff_made_at_random_is_read_back_as_it_was_made() {
             let patch: Vec<u8> = files.iter().flat_map(printed).collect();
             let read = FileDiff::parse(&patch);
             assert_eq!(read, files, "{}", String::from_utf8_lossy(&patch));
+        }
+    }
+}
+
+#[test]
+fn what_changed_within_lines_is_marked_inside_each_line_and_leaves_the_rest_alone() {
+    for seed in SEEDS {
+        let mut random = Random(seed);
+        for _ in 0..1500 {
+            let made = file_diff(&mut random);
+            let mut marked = made.clone();
+            marked.mark_within();
+            for (hunk, was) in marked.hunks.iter().zip(&made.hunks) {
+                for (line, before) in hunk.lines.iter().zip(&was.lines) {
+                    // Only the marks are new.
+                    assert_eq!(
+                        (line.kind, &line.text, &line.raw),
+                        (before.kind, &before.text, &before.raw)
+                    );
+                    let mut end = 0;
+                    for (start, stop) in &line.within {
+                        assert!(
+                            end <= *start && start < stop && *stop <= line.text.len(),
+                            "{line:?}"
+                        );
+                        assert!(
+                            line.text.is_char_boundary(*start) && line.text.is_char_boundary(*stop)
+                        );
+                        end = *stop;
+                    }
+                    assert!(
+                        line.within.is_empty() || line.kind != LineKind::Context,
+                        "{line:?}"
+                    );
+                }
+            }
         }
     }
 }

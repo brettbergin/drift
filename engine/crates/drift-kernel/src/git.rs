@@ -543,16 +543,44 @@ struct DiffArgs {
     /// What is staged, rather than what is not.
     #[serde(default)]
     staged: bool,
+    /// What this commit did to the file, rather than what has changed
+    /// since the last.
+    commit: Option<String>,
+    /// What the file was called before the commit, if it renamed it.
+    from: Option<String>,
 }
 
+/// The changes to a file: what is not staged, what is, or what a
+/// commit did. Each changed line that stands in place of another says
+/// what changed inside it.
 fn git_diff(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DiffArgs {
         workspace,
         path,
         staged,
+        commit,
+        from,
     } = parse(args)?;
+    if let Some(commit) = commit {
+        return engine.git_read(workspace, move |repo| {
+            said(&repo.commit_diff(&commit, &path, from.as_deref())?)
+        });
+    }
     let side = if staged { Side::Index } else { Side::Worktree };
     engine.git_read(workspace, move |repo| said(&repo.diff(&path, side)?))
+}
+
+#[derive(Deserialize)]
+struct ShowArgs {
+    workspace: u64,
+    commit: String,
+}
+
+/// A commit: itself as the log lists it, its whole message, and the
+/// files it changed.
+fn git_show(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ShowArgs { workspace, commit } = parse(args)?;
+    engine.git_read(workspace, move |repo| said(&repo.show(&commit)?))
 }
 
 #[derive(Deserialize)]
@@ -1415,6 +1443,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.resolve",
         title: "Take One Side of a Conflict",
         run: git_resolve,
+    },
+    CommandSpec {
+        name: "git.show",
+        title: "Show a Commit",
+        run: git_show,
     },
     CommandSpec {
         name: "git.stage",

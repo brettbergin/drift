@@ -298,3 +298,100 @@ fn a_blob_is_what_the_index_or_a_commit_holds_of_a_file() {
     assert_eq!(repo.blob("HEAD:a.txt").unwrap(), b"committed\n");
     assert!(repo.blob(":no-such-file.txt").is_err());
 }
+
+// The changes inside a line.
+
+/// The stretches of each changed line of `diff`'s first hunk that are
+/// marked as changed within it, as the text they cover.
+fn marked(diff: &FileDiff) -> Vec<(char, Vec<String>)> {
+    diff.hunks[0]
+        .lines
+        .iter()
+        .filter(|line| line.kind != LineKind::Context)
+        .map(|line| {
+            let sign = if line.kind == LineKind::Added {
+                '+'
+            } else {
+                '-'
+            };
+            let texts = line
+                .within
+                .iter()
+                .map(|(start, end)| line.text[*start..*end].to_string())
+                .collect();
+            (sign, texts)
+        })
+        .collect()
+}
+
+fn changed_from(old: &str, new: &str) -> FileDiff {
+    let fixture = Fixture::new();
+    fixture.write("f.txt", old);
+    fixture.commit("first");
+    fixture.write("f.txt", new);
+    fixture.repo().diff("f.txt", Side::Worktree).unwrap()
+}
+
+#[test]
+fn a_changed_line_says_which_words_of_it_changed() {
+    let diff = changed_from("let x = 1;\nkept\n", "let x = 2;\nkept\n");
+    assert_eq!(kinds(&diff.hunks[0].lines), "-+ ");
+    assert_eq!(diff.hunks[0].lines[0].within, vec![(8, 9)], "in bytes");
+    assert_eq!(
+        marked(&diff),
+        vec![('-', vec!["1".to_string()]), ('+', vec!["2".to_string()])]
+    );
+}
+
+#[test]
+fn lines_gone_and_come_are_paired_in_order_and_those_left_over_are_new_or_gone_whole() {
+    let diff = changed_from(
+        "a one b\na two b\nkept\n",
+        "a ONE b\na TWO b\na three b\nkept\n",
+    );
+    assert_eq!(kinds(&diff.hunks[0].lines), "--+++ ");
+    assert_eq!(
+        marked(&diff),
+        vec![
+            ('-', vec!["one".to_string()]),
+            ('-', vec!["two".to_string()]),
+            ('+', vec!["ONE".to_string()]),
+            ('+', vec!["TWO".to_string()]),
+            ('+', vec![]),
+        ]
+    );
+}
+
+#[test]
+fn a_pair_with_nothing_in_common_has_nothing_marked_the_whole_line_is_the_change() {
+    let diff = changed_from("alpha\nkept\n", "omega\nkept\n");
+    assert_eq!(marked(&diff), vec![('-', vec![]), ('+', vec![])]);
+}
+
+#[test]
+fn what_is_marked_is_counted_in_bytes_of_the_text_shown() {
+    let diff = changed_from("café au lait\n", "café noir\n");
+    assert_eq!(diff.hunks[0].lines[0].within, vec![(6, 13)]);
+    assert_eq!(diff.hunks[0].lines[1].within, vec![(6, 10)]);
+    assert_eq!(
+        marked(&diff),
+        vec![
+            ('-', vec!["au lait".to_string()]),
+            ('+', vec!["noir".to_string()])
+        ]
+    );
+}
+
+#[test]
+fn what_is_staged_is_marked_within_its_lines_too() {
+    let fixture = Fixture::new();
+    fixture.write("f.txt", "let x = 1;\n");
+    fixture.commit("first");
+    fixture.write("f.txt", "let y = 1;\n");
+    fixture.git(&["add", "f.txt"]);
+    let staged = fixture.repo().diff("f.txt", Side::Index).unwrap();
+    assert_eq!(
+        marked(&staged),
+        vec![('-', vec!["x".to_string()]), ('+', vec!["y".to_string()])]
+    );
+}
