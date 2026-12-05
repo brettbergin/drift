@@ -18,7 +18,8 @@
 //! These need the packs' grammars built: `make grammars`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -56,6 +57,19 @@ impl Real {
     /// A project of `files` with `file` open. None, with a line saying
     /// so, if the server for its language is not installed.
     fn open(files: &[(&str, &str)], file: &str) -> Option<Self> {
+        Self::open_with(files, file, None, |_| true)
+    }
+
+    /// As `open`, with `settings` as your own settings file, if given,
+    /// and with `prepare` run in the project's folder before anything
+    /// looks at it: None, with nothing started, if it says the project
+    /// could not be made ready.
+    fn open_with(
+        files: &[(&str, &str)],
+        file: &str,
+        settings: Option<&str>,
+        prepare: impl FnOnce(&Path) -> bool,
+    ) -> Option<Self> {
         let made = std::env::temp_dir().join(format!(
             "drift-kernel-lsp-real-{}-{}",
             std::process::id(),
@@ -69,6 +83,10 @@ impl Real {
             fs::create_dir_all(whole.parent().unwrap()).unwrap();
             fs::write(whole, text).unwrap();
         }
+        if !prepare(&top) {
+            let _ = fs::remove_dir_all(&top);
+            return None;
+        }
         let mut engine = Engine::new();
         let told = run(
             &mut engine,
@@ -76,6 +94,12 @@ impl Real {
             json!({"packs": repository().join("packs"), "grammars": repository().join("build/grammars")}),
         );
         assert_eq!(told["problems"], json!([]), "{told}");
+        if let Some(settings) = settings {
+            // Beside the project, not in it.
+            let file = top.with_extension("config.toml");
+            fs::write(&file, settings).unwrap();
+            run(&mut engine, "lsp.configure", json!({"settings": file}));
+        }
         run(
             &mut engine,
             "lsp.configure",
@@ -381,6 +405,7 @@ impl Drop for Real {
     fn drop(&mut self) {
         run(&mut self.engine, "lsp.stop", json!({}));
         let _ = fs::remove_dir_all(&self.top);
+        let _ = fs::remove_file(self.top.with_extension("config.toml"));
     }
 }
 
@@ -428,6 +453,128 @@ fn clangd_says_what_is_wrong() {
         return;
     };
     real.check_wrong(1, 11, "undefined_name");
+}
+
+/// Lines with letters before the names on them that are more bytes
+/// than UTF-16 units, and more units than characters: a column counted
+/// one way and read another lands somewhere else.
+const C_WIDE: &str = "static int helper(int value) {
+    return value * 2;
+}
+
+static int twice(int value) {
+    /* \u{e9}\u{1F600} */ return helper(helper(value));
+}
+
+int main(void) {
+    const char *said = \"\u{e9}\u{1F600}\"; return twice(2) + helper(1) + (said != 0);
+}
+";
+
+/// clangd counts columns in bytes when it is started to
+/// (`--offset-encoding=utf-8`), which your settings can say. Asked
+/// about names that come after wide letters on their lines, it is sent
+/// each place counted in bytes and what it answers is read as bytes:
+/// the same places come back as when it counts the editor's way.
+#[test]
+fn clangd_counting_in_bytes_is_asked_and_answered_in_the_same_places() {
+    let Some(mut real) = Real::open_with(
+        &[("main.c", C_WIDE), ("compile_flags.txt", "-std=c11\n")],
+        "main.c",
+        Some("[servers.clangd]\ncommand = [\"clangd\", \"--offset-encoding=utf-8\"]\n"),
+        |_| true,
+    ) else {
+        return;
+    };
+    real.check_navigation("helper", 3, &["twice", "main"]);
+    let status = run(&mut real.engine, "lsp.status", json!({}));
+    assert_eq!(
+        status["servers"][0]["encoding"], "utf-8",
+        "it was started to count in bytes, and says it does: {status}"
+    );
+    real.check_hover("twice", 1, "twice");
+    real.check_rename("helper", "doubled");
+}
+
+/// How long a build of the Swift project is given. It is a few lines;
+/// the time is the compiler starting, on a machine that may be busy.
+const BUILD_PATIENCE: Duration = Duration::from_secs(300);
+
+/// Builds the Swift package in `folder`, which writes the index
+/// sourcekit-lsp answers from. False, with a line saying why, if there
+/// is no `swift` to build with, or the build fails or takes too long.
+fn swift_build(folder: &Path) -> bool {
+    let started = Command::new("swift")
+        .args(["build", "--package-path"])
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut build = match started {
+        Ok(build) => build,
+        Err(error) => {
+            eprintln!("skipped: swift build could not be started ({error})");
+            return false;
+        }
+    };
+    let deadline = Instant::now() + BUILD_PATIENCE;
+    loop {
+        match build.try_wait() {
+            Ok(Some(status)) if status.success() => return true,
+            Ok(Some(status)) => {
+                eprintln!("skipped: swift build failed ({status})");
+                return false;
+            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = build.kill();
+                let _ = build.wait();
+                eprintln!("skipped: swift build did not finish in {BUILD_PATIENCE:?}");
+                return false;
+            }
+        }
+    }
+}
+
+const SWIFT_PACKAGE: &str = "// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(name: \"Demo\", targets: [.target(name: \"Demo\")])
+";
+
+const SWIFT_LIBRARY: &str = "func helper(_ value: Int) -> Int {
+    return value * 2
+}
+
+func twice(_ value: Int) -> Int {
+    return helper(helper(value))
+}
+
+public func start() -> Int {
+    return twice(2) + helper(1)
+}
+";
+
+/// Where a name is used and who calls it, sourcekit-lsp answers from
+/// an index a build writes. So the project here is a package, built
+/// before the server is started; and the server, which reads the index
+/// after it has started, is asked until it has. Skipped, saying so, if
+/// the package cannot be built.
+#[test]
+fn sourcekit_lsp_finds_uses_and_follows_calls_from_the_index_a_build_writes() {
+    let Some(mut real) = Real::open_with(
+        &[
+            ("Package.swift", SWIFT_PACKAGE),
+            ("Sources/Demo/Demo.swift", SWIFT_LIBRARY),
+        ],
+        "Sources/Demo/Demo.swift",
+        None,
+        swift_build,
+    ) else {
+        return;
+    };
+    real.check_navigation("helper", 3, &["twice", "start"]);
 }
 
 const SWIFT: &str = "func helper(_ value: Int) -> Int {

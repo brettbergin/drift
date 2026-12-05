@@ -47,6 +47,37 @@ fn a_server_is_offered_every_way_of_counting_with_the_editors_first() {
         sent[0]["params"]["capabilities"]["general"]["positionEncodings"],
         json!(["utf-16", "utf-8", "utf-32"])
     );
+    // And what it chose is said of it.
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(status["servers"][0]["encoding"], "utf-8", "{status}");
+}
+
+#[test]
+fn a_server_that_chooses_nothing_or_something_not_offered_counts_as_the_editor_does() {
+    for chosen in [json!(null), json!("utf-7")] {
+        let mut script = json!({
+            "capabilities": {"definitionProvider": true},
+            "replies": {"textDocument/definition": {"result": [
+                {"uri": "$uri", "range": range(0, 10, 0, 15)},
+            ]}},
+        });
+        if !chosen.is_null() {
+            script["capabilities"]["positionEncoding"] = chosen.clone();
+        }
+        let project = Project::new(&script, &[("a.demo", A)]);
+        let (mut engine, _, view) = started(&project);
+        let status = run(&mut engine, "lsp.status", json!({}));
+        assert_eq!(status["servers"][0]["encoding"], "utf-16", "{status}");
+        let asked = run(
+            &mut engine,
+            "lsp.definition",
+            json!({"view": view, "line": 1, "column": 12}),
+        );
+        let got = answer(&mut engine, &asked);
+        assert_eq!(got["result"]["locations"][0]["column"], 10, "{chosen}");
+        let sent = project.sent_of(&mut engine, "textDocument/definition", 1);
+        assert_eq!(sent[0]["params"]["position"]["character"], 12, "{chosen}");
+    }
 }
 
 #[test]
@@ -74,6 +105,78 @@ fn a_place_asked_about_is_sent_counted_the_servers_way() {
             "{encoding}"
         );
     }
+}
+
+#[test]
+fn a_place_asked_about_before_the_server_has_said_how_it_counts_is_still_counted_its_way() {
+    // A server that takes its time to answer its introduction: what
+    // is asked meanwhile is held, and sent once it has said.
+    let project = Project::new(
+        &json!({"replies": {
+            "initialize": {"delay_ms": 400, "result": {"capabilities": {
+                "positionEncoding": "utf-8", "hoverProvider": true, "callHierarchyProvider": true,
+            }}},
+            "textDocument/hover": {"result": {"contents": "a thing", "range": range(1, 11, 1, 17)}},
+            "callHierarchy/incomingCalls": {"result": []},
+        }}),
+        &[("a.demo", A), ("b.demo", B)],
+    );
+    let mut engine = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(
+        &mut engine,
+        "lsp.hover",
+        json!({"view": view, "line": 1, "column": 12}),
+    );
+    // And a function it is asked about by name, in a file on disk.
+    let item = json!({
+        "name": "f", "kind": 12, "uri": project.uri("b.demo"),
+        "range": range(1, 6, 1, 9), "selectionRange": range(1, 6, 1, 9),
+    });
+    let calls = run(
+        &mut engine,
+        "lsp.incoming_calls",
+        json!({"server": 1, "item": item}),
+    );
+    let got = answer(&mut engine, &asked);
+    assert_eq!(
+        (
+            &got["result"]["span"]["column"],
+            &got["result"]["span"]["end_column"]
+        ),
+        (&json!(10), &json!(13)),
+        "{got}"
+    );
+    answer(&mut engine, &calls);
+    let sent = project.sent_of(&mut engine, "textDocument/hover", 1);
+    assert_eq!(
+        sent[0]["params"]["position"],
+        json!({"line": 1, "character": 15})
+    );
+    let sent = project.sent_of(&mut engine, "callHierarchy/incomingCalls", 1);
+    assert_eq!(sent[0]["params"]["item"]["range"], range(1, 7, 1, 13));
+}
+
+#[test]
+fn what_was_asked_of_a_server_that_dies_before_saying_how_it_counts_is_answered_that_it_died() {
+    let project = Project::new(
+        &json!({"replies": {"initialize": {"exit": 3}}}),
+        &[("a.demo", A)],
+    );
+    let mut engine = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let asked = run(
+        &mut engine,
+        "lsp.hover",
+        json!({"view": view, "line": 1, "column": 12}),
+    );
+    let started = std::time::Instant::now();
+    let got = answer(&mut engine, &asked);
+    assert!(got["error"].is_string(), "{got}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(15),
+        "it is said when the server dies, not when the time to answer is up"
+    );
 }
 
 #[test]

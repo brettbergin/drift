@@ -361,6 +361,16 @@ struct Asked {
     about: Option<String>,
 }
 
+/// Something asked of a server before it had said how it counts
+/// columns: kept, with its places counted the editor's way, to be sent
+/// counted the server's way once it has said.
+struct Waiting {
+    /// The engine's number for it.
+    request: u64,
+    what: What,
+    params: Value,
+}
+
 /// A server a pack names whose program was looked for and not found.
 struct Missing {
     name: String,
@@ -401,6 +411,9 @@ struct Server {
     problems: BTreeMap<String, Vec<Found>>,
     /// What it is in the middle of, by its own token for it.
     progress: BTreeMap<String, String>,
+    /// What has been asked of it and not sent: it has not yet said how
+    /// it counts columns.
+    waiting: Vec<Waiting>,
     /// When it went without being told to, lately.
     exits: Vec<Instant>,
     /// When it is to be started again, having gone without being told
@@ -439,6 +452,8 @@ impl Server {
             "progress": self.progress.values().next(),
             "can": can,
             "triggers": self.triggers(),
+            // How it counts columns, once it has said.
+            "encoding": (*self.client.state() == State::Running).then(|| self.encoding().name()),
         })
     }
 
@@ -739,6 +754,7 @@ impl Lsp {
             open: BTreeMap::new(),
             problems: BTreeMap::new(),
             progress: BTreeMap::new(),
+            waiting: Vec::new(),
             exits: Vec::new(),
             again_at: None,
         });
@@ -1486,13 +1502,39 @@ impl Engine {
             (server.id, server.name.clone())
         };
         match event {
-            Event::Ready => self.lsp.events.push_back(json!({
-                "type": "server", "id": server_id, "name": name, "state": "running",
-            })),
+            Event::Ready => {
+                // It has said how it counts: what was waiting for that
+                // is sent, unless it has been called off since.
+                for waiting in std::mem::take(&mut self.lsp.servers[index].waiting) {
+                    if !self.lsp.requests.contains_key(&waiting.request) {
+                        continue;
+                    }
+                    let client_id = self.lsp_send(index, waiting.what, waiting.params);
+                    if let Some(asked) = self.lsp.requests.get_mut(&waiting.request) {
+                        asked.client_id = client_id;
+                    }
+                }
+                self.lsp.events.push_back(json!({
+                    "type": "server", "id": server_id, "name": name, "state": "running",
+                }));
+            }
             Event::Exited { message } => {
                 // Gone without being told to: started again, after a
                 // while that is longer each time, unless it has gone
                 // too often lately.
+                // What was waiting for it to say how it counts will
+                // not be answered.
+                for waiting in std::mem::take(&mut self.lsp.servers[index].waiting) {
+                    if let Some(asked) = self.lsp.requests.remove(&waiting.request) {
+                        self.lsp.events.push_back(json!({
+                            "type": "answer",
+                            "request": waiting.request,
+                            "what": asked.what.name(),
+                            "doc": asked.doc,
+                            "error": message,
+                        }));
+                    }
+                }
                 let server = &mut self.lsp.servers[index];
                 server.progress.clear();
                 let now = Instant::now();
@@ -1603,6 +1645,60 @@ impl Engine {
         self.lsp
             .events
             .push_back(json!({"type": "tokens", "doc": id}));
+    }
+
+    /// Asks server number `index` for `what` with `params`, whose
+    /// places are counted the editor's way, and answers with the
+    /// request's number. The places are counted the server's way as
+    /// they are sent: now, if it has said how it counts, and when it
+    /// has, if not. `at` and `doc` are as `Lsp::asked` takes them.
+    fn lsp_request(
+        &mut self,
+        index: usize,
+        what: What,
+        params: Value,
+        doc: Option<u64>,
+        at: Option<(u64, u64)>,
+    ) -> Value {
+        // The file a place in the answer is in, unless it says.
+        let about = params["textDocument"]["uri"]
+            .as_str()
+            .or_else(|| params["item"]["uri"].as_str())
+            .map(str::to_owned);
+        let server = &self.lsp.servers[index];
+        let server_id = server.id;
+        if *server.client.state() == State::Starting {
+            let asked = self.lsp.asked(server_id, 0, what, doc, at, about);
+            let request = self.lsp.last_request;
+            self.lsp.servers[index].waiting.push(Waiting {
+                request,
+                what,
+                params,
+            });
+            return asked;
+        }
+        let client_id = self.lsp_send(index, what, params);
+        self.lsp.asked(server_id, client_id, what, doc, at, about)
+    }
+
+    /// Sends server number `index` a request for `what` with `params`,
+    /// each place in them counted its way, and answers with the
+    /// client's number for it.
+    fn lsp_send(&mut self, index: usize, what: What, mut params: Value) -> u64 {
+        // A place asked about, a stretch asked about, and a function
+        // asked about. What else there is (what is wrong, a
+        // completion, a command) is the server's own, as it gave it.
+        if !matches!(what, What::ResolveCompletion | What::Execute) {
+            let about = params["textDocument"]["uri"].as_str().map(str::to_owned);
+            for part in ["position", "range", "item"] {
+                if let Some(places) = params.get(part).cloned() {
+                    params[part] = self.lsp_recounted(index, places, about.as_deref(), false);
+                }
+            }
+        }
+        self.lsp.servers[index]
+            .client
+            .request(what.method(), params)
     }
 
     /// `value`, which holds places, with each column counted again:
@@ -1995,22 +2091,6 @@ fn ask(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandErr
         .get(&id)
         .map(|shown| shown.uri.clone())
         .unwrap_or_default();
-    // Each place, counted the way the server counts.
-    let counted = server.encoding();
-    let (line, column, from, to) = match engine.documents.get(&id) {
-        Some(document) if counted != Encoding::Utf16 => {
-            let text = document.buffer.text();
-            let recounted = |(line, column): (u64, u64)| {
-                (
-                    line,
-                    columns::column(text, line, column, Encoding::Utf16, counted),
-                )
-            };
-            let (line, column) = recounted((line, column));
-            (line, column, recounted(from), recounted(to))
-        }
-        _ => (line, column, from, to),
-    };
     let mut params = json!({
         "textDocument": {"uri": uri},
         "position": {"line": line, "character": column},
@@ -2042,16 +2122,8 @@ fn ask(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandErr
         }
         _ => {}
     }
-    let client_id = server.client.request(what.method(), params.clone());
-    let server_id = server.id;
-    let uri = params["textDocument"]["uri"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
     let at = (what == What::Format).then_some(stamp);
-    Ok(engine
-        .lsp
-        .asked(server_id, client_id, what, Some(id), at, Some(uri)))
+    Ok(engine.lsp_request(index, what, params, Some(id), at))
 }
 
 fn lsp_hover(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -2129,19 +2201,15 @@ fn calls(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandE
             format!("{} cannot do that", asked.name),
         ));
     }
-    // The function, counted the server's way again: as it gave it.
-    let about = item["uri"].as_str().map(str::to_owned);
+    // The function is sent counted the server's way again: as it gave
+    // it.
     let index = engine
         .lsp
         .servers
         .iter()
         .position(|running| running.id == server)
         .unwrap_or_default();
-    let item = engine.lsp_recounted(index, item, None, false);
-    let client_id = engine.lsp.servers[index]
-        .client
-        .request(what.method(), json!({"item": item}));
-    Ok(engine.lsp.asked(server, client_id, what, None, None, about))
+    Ok(engine.lsp_request(index, what, json!({"item": item}), None, None))
 }
 
 #[derive(Deserialize)]
