@@ -1397,7 +1397,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(push(_:)), #selector(pushOverwriting(_:)), #selector(showLog(_:)),
              #selector(showFileHistory(_:)), #selector(blameLine(_:)), #selector(showReflog(_:)),
              #selector(showWorktrees(_:)), #selector(newWorktree(_:)), #selector(removeWorktree(_:)),
-             #selector(lockWorktree(_:)), #selector(unlockWorktree(_:)), #selector(pruneWorktrees(_:)):
+             #selector(lockWorktree(_:)), #selector(unlockWorktree(_:)), #selector(pruneWorktrees(_:)),
+             #selector(showTags(_:)), #selector(newTag(_:)), #selector(deleteTag(_:)), #selector(checkOutTag(_:)),
+             #selector(pushTag(_:)), #selector(showSubmodules(_:)), #selector(updateSubmodules(_:)),
+             #selector(stashSelectedFiles(_:)):
             // Or branches, or anything put away, or a past, or
             // worktrees.
             return gitStatus != nil

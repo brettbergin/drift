@@ -1682,3 +1682,38 @@ fn a_real_fetch_called_off_leaves_a_fetch_after_it_to_be_done() {
     assert!(answered, "{waited}");
     ask(&mut engine, "git.fetch", json!({"workspace": workspace}));
 }
+
+#[test]
+fn a_tag_is_checked_out_with_no_branch_only_when_that_is_asked_for() {
+    let fixture = Fixture::new();
+    let tagged = fixture.head();
+    fixture.git(&["tag", "v1.0"]);
+    fixture.write("other.txt", "later\n");
+    fixture.commit("later");
+    let (mut engine, workspace) = fixture.engine();
+    // A switch is to a branch: git refuses a tag, in its own words.
+    let (refused, _) = asked(
+        &mut engine,
+        "git.switch",
+        json!({"workspace": workspace, "name": "v1.0"}),
+    );
+    assert_eq!(refused.unwrap_err()["code"], "git_failed");
+    assert_ne!(fixture.head(), tagged);
+    ask(
+        &mut engine,
+        "git.switch",
+        json!({"workspace": workspace, "name": "v1.0", "detach": true}),
+    );
+    assert_eq!(fixture.head(), tagged);
+    assert_eq!(fixture.git(&["branch", "--show-current"]).trim(), "");
+    assert_eq!(fixture.read("other.txt"), "other\n");
+    // What would lose changes is refused, as a switch is.
+    fixture.write("other.txt", "not committed\n");
+    let (refused, _) = asked(
+        &mut engine,
+        "git.switch",
+        json!({"workspace": workspace, "name": "main", "detach": true}),
+    );
+    assert_eq!(refused.unwrap_err()["code"], "git_failed");
+    assert_eq!(fixture.head(), tagged);
+}

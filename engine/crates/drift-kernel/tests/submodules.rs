@@ -293,3 +293,52 @@ fn updating_what_is_up_to_date_does_not_ask() {
         "deps/b is as recorded; deps/a is not asked about"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_update_that_is_called_off_stops_and_its_answer_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    with_two_submodules(&fixture);
+    // A git whose update of submodules never ends by itself.
+    let slow = fixture.top.join("slow-git");
+    fs::write(
+        &slow,
+        "#!/bin/sh\ncase \" $* \" in *\" submodule update \"*) exec sleep 30;; esac\nexec git \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    let (mut engine, workspace) = engine(&fixture);
+    run(&mut engine, "git.configure", json!({"program": slow}));
+    let request = run(
+        &mut engine,
+        "git.submodule_update",
+        json!({"workspace": workspace, "init": true}),
+    )["request"]
+        .as_u64()
+        .unwrap();
+    let asked = std::time::Instant::now();
+    assert_eq!(
+        run(&mut engine, "git.cancel", json!({"request": request})),
+        json!({"cancelled": true})
+    );
+    let mut events: Vec<Value> = Vec::new();
+    let answer = loop {
+        assert!(
+            asked.elapsed() < std::time::Duration::from_secs(20),
+            "never answered: {events:?}"
+        );
+        let waited = run(&mut engine, "git.wait", json!({"timeout_ms": 100}));
+        events.extend(waited["events"].as_array().unwrap().iter().cloned());
+        if let Some(answer) = events
+            .iter()
+            .find(|event| event["type"] == "answer" && event["request"] == request)
+        {
+            break answer.clone();
+        }
+    };
+    assert_eq!(
+        answer["error"],
+        json!({"code": "cancelled", "message": "called off"})
+    );
+}

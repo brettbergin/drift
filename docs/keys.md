@@ -158,6 +158,7 @@ terminal split an editor.
 | `git.delete_branch` | Delete Branch...: list the branches here that are not checked out; choosing one deletes it. Asks first if it has commits that are on no other branch | |
 | `git.stash` | Stash Changes...: ask what to call it (nothing typed leaves that to git), and put away what has changed in the files git knows, leaving them as the last commit has them | |
 | `git.stash_all` | Stash Changes and New Files...: the same, and the files git does not know | |
+| `git.stash_files` | Stash Selected Files...: list the files that have changed to pick from. Choosing one picks it (choosing it again takes it back out), and the list comes back with what would be put away at its top; choosing that asks what to call it, and puts those files away and no others, a new file among them too | |
 | `git.stash_pop` | Pop Stash...: list what is put away, each with how many files it holds and which; choosing one brings it back and lets it go | |
 | `git.stash_apply` | Apply Stash...: the same, and it stays put away too | |
 | `git.stash_drop` | Drop Stash...: list what is put away; choosing one lets it go without bringing it back. Asks first: it cannot be undone | |
@@ -180,6 +181,13 @@ terminal split an editor.
 | `git.worktree_lock` | Lock Worktree...: list the worktrees that are not locked; choosing one asks why (nothing need be said), and locks it, so that it is neither removed nor forgotten. The reason is shown in Show Worktrees | |
 | `git.worktree_unlock` | Unlock Worktree...: list the worktrees that are locked; choosing one unlocks it | |
 | `git.worktree_prune` | Prune Worktrees: forget the worktrees whose folders are gone | |
+| `git.tags` | Show Tags: list the repository's tags, newest first, each with its commit, the day it was made, and what it says if it says anything. Choosing one says where it is | |
+| `git.tag_new` | New Tag...: ask for a name and make a tag of it at the commit that is checked out. Its second row asks what the tag is to say, and makes one that says it (an annotated tag). git refuses a name there is already | |
+| `git.tag_delete` | Delete Tag...: list the tags; choosing one deletes it, here only. Asks first, saying which commit it is on: it cannot be undone | |
+| `git.tag_checkout` | Check Out Tag...: list the tags; choosing one checks out its commit, with no branch checked out. git refuses if changes would be lost, and its reason is said | |
+| `git.tag_push` | Push Tag...: list the tags; choosing one sends it, alone, to the remote the branch follows, or `origin`. The status line says "Pushing the tag" and its name while it runs, and Stop Fetch, Pull, or Push calls it off | |
+| `git.submodules` | Show Submodules: list the repository's submodules by path, each with how it stands: up to date, not checked out yet, moved to another commit than the one recorded, or with changes of its own. Choosing one says so in the status line | |
+| `git.submodule_update` | Update Submodules: check out in every submodule the commit the repository records for it, cloning those not checked out yet (`git submodule update --init`). Asks first if one has moved or has changes of its own. The status line says "Updating submodules..." while it runs, and Stop Fetch, Pull, or Push calls it off | |
 | `flow.find` | Find Flows: look through the folder for the ways, by calls, from where a stranger's data comes in to where it must not reach unchecked, and list them down the side in the tree's place. It is reachability, not proof: calls are followed, values are not (docs/flow.md). Text that is not saved is looked through as it is | |
 | `flow.show` | Show Flows: put what was found down the side again, without looking again; or look, if nothing has been looked for. In the list the arrows move, Return opens or closes a path and on a step goes to it, and the editor follows a step that is come to | |
 | `flow.stop` | Stop Looking: call off a look that is under way | |

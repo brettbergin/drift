@@ -1112,6 +1112,10 @@ struct BranchArgs {
     /// Check a new branch out once it is made.
     #[serde(default)]
     switch: bool,
+    /// Switch to what is named with no branch checked out: a tag, or
+    /// a commit.
+    #[serde(default)]
+    detach: bool,
     #[serde(default)]
     confirmed: bool,
 }
@@ -1130,11 +1134,22 @@ fn git_branch_create(engine: &mut Engine, args: Value) -> Result<Value, CommandE
     })
 }
 
+/// Checks out a branch; or with `detach`, the commit a tag or anything
+/// else names, with no branch checked out.
 fn git_switch(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let BranchArgs {
-        workspace, name, ..
+        workspace,
+        name,
+        detach,
+        ..
     } = parse(args)?;
-    engine.git_do(workspace, move |repo| repo.switch(&name).and_then(done))
+    engine.git_do(workspace, move |repo| {
+        if detach {
+            repo.switch_detached(&name).and_then(done)
+        } else {
+            repo.switch(&name).and_then(done)
+        }
+    })
 }
 
 /// Deletes a branch. Asks first if it has commits that are nowhere
@@ -1241,13 +1256,14 @@ fn git_tag_delete(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     })
 }
 
-/// Pushes one tag to the remote the branch follows, or `origin`.
+/// Pushes one tag to the remote the branch follows, or `origin`. It
+/// can be called off, as a push can.
 fn git_tag_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let TagArgs {
         workspace, name, ..
     } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, move |repo| {
-        repo.push_tag(&name).and_then(done)
+    engine.git_remote(workspace, move |repo, watch| {
+        repo.push_tag_with(&name, watch).and_then(done)
     })
 }
 
@@ -1478,7 +1494,8 @@ fn submodules_at_risk(at_risk: &[Submodule]) -> Option<Outcome> {
 
 /// Checks out in each submodule the commit the repository records for
 /// it, cloning those not yet checked out if told to `init`. It may go
-/// to the network, so it is on the remote line. Asks first if one of
+/// to the network, so it is on the remote line, says how far it has
+/// got, and can be called off, as a fetch can. Asks first if one of
 /// them has moved to another commit or has changes of its own.
 fn git_submodule_update(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SubmoduleUpdateArgs {
@@ -1487,7 +1504,7 @@ fn git_submodule_update(engine: &mut Engine, args: Value) -> Result<Value, Comma
         init,
         confirmed,
     } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+    engine.git_remote(workspace, move |repo, watch| {
         if !confirmed {
             let at_risk: Vec<Submodule> = repo
                 .submodules()?
@@ -1504,7 +1521,7 @@ fn git_submodule_update(engine: &mut Engine, args: Value) -> Result<Value, Comma
                 return question;
             }
         }
-        repo.update_submodules(init, &borrowed(&paths))
+        repo.update_submodules_with(init, &borrowed(&paths), watch)
             .and_then(done)
     })
 }
