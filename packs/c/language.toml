@@ -3,6 +3,8 @@ title = "C"
 
 [detect]
 extensions = ["c", "h"]
+# What a fence can call it: C++ is colored as C, which covers most of it.
+aliases = ["cpp", "c++", "cxx", "cc"]
 
 [comment]
 line = "//"

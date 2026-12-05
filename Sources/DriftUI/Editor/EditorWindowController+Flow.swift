@@ -21,18 +21,28 @@ extension EditorWindowController {
             guard let self else { return }
             window?.makeFirstResponder(editor)
         }
-        list.onChange = { [weak self] in self?.updateFlowMarks() }
+        list.onChange = { [weak self] in
+            self?.updateFlowMarks()
+            self?.updateFlowGraphPick()
+        }
     }
 
     // MARK: Looking
 
     /// Sets a look through the folder going, calling off whatever look
-    /// there was. Whether it could be.
+    /// there was. Whether it could be. `byItself` is whether nobody
+    /// asked for it: the folder changed.
     @discardableResult
-    private func lookForFlows() -> Bool {
+    private func lookForFlows(byItself: Bool = false) -> Bool {
         guard let workspace else { return false }
         flowTimer?.invalidate()
         flowTimer = nil
+        // It reads the folder as it is now: nothing that changed
+        // before this is still to be looked for.
+        flowRefresh.forget()
+        flowRefreshTimer?.invalidate()
+        flowRefreshTimer = nil
+        flowLookIsItsOwn = byItself
         do {
             flowLook = try workspace.lookForFlows()
         } catch {
@@ -69,6 +79,7 @@ extension EditorWindowController {
         flowShown = true
         flowPanel.show(progress)
         guard !progress.cancelled else { return }
+        let before = flowFound
         flowFound = progress
         flowCanvas?.graph = FlowGraph(progress.paths)
         updateFlowMarks()
@@ -79,7 +90,55 @@ extension EditorWindowController {
         case 1: "1 flow found"
         default: "\(progress.paths.count) flows found"
         }
-        say(progress.problems.first ?? found)
+        // A look nobody asked for says what it found only if that is
+        // not what was found before.
+        let same = before?.paths.count == progress.paths.count && before?.problems == progress.problems
+        if !(flowLookIsItsOwn && same) { say(progress.problems.first ?? found) }
+        // What changed while it looked is looked for now it is over.
+        scheduleFlowRefresh()
+    }
+
+    // MARK: Looking again when the folder changes
+
+    /// Whether a look is under way.
+    var isLookingForFlows: Bool { flowTimer != nil }
+
+    /// Something under the folder has changed, or a file of it was
+    /// saved: if the folder has been looked through, it is looked
+    /// through again in a moment, once for however much changes
+    /// together. What is listed is then as the folder is.
+    func flowsMayHaveChanged(at now: Date = Date()) {
+        guard workspace != nil, flowLook != nil else { return }
+        flowRefresh.changed(at: now)
+        scheduleFlowRefresh()
+    }
+
+    /// Sees that `refreshFlowsIfDue` is called when the look that is
+    /// waiting is due. While a look is under way nothing is set: the
+    /// end of that look sets it.
+    private func scheduleFlowRefresh() {
+        flowRefreshTimer?.invalidate()
+        flowRefreshTimer = nil
+        guard let due = flowRefresh.due, !isLookingForFlows else { return }
+        let wait = max(due.timeIntervalSinceNow, 0) + 0.01
+        flowRefreshTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshFlowsIfDue() }
+        }
+    }
+
+    /// Looks again if a change is waiting to be looked for and it is
+    /// time: the folder has been left alone for a moment, and no look
+    /// is under way.
+    func refreshFlowsIfDue(at now: Date = Date()) {
+        guard flowLook != nil else {
+            flowRefresh.forget()
+            return
+        }
+        if flowRefresh.take(at: now, looking: isLookingForFlows) {
+            lookForFlows(byItself: true)
+        } else {
+            scheduleFlowRefresh()
+        }
     }
 
     /// Does not return until the look that is under way is over, and
@@ -117,6 +176,9 @@ extension EditorWindowController {
         flowTimer = nil
         try? flowLook?.cancel()
         flowLook = nil
+        flowRefresh.forget()
+        flowRefreshTimer?.invalidate()
+        flowRefreshTimer = nil
         flowPanel.summaryLabel.stringValue = "Stopped"
     }
 
@@ -124,8 +186,17 @@ extension EditorWindowController {
     func stopFlows() {
         flowTimer?.invalidate()
         flowTimer = nil
+        flowRefreshTimer?.invalidate()
+        flowRefreshTimer = nil
         try? flowLook?.cancel()
         closeFlowGraph()
+    }
+
+    /// Looks again, if a look has been made: for when the rules that
+    /// were looked by have changed, so that what was found is no
+    /// longer what there is to find.
+    func lookAgainForFlows() {
+        if flowLook != nil { lookForFlows() }
     }
 
     // MARK: Walking a path
@@ -242,26 +313,33 @@ extension EditorWindowController {
     }
 
     /// What What Flow Looks For lists: every rule in force, language
-    /// by language, its sources and then its sinks.
+    /// by language, its sources and then its sinks; and over them the
+    /// rules that are switched off. Choosing a rule switches it off,
+    /// or on.
     func flowCatalogItems() -> [PaletteItem] {
         guard let workspace, let catalog = try? workspace.flowCatalog() else { return [] }
         func items(_ rules: [Flow.Rule], _ what: String, in language: Flow.Language) -> [PaletteItem] {
             rules.map { rule in
                 let detail = [language.pack, what, rule.kind, rule.framework].compactMap(\.self).joined(separator: "   ")
+                // Choosing a rule switches it off.
                 return PaletteItem(title: rule.name, detail: detail) { [weak self] in
-                    self?.say("\(rule.name): a \(what) of the kind \(rule.kind), in \(language.pack)")
+                    self?.switchFlowRule(rule.name, off: true)
                 }
             }
         }
-        return catalog.languages.flatMap { language in
+        let inForce = catalog.languages.flatMap { language in
             items(language.sources, "source", in: language) + items(language.sinks, "sink", in: language)
         }
+        // What is switched off first: it is what is come back for,
+        // and the rules in force are many.
+        return flowRulesOffItems(catalog) + inForce
     }
 
-    /// Lists the sources and sinks that are looked for in this folder.
+    /// Lists the sources and sinks that are looked for in this folder,
+    /// to switch one off or on.
     @objc public func showFlowCatalog(_: Any?) {
         guard workspace != nil else { return }
-        showList(flowCatalogItems(), placeholder: "What flow looks for", emptyMessage: "No language here has a catalog")
+        showList(flowCatalogItems(), placeholder: "What flow looks for: Return switches a rule off, or on", emptyMessage: "No language here has a catalog")
     }
 
     // MARK: The graph
@@ -308,6 +386,7 @@ extension EditorWindowController {
             panel.setFrameTopLeftPoint(NSPoint(x: window.frame.maxX - panel.frame.width - 24, y: window.frame.maxY - 64))
         }
         flowGraphPanel = panel
+        wireFlowGraph(canvas)
         panel.orderFront(nil)
     }
 

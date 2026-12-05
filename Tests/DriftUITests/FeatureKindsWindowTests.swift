@@ -242,6 +242,91 @@ struct FeatureKindsWindowTests {
         }
     }
 
+    @Test("The engine is asked to list a document's marks only when they have moved")
+    func marksAskedForWhenMoved() throws {
+        let (controller, drift) = try window("one\ntwo\nthree\n")
+        let program = try drift.client()
+        try drift.ask(program, "feature.register", Self.kit)
+        let doc = Int(controller.editorDocument.id)
+        try drift.ask(program, "marks.set", ["feature": "kit", "doc": doc, "marks": [["line": 1, "note": "two"]]])
+        controller.engineWasAskedFromOutside()
+        let editor = controller.editor
+        #expect(editor.featureMarks == [1: FeatureMark(color: "blue", note: "two")])
+
+        // Typed on a line with no mark, with no line made: no mark has
+        // moved, and the engine is not asked where they are.
+        controller.window?.makeFirstResponder(editor)
+        let asked = controller.featureMarksListed
+        editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.insertText("y", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.refresh()
+        #expect(controller.featureMarksListed == asked, "nothing moved, nothing asked")
+        #expect(editor.featureMarks == [1: FeatureMark(color: "blue", note: "two")])
+
+        // A line made above it: it has moved, and is asked for once.
+        editor.insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(controller.featureMarksListed == asked + 1)
+        #expect(editor.featureMarks == [2: FeatureMark(color: "blue", note: "two")])
+
+        // The feature sets others: they are asked for.
+        try drift.ask(program, "marks.set", ["feature": "kit", "doc": doc, "marks": [["line": 0, "color": "red"]]])
+        controller.engineWasAskedFromOutside()
+        #expect(editor.featureMarks == [0: FeatureMark(color: "red", note: "")])
+    }
+
+    @Test("A file read again keeps its marks on their text, the window shows where they are now, and the feature is told")
+    func marksAfterReload() throws {
+        let folder = URL(fileURLWithPath: "/tmp/drift-marks-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("a.txt")
+        try Data("one\ntwo\nthree\nfour\nfive\nsix\n".utf8).write(to: file)
+        _ = NSApplication.shared
+        let controller = EditorWindowController(
+            document: try EditorDocument.open(path: file.path, in: try EngineSession()), contentSize: NSSize(width: 1000, height: 600)
+        )
+        controller.grid.animation = .off
+        controller.usesGit = false
+        controller.window?.layoutIfNeeded()
+        let drift = try WindowDrift(session: controller.editorDocument.session)
+        controller.control = drift.server
+        drift.server.features.onChange = { [weak controller] in controller?.featuresChanged() }
+
+        let program = try drift.client()
+        try drift.ask(program, "feature.register", Self.kit)
+        let doc = Int(controller.editorDocument.id)
+        try drift.ask(program, "marks.set", ["feature": "kit", "doc": doc, "marks": [
+            ["line": 1, "note": "two", "color": "red"], ["line": 5, "note": "six"],
+        ]])
+        controller.engineWasAskedFromOutside()
+        #expect(controller.editor.featureMarks.keys.sorted() == [1, 5])
+
+        // The file changes on disk: a line above, and "six" and its
+        // line gone.
+        try Data("zero\none\ntwo\n".utf8).write(to: file)
+        controller.revertDocumentToSaved(nil)
+        #expect(controller.editor.featureMarks == [2: FeatureMark(color: "red", note: "two")], "on its text, where that is now")
+
+        // The feature is told what its marks there are now, so that it
+        // can set again what went.
+        let told = try drift.told(program)
+        #expect(told["event"] as? String == "marks.changed")
+        #expect(told["feature"] as? String == "kit")
+        #expect(told["doc"] as? Int == doc)
+        #expect((told["path"] as? String)?.hasSuffix("/a.txt") == true)
+        let marks = try #require(told["marks"] as? [[String: Any]])
+        #expect(marks.count == 1)
+        #expect(marks.first?["line"] as? Int == 2)
+        #expect(marks.first?["note"] as? String == "two")
+        #expect(marks.first?["color"] as? String == "red")
+
+        // A program with no marks there is told nothing.
+        let other = try drift.client()
+        try drift.ask(other, "feature.register", ["id": "other"])
+        controller.revertDocumentToSaved(nil)
+        #expect(try drift.hasToldNothing(other))
+    }
+
     @Test("Two features' marks of one line are one dot, and both notes")
     func marksTogether() {
         let listed: JSONValue = .object(["marks": .array([

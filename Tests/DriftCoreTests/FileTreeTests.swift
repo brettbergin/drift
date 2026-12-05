@@ -227,4 +227,109 @@ struct FileTreeTests {
         #expect(tree.selected?.path == "docs/README.md", "and its new folder is opened to show it")
         #expect(shown(tree) == ["v docs", "    README.md", "    plan.md", "> src", "  Makefile"])
     }
+
+    // MARK: Several rows
+
+    @Test("Selecting a row selects it alone; adding another keeps both, in the order of the rows")
+    func severalRows() {
+        var tree = sample().tree()
+        // > docs, > src, Makefile, README.md
+        tree.select(3)
+        #expect(tree.selectedRows == [3])
+        tree.toggleSelected(0)
+        #expect(tree.selectedRows == [0, 3])
+        #expect(tree.selectedEntries.map(\.path) == ["docs", "README.md"])
+        #expect(tree.selection == 0, "the row added last is the one the keys go from")
+        tree.toggleSelected(3)
+        #expect(tree.selectedRows == [0], "taken out again")
+        #expect(tree.selection == 0)
+        tree.toggleSelected(0)
+        #expect(tree.selectedRows.isEmpty && tree.selection == nil, "and the last one taken out leaves nothing")
+        tree.toggleSelected(99)
+        #expect(tree.selectedRows.isEmpty)
+    }
+
+    @Test("Taking out the row the keys go from leaves them on the nearest row still selected")
+    func takingOutTheLead() {
+        var tree = sample().tree()
+        tree.select(0)
+        tree.toggleSelected(1)
+        tree.toggleSelected(3)
+        tree.toggleSelected(3)
+        #expect(tree.selectedRows == [0, 1])
+        #expect(tree.selection == 1)
+    }
+
+    @Test("Extending to a row selects every row from where the selection started to there")
+    func extendingTo() {
+        var tree = sample().tree()
+        tree.select(1)
+        tree.extendSelection(to: 3)
+        #expect(tree.selectedRows == [1, 2, 3])
+        #expect(tree.selection == 3)
+        tree.extendSelection(to: 0)
+        #expect(tree.selectedRows == [0, 1], "from the same start, the other way")
+        #expect(tree.selection == 0)
+        tree.extendSelection(to: 99)
+        #expect(tree.selectedRows == [0, 1], "no such row")
+        // With nothing selected it is the row alone.
+        var fresh = sample().tree()
+        fresh.extendSelection(to: 2)
+        #expect(fresh.selectedRows == [2])
+    }
+
+    @Test("Extending by a row at a time grows the selection, shrinks it back, and stops at the ends")
+    func extendingBy() {
+        var tree = sample().tree()
+        tree.select(1)
+        tree.extendSelection(by: 1)
+        tree.extendSelection(by: 1)
+        #expect(tree.selectedRows == [1, 2, 3])
+        tree.extendSelection(by: 1)
+        #expect(tree.selectedRows == [1, 2, 3], "the last row is the end")
+        tree.extendSelection(by: -1)
+        #expect(tree.selectedRows == [1, 2])
+        tree.extendSelection(by: -2)
+        #expect(tree.selectedRows == [0, 1])
+        #expect(tree.selection == 0)
+        // A row added on its own is where extending then starts.
+        tree.select(0)
+        tree.toggleSelected(2)
+        tree.extendSelection(by: 1)
+        #expect(tree.selectedRows == [2, 3])
+    }
+
+    @Test("Moving the selection, selecting, and revealing each leave one row selected")
+    func backToOne() {
+        var tree = sample().tree()
+        tree.select(0)
+        tree.extendSelection(to: 2)
+        tree.moveSelection(by: 1)
+        #expect(tree.selectedRows == [3])
+        tree.extendSelection(to: 1)
+        tree.select(2)
+        #expect(tree.selectedRows == [2])
+        tree.extendSelection(to: 0)
+        tree.reveal("src/main.rs")
+        #expect(tree.selectedEntries.map(\.path) == ["src/main.rs"])
+    }
+
+    @Test("Several rows stay selected when a folder is opened or the tree is read again, as far as they are still in view")
+    func severalKept() {
+        let disk = sample()
+        var tree = disk.tree()
+        tree.toggle(1)
+        // > docs, v src, > core, main.rs, Makefile, README.md
+        tree.select(3)
+        tree.toggleSelected(5)
+        tree.toggle(0)
+        #expect(tree.selectedEntries.map(\.path) == ["src/main.rs", "README.md"])
+        disk.folders[""] = disk.folders[""]?.filter { $0.path != "README.md" }
+        tree.reload()
+        #expect(tree.selectedEntries.map(\.path) == ["src/main.rs"])
+        // v docs, plan.md, v src, > core, main.rs, Makefile
+        tree.toggleSelected(5)
+        tree.toggle(2)
+        #expect(tree.selectedEntries.map(\.path) == ["Makefile"], "what a closed folder hides is no longer selected")
+    }
 }

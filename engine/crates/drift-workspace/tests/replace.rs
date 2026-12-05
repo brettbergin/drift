@@ -251,6 +251,65 @@ fn a_pattern_runs_across_lines_only_where_it_says_a_line_ends() {
 }
 
 #[test]
+fn a_file_or_a_match_can_be_left_out_of_a_replace() {
+    let tree = Tree::new(&[
+        ("a.txt", "old and old\nnothing\n\u{1d11e} old\n"),
+        ("b.txt", "the old way\n"),
+        ("c.txt", "old\n"),
+    ]);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let mut query = replacing("old", "new");
+    // The second on the first line, and the one after the clef, whose
+    // column is counted in UTF-16 units.
+    query
+        .left_out
+        .insert("a.txt".to_string(), Some(vec![(0, 8), (2, 3)]));
+    query.left_out.insert("b.txt".to_string(), None);
+    // Every match of a file left out one by one: the file is not
+    // written at all.
+    query
+        .left_out
+        .insert("c.txt".to_string(), Some(vec![(0, 0)]));
+    let before = fs::metadata(tree.path().join("c.txt"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let done = workspace.replace(query, None, &HashSet::new()).unwrap();
+    assert_eq!(
+        read(&tree, "a.txt"),
+        "new and old\nnothing\n\u{1d11e} old\n"
+    );
+    assert_eq!(read(&tree, "b.txt"), "the old way\n");
+    assert_eq!(done.replacements, 1);
+    assert_eq!(done.files, vec!["a.txt"]);
+    assert!(done.skipped.is_empty(), "left out is not skipped");
+    assert_eq!(
+        fs::metadata(tree.path().join("c.txt"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        before
+    );
+}
+
+#[test]
+fn a_match_that_is_not_where_it_was_left_out_is_replaced() {
+    // What is left out is a place; a match that is not at one is not
+    // left out for being near it.
+    let tree = Tree::new(&[("a.txt", "old old\n")]);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let mut query = replacing("old", "new");
+    query
+        .left_out
+        .insert("a.txt".to_string(), Some(vec![(0, 1), (1, 0)]));
+    let done = workspace.replace(query, None, &HashSet::new()).unwrap();
+    assert_eq!(read(&tree, "a.txt"), "new new\n");
+    assert_eq!(done.replacements, 2);
+}
+
+#[test]
 fn a_replace_can_be_put_back_where_its_files_have_not_changed_since() {
     let tree = Tree::new(&[
         ("a.txt", "old\n"),

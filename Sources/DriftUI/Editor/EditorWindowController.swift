@@ -26,7 +26,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public private(set) var tabs: [WindowTab]
     /// For each pane, the view it has on each document it has shown.
     /// One of them is the one it shows now.
-    private var paneViews: [PaneLayout.Pane: [DocumentID: EditorView]] = [:]
+    var paneViews: [PaneLayout.Pane: [DocumentID: EditorView]] = [:]
     /// Called once, when the window has closed and its documents with it.
     public var onClose: ((EditorWindowController) -> Void)?
     /// Called when anything a saved session records has changed: a
@@ -121,6 +121,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public var tabDropTargets: () -> [EditorWindowController] = {
         NSApp.orderedWindows.compactMap { $0.windowController as? EditorWindowController }
     }
+    /// Makes a window of the IDE on `document`, as the app makes any
+    /// other, and answers with it: what a tab taken out to a window of
+    /// its own goes to (see EditorWindowController+TabDrag.swift).
+    public var newWindow: ((_ document: EditorDocument) -> EditorWindowController?)?
     /// Where the caret is, over the panes: the folders down to the file
     /// in front and the things in it the caret is inside (see
     /// EditorWindowController+Breadcrumbs.swift).
@@ -208,6 +212,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// What features' status items say, as the status line last showed
     /// them.
     var featureStatusesShown: [String] = []
+    /// How many times this window has asked the engine to list a
+    /// document's marks: for a test to see that it asks only when it
+    /// has to.
+    var featureMarksListed = 0
 
     /// The look through the folder that is under way, or the last
     /// that was.
@@ -221,6 +229,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     var flowShown = false
     /// Asks now and then how the look is getting on.
     var flowTimer: Timer?
+    /// When what was found is to be looked for again, the folder
+    /// having changed; and what goes off when it is time.
+    var flowRefresh = FlowRefresh()
+    var flowRefreshTimer: Timer?
+    /// Whether the look that is under way was started by the folder
+    /// changing, not by being asked for: it says less.
+    var flowLookIsItsOwn = false
+    /// Asks now and then how the files still being read are getting on.
+    var loadTimer: Timer?
     /// The window the graph is drawn in, while it is up.
     var flowGraphPanel: NSPanel?
     /// The graph, while it is up.
@@ -438,19 +455,37 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         for tab in tabs where reloaded.contains(tab.id) {
             tab.info = (try? tab.document.info()) ?? tab.info
             tab.askedAboutDiskChange = false
+            control?.documentReloaded(tab.id, path: tab.path)
         }
         refresh()
     }
 
-    /// The engine did something a program outside drift asked of it,
-    /// to any document or none: every view takes in what its document
-    /// holds now, without being moved, and the title, the tabs, and
-    /// the status line are brought up to date.
-    public func engineWasAskedFromOutside() {
-        for views in paneViews.values {
-            for view in views.values { view.documentChangedInAnotherView() }
+    /// The engine did something a program outside drift asked of it
+    /// that may have changed what is shown: the views of what it may
+    /// have changed take in what their documents hold now, without
+    /// being moved, and the title, the tabs, and the status line are
+    /// brought up to date. A window that shows none of it does
+    /// nothing: a program that asks a hundred things a second of one
+    /// document costs the other windows nothing.
+    public func engineWasAskedFromOutside(_ changed: Control.Changed = .everything) {
+        let only: DocumentID?
+        switch changed {
+        case .everything:
+            only = nil
+        case let .document(id):
+            guard tabs.contains(where: { $0.id == id }) else { return }
+            only = id
+        case let .view(asked):
+            // A view of one of this window's documents: a tab's own,
+            // or a split's.
+            let shown = paneViews.values.lazy.flatMap(\.values).first { $0.document.view == asked }?.document.id
+            guard let id = shown ?? tabs.first(where: { $0.document.view == asked })?.id else { return }
+            only = id
         }
-        for tab in tabs { tab.info = (try? tab.document.info()) ?? tab.info }
+        for views in paneViews.values {
+            for (id, view) in views where only == nil || id == only { view.documentChangedInAnotherView() }
+        }
+        for tab in tabs where only == nil || tab.id == only { tab.info = (try? tab.document.info()) ?? tab.info }
         refresh()
     }
 
@@ -466,6 +501,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         loadProfile(tries: 100)
         // What changed may be what git would say has changed.
         refreshGit()
+        // And what flow found may no longer be what there is to find.
+        flowsMayHaveChanged()
     }
 
     /// Asks what kind of project the folder is, and asks again shortly
@@ -519,6 +556,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The document the last find was asked of: what the bar says is
     /// about that one.
     var foundIn: DocumentID?
+    /// The document Find in Selection was turned on in, while it is on.
+    var findKeptIn: DocumentID?
     /// Called when what is picked out in every document's text has
     /// changed, so that other windows can show it too.
     public var onHighlightChange: (() -> Void)?
@@ -536,6 +575,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Offers an update, at the left of the status line, while there is
     /// one. Hidden otherwise.
     let updateButton = NSButton(title: "", target: nil, action: nil)
+    /// How much of an update has come down, under the button's words.
+    let updateBar = UpdateProgressBar()
 
     /// What the update button says. Nil, the usual case, hides it.
     public var updateLabel: String? {
@@ -544,6 +585,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             updateButton.isHidden = updateLabel == nil
             styleUpdateButton()
         }
+    }
+
+    /// How much of an update has come down, in a thin bar under the
+    /// button's words. Nil, the usual case, hides it.
+    public var updateProgress: UpdateNotice.Progress? {
+        didSet { updateBar.progress = updateProgress }
     }
 
     /// The update button was pressed.
@@ -740,6 +787,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             pinBar.centerYAnchor.constraint(equalTo: status.centerYAnchor),
         ])
+        // Under the button, in the room below the status line: it
+        // takes none from the line.
+        updateBar.translatesAutoresizingMaskIntoConstraints = false
+        glass.addSubview(updateBar)
+        NSLayoutConstraint.activate([
+            updateBar.leadingAnchor.constraint(equalTo: updateButton.leadingAnchor),
+            updateBar.trailingAnchor.constraint(equalTo: updateButton.trailingAnchor),
+            updateBar.topAnchor.constraint(equalTo: updateButton.bottomAnchor),
+            updateBar.heightAnchor.constraint(equalToConstant: UpdateProgressBar.thickness),
+        ])
 
         super.init(window: window)
         TestWindows.keepOffScreen(window)
@@ -749,6 +806,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         adopt(editor)
         tabs[0].holder = editor
         paneViews[0] = [document.id: editor]
+        watchLoading()
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
         sidebarHandle.onBegin = { [weak self] in
             guard let self else { return }
@@ -938,6 +996,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         attachToServer(tab)
         trackForGit(tab.document)
         control?.documentOpened(tab.id, path: tab.path)
+        watchLoading()
         return tab
     }
 
@@ -1302,8 +1361,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return editors.count > 1
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
             return tabs.count > 1
+        case #selector(moveTabToNewWindow(_:)):
+            // The only tab has a window of its own already.
+            return tabs.count > 1 && !isTransient && !isQuickEdit
         case #selector(stopTask(_:)):
             return running[currentTab.id] != nil
+        case #selector(undoReplaceInFiles(_:)):
+            return search.canUndoReplace
         case #selector(toggleSidebar(_:)):
             // There is a side to show only on a folder, or while a
             // feature's panel is what it holds.
@@ -1343,7 +1407,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
         case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)),
-             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)):
+             #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),
+             #selector(markDefinitionAsFlowSource(_:)), #selector(markDefinitionAsFlowSink(_:)):
             // Flows are looked for in a folder, by its rules.
             return workspace != nil
         case #selector(stopLookingForFlows(_:)):
@@ -1401,7 +1466,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         control?.caretMoved(in: editorDocument.id, path: info.path, line: info.caret.line, column: info.caret.column)
         // Whichever file a pane shows now has its own steps marked.
         updateFlowMarks()
-        updateFeatureMarks()
+        updateFeatureMarks(knowing: info)
         // A file that was only being looked at, once typed in, is open
         // to stay.
         if info.dirty { currentTab.isPreview = false }
@@ -1420,6 +1485,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         reloadTabBar()
         updateBreadcrumbs(info)
         revealCurrent()
+        findFollowsDocument()
         updateFindLabel()
         onTabsChange?()
     }
@@ -1973,6 +2039,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let open = fileTree.tree.expandedPaths
         saved.treeOpen = open.isEmpty ? nil : open
         saved.sidebarWidth = treeWidth == Self.sidebarWidth ? nil : Double(treeWidth)
+        saved.search = search.saved
     }
 
     /// Puts the window, its tabs, its panes, and each pane's caret and
@@ -1981,6 +2048,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// one names as its own; `open` opens each of its other tabs, and
     /// answers nil for one that cannot be opened, which is left out.
     public func restore(_ saved: Session.Window, opening open: (Session.Tab) -> EditorDocument? = { _ in nil }) {
+        // A large file that comes back is still being read.
+        defer { watchLoading() }
         let frame = NSRect(x: saved.frame.x, y: saved.frame.y, width: saved.frame.width, height: saved.frame.height)
         // Only onto a screen that is still there.
         if saved.frame.isUsable, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
@@ -2021,6 +2090,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
         }
         restoreSide(saved.side)
+        restoreSearch(saved.search)
         if let kept = saved.jumps { jumps = kept.list }
 
         // The tree as it was: its folders open, and as wide.
@@ -2153,7 +2223,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tab.askedAboutDiskChange = false
             tab.info = try? tab.document.info()
             control?.documentSaved(tab.id, path: tab.path)
+            flowsMayHaveChanged()
             refresh()
+            // What a search listed in this file may not be there now.
+            search.checkStale()
             return true
         } catch {
             show(error, doing: "save")
@@ -2174,6 +2247,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         do {
             try editorDocument.reload()
             currentTab.askedAboutDiskChange = false
+            control?.documentReloaded(editorDocument.id, path: currentTab.path)
             for pane in editors where pane !== editor && pane.document.id == editorDocument.id {
                 pane.documentChangedInAnotherView()
             }
@@ -2230,6 +2304,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         stopHearingServers()
         stopHearingGit()
         stopFlows()
+        stopWatchingLoading()
         if let statusRoomObserver { NotificationCenter.default.removeObserver(statusRoomObserver) }
         statusRoomObserver = nil
         navigationTimer?.invalidate()
@@ -2253,6 +2328,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What was done to the repository while the window was away:
         // in a terminal, as like as not.
         refreshGit()
+        search.checkStale()
         guard let info = try? editorDocument.info(), info.disk == "changed" else { return }
         if !info.dirty {
             // Nothing of ours to lose: just show what is on disk now.

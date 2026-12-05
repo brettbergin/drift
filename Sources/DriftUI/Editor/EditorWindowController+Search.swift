@@ -26,6 +26,34 @@ extension EditorWindowController {
             // The search has nothing to pick out now; the find bar may.
             self?.restoreHighlight()
         }
+        search.onUndone = { [weak self] reloaded in
+            self?.documentsWereReloaded(reloaded)
+            self?.reloadFolder()
+            self?.restoreHighlight()
+        }
+    }
+
+    /// What has been looked for before, by the find bars and the
+    /// search panels: this window's own, until it is given the app's.
+    public var histories: SearchHistories {
+        get { search.histories }
+        set { search.histories = newValue }
+    }
+
+    /// Undo Replace in Files: puts back what the last Replace All in
+    /// this window's folder wrote.
+    @objc public func undoReplaceInFiles(_: Any?) {
+        search.undoReplace()
+    }
+
+    /// Puts in the search panel what a saved session says it was
+    /// asking for and, if the panel is what is down the side, looks
+    /// for it again. Otherwise it is looked for when the panel is next
+    /// shown.
+    func restoreSearch(_ saved: Session.Search?) {
+        guard workspace != nil, let saved else { return }
+        search.restore(saved)
+        if showsSearch { search.startWhenGathered() }
     }
 
     /// Shows the search panel where the folder's tree was, with the

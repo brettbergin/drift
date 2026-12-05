@@ -18,7 +18,11 @@ The Flow menu (docs/keys.md has every command):
 - **Find Flows** looks through the folder and lists what it finds
   down the side. One path is open at a time, its steps under it:
   source at the top, sink at the bottom, each with how it was worked
-  out and its line of code.
+  out and its line of code. Once a folder has been looked through,
+  it is looked through again by itself when a file under it changes
+  or is saved: a second after the last change, once for however much
+  changes together, so what is listed is as the folder is. The path
+  that is open stays open.
 - **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
   path. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to
@@ -26,9 +30,21 @@ The Flow menu (docs/keys.md has every command):
 - **Show Flow Graph** draws every path: a box for each function, the
   ones that hold a source along the top. A line is a call, a dashed
   line what is handed back, a dotted line a function written inside
-  another. Choosing a box goes to its function.
+  another. The path the list is on is picked out and the rest
+  dimmed, and the step the list is at is in the caret's color: a box
+  for a source or a sink, a line for a hop. Choosing a box goes to
+  its function; choosing a line selects the hop that makes it and
+  shows its line in the editor; the arrows step along the path.
 - **Mark as a Source**, **Mark as a Sink** take the name at the
-  caret. **What Flow Looks For** lists the rules in force.
+  caret, wherever it is defined. **Mark This Definition as a Source**
+  and **as a Sink** ask for a mark of the one thing of that name the
+  folder's index says is meant, and say whether that is what was
+  made (see below). **Remove a Mark** lists what is marked and takes
+  one back.
+- **What Flow Looks For** lists the rules in force, and over them
+  the rules that are switched off. Choosing a rule switches it off,
+  or on, by its name: in every language that has a rule of that
+  name.
 - **Write Out as a Report**, **Write Out as SARIF** open what was
   found as a document, to be saved wherever it is wanted.
 
@@ -107,7 +123,14 @@ path's trust is its hops' multiplied.
 | `limit`     | 500   | Paths kept in all                                      |
 
 A look that stops at a bound says so (`truncated`). A file over 2 MB
-is not read.
+is not read. A script with no ending to its name is read by what its
+first line says runs it (`#!/usr/bin/env python3`).
+
+What a look finds in each file is kept for the look after it: a file
+whose text is as it was is not parsed again, and everything is read
+again when the rules change. Files are read on up to eight threads.
+`make bench` holds a look to limits over twelve thousand made-up
+files: 4 s for the first, 1.2 s for one after it.
 
 ## A pack's catalog: flow.toml
 
@@ -202,12 +225,29 @@ place only where the look works out that the call is to that function
 (by a server, by import, or by name). The mark of the name alone, and
 marks at other definitions, are rules of their own.
 
+The editor changes the file in two more ways, as text, and likewise
+leaves the rest as it is written, comments and all (`FlowRules` in
+`Sources/DriftCore/FlowRules.swift`). Taking a mark back takes out
+the rule that marking made, which it knows by its `kind = "marked"`,
+with the blank line that set it off. Switching a rule off puts its
+name in `disable`, after the last name there and laid out as they
+are, and switching it on takes it out; a file with no `disable` is
+given one above its first rule. A `disable` that is not a list of
+names is not written over.
+
+Mark This Definition asks for such a mark with `flow.mark`'s
+`defined`, and says "the one in store/db.py" when the answer has
+`defined: true`. Only an engine that does not answer so has marked
+the name, and then the editor says that instead. Remove a Mark lists
+a mark of one definition with where it is, and takes its rule out
+with the line that ties it there.
+
 ## Commands
 
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
 | `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
-| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, paths, truncated, problems}`: `paths` is empty until it is done |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
 | `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |
@@ -281,14 +321,18 @@ functions the server named).
   as its code flow and a rule for each kind of sink (`flow/sql`).
   Lines and columns count from 1 there, and columns are said to be
   UTF-16 units. Paths are relative to the folder, which is given as
-  `SRCROOT`. It has not been checked against the SARIF schema by a
-  validator.
+  `SRCROOT`. A test holds it to the SARIF 2.1.0 schema as OASIS
+  publishes it (`engine/crates/drift-flow/tests/schemas`).
 
 ## What it does not do
 
 - It does not follow values, so it cannot tell a checked value from
   an unchecked one. There is no catalog of sanitizers.
-- It does not ask a language server who calls whom.
-- It does not read imports: a name is matched wherever it is defined.
+- It does not ask a language server who calls whom itself: it takes
+  what it is handed (`calls`).
+- It does not follow `export ... from`, a class that is imported and
+  then called on (`User.create()`), or a module found through a path
+  the program sets up as it runs (`sys.path`, a bundler's aliases):
+  those calls are matched by name.
 - It does not follow data through a variable at the top of a file, a
   field of an object, or a callback handed to another function.

@@ -158,6 +158,15 @@ public final class FlowListView: NSView {
         return true
     }
 
+    /// Goes straight to step `step` of path `path`, opening the path
+    /// if it is closed, and shows the step. Whether there is one.
+    @discardableResult
+    func go(path: Int, step: Int) -> Bool {
+        guard flows.select(path: path, step: step) else { return false }
+        selectionMoved()
+        return true
+    }
+
     /// Opens the selected path, or closes it. Nothing on a step.
     func toggleSelected() {
         flows.toggle()

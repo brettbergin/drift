@@ -236,6 +236,27 @@ public struct FlowList: Equatable, Sendable {
         return steps.indices.contains(step) ? steps[step] : nil
     }
 
+    /// The path the selection is in: the one whose row it is on, or
+    /// whose step. Nil if there are no rows.
+    public var current: Int? {
+        switch selected {
+        case let .path(path): path
+        case let .step(path, _): path
+        case nil: nil
+        }
+    }
+
+    /// Goes straight to step `step` of path `path`, opening the path
+    /// if it is closed. Whether there is such a step: nothing moves
+    /// if there is not.
+    @discardableResult
+    public mutating func select(path: Int, step: Int) -> Bool {
+        guard paths.indices.contains(path), paths[path].steps.indices.contains(step) else { return false }
+        open = path
+        go(to: .step(path: path, step: step))
+        return true
+    }
+
     /// Puts the selection on `row`, if it is one of the rows.
     private mutating func go(to row: Row) {
         if let index = rows.firstIndex(of: row) { selection = index }
@@ -306,6 +327,62 @@ public struct FlowList: Equatable, Sendable {
     }
 }
 
+/// When what flow found is to be looked for again by itself, the
+/// folder having changed: a moment after the last change, so that
+/// however much changes together is looked for once; never while a
+/// look is under way; and not put off for ever by a folder that does
+/// not stop changing. It keeps no clock: it is told when things
+/// happen, and asked whether it is time.
+public struct FlowRefresh: Equatable, Sendable {
+    /// How long the folder is to have been left alone before it is
+    /// looked through again, in seconds.
+    public var quiet: TimeInterval
+    /// The longest a change waits to be looked for, however the folder
+    /// goes on changing.
+    public var longest: TimeInterval
+    /// When the first change that has not been looked for came, and
+    /// the last.
+    private var first: Date?
+    private var last: Date?
+
+    public init(quiet: TimeInterval = 1, longest: TimeInterval = 10) {
+        self.quiet = quiet
+        self.longest = longest
+    }
+
+    /// Whether something has changed that has not been looked for.
+    public var isWaiting: Bool { first != nil }
+
+    /// When a look is due. Nil if nothing is waiting.
+    public var due: Date? {
+        guard let first, let last else { return nil }
+        return min(last.addingTimeInterval(quiet), first.addingTimeInterval(longest))
+    }
+
+    /// Something under the folder changed, at `now`.
+    public mutating func changed(at now: Date) {
+        if first == nil { first = now }
+        last = now
+    }
+
+    /// Whether to look now, `looking` being whether a look is under
+    /// way: if so, what was waiting has been taken. A look that is
+    /// under way may have read a file before it changed, so what is
+    /// waiting stays waiting until that look is over.
+    public mutating func take(at now: Date, looking: Bool) -> Bool {
+        guard let due, !looking, now >= due else { return false }
+        forget()
+        return true
+    }
+
+    /// A look has been started some other way: it reads the folder as
+    /// it is, so nothing is waiting.
+    public mutating func forget() {
+        first = nil
+        last = nil
+    }
+}
+
 // MARK: Asking the engine
 
 extension Flow {
@@ -362,7 +439,7 @@ extension Flow {
     }
 
     /// What a name is marked as.
-    public enum Mark: String, Encodable, Sendable {
+    public enum Mark: String, Codable, Sendable {
         case source
         case sink
     }
@@ -388,7 +465,28 @@ extension Flow {
     /// What is looked for in a folder.
     public struct Catalog: Decodable, Equatable, Sendable {
         public var languages: [Language]
+        /// The rules the folder switches off, each with what it is.
+        /// Nil from an engine that does not say.
+        public var disabled: [Disabled]?
         public var problems: [String]
+    }
+
+    /// A rule the folder switches off: what it is called, the language
+    /// it is of, its kind, and whether it is of sources or of sinks.
+    public struct Disabled: Decodable, Equatable, Sendable {
+        public var name: String
+        public var language: String
+        public var kind: String
+        public var framework: String?
+        public var `as`: Mark
+
+        public init(name: String, language: String, kind: String, framework: String?, as what: Mark) {
+            self.name = name
+            self.language = language
+            self.kind = kind
+            self.framework = framework
+            self.as = what
+        }
     }
 
     /// What marking a name did: the file the rule is in, and whether
@@ -396,6 +494,25 @@ extension Flow {
     public struct Marked: Decodable, Equatable, Sendable {
         public var path: String
         public var changed: Bool
+        /// Whether the mark is of the one definition that was asked
+        /// for. An engine that marks names does not say, and its mark
+        /// is of the name wherever it is defined.
+        public var defined: Bool?
+
+        /// Whether the mark is of one definition, not of a name.
+        public var ofDefinition: Bool { defined == true }
+    }
+
+    /// Where the one thing of a name is defined: its file, from the
+    /// folder's root, and its line, counted from 0.
+    public struct Definition: Encodable, Equatable, Sendable {
+        public var file: String
+        public var line: UInt64
+
+        public init(file: String, line: UInt64) {
+            self.file = file
+            self.line = line
+        }
     }
 }
 
@@ -481,14 +598,69 @@ extension Workspace {
 
     /// Adds to the folder's own rules one that makes calls of `name`
     /// sources, or sinks.
+    ///
+    /// With `definition`, the mark asked for is of the one thing of
+    /// that name that is defined there, and not of every other of its
+    /// name. Whether that is what was made is in the answer
+    /// (`ofDefinition`): an engine that tells calls apart by name
+    /// alone marks the name, and says nothing of the definition.
     @discardableResult
-    public func markForFlow(_ name: String, as what: Flow.Mark) throws(EngineError) -> Flow.Marked {
+    public func markForFlow(
+        _ name: String, definedAt definition: Flow.Definition? = nil, as what: Flow.Mark
+    ) throws(EngineError) -> Flow.Marked {
         struct Arguments: Encodable {
             var workspace: UInt64
             var name: String
             var `as`: Flow.Mark
+            var defined: Flow.Definition?
         }
-        return try session.run(.flowMark, Arguments(workspace: id, name: name, as: what))
+        return try session.run(.flowMark, Arguments(workspace: id, name: name, as: what, defined: definition))
+    }
+
+    /// The folder's own rules as they are written. Empty for a folder
+    /// that has none.
+    public func flowRules() -> String {
+        (try? String(contentsOfFile: path(of: FlowRules.file), encoding: .utf8)) ?? ""
+    }
+
+    /// The names that are marked in the folder's own rules.
+    public func flowMarks() -> [FlowRules.Mark] {
+        FlowRules.marks(in: flowRules())
+    }
+
+    /// The names of the rules the folder's own rules switch off.
+    public func flowRulesOff() -> [String] {
+        FlowRules.disabled(in: flowRules())
+    }
+
+    /// Writes the folder's own rules, making the folder they are kept
+    /// in if it is not there.
+    private func writeFlowRules(_ text: String) throws {
+        let url = URL(fileURLWithPath: path(of: FlowRules.file))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url, options: .atomic)
+    }
+
+    /// Takes a mark back: its rule out of the folder's own rules, the
+    /// rest of the file as it is written. Whether there was such a
+    /// mark.
+    @discardableResult
+    public func removeFlowMark(_ mark: FlowRules.Mark) throws -> Bool {
+        guard let without = FlowRules.removing(mark, from: flowRules()) else { return false }
+        try writeFlowRules(without)
+        return true
+    }
+
+    /// Switches the rule called `rule` off, or on, in the folder's own
+    /// rules: a pack's rule or one of the folder's, in every language
+    /// that has one of that name. Whether the file changed.
+    @discardableResult
+    public func setFlowRule(_ rule: String, off: Bool) throws -> Bool {
+        let before = flowRules()
+        let after = try FlowRules.setting(rule, off: off, in: before)
+        guard after != before else { return false }
+        try writeFlowRules(after)
+        return true
     }
 
     /// What is looked for in the folder: each language's sources and

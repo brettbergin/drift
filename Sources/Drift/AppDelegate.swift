@@ -35,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// when this run must not touch it (the smoke check).
     private var recentStore: RecentStore?
     private var recentItems = RecentItems()
+    /// What has been looked for, in every window's find bar and search
+    /// panel; kept with the session.
+    private let searchHistories = SearchHistories()
     /// The look every window uses: the Ghostty config's, at the font
     /// size chosen with View > Increase and Decrease Font Size.
     private var theme = EditorTheme.standard
@@ -203,6 +206,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         let session = store?.load()?.restorable { name in store?.hasDraft(named: name) ?? false }
         // Before the windows, so each has its chips from the start.
         if let session, let engine = self.session { session.restorePins(in: engine) }
+        if let history = session?.history {
+            searchHistories.find = SearchHistory(history.find)
+            searchHistories.search = SearchHistory(history.search)
+        }
+        searchHistories.onChange = { [weak self] in self?.scheduleSessionSave() }
         for saved in session?.windows ?? [] {
             var controller: EditorWindowController?
             if let path = saved.path {
@@ -366,6 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         if settings.controlSocket != before.controlSocket {
             useControlSocket()
         }
+        control?.requiresToken = settings.controlRequiresToken
         if settings.usesGit != before.usesGit {
             for editor in editors { editor.usesGit = usesGit && settings.usesGit }
         }
@@ -396,12 +405,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 return inOrder.map { $0.described(front: $0 === front) }
             }
             shell.open = { [weak self] path in self?.openFromOutside(path) ?? false }
-            shell.engineAsked = { [weak self] in
-                for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside() }
+            shell.engineAsked = { [weak self] changed in
+                for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside(changed) }
             }
             shell.key = { [weak self] id in self?.keymap?.key(for: id)?.description }
             do {
                 let server = try ControlServer(path: Control.socketPath(), session: session, shell: shell)
+                server.requiresToken = settings.controlRequiresToken
                 server.features.onChange = { [weak self] in self?.featuresChanged() }
                 control = server
                 let menu = FeaturesMenu(server: server)
@@ -440,7 +450,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         sayFeatureProblems(found.problems)
         var environment = ProcessInfo.processInfo.environment
         if let toolFolders { environment["PATH"] = toolFolders.joined(separator: ":") }
-        let runner = FeatureRunner(programs: found.programs, socket: control.path, environment: environment)
+        // Each is given a token of its own, by which drift knows it
+        // when it connects, and what its feature.toml allows it.
+        let programs = found.programs.map { program -> FeatureProgram in
+            var known = program
+            let token = Control.newToken()
+            known.token = token
+            control.admit(token: token, as: Control.Identity(name: program.name, permissions: program.permissions))
+            return known
+        }
+        let runner = FeatureRunner(programs: programs, socket: control.path, environment: environment)
         runner.onFailure = { [weak self] name, why in
             MainActor.assumeIsolated { self?.featureDidNotStart(name, why) }
         }
@@ -614,7 +633,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         updates.asksByItself = settings.checksForUpdates
         updates.onChange = { [weak self] in
             guard let self else { return }
-            for editor in editors { editor.updateLabel = self.updates?.notice?.label }
+            let notice = self.updates?.notice
+            for editor in editors {
+                editor.updateLabel = notice?.label
+                editor.updateProgress = notice?.progress
+            }
         }
         self.updates = updates
         updates.start()
@@ -978,6 +1001,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
+        controller.histories = searchHistories
         // What one window picks out in the text, or pins, every window
         // on the same engine shows.
         controller.onHighlightChange = { [weak self, weak controller] in
@@ -1000,6 +1024,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         controller.windowOnFolder = { [weak self, weak controller] path in
             self?.editors.first { $0 !== controller && !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
         }
+        // A tab taken out to a window of its own gets one as any other
+        // is made, so the session keeps it.
+        controller.newWindow = { [weak self] document in self?.show(document) }
         // A file one window renamed or moved may be a tab of another.
         controller.treeFiles.onMoved = { [weak self, weak controller] documents in
             for other in self?.editors ?? [] where other !== controller {
@@ -1008,6 +1035,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label
+        controller.updateProgress = updates?.notice?.progress
         controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }
         if let front = editors.last?.window {
             // Each new window steps down and right from the last.

@@ -30,6 +30,16 @@ public final class UpdateModel {
     /// Called whenever `state` changes.
     public var onChange: ((State) -> Void)?
 
+    /// How much of the release being installed has come down. Nil
+    /// unless one is being installed; of unknown length until the
+    /// transport says otherwise.
+    public private(set) var download: UpdateProgress?
+
+    /// Called while a release comes down, each time what a person
+    /// would see of `download` changes: once a percent, not once a
+    /// packet. That an install began or ended is `onChange`'s to say.
+    public var onProgress: ((UpdateProgress?) -> Void)?
+
     public let installed: SemanticVersion
     private let publicKey: String
     private let client: UpdateClient
@@ -96,19 +106,43 @@ public final class UpdateModel {
     public func install() async {
         guard case let .available(offer) = state else { return }
         let version = offer.manifest.version
+        download = UpdateProgress(received: 0, expected: nil)
         state = .installing(version)
         installing = offer
         do throws(UpdateError) {
             try await fetchAndHandOver(offer)
         } catch {
             installing = nil
+            download = nil
             state = .failed(error.message)
         }
     }
 
+    /// Takes what the transport says of the download, and tells
+    /// `onProgress` if it shows.
+    private func downloaded(_ progress: UpdateProgress) {
+        let was = download
+        download = progress
+        if was?.percent != progress.percent { onProgress?(progress) }
+    }
+
     private func fetchAndHandOver(_ offer: UpdateOffer) async throws(UpdateError) {
         let version = offer.manifest.version
-        let archive = try await client.archive(of: offer)
+        // What the transport says, off the main thread, is taken here
+        // in the order it was said, and all of it before going on.
+        let (reports, said) = AsyncStream<UpdateProgress>.makeStream()
+        let taken = Task { [weak self] in
+            for await report in reports { self?.downloaded(report) }
+        }
+        let fetched: Result<Data, UpdateError>
+        do throws(UpdateError) {
+            fetched = .success(try await client.archive(of: offer) { said.yield($0) })
+        } catch {
+            fetched = .failure(error)
+        }
+        said.finish()
+        await taken.value
+        let archive = try fetched.get()
         // Nothing is unpacked before this passes.
         guard UpdateSignature.isValid(archive: archive, signatureBase64: offer.manifest.signature, publicKeyBase64: publicKey) else {
             throw .badSignature
@@ -130,6 +164,7 @@ public final class UpdateModel {
     public func installWasCalledOff() {
         guard case .installing = state, let offer = installing else { return }
         installing = nil
+        download = nil
         state = .available(offer)
     }
 }

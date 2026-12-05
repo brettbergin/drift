@@ -5,7 +5,10 @@
 //!   once; `flow.poll` says how it is getting on, and hands over what
 //!   was found once it is done. A folder has one look at a time:
 //!   starting another calls off the one before. Text that is open and
-//!   not saved is read as it is, not as it is on disk.
+//!   not saved is read as it is, not as it is on disk. A file whose
+//!   text is as it was the look before is not read through again, and
+//!   a script with no ending to its name is read by what its first
+//!   line says runs it.
 //! - `flow.export` writes what a look found as Markdown or as SARIF.
 //! - A folder's own rules are in `.drift/flow.toml`, read over the
 //!   packs' each time a look starts. `flow.mark` adds a rule to it,
@@ -31,7 +34,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Bounds, Catalogs, Defined, File, Found, Known, Project, Readers, Rule, Spot, markdown,
+    Bounds, Catalogs, Defined, File, Found, Kept, Known, Project, Readers, Rule, Spot, markdown,
     paths_with, sarif, shown,
 };
 use drift_syntax::{Languages, Packs};
@@ -58,6 +61,9 @@ struct Progress {
     /// How many files it has to read, and how many it has.
     files: usize,
     read: usize,
+    /// How many of them it read through: the rest were as they were
+    /// the look before.
+    parsed: usize,
     done: bool,
     cancelled: bool,
     found: Found,
@@ -84,6 +90,10 @@ impl Shared {
         self.done.notify_all();
     }
 }
+
+/// What a look through a folder found in each of its files, for the
+/// look after it.
+pub(crate) type KeptFiles = Arc<Mutex<Kept>>;
 
 /// A look through a folder, under way or over.
 pub(crate) struct Look {
@@ -117,7 +127,13 @@ fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>) {
 
 /// Reads `files`, which are paths from `root`, and finds the paths
 /// through them. `unsaved` is the text of those that are open in an
-/// editor and not saved.
+/// editor and not saved, and `kept` what the look before found in
+/// each file.
+///
+/// A file is read if its language has a catalog: by its name, or, for
+/// a script with no ending to its name, by what its first line says
+/// runs it.
+#[allow(clippy::too_many_arguments)]
 fn look(
     root: &Path,
     files: &[String],
@@ -125,6 +141,7 @@ fn look(
     unsaved: &HashMap<String, String>,
     bounds: &Bounds,
     known: &[Known],
+    kept: &Mutex<Kept>,
     shared: &Shared,
 ) {
     let mut languages = Languages::new(packs);
@@ -136,30 +153,35 @@ fn look(
             .cloned()
             .or_else(|| fs::read_to_string(root.join(path)).ok())
     };
-    let wanted: Vec<&String> = files
+    let wanted: Vec<(String, String)> = files
         .iter()
-        .filter(|path| {
-            readers.reads_file(&languages, path, || match unsaved.get(path.as_str()) {
-                Some(text) => Some(text.clone()),
-                None => drift_syntax::read_start(&root.join(path)),
-            })
+        .filter_map(|path| {
+            let language =
+                readers.language_of(&languages, path, || match unsaved.get(path.as_str()) {
+                    Some(text) => Some(text.clone()),
+                    None => drift_syntax::read_start(&root.join(path)),
+                })?;
+            Some((path.clone(), language))
         })
         .collect();
     shared.change(|progress| progress.files = wanted.len());
-    let mut read: Vec<File> = Vec::new();
-    for path in wanted {
-        if shared.cancelled.load(Ordering::Relaxed) {
-            shared.finish(|progress| progress.cancelled = true);
-            return;
-        }
-        if let Some(text) = text_of(path)
-            && let Some(file) = readers.read(&mut languages, path, &text)
-        {
-            read.push(file);
-        }
-        shared.change(|progress| progress.read += 1);
+    let read = {
+        // One look at a time reads a folder: a look that was called
+        // off stops at its next file, and this one waits that long.
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        readers.read_all(&mut languages, &wanted, &text_of, &mut kept, &|| {
+            shared.change(|progress| progress.read += 1);
+            !shared.cancelled.load(Ordering::Relaxed)
+        })
+    };
+    if read.stopped || shared.cancelled.load(Ordering::Relaxed) {
+        shared.finish(|progress| progress.cancelled = true);
+        return;
     }
-    let mut found = paths_with(&read, bounds, known);
+    shared.change(|progress| progress.parsed = read.parsed);
+    // What is kept stays as it is: the search has its own of each.
+    let files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
+    let mut found = paths_with(&files, bounds, known);
     // The line of each hop, from the few files the paths go through.
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     found.show(|file, line| {
@@ -295,6 +317,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             to: call.to.map(|to| to.spot(&root)),
         })
         .collect();
+    let kept = engine.flow_kept.entry(workspace).or_default().clone();
     let shared = Arc::new(Shared {
         cancelled: AtomicBool::new(false),
         progress: Mutex::new(Progress::default()),
@@ -304,7 +327,9 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let spawned = thread::Builder::new()
         .name("drift-flow".to_owned())
         .spawn(move || {
-            look(&from, &files, packs, &unsaved, &bounds, &known, &running);
+            look(
+                &from, &files, packs, &unsaved, &bounds, &known, &kept, &running,
+            );
         });
     if spawned.is_err() {
         // No thread to be had: a look that found nothing, and says so.
@@ -336,6 +361,7 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "cancelled": progress.cancelled,
         "files": progress.files,
         "read": progress.read,
+        "parsed": progress.parsed,
         "paths": progress.found.paths,
         "truncated": progress.found.truncated,
         "problems": progress.problems,

@@ -191,6 +191,8 @@ public struct Session: Codable, Equatable, Sendable {
         public var side: Side?
         /// Where Back and Forward went.
         public var jumps: Jumps?
+        /// What its search panel was asking for; nil for nothing.
+        public var search: Search?
 
         public init(
             path: String, frame: Frame, caret: TextPosition, scroll: Point, split: Split? = nil, wrap: Bool = false
@@ -247,6 +249,7 @@ public struct Session: Codable, Equatable, Sendable {
             case jumps
             case treeOpen
             case sidebarWidth
+            case search
         }
 
         public init(from decoder: any Decoder) throws {
@@ -310,6 +313,8 @@ public struct Session: Codable, Equatable, Sendable {
             treeOpen = ((try? container.decodeIfPresent([String].self, forKey: .treeOpen)) ?? nil)?
                 .filter(Self.isInsideFolder)
             sidebarWidth = ((try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? nil)
+            // Only a window on a folder has a search panel to ask.
+            search = folder == nil ? nil : (try? container.decodeIfPresent(Search.self, forKey: .search)) ?? nil
         }
 
         /// Whether `path` names something inside a folder, by its path
@@ -326,10 +331,14 @@ public struct Session: Codable, Equatable, Sendable {
     public var windows: [Window]
     /// What was pinned, in the order of the pins' slots.
     public var pins: [Pinned] = []
+    /// What had been looked for, by the find bars and the search
+    /// panels.
+    public var history = History()
 
-    public init(windows: [Window], pins: [Pinned] = []) {
+    public init(windows: [Window], pins: [Pinned] = [], history: History = History()) {
         self.windows = windows
         self.pins = pins
+        self.history = history
     }
 
     /// The part of this session that can be brought back now: windows on
@@ -381,7 +390,10 @@ public struct Session: Codable, Equatable, Sendable {
         return Session(windows: windows.compactMap { saved in
             var window = saved
             if let folder = window.folder, !isFolder(folder) { window.folder = nil }
-            if window.folder == nil { window.side = nil }
+            if window.folder == nil {
+                window.side = nil
+                window.search = nil
+            }
             window.jumps = window.jumps?.forgetting { !isFile($0.path) }
             // The folders still there in the tree of one that still is,
             // and a width that can be used.
@@ -472,17 +484,21 @@ public struct SessionStore: Sendable {
         var windows: [Session.Window]
         /// Nil in a file from before pins were kept.
         var pins: [Session.Pinned]?
+        /// Nil in a file from before what was looked for was kept.
+        var history: Session.History?
 
-        init(version: Int, windows: [Session.Window], pins: [Session.Pinned]) {
+        init(version: Int, windows: [Session.Window], pins: [Session.Pinned], history: Session.History) {
             self.version = version
             self.windows = windows
             self.pins = pins.isEmpty ? nil : pins
+            self.history = history.isEmpty ? nil : history
         }
 
         private enum CodingKeys: String, CodingKey {
             case version
             case windows
             case pins
+            case history
         }
 
         init(from decoder: any Decoder) throws {
@@ -491,6 +507,8 @@ public struct SessionStore: Sendable {
             windows = try container.decode([Session.Window].self, forKey: .windows)
             // Pins that cannot be read cost the pins, not the session.
             pins = (try? container.decodeIfPresent([Session.Pinned].self, forKey: .pins)) ?? nil
+            // And so with what was looked for.
+            history = (try? container.decodeIfPresent(Session.History.self, forKey: .history)) ?? nil
         }
     }
 
@@ -516,7 +534,7 @@ public struct SessionStore: Sendable {
               let stored = try? JSONDecoder().decode(Stored.self, from: data),
               stored.version == Stored.currentVersion
         else { return nil }
-        return Session(windows: stored.windows, pins: stored.pins ?? [])
+        return Session(windows: stored.windows, pins: stored.pins ?? [], history: stored.history ?? Session.History())
     }
 
     // MARK: Drafts
@@ -589,7 +607,9 @@ public struct SessionStore: Sendable {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(Stored(version: Stored.currentVersion, windows: session.windows, pins: session.pins))
+        let data = try encoder.encode(Stored(
+            version: Stored.currentVersion, windows: session.windows, pins: session.pins, history: session.history
+        ))
         try data.write(to: file, options: .atomic)
     }
 }

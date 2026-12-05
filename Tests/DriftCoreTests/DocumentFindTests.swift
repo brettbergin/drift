@@ -1,3 +1,4 @@
+import CDrift
 import Foundation
 import Testing
 @testable import DriftCore
@@ -75,13 +76,18 @@ struct DocumentFindTests {
         #expect(try document.info().selection == TextRange(start: 8, end: 11))
         find.next(in: document)
         #expect(find.label == "1 of 1", "and round to it again")
-        // Picked out in what is kept only.
-        let marked = (0..<3).map { line in
-            document.session.withViewport(view: document.view, scope: 5, firstLine: UInt64(line), count: 1) { viewport in
-                Int(viewport.lines[0].mark_count)
-            } ?? -1
+        // Picked out in what is kept only. What is kept is marked
+        // too, in a kind of its own, which is not what is counted here.
+        func marks(of kind: Int32) -> [Int] {
+            (0..<3).map { line in
+                document.session.withViewport(view: document.view, scope: 5, firstLine: UInt64(line), count: 1) { viewport in
+                    let line = viewport.lines[0]
+                    return UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count)).count { Int32($0.kind) == kind }
+                } ?? -1
+            }
         }
-        #expect(marked == [0, 1, 0])
+        #expect(marks(of: DRIFT_MARK_FOUND) == [0, 1, 0])
+        #expect(marks(of: DRIFT_MARK_KEPT) == [0, 1, 0])
         find.replacement = "1"
         find.replaceAll(in: document)
         #expect(try text(document) == "one two\n1 two\none two\n")

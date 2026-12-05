@@ -64,6 +64,11 @@ pub struct Query {
     pub unsaved: HashMap<String, String>,
     /// The most matches to find. 0 is the usual limit.
     pub limit: usize,
+    /// In a replace, what is left as it is, by its file's path from
+    /// the root: the whole file, for None, or the matches that start
+    /// at these places, each a line counted from 0 and where on it in
+    /// UTF-16 units, as a [`Hit`] says where it is.
+    pub left_out: HashMap<String, Option<Vec<(usize, usize)>>>,
 }
 
 /// One match.
@@ -125,6 +130,33 @@ fn digest(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// A stamp of the file at `path`, from `root`: if it is in `unsaved`
+/// (text not saved, by path from the root), a digest of that text;
+/// otherwise its length and when it was last changed on disk, or that
+/// it is gone. Never 0, which stands for a file not searched.
+fn stamp(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    match unsaved.get(path) {
+        Some(text) => {
+            hasher.write_u8(1);
+            hasher.write(text.as_bytes());
+        }
+        None => match fs::metadata(root.join(path)) {
+            Ok(meta) => {
+                hasher.write_u8(2);
+                hasher.write_u64(meta.len());
+                if let Ok(when) = meta.modified()
+                    && let Ok(since) = when.duration_since(std::time::UNIX_EPOCH)
+                {
+                    hasher.write_u128(since.as_nanos());
+                }
+            }
+            Err(_) => hasher.write_u8(3),
+        },
+    }
+    hasher.finish().max(1)
+}
+
 /// How the pattern is looked for.
 enum Matcher {
     /// Plain text, case and all.
@@ -154,6 +186,8 @@ pub(crate) struct Plan {
     only: Option<Override>,
     unsaved: HashMap<String, String>,
     limit: usize,
+    /// What a replace leaves as it is ([`Query::left_out`]).
+    left_out: HashMap<String, Option<Vec<(usize, usize)>>>,
 }
 
 /// Part of a word, for telling a whole word from a piece of one.
@@ -431,6 +465,7 @@ impl Plan {
                 .map(|replacement| (replacement.into_bytes(), query.regex)),
             only,
             unsaved: query.unsaved,
+            left_out: query.left_out,
             limit: if query.limit == 0 {
                 USUAL_LIMIT
             } else {
@@ -457,15 +492,31 @@ impl Plan {
         Some(String::from_utf8_lossy(&becomes).into_owned())
     }
 
-    /// `text`, a file's bytes, with every match replaced, and how many
-    /// there were. None if there were none, or no replacement was asked
-    /// for.
-    fn rewritten(&self, text: &[u8]) -> Option<(Vec<u8>, usize)> {
+    /// `text` with every match replaced, and how many there were; but
+    /// not the matches that start at one of the places in `left_out`,
+    /// which stay as they are. None if nothing was replaced.
+    fn rewritten(&self, text: &[u8], left_out: &[(usize, usize)]) -> Option<(Vec<u8>, usize)> {
         let (replacement, expands) = self.replacement.as_ref()?;
         let mut becomes = Vec::with_capacity(text.len());
         let (mut copied_to, mut count) = (0, 0);
+        // As `hits` counts them: the line the last match was on, where
+        // it starts, and how far the lines have been counted. Only a
+        // file with something left out pays for the counting.
+        let (mut line, mut line_start, mut counted_to) = (0_usize, 0_usize, 0_usize);
         while let Some((start, end)) = self.pattern.next(text, copied_to) {
             becomes.extend_from_slice(&text[copied_to..start]);
+            copied_to = end;
+            if !left_out.is_empty() {
+                for newline in memchr::memchr_iter(b'\n', &text[counted_to..start]) {
+                    line += 1;
+                    line_start = counted_to + newline + 1;
+                }
+                counted_to = start;
+                if left_out.contains(&(line, units(&text[line_start..start]))) {
+                    becomes.extend_from_slice(&text[start..end]);
+                    continue;
+                }
+            }
             self.pattern.replace(
                 text,
                 start,
@@ -474,7 +525,6 @@ impl Plan {
                 *expands,
                 &mut becomes,
             );
-            copied_to = end;
             count += 1;
         }
         becomes.extend_from_slice(&text[copied_to..]);
@@ -556,6 +606,13 @@ impl Plan {
         found
     }
 
+    /// A stamp of the file at `path`, from `root`, as it is to be
+    /// searched: a digest of its text if it is in `unsaved`, else its
+    /// length and when it was last changed on disk.
+    fn stamp(&self, root: &Path, path: &str) -> u64 {
+        stamp(root, path, &self.unsaved)
+    }
+
     /// The matches in the file at `path`, from `root`. None if it has
     /// none, is not text, or cannot be read.
     /// With them, a digest of the text they were found in.
@@ -596,6 +653,10 @@ struct State {
     /// A digest of the text each file in `found` was searched as, in
     /// the same order.
     digests: Vec<u64>,
+    /// A stamp of each file of the search, in the order of its files,
+    /// as it was searched; 0 for one not searched. Made when the first
+    /// handful is in.
+    stamps: Vec<u64>,
     matches: usize,
     searched: usize,
     truncated: bool,
@@ -620,7 +681,8 @@ impl Shared {
             let last = (first + HANDFUL).min(self.files.len());
             let mut found = Vec::new();
             let mut searched = 0;
-            for path in &self.files[first..last] {
+            let mut stamps = Vec::new();
+            for (at, path) in (first..last).zip(&self.files[first..last]) {
                 if self.stop.load(Ordering::Relaxed) {
                     break;
                 }
@@ -628,10 +690,19 @@ impl Shared {
                     continue;
                 }
                 searched += 1;
+                // Stamped before it is read: a change while it is read
+                // shows as a change.
+                stamps.push((at, self.plan.stamp(&self.root, path)));
                 found.extend(self.plan.search(&self.root, path, self.plan.limit));
             }
             let mut state = self.state();
             state.searched += searched;
+            if state.stamps.is_empty() {
+                state.stamps = vec![0; self.files.len()];
+            }
+            for (at, stamp) in stamps {
+                state.stamps[at] = stamp;
+            }
             state.waiting.insert(handful, found);
             // Hand out every handful that is next in line.
             while !state.truncated {
@@ -693,7 +764,8 @@ impl Search {
     /// searched any more: changed on disk, gone, or, for those in
     /// `unsaved` (text not saved, by path from the root, as for a
     /// [`Query`]), changed in the editor. In the order they were found.
-    /// A file it found nothing in is not looked at again.
+    /// A file it found nothing in is left to
+    /// [`unmatched_changed`](Self::unmatched_changed).
     #[must_use]
     pub fn stale(&self, unsaved: &HashMap<String, String>) -> Vec<String> {
         let (paths, digests): (Vec<String>, Vec<u64>) = {
@@ -714,6 +786,33 @@ impl Search {
                 now != Some(*was)
             })
             .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// The files it searched and found nothing in that are not as they
+    /// were when it searched them: changed on disk (in length or in
+    /// when they were last written), gone, or, for those in `unsaved`
+    /// (text not saved, by path from the root, as for a [`Query`]),
+    /// changed in the editor. One of them may match now; the pattern is
+    /// not looked for again. In the order of the files. A file that went
+    /// from not saved to saved is named, though its text may be the same.
+    #[must_use]
+    pub fn unmatched_changed(&self, unsaved: &HashMap<String, String>) -> Vec<String> {
+        let (matched, stamps): (HashSet<String>, Vec<u64>) = {
+            let state = self.shared.state();
+            let matched = state.found.iter().map(|file| file.path.clone()).collect();
+            (matched, state.stamps.clone())
+        };
+        self.shared
+            .files
+            .iter()
+            .zip(stamps)
+            .filter(|(path, was)| {
+                *was != 0
+                    && !matched.contains(path.as_str())
+                    && stamp(&self.shared.root, path, unsaved) != *was
+            })
+            .map(|(path, _)| path.clone())
             .collect()
     }
 
@@ -860,6 +959,12 @@ pub(crate) fn replace(
         if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
             continue;
         }
+        // Left out whole, or only where some of its matches are.
+        let left_out = match plan.left_out.get(path) {
+            Some(None) => continue,
+            Some(Some(places)) => places.as_slice(),
+            None => &[],
+        };
         let target = target_of(&root.join(path));
         if !seen.insert(target.clone()) {
             continue;
@@ -867,7 +972,7 @@ pub(crate) fn replace(
         let Some(before) = plan.read(root, path) else {
             continue;
         };
-        let Some((becomes, count)) = plan.rewritten(&before) else {
+        let Some((becomes, count)) = plan.rewritten(&before, left_out) else {
             continue;
         };
         if leave.contains(path) || left.contains(&target) {

@@ -59,7 +59,9 @@ terminal split an editor.
 | `tree.new_file` | New File in Folder: make an empty file beside what is selected in the tree (in the folder itself with nothing selected), and ask its name there. Named, it opens | |
 | `tree.new_folder` | New Folder: the same, for a folder | |
 | `tree.rename` | Rename File...: ask, in the tree, for another name for what is selected there, which is the file being looked at unless you moved the selection. A document open on it keeps its tab and what was typed | |
-| `tree.trash` | Move to Trash: move what is selected in the tree to the Trash, asking first | |
+| `tree.duplicate` | Duplicate: copy what is selected in the tree beside itself, as `name copy.ext`, then `name copy 2.ext`; a folder with everything in it. Nothing is written over, and the copy is selected, not opened | |
+| `tree.trash` | Move to Trash: move what is selected in the tree to the Trash, asking first: once, for all of them, when several rows are selected | |
+| `tree.reveal` | Reveal in Finder: show what is selected in the tree in Finder, or the folder itself with nothing selected | |
 | `file.save` | Save | `cmd+s` |
 | `file.save_as` | Save As... | `cmd+shift+s` |
 | `file.revert` | Revert to Saved | |
@@ -78,8 +80,9 @@ terminal split an editor.
 | `find.next` | Find Next: the next match of what was last looked for, with the bar up or not | `cmd+g` |
 | `find.previous` | Find Previous | `cmd+shift+g` |
 | `find.use_selection` | Use Selection for Find: what is selected becomes what Find Next looks for, without showing the bar | `cmd+e` |
-| `find.in_selection` | Find in Selection: keep the find bar to what is selected, as the edits move it, or let go of that; the bar shows, and the switch on the bar beside Regular Expression does the same. With nothing selected it stays off | `cmd+opt+l` |
-| `find.in_files` | Find in Files...: search the folder, in a panel where its tree was; the arrows go through the results and show each in the editor, Return opens one, and Replace All asks before it writes | `cmd+shift+f` |
+| `find.in_selection` | Find in Selection: keep the find bar to what is selected, as the edits move it, or let go of that; the bar shows, and the switch on the bar beside Regular Expression does the same. What it keeps to is shaded. With nothing selected it stays off, and it is turned off when the bar is put away or another document is shown | `cmd+opt+l` |
+| `find.in_files` | Find in Files...: search the folder, in a panel where its tree was; the arrows go through the results and show each in the editor, Return opens one, and Replace All asks before it writes. In the search field the up arrow steps back through what was looked for before and the down arrow comes forward, as they do in the find bar's. In the results, Delete (or a click with Option) leaves a match out of Replace All, or on a file's row the whole file, and again takes it back in; what is left out is struck out | `cmd+shift+f` |
+| `find.undo_replace_in_files` | Undo Replace in Files: put back the files the last Replace All in this window's folder wrote, as they were before it; the Undo Replace button under the summary does the same. A file that has changed since, or is open with unsaved changes, is left alone and named | |
 | `pin.add` | Pin Selection: keep what is selected (or, from the find bar or the search panel, what that is looking for) picked out in every file, in a color of its own; up to eight at once. Clicking a pin's chip in the status line lets go of it | `cmd+shift+h` |
 | `pin.clear` | Clear Pins: let go of every pin | |
 | `selection.select_next_occurrence` | Select Next Occurrence | `cmd+opt+e` |
@@ -182,16 +185,20 @@ terminal split an editor.
 | `flow.stop` | Stop Looking: call off a look that is under way | |
 | `flow.next_step` | Next Step: go to the next step of the path that is open, toward its sink. The editor shows the step; the keyboard stays where it is | `f9` |
 | `flow.previous_step` | Previous Step: toward its source | `shift+f9` |
-| `flow.graph` | Show Flow Graph: draw what was found, a box for each function a path goes through, the functions that hold a source along the top and what they reach under them. A line is a call, a dashed line what is handed back, a dotted line a function written inside another. Choosing a box goes to its function | |
+| `flow.graph` | Show Flow Graph: draw what was found, a box for each function a path goes through, the functions that hold a source along the top and what they reach under them. A line is a call, a dashed line what is handed back, a dotted line a function written inside another. The path the list is on is picked out and the rest dimmed, and the step it is at is in the caret's color. Choosing a box goes to its function; choosing a line selects the hop that makes it and shows its line in the editor; in the graph the arrows step along the path, and Escape gives the editor the keyboard | |
 | `flow.mark_source` | Mark as a Source: make calls of the name at the caret sources, in the folder's own rules (`.drift/flow.toml`), and look again if a look has been made | |
 | `flow.mark_sink` | Mark as a Sink: the same, as sinks | |
-| `flow.catalog` | What Flow Looks For...: list the sources and sinks in force in this folder, each with its language and its kind | |
+| `flow.mark_definition_source` | Mark This Definition as a Source: mark the one thing the name at the caret is, where the folder's index of names says it is defined (the one the caret is on, the only one, or one chosen from several), so that calls of others of its name are not sources; and look again if a look has been made. What was made is said: "the one in db.py", or, from an engine that marks names only, that the name was marked | |
+| `flow.mark_definition_sink` | Mark This Definition as a Sink: the same, as a sink | |
+| `flow.remove_mark` | Remove a Mark...: list the names that are marked in the folder's own rules, the name at the caret first, and take the chosen one's rule out of `.drift/flow.toml`, leaving the rest of the file as it is written; and look again if a look has been made | |
+| `flow.catalog` | What Flow Looks For...: list the sources and sinks in force in this folder, each with its language and its kind, and over them the rules that are switched off, each with its language and its kind too. Choosing a rule switches it off, or on, by its name in `disable` in `.drift/flow.toml`, in every language that has a rule of that name; a look is made again if one has been, and the list comes back as it now is | |
 | `flow.export_report` | Write Out as a Report: open what was found as a report in Markdown, a document in no file yet, to be saved wherever it is wanted | |
 | `flow.export_sarif` | Write Out as SARIF: the same, as SARIF 2.1.0, a result for each path with the path as its code flow | |
 | `window.minimize` | Minimize | `cmd+m` |
 | `window.zoom` | Zoom | |
 | `tab.next` | Show Next Tab: the next document open in the window, in the pane with the keyboard | `cmd+shift+]` |
 | `tab.previous` | Show Previous Tab | `cmd+shift+[` |
+| `tab.to_new_window` | Move Tab to New Window: the tab that is showing becomes a window of its own, on the same folder, with what was typed in it, its undo, and a task still running in it. Off while the window has one tab. Dragging a tab off the bar and letting go anywhere but on a tab bar does the same, where it was let go | |
 
 ## In the tree
 
@@ -203,16 +210,24 @@ does not change them.
   it; Left closes it, or goes out to the folder a row is in.
 - Return opens the selected file, or opens or closes the selected
   folder. It does not rename, as it does in Finder.
+- Shift with Up or Down extends the selection a row at a time, from
+  the row it started on. A Cmd-click adds a row to what is selected, or
+  takes it out; a Shift-click selects every row from where the
+  selection started to the one clicked. Neither opens anything.
 - F2 renames the selected row: its name becomes a field, with all but
   the extension selected. Return gives it the name; Escape leaves it as
-  it was. (In the text, F2 is Rename Symbol.)
-- Cmd+Delete moves the selected row to the Trash, asking first.
+  it was. (In the text, F2 is Rename Symbol.) With several rows
+  selected it is the one selected last.
+- Cmd+Delete moves what is selected to the Trash, asking first: once,
+  for all of them, when several rows are selected.
 
-A right click on a row offers New File, New Folder, Rename..., and Move
-to Trash; below the rows, the first two, for the folder itself. A row
-dragged onto a folder moves there, and a file dragged in from Finder is
-copied in. Nothing is written over without being asked about, and what
-is replaced goes to the Trash.
+A right click on a row offers New File, New Folder, Rename...,
+Duplicate, Move to Trash, and Reveal in Finder; below the rows, the
+first two, for the folder itself. On one of several selected rows it
+is for all of them, and has no Rename. A row dragged onto a folder
+moves there, with the other selected rows if it is one of several, and
+a file dragged in from Finder is copied in. Nothing is written over
+without being asked about, and what is replaced goes to the Trash.
 
 ## Features' commands
 

@@ -484,3 +484,38 @@ fn a_file_with_no_extension_is_told_by_how_it_begins_and_only_it_is_read() {
     // An extension no pack knows: not read.
     assert_eq!(detect("data.xyz", script), (None, false));
 }
+
+#[test]
+fn a_language_is_found_by_any_name_it_answers_to() {
+    let folder = Folder::new(&[
+        (
+            "c",
+            "name = \"c\"\n[detect]\nextensions = [\"c\", \"h\"]\naliases = [\"CPP\", \"c++\"]\n",
+        ),
+        ("python", PYTHON),
+        ("make", MAKE),
+    ]);
+    let (packs, problems) = folder.packs();
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(packs.pack("c").unwrap().detect.aliases, vec!["cpp", "c++"]);
+    let named = |name: &str| packs.named(name).map(|pack| pack.name.clone());
+    for (name, pack) in [
+        ("c", Some("c")),
+        ("cpp", Some("c")),
+        ("C++", Some("c")),
+        ("h", Some("c")),
+        ("py", Some("python")),
+        ("Python3", Some("python")),
+        ("makefile", Some("make")),
+        (" python ", Some("python")),
+        ("cobol", None),
+        ("", None),
+    ] {
+        assert_eq!(named(name).as_deref(), pack, "{name:?}");
+    }
+    // Every name, the pack's own first.
+    assert_eq!(
+        packs.pack("c").unwrap().names(),
+        vec!["c", "cpp", "c++", "h"]
+    );
+}

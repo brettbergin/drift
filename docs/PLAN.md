@@ -619,12 +619,17 @@ it):
   there is, the hop saying "one of 3". More than four of a name and
   the call is not followed. Each hop carries how it was resolved and a
   trust from 0 to 1; a path's is its hops' multiplied.
+- **What a look finds in a file is kept** for the look after it, by
+  the file's text, and files are read several at a time: a look with
+  nothing changed parses nothing. A script with no ending to its name
+  is read by its first line.
 - **The search is bounded**: eight hops, the three shortest paths from
   one source to one sink, five hundred paths, two hundred thousand
   steps. A look that stops at a bound says so.
 - **Paths are written out** as a report in Markdown, and as SARIF
   2.1.0: a result for each path at its sink, the path as its code
-  flow, a rule for each kind of sink.
+  flow, a rule for each kind of sink. A test holds the SARIF to the
+  standard's own schema.
 - **`drift-syntax` runs a query that is not one of a pack's four**
   (`Language::pattern`, `Syntax::find`): what a catalog's queries are
   run by.
@@ -635,7 +640,9 @@ As built, in the editor (a Flow menu; `docs/keys.md` has each command):
   down the side, in the tree's place (`FlowPanelView`). The look runs
   in the engine; the window asks ten times a second how it is getting
   on, says so, and says what was found once, when it is done. A
-  problem with the rules is said before the count.
+  problem with the rules is said before the count. A folder that has
+  been looked through is looked through again by itself a second
+  after a file under it last changed or was saved (`FlowRefresh`).
 - **The list is the stepper.** A path is a row: what it is called,
   and under that how long it is and how far to trust it. One path at
   a time is open, with its steps under it, source at the top and sink
@@ -1031,6 +1038,7 @@ M1 on they are benchmarks that fail `make check` when they regress.
 | Global literal search, first results             | 50 ms              |
 | Global search over a 1 GB checkout, complete     | 1 s                |
 | Quick Look preview, file up to 1 MB              | 100 ms             |
+| First page of the log, 100k commits              | 1 s                |
 | Git status refresh                               | never blocks typing |
 
 What has been measured, on an M5 Max at 120 Hz. M0's figures came from a
@@ -1229,20 +1237,45 @@ Still owed before M1 is finished:
   method that asks where its text is drawn is told where that text
   starts, not where the caret has got to, which is where it hangs its
   candidates.
-- **Large files:** a load of plain UTF-8 (no byte order mark, no
-  carriage returns) no longer reads the whole file into one piece: up to
-  eight threads each read their own part a megabyte at a time, with
-  positioned reads, and check and build it into the rope as they go. On
-  a 4-core Linux machine in the cloud a 1 GB file went from 2.3 s to
-  about 0.4 s at best, and the file is in memory once, not twice; not
-  yet measured on this Mac, where it was 0.6 s. `make bench` holds it to
-  600 ms (`drift-buffer --example load-budget`). A file with CR LF
-  endings, a byte order mark, or bytes that are not UTF-8 still takes the
-  old way. For the window: `file::Loading` loads on a thread of its own,
-  says how many bytes it has read, can be cancelled, and is asked whether
-  it is done or waited on; `file::peek` gives the file's first lines to
-  show meanwhile. Still owed: using them, so the window is up before the
-  load is done (the kernel's `doc.open` and the Swift side).
+- **Large files:** what is left of opening one behind its window (see
+  Done, below). A session that comes back with a large file puts its
+  caret and scroll back before the file is read, so a place past the
+  first lines (the first 256 KB) is lost: it should wait for the whole
+  text. A file with CR LF endings, a byte order mark, or bytes that are
+  not UTF-8 is still read in one piece, so its bar stays empty until it
+  is done, and it is in memory twice while it is decoded. A load that
+  fails leaves the first lines, read-only, and says why in the status
+  line once; nothing offers to try again but Reload. Until the file is
+  read, search in the file, the outline, git's marks, and a language
+  server see only the first lines. And none of this has been looked at
+  in the running app: the tests drive the window, not the screen.
+
+Done since, each with tests written first (the window's tests could
+only fail to build before there was anything to call; the engine's
+failed as tests):
+- **A large file's window is up before the file is read.** `doc.open`
+  on a file of 32 MB or more (`LOAD_BEHIND_BYTES`; size is the only
+  thing that decides) answers at once with the file's first lines in a
+  document that cannot be changed or saved (`loading` in its info), and
+  the rest is read on a thread of its own (`file::Loading`).
+  `doc.loading` says how far that has got and is the one place the
+  whole text is taken in, so the text never changes under the shell
+  unasked; every view's cursors stay where they were, and closing the
+  document calls the load off. The window asks every 50 ms, draws a
+  2-point bar along the top of each pane on the file and says "Loading
+  name 43%" in the status line, takes no typing, deleting, pasting, or
+  undoing meanwhile (the engine refuses too, and refuses a save, which
+  would write the first lines over the file), and stays scrolled where
+  it was when the text arrives. A smaller file opens whole, as before.
+  No new C ABI: it is a command, `doc.loading`, which the shell's list
+  has. The reading itself: a plain UTF-8 file (no byte order mark, no
+  carriage returns) goes straight into the rope on up to eight threads,
+  a megabyte at a time, checked as it is built, and is in memory once;
+  `make bench` holds 1 GB to 600 ms (`drift-buffer --example
+  load-budget`). On this Mac, with the file in the system's cache and the machine
+  busy: a 1 GB load takes 71 to 79 ms (limit 600); a 667 MB file's
+  `doc.open` answers in 1.2 ms with 2,596 lines where reading it first
+  takes 36 ms, and the whole 6.49 million lines are in at 68 ms.
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
@@ -1261,6 +1294,16 @@ the cleanup of what an unfinished update leaves, the notice a window
 shows, the button, `updates.check`, and Check for Updates. The spike's
 command-line flags and its code are gone.
 
+Done since, with tests written first: **how much of the download has
+come**. The transport says how many bytes have come of how many, the
+model takes that in the order it was said and tells the window once a
+percent, and the button counts it ("Installing 0.2.0... 42%") over a
+bar two points thick, as wide as its words, that is as full. A
+download whose length the server did not give has no percent, and a
+bar with a piece going from end to end (still, in the middle, when
+the Mac is set to reduce motion). The tests answer from a table and
+from a file; nothing in them is downloaded or installed.
+
 Still owed, and all of it is yours to do or to say:
 - **A release key** (`make release-key`) and **a first release**
   (`make release`, `make publish`). Until then no build made the
@@ -1274,8 +1317,12 @@ Still owed, and all of it is yours to do or to say:
   ([releasing.md](releasing.md)). That has only met a scripted server.
 - **Not tried:** a download over https, GitHub's own answers, a token,
   Gatekeeper's quarantine on a downloaded build, another Mac.
-- **Not built:** a progress bar for the download (the button says
-  "Installing"), and skipping a version.
+- **Not built:** skipping a version. The sheet the button opens while
+  an update installs says only that it is installing: the bar and the
+  percent are on the button.
+- **Not looked at in the running app:** the bar. Its place, size, and
+  fill are held by tests; that it reads well under the button's words
+  has not been seen.
 
 **M3 - Syntax.** Section 7.3, with packs for Python, TypeScript, TSX,
 JavaScript, JSON, YAML, TOML, Markdown, Bash, Swift, Rust, Go, HTML, CSS,
@@ -1343,13 +1390,18 @@ Done, each with tests written first:
   `[syntax]`, and says which roles slant under `[italic]`. The packs'
   snapshots changed where a parameter is declared or used, and
   nowhere else; each was read.
+- Code in a hover or in a completion's notes is slanted as the editor
+  slants it: whatever role the theme slants, a parameter unless
+  `[italic]` says otherwise, is in the same slant of the panel's code
+  font, and still its color.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
-  is in it unfolded. A file read again from disk comes back unfolded.
-- **Code in a hover or a completion's notes is colored but not
-  slanted**: a parameter there looks like any other variable.
+  is in it unfolded. A file read again from disk keeps its folds in
+  the engine, each under the line it was folded under if that line is
+  still there (the nearest, of several the same); a fold whose first
+  line is gone or was blank is not folded again.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1397,6 +1449,18 @@ Done, each with tests written first unless its commit says otherwise:
   unsaved text, its cursors and scroll, and a task still running in
   it. A window left with no tab closes, as Close Tab on the last one
   does, asking nothing.
+- A tab to a window of its own. Let go of anywhere else (the
+  desktop, the text of a window, its own included) a dragged tab
+  becomes a window: as big as the one it left, with its title bar
+  under the pointer, moved in as far as it takes to be on the screen
+  it was let go on (`tornOffFrame`). Move Tab to New Window
+  (`tab.to_new_window`) does the same for the tab that is showing,
+  and puts the window where a new one goes. The window is on the same
+  folder, and the tab is the same document: its unsaved text, its
+  undo, its cursors and scroll, a task still running in it. It is a
+  window like any other, made by the app through `newWindow`, so the
+  session keeps it. A window's only tab taken out is the window
+  moved, and the command is off while there is one tab.
 - Typing to a task. While a task runs, what is typed in its tab shows
   at the end, after what it printed, and Return sends the line to its
   input; Control-C interrupts it and Control-D ends its input
@@ -1443,16 +1507,36 @@ Done, each with tests written first unless its commit says otherwise:
   trashed file's tab closes unless it has changes not saved, in which
   case it stays, with its text; the window stays, on an empty
   document if that was all it had.
+- Several rows in the tree. A Cmd-click adds a row to what is
+  selected or takes it out, and a Shift-click, or Shift and an arrow,
+  selects every row from where the selection started to there
+  (`FileTree`); a plain click, or an arrow alone, is one row again.
+  Move to Trash (the menu, the command, Cmd+Delete) takes all of them
+  after one question, and a drag that starts on one of them carries
+  them all. What is in a folder that is selected too goes with its
+  folder, once. Several dropped where files of their names are is one
+  question for them all (`askToReplaceAll`); one is asked about as it
+  was. Rename and New File stay with one row, the one selected last,
+  and the menu on several rows has no Rename.
+- Duplicate and Reveal in Finder, in the tree's menu and as commands
+  (`tree.duplicate`, `tree.reveal`). Duplicate copies a file, or a
+  folder with everything in it, beside itself as `name copy.ext`,
+  then `name copy 2.ext` (`TreeFiles.duplicate`): a name that is free,
+  so nothing is written over. The copy is of the file on disk, is
+  selected in the tree, and is not opened. Reveal in Finder shows what
+  is selected, or the folder itself with nothing selected, through a
+  closure the window is given (`TreeFileActions.reveal`), so that a
+  test never opens Finder.
 
 Still owed:
 - **A pack's kind of project is marker files and fixed tasks.** It
   cannot read a manifest for a name, frameworks, or tools; those kinds
   stay in Rust.
-- **One row at a time in the tree.** There is no selecting several
-  rows to move or trash together, no Duplicate, no Reveal in Finder,
-  and no undo of a rename or a move (the Trash's Put Back undoes a
-  trashing). Go > Back passes over a place in a file renamed since,
-  and Open Recent forgets a file that was renamed.
+- **No undo in the tree.** A rename, a move, or a Duplicate is not
+  undone (the Trash's Put Back undoes a trashing). Go > Back passes
+  over a place in a file renamed since, and Open Recent forgets a file
+  that was renamed. Several rows cannot be picked by dragging across
+  them, and a Cmd-click does not start a drag.
 - **The tree's menu and its drags were not tried by hand.** The
   running app could not be sent a right click or a drag (nothing here
   has permission to send it input), so the menu was never seen open,
@@ -1461,8 +1545,16 @@ Still owed:
   hand a drop its paths. Seen in the app, through the commands: the
   name field over its row for Rename File... and for New File in
   Folder, the new file on disk, and the question before the Trash.
-- **A tab cannot be dragged out to a window of its own**, onto the
-  desktop; only to a window that is there.
+  Selecting several rows, Duplicate, and Reveal in Finder were not
+  looked at in the app at all: only tests have run them, with clicks
+  and keys handed to the tree and Finder stood in for.
+- **A tab taken out to a window of its own was not tried by hand.**
+  No tab was dragged off a bar with a mouse, and the app was not
+  looked at for it: tests send the bar the press, the drags, and the
+  release, and ask the window where it would put one let go at a
+  point. Nothing is drawn of the window to be while the tab is still
+  held, and the new window does not take the old one's split, its
+  side's width, or which folders its tree had open.
 - **A task is not a terminal.** It is typed to a line at a time, with
   no terminal of its own (a program that asks whether it has one is
   told no, and one that draws a screen cannot); a background color is
@@ -1515,8 +1607,11 @@ Done, each with tests written first:
   status line; clicking it lets go of the pin.
 - Pins outlive the app: the session keeps them, and they come back in
   the slots they had. It keeps which of the tree, the search panel,
-  and the changes a window on a folder showed down its side, too. What
-  the search panel was asking for is not kept, so it comes back empty.
+  and the changes a window on a folder showed down its side, too, and
+  what its search panel was asking for (the three fields and the
+  options): that is looked for again when the window comes back, once
+  the folder's files have been gathered, or when the panel is next
+  shown if it was away.
 - Each window its own: what a window's find bar or search panel looks
   for is picked out in that window's panes and no other's. In a
   window the two keep their own; the one used last is picked out
@@ -1525,7 +1620,12 @@ Done, each with tests written first:
 - Find in Selection (Cmd+Option+L, or the switch on the find bar):
   the bar finds, replaces, and picks out only in what was selected
   when it was turned on, which follows the edits. With nothing
-  selected it stays off.
+  selected it stays off. What it keeps to is shaded, in every pane on
+  the document: the engine marks it (a kind of mark of its own, under
+  the others) for as long as it is kept. It is about one document, so
+  it is turned off, and the shade goes, when another document is shown
+  in the pane with the keyboard or the bar is put away; the bar then
+  looks through all of whatever is showing.
 - Across lines: a pattern that says where a line ends, a line break
   pasted into the field (or typed with Option-Return), or `\n` in a
   regular expression, matches across lines: in the find bar, on
@@ -1541,34 +1641,71 @@ Done, each with tests written first:
 - Out-of-date results, in the engine: `search.stale` names the files a
   search found matches in whose text is not what it searched any more:
   changed on disk, gone, or (open and unsaved) changed in the editor.
+  Apart from them (`unmatched_changed`), it names the files the search
+  found nothing in that have changed since: by length and time written
+  on disk, gone, or changed in the editor. It keeps eight bytes a file
+  searched to tell, and does not look for the pattern again.
+- Undo Replace in Files: after Replace All the panel has an Undo
+  Replace button under its summary, and the Edit menu the same command,
+  for the window's last replace. It says what was put back, and names
+  what was left: changed since, open with unsaved changes, or not
+  writable.
+- Left out of a replace: Delete on a result, or a click with Option,
+  leaves it out of Replace All, and on a file's row the whole file;
+  again takes it back in. What is left out is struck out, the file's
+  row says how many of its results are still in ("2 of 3"), and the
+  summary and the question count only what would change. It stays left
+  out while what to replace with is typed, and until something else is
+  looked for. The engine takes it as `leave_out`: whole files, and
+  matches by where the search said they start.
+- Out of date: when the window comes to the front, and after a save,
+  the panel asks which of the listed files have changed, and whether
+  any file with no match has. If any has it says "Results may be out
+  of date" with Search Again beside it, and the changed files' rows
+  are drawn fainter.
+- A history of searches: the up arrow in the find bar's field, or the
+  search panel's, steps back through what was looked for before, and
+  the down arrow comes forward again to what was being typed (in the
+  panel it then goes into the list, as it did). The find bars share
+  one history and the search panels another, fifty of each, across
+  windows; the session keeps both. Something is remembered once it has
+  been stepped to, replaced, gone into, or left in the bar when that
+  was put away, not at every letter.
 
 Still owed:
-- **A replace across files is undone only in the engine.** The search
-  panel has no Undo Replace yet (`search.undo`), and the undo is gone
-  when the app quits. It is all of the results or none: a result or a
-  file cannot be left out of it, except by a glob, though the engine
-  takes the files to change (`files`).
-- **Find in Selection is plain.** What it keeps to is not shaded, and
-  it stays with the document it was turned on in: in another, the bar
-  finds nothing until it is turned off and on again.
+- **The undo of a replace across files is gone when the app quits**,
+  and only a window's last replace has one in the menu, though the
+  engine keeps eight for a folder.
+- **A match is left out by where it was.** If its file changes between
+  the search and the replace so that the match starts somewhere else,
+  it is replaced with the rest; "Results may be out of date" is the
+  warning there is. A list that stopped at its limit can leave out only
+  what it lists.
+- **What Find in Selection keeps to is shaded only where there is
+  text**: an empty line inside it, and the space past a line's end,
+  are not; and a line too long to draw in one piece gets no shade, as
+  it gets no marks.
 - **A match across lines has edges.** On screen it is marked only if
   it starts less than 64 KB above what is shown. A folder's files are
   searched as they are on disk, but a line's end in the pattern (`\n`,
   or a line break pasted in) matches `\r\n` too; a replacement with a
   line break in it puts in `\n` whatever the file has.
-- **Results go stale, and the panel does not say so.** The engine
-  names the result files that have changed (`search.stale`), but the
-  panel does not ask it or offer to search again. A file the search
-  found nothing in and that matches now is not noticed. There is no
-  history of searches.
+- **Results that go stale are noticed late.** The panel asks when the
+  window comes to the front and after a save, not while a listed file
+  is being typed in. A file the search found nothing in that has
+  changed is counted too (`unmatched_changed`), though it may still
+  not match: the engine does not look for the pattern again.
 - **The find bar searches a document of any size** for a pattern on
   one line: past 4 MB it looks through windows of whole lines, about
   4 MB each, on up to eight threads, without copying the text out
   whole (a 1.1 GB log: 110 to 150 ms a find on a 4-core Linux machine
   in the cloud, not yet timed on this Mac). A pattern that may run
-  across lines (it has `\n` in it), or a regular expression with `\A`
-  or `\z`, still copies the text out whole, so over 64 MB it is still
-  refused as too large, and the find bar says so.
+  across lines (it has `\n` in it) is looked for past 4 MB in
+  overlapping windows of 8 MB, one after another on one thread (0.6
+  to 0.9 s a find in that log, there); a match of it longer than 4 MB
+  may be found shorter than it is. Only a regular expression with
+  `\A` or `\z` still copies the text out whole, so over 64 MB it is
+  still refused as too large, and the find bar says so.
 - **Not tried:** a real checkout of a gigabyte in the app (the search
   is measured on a made-up one, by itself), a cold disk, and a list
   of twenty thousand results, which is where a search stops.
@@ -1743,8 +1880,10 @@ says otherwise:
 - **A hover's Markdown is drawn**, and so is a completion's: bold,
   italics, a heading, code in a line and fenced blocks in the
   editor's font, a block colored as its fence's language where a pack
-  is that language, and links to web pages, which open in the browser
-  when clicked.
+  is that language or answers to its name (the `names` the engine
+  lists for each pack, in any case: clangd's `cpp` is colored by the
+  C pack), and links to web pages, which open in the browser when
+  clicked.
 - **The selected completion's documentation is shown beside the
   list.** Where the list left it out and the server can say more, it
   is asked (`lsp.resolve_completion`, `completionItem/resolve`) when
@@ -1797,8 +1936,13 @@ Still owed by the client:
   says so.
 - **Text with no grammar gets no semantic colors**, only text a pack's
   grammar already colors.
-- **drift keeps no settings for servers.** One that asks for its
-  configuration is told there is none.
+- **A server's settings are its pack's** (`settings` under a server
+  in `language.toml`, `docs/packs.md`): given as its options when it
+  starts, also when it is started again after dying, and by section
+  when it asks for its configuration. There is no setting of them per
+  project or in drift's own settings, a server is not told when they
+  change (`workspace/didChangeConfiguration`), and no pack that ships
+  keeps any yet.
 
 Still owed by the editor's use of servers:
 - **A file a window on a folder opens from outside it gets no
@@ -1807,8 +1951,6 @@ Still owed by the editor's use of servers:
 - **Markdown is read a line at a time.** A paragraph's lines are not
   joined, a list is as it was written, there are no tables, and HTML
   is shown as it is but for a few entities.
-- **A fence whose language no pack is, is drawn plain**: clangd's
-  `cpp` among them, though the C pack would color most of it.
 - **The list of servers is as it was when it was opened**: it does
   not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,
@@ -1818,7 +1960,8 @@ Still owed by the editor's use of servers:
 Still owed by the half that needs no server:
 - **Peek is not built.**
 - **The breadcrumbs know only what the outline knows.** A Rust `impl`
-  block is not in it, so a method's crumbs skip it; a thing's crumb
+  block is in it now, as an `implementation` named for its type (the
+  window has no title or picture for that kind yet); a thing's crumb
   goes to it and does not list what is beside it, as a folder's does;
   and the mark that stands for crumbs that gave way cannot be clicked.
   The bar cannot be put away.
@@ -2081,22 +2224,47 @@ Still owed by the engine's half:
   pairs compared** (32 lines gone and 32 come): a longer run is paired
   in order. Any two lines with a word in common may be paired, however
   little that is.
-- **The log has never been timed.** It asks git for commits before
-  their parents (`--topo-order`), which on a very large history with
-  no commit graph file is slow for the first page.
-- **What reads git's output is tried with random bytes, not fuzzed.**
-  `engine/crates/drift-git/src/random_tests.rs` hands each reader
-  bytes made at random, and what git prints with some of it damaged,
-  and asks that nothing panics; and it makes diffs at random and asks
-  that each reads back as made, with the patches written from it. The
-  randomness is seeded and learns nothing from what it covers, which
-  is less than the fuzzing section 10 asks for.
+- **The first page of the log waits for git to walk the whole
+  history** when the repository has no commit graph file. It asks for
+  commits before their parents (`--topo-order`), and git can only be
+  sure of that order once it has seen every commit; `--date-order`
+  is no faster, and only git's own order is, which does not promise
+  it. `make bench` times the first 200 of 100,000 made-up commits
+  (`log-budget`): on a 4-core Linux VM about 600 ms, against a limit
+  of a second, and 10 ms once `git commit-graph write --reachable`
+  has run (about 140 ms for every branch). Writing that file is
+  git's to do, by `gc` or `fetch.writeCommitGraph`; drift does not
+  write it.
+- **What reads git's output is tried on what git would print, not
+  fuzzed.** `engine/crates/drift-git/src/property_tests.rs` makes a
+  status, a log, a diff, a blame, and a file in conflict from a model
+  at random (renames and copies, files in conflict, paths with spaces,
+  line feeds and bytes that are not UTF-8, new, gone, and binary
+  files, a mode changed, a last line with no line ending), prints
+  each as git would, and asks that it reads back as the model. Then
+  it cuts what it printed short at every byte, drops or repeats each
+  field, and swaps its separators, and asks that nothing panics. A
+  failure gives its seed and the bytes read, made smaller first;
+  `DRIFT_GIT_SEED` runs that case alone. It found that a copy
+  (`diff.renames=copies`) was read with no name, now fixed.
+  `random_tests.rs` still hands each reader bytes at random. Still
+  owed: nothing learns from what it covers, as the fuzzing section 10
+  asks for does; and the worktree and stash lists are read inside
+  `Repo`, where these tests do not reach. A diff's name that git
+  quotes (one with a `"`, a `\`, or a control character) is read as
+  the name it is, which tests with git itself show, but these tests
+  do not yet print such names.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
-- **A stash of some files only** is not there.
+- **A stash of some files only** is in the engine (`git.stash` takes
+  `paths`, which is `git stash push -- paths`), but no menu item or
+  list in the editor asks for one yet.
 - **The editor does not yet use** tags or submodules: the engine has
   them (section 7.8) and the shell has only their command names.
-- **A locked worktree** has to be unlocked before it can be removed.
+- **A locked worktree** can be removed without unlocking it first:
+  `git.worktree_remove` asks, saying why it was locked, and once told
+  it was asked about removes it with `git worktree remove -f -f`. The
+  editor shows that question as it shows the others.
 
 **M9 - Flow.** Section 7.7.
 Exit: for small deliberately vulnerable fixture apps (Flask and Express
@@ -2129,18 +2297,72 @@ the size of its graph. Marking a name and writing out were not tried
 there, the fixtures being files this repository keeps; tests do
 both.
 
+Done since, in the editor:
+- **What is listed is as the folder is.** A change under the folder,
+  or a save, looks again: a second after the last change, once for
+  however much changes together, never while a look is under way, and
+  at most ten seconds after the first change. The path that is open
+  stays open, and a look nobody asked for says what it found only if
+  that is not what was found before.
+
+Done since, in the engine:
+- **Files are read several at a time, and a file that has not changed
+  is not read again.** `make bench` holds a look to limits over
+  twelve thousand made-up files (9,000 Python, 3,000 JavaScript, 47
+  MB): the first look, 4 s; a look after it, with nothing changed or
+  with one file changed, 1.2 s. Before, each took 4.1 s; now the
+  first takes about 1.0 s and one after it about 0.2 s.
+- **The SARIF is held to the SARIF 2.1.0 schema**, vendored as OASIS
+  publishes it. No JSON Schema library was taken on: the schema uses
+  a dozen words, and the test checks each itself and refuses a schema
+  that uses another.
+
 Still owed by the editor's use of flow:
-- **A look is made when it is asked for**, not when a file changes:
-  what is listed is as the folder was.
-- **The graph is of every path at once**: it does not pick out the
-  one that is open, and a hop's line cannot be chosen.
-- **A mark cannot be taken back from a window**, and a rule cannot be
-  switched off from the list of rules: both are edits to
-  `.drift/flow.toml`.
-- **A mark is of a name**, wherever it is called, not of the one
-  symbol the caret was on.
-- **The dot in the margin** shares it with the line's number in a
-  file of many thousand lines.
+- **A change that is typed and not saved** does not make the list
+  again: a look reads it as it is in the editor, when a look is made.
+- **The folder's rules are changed on disk.** A `.drift/flow.toml`
+  that is open in a tab and not saved is not what is changed, by
+  marking or by these.
+
+Done since, of what the editor's use of flow owed:
+- **The graph picks out the path the list is on.** Its boxes and
+  lines are drawn strongly and the rest dimmed, and the step the list
+  is at is in the caret's color, a box for a source or a sink and a
+  line for a hop. Clicking a line selects the hop that makes it, of
+  the path that is picked out if it has one there and of the first
+  that has if not, opens that path in the list, and shows the hop's
+  line in the editor. In the graph the arrows step along the path
+  and Escape gives the editor the keyboard. `FlowGraph` keeps each
+  path's way through it and the hops that make each line.
+- **A mark is taken back from a window, and a rule switched off and
+  on from the list of rules.** Remove a Mark lists what is marked;
+  choosing a rule in What Flow Looks For switches it off, and the
+  rules switched off are listed over those in force, to switch on.
+  Both change `.drift/flow.toml` as text (`FlowRules`): the rule that
+  marking made is taken out, or one name put in or taken out of
+  `disable`, and every comment, the order, and the spacing of the
+  rest stay as written; a `disable` laid out a name to a line stays
+  so. A look is made again, and the list of rules comes back as it
+  now is. Drift's own TOML reader does not write and does not read
+  arrays of tables, so this is not built on it: it finds where the
+  tables start, minding a query's brackets inside a string that goes
+  on over lines, and reads only a rule's own keys and `disable`.
+- **A mark is of the one definition, where that is asked for.** Mark
+  This Definition finds the one thing the name at the caret is, by
+  the folder's index of names (the one the caret is on, the only one,
+  or one chosen from several), and asks `flow.mark` for a mark of it
+  (`defined`: its file and line), which the engine makes and answers
+  for. It is listed in Remove a Mark with where it is, apart from a
+  mark of the name alone, and is taken back whole.
+- **A rule that is switched off is listed with its language and its
+  kind**, as `flow.catalog` now says them, one row for each language
+  that has a rule of that name. A name in `disable` that no rule has
+  is still listed, by itself, to be taken out.
+- **The dot in the margin has room of its own.** The margin is wider
+  by what the padding and the space before the numbers do not already
+  give the marks at its outer edge: nothing at the usual padding, a
+  few points where there is little. A test holds the dot clear of a
+  five-figure number at paddings from none to 24.
 
 Still owed by the engine's half:
 - **The engine does not ask a language server itself.** A look takes
@@ -2154,9 +2376,9 @@ Still owed by the engine's half:
 - **Calls are found by the catalog's own queries, not from the symbol
   index**, which keeps what files define and not what they call. So
   a folder is parsed once for the index and again for a look.
-- **Files are read one at a time**, and all again for every look:
-  nothing is kept from the look before. It has not been timed on a
-  large folder.
+- **Every file is still read from disk for every look**, to see
+  whether its text has changed; what is kept goes when the folder is
+  closed; and the bench's folder is made up, and warm.
 - **Go, Rust, and Bash have catalogs of calls only.** In Go a gin
   call with a key that is not a literal is read as SQL; Rust's
   extractors are sources by type, but `query!` macros are not sinks;
@@ -2165,8 +2387,6 @@ Still owed by the engine's half:
 - **A fix that checks a value is not seen**: there is no value
   tracking and no catalog of sanitizers, which the plan has as
   "later". The fixed fixture apps take the call away.
-- **The SARIF has not been through a validator.** Its shape is tested
-  field by field against the standard as I read it.
 - **Only a script with no extension is read by its `#!` line.** A
   script named `deploy.cgi`, whose extension no pack knows, is not.
 
@@ -2271,6 +2491,44 @@ Done since, each with tests written first:
   `feature_gone` if it goes first). `"wait": false` is the old
   answer on handing over. `make feature`'s feature says when it is
   done.
+- **Every command is described** (`commands.describe`, over the
+  socket and from `drift ctl`): what it takes, each parameter with
+  its kind and whether it is needed; what it gives, in words; the
+  permission a feature needs to send it; and what a window must take
+  in again after it. The engine's 168 are in `drift-kernel`'s
+  `describe.rs`, written beside the commands and held to them by
+  tests: a command with no description fails, and each parameter
+  described is put to its command, left out and of the wrong kind,
+  to see that it is read as described. `docs/commands.md` is the
+  descriptions written out, and a test fails when it is not. The
+  shell's fifteen are described in the same shape, and a test reads
+  the server's source for a case that has none.
+- **A window takes in only what a program could have changed.** A
+  command that only reads has no window do anything; one that names
+  a document or a view has the windows that show it take that
+  document in; the rest have every window take in everything, as all
+  once did. Timed in a test on four windows of three tabs, a hundred
+  commands cost the windows' thread 252 ms and 163 ms in two runs
+  when each had everything taken in, 35 ms and 25 ms when each named
+  one document, and nothing when each only read.
+- **A feature has permissions** (`read`, `edit`, `files`, `git`,
+  `run`), which its `feature.toml` lists. drift gives each feature it
+  starts a token in `DRIFT_TOKEN`; the feature gives it back
+  (`connection.identify`), and from then on a command outside its
+  permissions is refused `not_allowed`, saying what it needs and what
+  it has, with nothing done. A `feature.toml` that says nothing of
+  permissions allows everything, as before. A program that gives no
+  token does as it always could, unless `control.require_token` is
+  set, when it is refused everything; the user's own token is kept
+  beside the socket, for the user alone, and `drift ctl` gives it.
+  `docs/extending.md` says what this does not keep out, which is any
+  program that means harm.
+- **`app.run` stops waiting on a feature** after half a minute, or
+  the `timeout` the call gives, and answers `timed_out`. The feature
+  is not stopped.
+- **A command with nothing to say is answered `null`** over the
+  socket. It was answered as refused, with the command done: found
+  by the test of what windows take in.
 
 - **Trees, tables, and forms are panel kinds** (`Features.Kind`,
   `FeatureList`, `FeatureListView`). A tree's items have `children`
@@ -2307,6 +2565,13 @@ Done since, each with tests written first:
   table, a form that adds one, a status item that counts what is
   left, a mark on a saved file until its item is done, and two
   settings.
+- **A window asks for marks only when they moved, and a reload is
+  told to the feature.** A pane keeps the revision of the marks it
+  draws; the pane on the document in front is left alone while
+  `doc.info` names that revision, and any other is asked with `since`.
+  A window that reads a file again draws the marks where the engine
+  put them, and each feature with marks there is sent `marks.changed`
+  with the ones it still has.
 
 Still owed:
 - **Diff and graph are not panel kinds.** A table's columns cannot be
@@ -2317,14 +2582,19 @@ Still owed:
   clicked, and neither can a status item. A line two features marked
   shows one dot; a line that is a step of the open flow path shows
   that and not a feature's mark.
-- **Marks are asked for after every change** to a window while any
-  feature has marks: one engine command for each pane. The engine now
-  says when nothing moved (an edit's answer carries the marks'
-  revision as `marks`, and `marks.list` takes `since`), but the window
-  does not use it yet. It has not been timed with thousands of marks.
-- **A file read again from disk keeps its marks** in the engine, each
-  on its text or its line, but the window is not asked to draw them
-  again and the feature is not told that some moved or went.
+- **A pane on another document than the one in front is asked about
+  its marks after every change**, with the revision it has, and is
+  answered that nothing moved; the pane on the document in front is
+  not asked at all unless its marks' revision moved. Timed in the
+  engine with 10,000 marks in 100,000 lines (`tests/marks.rs`; a
+  4-core Linux machine in the cloud, not this Mac): setting them
+  23 ms, listing them 28 ms, a key typed 2.3 ms with them there, and
+  `marks.list` with `since` when nothing moved 5 microseconds. Not
+  timed: drawing them.
+- **A feature is told its marks changed only when a window reads the
+  file again** (`marks.changed`): not when an edit takes a marked
+  line away, and not when a replace across files reads a document
+  again that no window reloads.
 - **A feature cannot give its command a default key**, only
   `keys.toml` can.
 - **A feature drift does not start declares no settings drift can
@@ -2336,19 +2606,24 @@ Still owed:
   panels**: that a document was opened, saved, or closed, and where
   the caret came to rest. Not that text was typed, the selection
   changed, or git's state did; it can ask, and is not told.
-- **Whoever can open the socket can do anything drift can**: there is
-  no permission narrower than being the user. A command that would
-  lose work answers with its question first, and a program can
-  answer it itself.
-- **A feature that never says its command is done** keeps whoever ran
-  it with `app.run` waiting until it goes; nothing times it out but
-  `drift ctl`'s minute.
-- **The engine's commands are described nowhere but in the engine**:
-  `commands.list` gives their names and titles, and what each takes
-  is read from `engine/crates/drift-kernel`. There is no schema.
-- **After every engine command from outside, every window takes in
-  every document again**: a program that asks a hundred things a
-  second makes drift do that a hundred times. It has not been timed.
+- **Permissions hold a feature that keeps to them and no other
+  program.** A feature runs as the user: it can do without drift
+  what drift refuses it, read the user's token, or give none.
+  Nobody is asked before a `feature.toml` is believed, a file that
+  says nothing of permissions allows everything, and there is none
+  narrower than the five: not one folder, not one document. A
+  command that would lose work answers with its question first, and
+  a program can answer it itself.
+- **What a command gives is described in words.** Its parameters are
+  held to the command by tests; its result is not, and a parameter a
+  command reads that is not needed and not described is seen by no
+  test.
+- **A command that does not name its document has every window take
+  everything in**: git's, a search's replacing, a pin. And
+  `git.poll` and `lsp.poll` hand each event over once, so a program
+  that polls takes what a window was waiting for.
+- **A menu command run with `app.run` is not timed out**, only a
+  feature's; and a feature whose command timed out is not told.
 - **That a connection from another user is refused has no test**: a
   test cannot be another user.
 - **In-repo features** (a `features/` folder of crates behind a

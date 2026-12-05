@@ -1,4 +1,5 @@
 import AppKit
+import CDrift
 import DriftCore
 import Testing
 @testable import DriftUI
@@ -283,6 +284,120 @@ struct FindBarTests {
         #expect(!bar.isHidden)
         #expect(bar.selectionButton.isOn)
         #expect(bar.countLabel.stringValue == "1 of 2")
+    }
+
+    /// Where on its first line the pane with the keyboard shades what
+    /// a find is kept to: the columns it starts and ends at.
+    private func shaded(_ controller: EditorWindowController) -> [Range<UInt32>] {
+        let document = controller.editorDocument
+        return document.session.withViewport(view: document.view, scope: controller.highlightScope, firstLine: 0, count: 1) { viewport in
+            let line = viewport.lines[0]
+            return UnsafeBufferPointer(start: line.marks, count: Int(line.mark_count))
+                .filter { Int32($0.kind) == DRIFT_MARK_KEPT }
+                .map { $0.start..<$0.end }
+        } ?? []
+    }
+
+    @Test("What Find in Selection keeps to is shaded for as long as it is kept, and moves with the edits")
+    func inSelectionShaded() throws {
+        let controller = try window()
+        controller.showFind(nil)
+        let bar = controller.findBar
+        #expect(shaded(controller).isEmpty)
+        try controller.editorDocument.setSelection(TextRange(start: 8, end: 16))
+        bar.selectionButton.performClick(nil)
+        #expect(shaded(controller) == [8..<16])
+        type("one", into: bar.field, of: bar)
+        #expect(shaded(controller) == [8..<16], "what is found in it does not change what is kept")
+        type("x", into: bar.replaceField, of: bar)
+        bar.replaceAllButton.performClick(nil)
+        #expect(try text(controller) == "one two x two one\n")
+        #expect(shaded(controller) == [8..<14], "two letters shorter")
+        bar.selectionButton.performClick(nil)
+        #expect(shaded(controller).isEmpty)
+    }
+
+    @Test("Putting the bar away lets go of Find in Selection: nothing stays shaded, and Find Next looks through it all")
+    func inSelectionGoesWithTheBar() throws {
+        let controller = try window()
+        try controller.editorDocument.setSelection(TextRange(start: 8, end: 16))
+        controller.findInSelection(nil)
+        let bar = controller.findBar
+        type("one", into: bar.field, of: bar)
+        #expect(bar.countLabel.stringValue == "1 of 1")
+        press(#selector(NSResponder.cancelOperation(_:)), in: bar.field, of: bar)
+        #expect(!bar.selectionButton.isOn)
+        #expect(shaded(controller).isEmpty)
+        controller.findNext(nil)
+        #expect(try selection(controller) == TextRange(start: 16, end: 19), "the next one, outside what was kept")
+    }
+
+    @Test("Find in Selection is turned off when another document is shown, and the bar finds in all of that one")
+    func inSelectionAndAnotherDocument() throws {
+        let controller = try window()
+        let first = controller.currentTab
+        try controller.editorDocument.setSelection(TextRange(start: 8, end: 16))
+        controller.findInSelection(nil)
+        let bar = controller.findBar
+        type("one", into: bar.field, of: bar)
+        #expect(bar.selectionButton.isOn)
+        let other = try EditorDocument.untitled(in: controller.editorDocument.session, text: "one and one\n")
+        controller.open(other)
+        #expect(!bar.selectionButton.isOn, "it was about the other document")
+        #expect(try found(controller) == SearchQuery(pattern: "one"))
+        controller.findNext(nil)
+        #expect(bar.countLabel.stringValue == "1 of 2")
+        // Back in the first, nothing is kept to or shaded any more.
+        controller.select(first)
+        #expect(shaded(controller).isEmpty)
+        controller.findNext(nil)
+        #expect(bar.countLabel.stringValue.hasSuffix("of 3"))
+        #expect(!bar.selectionButton.isOn)
+    }
+
+    // MARK: What was looked for before
+
+    @Test("Up in the find field steps back through what was looked for, and down comes forward to what was typed")
+    func history() throws {
+        let controller = try window()
+        controller.showFind(nil)
+        let bar = controller.findBar
+        let (up, down) = (#selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)))
+        #expect(!press(up, in: bar.field, of: bar), "nothing has been looked for yet")
+        type("one", into: bar.field, of: bar)
+        press(#selector(NSResponder.insertNewline(_:)), in: bar.field, of: bar)
+        type("two", into: bar.field, of: bar)
+        press(#selector(NSResponder.insertNewline(_:)), in: bar.field, of: bar)
+        #expect(controller.histories.find.entries == ["one", "two"])
+        type("tw", into: bar.field, of: bar)
+        #expect(press(up, in: bar.field, of: bar))
+        #expect(bar.field.stringValue == "two")
+        #expect(press(up, in: bar.field, of: bar))
+        #expect(bar.field.stringValue == "one")
+        #expect(try found(controller) == SearchQuery(pattern: "one"), "and it is looked for")
+        #expect(bar.countLabel.stringValue.hasSuffix("of 3"))
+        #expect(!press(up, in: bar.field, of: bar), "that was the oldest")
+        #expect(press(down, in: bar.field, of: bar))
+        #expect(bar.field.stringValue == "two")
+        #expect(press(down, in: bar.field, of: bar))
+        #expect(bar.field.stringValue == "tw")
+        #expect(!press(down, in: bar.field, of: bar))
+        // The replace field has no history of its own.
+        #expect(!press(up, in: bar.replaceField, of: bar))
+    }
+
+    @Test("What was typed and only put away is remembered too, and windows given the same history share it")
+    func historyShared() throws {
+        let one = try window()
+        let two = try window()
+        two.histories = one.histories
+        one.showFind(nil)
+        type("two", into: one.findBar.field, of: one.findBar)
+        press(#selector(NSResponder.cancelOperation(_:)), in: one.findBar.field, of: one.findBar)
+        #expect(one.histories.find.entries == ["two"])
+        two.showFind(nil)
+        #expect(press(#selector(NSResponder.moveUp(_:)), in: two.findBar.field, of: two.findBar))
+        #expect(two.findBar.field.stringValue == "two")
     }
 
     @Test("Find and Replace shows a second row, and replaces one match or all of them")

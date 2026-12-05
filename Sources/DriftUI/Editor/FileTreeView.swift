@@ -7,11 +7,17 @@ import DriftCore
 /// opens the file. With the keyboard, the arrows move through it and
 /// Return opens.
 ///
+/// Several rows can be selected: a Cmd-click adds a row or takes it
+/// out, and a Shift-click, or Shift and an arrow, selects from where
+/// the selection started to there.
+///
 /// It also asks for things to be done to the files: a right click
-/// brings up New File, New Folder, Rename, and Move to Trash; F2
-/// renames the selected row and Cmd+Delete moves it to the Trash; a
-/// name is typed in a field over its row; and a row can be dragged
-/// onto a folder, as a file can from Finder. The view does none of it
+/// brings up New File, New Folder, Rename, Duplicate, Move to Trash,
+/// and Reveal in Finder; F2 renames the selected row and Cmd+Delete
+/// moves what is selected to the Trash; a name is typed in a field
+/// over its row; and a row can be dragged onto a folder, with the
+/// other selected rows if it is one of several, as a file can from
+/// Finder. The view does none of it
 /// itself: it says what was asked for (`onNewFile` and the rest), and
 /// the window does it (EditorWindowController+TreeFiles.swift).
 ///
@@ -65,6 +71,14 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     /// Called with an entry to move to the Trash. Asking first is the
     /// listener's to do.
     public var onTrash: ((Workspace.Entry) -> Void)?
+    /// Called with several entries to move to the Trash together, when
+    /// more than one row is selected. One question for them all is
+    /// the listener's to ask.
+    public var onTrashSeveral: (([Workspace.Entry]) -> Void)?
+    /// Called with the entries to copy, each beside itself.
+    public var onDuplicate: (([Workspace.Entry]) -> Void)?
+    /// Called with the entries to show in Finder.
+    public var onReveal: (([Workspace.Entry]) -> Void)?
     /// Called with the whole paths of what was dropped, and the folder
     /// it was dropped in, a path from the root.
     public var onDrop: ((_ paths: [String], _ folder: String) -> Void)?
@@ -192,6 +206,13 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
         if let index = tree.selection { scrollToVisible(rowFrame(index)) }
     }
 
+    /// Extends the selection a row up or down, as Shift and an arrow
+    /// do.
+    func extendSelection(by delta: Int) {
+        tree.extendSelection(by: delta)
+        if let index = tree.selection { scrollToVisible(rowFrame(index)) }
+    }
+
     /// Where the mouse went down, on which row, until it comes up or
     /// is dragged away: a press that becomes a drag carries the row's
     /// file, and one that does not is a click.
@@ -204,9 +225,47 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         guard let index = row(at: point) else { return }
-        tree.select(index)
+        // With Cmd or Shift a click only changes what is selected: it
+        // opens nothing, and is not the start of a drag.
+        if event.modifierFlags.contains(.command) {
+            tree.toggleSelected(index)
+            return
+        }
+        if event.modifierFlags.contains(.shift) {
+            tree.extendSelection(to: index)
+            return
+        }
+        // A press on one of several selected rows keeps them, to be
+        // dragged together; let go without a drag, it is a click.
+        if !isOneOfSeveral(index) { tree.select(index) }
         needsDisplay = true
         pressed = (point, index)
+    }
+
+    /// Whether row `index` is selected along with others.
+    private func isOneOfSeveral(_ index: Int) -> Bool {
+        let selected = tree.selectedRows
+        return selected.count > 1 && selected.contains(index)
+    }
+
+    /// What Move to Trash, Duplicate, and a drag act on: the selected
+    /// entries, top to bottom, less those in a folder that is selected
+    /// too, which go where their folder goes.
+    var actedOn: [Workspace.Entry] {
+        let entries = tree.selectedEntries
+        let outer = Set(TreeFiles.outermost(entries.map(\.path)))
+        return entries.filter { outer.contains($0.path) }
+    }
+
+    /// Asks for what is selected to go to the Trash: one entry, or
+    /// several together.
+    private func trashSelection() {
+        let entries = actedOn
+        if entries.count == 1 {
+            onTrash?(entries[0])
+        } else if !entries.isEmpty {
+            onTrashSeveral?(entries)
+        }
     }
 
     override public func mouseDragged(with event: NSEvent) {
@@ -218,15 +277,19 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     }
 
     override public func mouseUp(with _: NSEvent) {
-        guard pressed != nil else { return }
-        pressed = nil
+        guard let pressed else { return }
+        self.pressed = nil
+        tree.select(pressed.row)
         activateSelection()
     }
 
     override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 
     override public func keyDown(with event: NSEvent) {
+        let extending = event.modifierFlags.contains(.shift)
         switch event.specialKey {
+        case .upArrow where extending: extendSelection(by: -1)
+        case .downArrow where extending: extendSelection(by: 1)
         case .upArrow: move(.up)
         case .downArrow: move(.down)
         case .rightArrow: move(.right)
@@ -236,8 +299,8 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
         }
     }
 
-    /// F2 renames the selected row and Cmd+Delete moves it to the
-    /// Trash, while the keyboard is in the tree. They are taken here,
+    /// F2 renames the selected row and Cmd+Delete moves what is
+    /// selected to the Trash, while the keyboard is in the tree. They are taken here,
     /// ahead of the menus, because in the text F2 is Rename Symbol's;
     /// anywhere else they are not the tree's.
     override public func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -250,7 +313,7 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
             return true
         }
         if event.specialKey == .delete, modifiers == .command {
-            onTrash?(tree.rows[index].entry)
+            trashSelection()
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -266,10 +329,13 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     /// What a right click at `point` offers: on a row, which it
     /// selects, a new file or folder there and what can be done to the
     /// row; below the rows, a new file or folder in the folder itself.
+    /// On one of several selected rows they stay selected, and what is
+    /// offered is for all of them: no Rename, which is for one.
     func contextMenu(at point: CGPoint) -> NSMenu {
         cancelRename()
         let index = row(at: point)
-        if let index {
+        let several = index.map(isOneOfSeveral) ?? false
+        if let index, !several {
             tree.select(index)
             needsDisplay = true
         }
@@ -286,10 +352,29 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
         add("New Folder", #selector(newFolderChosen(_:)), folder)
         if let index {
             menu.addItem(.separator())
-            add("Rename...", #selector(renameChosen(_:)), tree.rows[index].entry.path)
-            add("Move to Trash", #selector(trashChosen(_:)), tree.rows[index].entry.path)
+            if !several { add("Rename...", #selector(renameChosen(_:)), tree.rows[index].entry.path) }
+            add("Duplicate", #selector(duplicateChosen(_:)), actedOn.map(\.path))
+            add("Move to Trash", #selector(trashChosen(_:)), actedOn.map(\.path))
+            menu.addItem(.separator())
+            add("Reveal in Finder", #selector(revealChosen(_:)), tree.selectedEntries.map(\.path))
         }
         return menu
+    }
+
+    /// The entries a menu item was made for, those still in view.
+    private func entries(of item: NSMenuItem) -> [Workspace.Entry] {
+        let paths = Set(item.representedObject as? [String] ?? [])
+        return tree.rows.map(\.entry).filter { paths.contains($0.path) }
+    }
+
+    @objc private func duplicateChosen(_ item: NSMenuItem) {
+        let entries = entries(of: item)
+        if !entries.isEmpty { onDuplicate?(entries) }
+    }
+
+    @objc private func revealChosen(_ item: NSMenuItem) {
+        let entries = entries(of: item)
+        if !entries.isEmpty { onReveal?(entries) }
     }
 
     @objc private func newFileChosen(_ item: NSMenuItem) {
@@ -310,7 +395,12 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     }
 
     @objc private func trashChosen(_ item: NSMenuItem) {
-        if let path = item.representedObject as? String, let index = row(of: path) { onTrash?(tree.rows[index].entry) }
+        let entries = entries(of: item)
+        if entries.count == 1 {
+            onTrash?(entries[0])
+        } else if !entries.isEmpty {
+            onTrashSeveral?(entries)
+        }
     }
 
     // MARK: Naming
@@ -414,23 +504,44 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
     // MARK: Dragging a row
 
-    /// Starts carrying row `index`'s file with the mouse. A test puts
+    /// Starts carrying row `index`'s file with the mouse, and with it
+    /// the other selected rows' if it is one of several. A test puts
     /// something else here: a drag is the system's to run.
     lazy var beginDrag: (_ row: Int, _ event: NSEvent) -> Void = { [unowned self] index, event in
-        guard let item = pasteboardItem(forRow: index) else { return }
-        let dragged = NSDraggingItem(pasteboardWriter: item)
-        let frame = rowFrame(index)
-        let name = NSAttributedString(string: tree.rows[index].entry.name, attributes: [
-            .font: nameFont, .foregroundColor: theme.text,
-        ])
-        let size = name.size()
-        let image = NSImage(size: NSSize(width: size.width + 12, height: frame.height), flipped: false) { rect in
-            name.draw(at: CGPoint(x: 6, y: (rect.height - size.height) / 2))
-            return true
+        let dragged = draggedRows(from: index).compactMap { row -> NSDraggingItem? in
+            guard let item = pasteboardItem(forRow: row) else { return nil }
+            let dragged = NSDraggingItem(pasteboardWriter: item)
+            let frame = rowFrame(row)
+            let name = NSAttributedString(string: tree.rows[row].entry.name, attributes: [
+                .font: nameFont, .foregroundColor: theme.text,
+            ])
+            let size = name.size()
+            let image = NSImage(size: NSSize(width: size.width + 12, height: frame.height), flipped: false) { rect in
+                name.draw(at: CGPoint(x: 6, y: (rect.height - size.height) / 2))
+                return true
+            }
+            let start = nameStart(depth: tree.rows[row].depth) - 6
+            dragged.setDraggingFrame(CGRect(x: start, y: frame.minY, width: image.size.width, height: frame.height), contents: image)
+            return dragged
         }
-        let start = nameStart(depth: tree.rows[index].depth) - 6
-        dragged.setDraggingFrame(CGRect(x: start, y: frame.minY, width: image.size.width, height: frame.height), contents: image)
-        beginDraggingSession(with: [dragged], event: event, source: self)
+        guard !dragged.isEmpty else { return }
+        beginDraggingSession(with: dragged, event: event, source: self)
+    }
+
+    /// The rows a drag that starts on row `index` carries: the row, or
+    /// if it is one of several selected, all of those, less what is in
+    /// a folder that is carried too.
+    private func draggedRows(from index: Int) -> [Int] {
+        guard tree.rows.indices.contains(index) else { return [] }
+        guard isOneOfSeveral(index) else { return [index] }
+        let carried = Set(actedOn.map(\.path))
+        return tree.selectedRows.filter { carried.contains(tree.rows[$0].entry.path) }
+    }
+
+    /// What a drag that starts on row `index` carries: a file for each
+    /// row of `draggedRows`.
+    func pasteboardItems(forDragOf index: Int) -> [NSPasteboardItem] {
+        draggedRows(from: index).compactMap(pasteboardItem(forRow:))
     }
 
     /// What is carried for row `index`: its file, by its address. Nil
@@ -537,10 +648,11 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let focused = window?.firstResponder === self || nameField != nil
         // Everything across a row is as much bigger as its height.
         let scale = theme.scale
+        let selected = Set(tree.selectedRows)
         for (index, row) in tree.rows.enumerated() {
             let frame = rowFrame(index)
             guard frame.intersects(dirty) else { continue }
-            if index == tree.selection {
+            if selected.contains(index) {
                 let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 5 * scale, dy: 1), xRadius: 5 * scale, yRadius: 5 * scale)
                 theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
                 pill.fill()

@@ -15,7 +15,7 @@ milestone you are in.
 | `make run`   | Debug build of `build/drift.app`, opened                         |
 | `make smoke` | Launch the built app, check its window, exit (needs a GUI login) |
 | `make fmt`   | Apply rustfmt                                                    |
-| `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped), the space-bar preview of a megabyte against its own, then the file finder and the search of a folder against theirs (the first run writes a 1 GB folder under `build/bench`) |
+| `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped), the space-bar preview of a megabyte against its own, then the file finder and the search of a folder against theirs (the first run writes a 1 GB folder under `build/bench`), then a look for flows against its own (needs `make grammars`) |
 | `make grammars` | Fetch and build each language pack's tree-sitter grammar into `build/grammars` (needs the network the first time; `make test` and the app builds run it) |
 | `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
 | `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
@@ -109,11 +109,19 @@ staged last and does not notice Rust changes. Rust comes from rustup
 - **What a program outside drift can ask is in `docs/extending.md`.**
   The socket (`ControlSocket` and `ControlServer`, in DriftCore)
   carries every engine command as it is, so a new engine command needs
-  nothing there. A command that is the shell's to do (`app.*`) or that
-  adds to drift (`feature.*`, `panel.*`) is a case in `ControlServer`
-  and a row in that document. Whoever can open the socket can do what
-  the user can: it stays the user's alone, and nothing may listen
-  anywhere wider. A test listens on a socket of its own in a temporary
+  nothing there but its description: what it takes and gives, the
+  permission a feature needs to send it (`access`), and what a window
+  must take in again after it (`changes`), in
+  `engine/crates/drift-kernel/src/describe.rs`. A test fails without
+  one; `docs/commands.md` is written from them (`DRIFT_WRITE_DOCS=1
+  cargo test -p drift-kernel --test describe`). A command that is the
+  shell's to do (`app.*`) or that adds to drift (`feature.*`,
+  `panel.*`) is a case in `ControlServer`, a description in
+  `Control.shellCommands`, and a row in that document; a test holds
+  the three together. Whoever can open the socket and gives no token
+  can do what the user can: it stays the user's alone, and nothing
+  may listen anywhere wider. Permissions hold a feature that keeps to
+  them, not a program that means harm: do not word them as more. A test listens on a socket of its own in a temporary
   folder, never at `~/Library/Application Support/drift/ctl.sock`,
   which a drift the owner is running may hold; a drift started with
   `DRIFT_SESSION_FILE` listens beside that file for the same reason.
