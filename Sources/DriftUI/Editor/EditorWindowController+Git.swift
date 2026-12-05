@@ -149,6 +149,7 @@ extension EditorWindowController {
     /// Something was done to a repository through this engine, or a
     /// document has been compared with the index.
     private func gitSaid(_ events: [Git.Event]) {
+        gitHearsProgress(events)
         let mine = Set(tabs.map(\.id))
         if events.contains(where: { if case let .lines(document) = $0 { mine.contains(document) } else { false } }) {
             redrawEditors()

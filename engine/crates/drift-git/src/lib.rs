@@ -36,10 +36,13 @@ mod status;
 #[cfg(test)]
 mod random_tests;
 
+#[cfg(test)]
+mod property_tests;
+
 pub use conflict::{Conflicts, MARKER_SIZE, Region, Take};
 pub use diff::{Direction, FileDiff, Hunk, Line, LineKind};
 pub use lines::{Changed, ChangedKind, changed, within};
-pub use log::{Commit, GraphRow, graph};
+pub use log::{Commit, GraphRow, graph, graph_from};
 pub use repo::{
     BlameLine, Branch, ChangedFile, NewWorktree, Push, ReflogEntry, Repo, Resolve, Shown, Side,
     Stash, Submodule, SubmoduleState, Tag, Worktree,

@@ -1,16 +1,10 @@
-//! Marks: places in a document that stay on their text through every
-//! edit, for something outside the engine to come back to. The jump
-//! list keeps one for each place Back can go.
-//!
-//! A place is written here as (line, column), both from 0.
-
-use std::fs;
-use std::path::PathBuf;
+//! Marks: a line a program outside the engine has marked, with a note
+//! and a colour, for a window to draw in its margin. A mark is whoever
+//! set it's (`owner`), stays on its line's text through edits, and is
+//! listed with the line it is on now.
 
 use drift_kernel::Engine;
 use serde_json::{Value, json};
-
-const SOURCE: &str = "one\ntwo\nthree\nfour\n";
 
 fn run(engine: &mut Engine, name: &str, args: Value) -> Value {
     engine
@@ -18,230 +12,375 @@ fn run(engine: &mut Engine, name: &str, args: Value) -> Value {
         .unwrap_or_else(|error| panic!("{name} failed: {error:?}"))
 }
 
-/// An engine with `text` open, and its document and view.
-fn open(text: &str) -> (Engine, u64, u64) {
+fn fails(engine: &mut Engine, name: &str, args: Value) -> String {
+    engine
+        .run(name, args)
+        .expect_err("it is refused")
+        .code
+        .to_string()
+}
+
+/// An engine with `text` in a document, the caret at its start.
+fn open(text: &str) -> (Engine, u64) {
     let mut engine = Engine::new();
-    let made = run(&mut engine, "doc.new", json!({"text": text}));
-    let (doc, view) = (made["id"].as_u64().unwrap(), made["view"].as_u64().unwrap());
-    (engine, doc, view)
-}
-
-fn mark(engine: &mut Engine, doc: u64, line: u64, column: u64) -> u64 {
-    run(
-        engine,
-        "mark.set",
-        json!({"doc": doc, "line": line, "column": column}),
-    )["mark"]
+    let doc = run(&mut engine, "doc.new", json!({}))["id"]
         .as_u64()
-        .expect("setting a mark answers with its number")
+        .unwrap();
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"doc": doc, "text": text}),
+    );
+    run(
+        &mut engine,
+        "cursor.move",
+        json!({"doc": doc, "motion": "document_start"}),
+    );
+    (engine, doc)
 }
 
-/// Where each of `marks` is now, in the order asked; None for one that
-/// is gone.
-fn places(engine: &mut Engine, doc: u64, marks: &[u64]) -> Vec<Option<(u64, u64)>> {
-    let answer = run(engine, "mark.places", json!({"doc": doc, "marks": marks}));
-    let found = answer["places"]
+/// The marks of `doc` as (owner, line, note, color).
+fn marks(engine: &mut Engine, doc: u64) -> Vec<(String, u64, String, String)> {
+    run(engine, "marks.list", json!({"doc": doc}))["marks"]
         .as_array()
-        .unwrap_or_else(|| panic!("an answer lists places: {answer}"));
-    marks
+        .unwrap()
         .iter()
         .map(|mark| {
-            found
-                .iter()
-                .find(|place| place["mark"].as_u64() == Some(*mark))
-                .map(|place| {
-                    (
-                        place["line"].as_u64().unwrap(),
-                        place["column"].as_u64().unwrap(),
-                    )
-                })
+            (
+                mark["owner"].as_str().unwrap().to_string(),
+                mark["line"].as_u64().unwrap(),
+                mark["note"].as_str().unwrap().to_string(),
+                mark["color"].as_str().unwrap().to_string(),
+            )
         })
         .collect()
 }
 
-fn insert(engine: &mut Engine, view: u64, line: u64, column: u64, text: &str) {
-    run(
-        engine,
-        "cursor.set",
-        json!({"view": view, "line": line, "column": column}),
-    );
-    run(engine, "edit.insert", json!({"view": view, "text": text}));
+fn mark(owner: &str, line: u64, note: &str, color: &str) -> (String, u64, String, String) {
+    (owner.into(), line, note.into(), color.into())
 }
 
 #[test]
-fn a_mark_is_where_it_was_set() {
-    let (mut engine, doc, _) = open(SOURCE);
-    let first = mark(&mut engine, doc, 2, 3);
-    let second = mark(&mut engine, doc, 0, 0);
-    assert_ne!(first, second, "each mark has a number of its own");
+fn a_mark_is_listed_on_its_line_with_its_note_and_colour() {
+    let (mut engine, doc) = open("one\ntwo\nthree\n");
+    assert!(marks(&mut engine, doc).is_empty());
+    let set = run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [
+            {"line": 2, "note": "fix this", "color": "red"},
+            {"line": 0},
+        ]}),
+    );
+    assert_eq!(set["marks"], 2);
+    // In the order of the lines; a mark with no colour is blue, and
+    // one with no note says nothing.
     assert_eq!(
-        places(&mut engine, doc, &[first, second]),
-        [Some((2, 3)), Some((0, 0))]
+        marks(&mut engine, doc),
+        vec![
+            mark("todo", 0, "", "blue"),
+            mark("todo", 2, "fix this", "red")
+        ]
     );
 }
 
 #[test]
-fn lines_added_above_a_mark_move_it_down_with_its_text() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let on_three = mark(&mut engine, doc, 2, 3);
-    insert(&mut engine, view, 0, 0, "zero\nhalf\n");
-    assert_eq!(places(&mut engine, doc, &[on_three]), [Some((4, 3))]);
-}
-
-#[test]
-fn lines_removed_above_a_mark_move_it_up() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let on_four = mark(&mut engine, doc, 3, 1);
+fn a_mark_stays_on_its_text_through_edits_above_it() {
+    let (mut engine, doc) = open("one\ntwo\nthree\n");
     run(
         &mut engine,
-        "cursor.set",
-        json!({"view": view, "line": 0, "column": 0}),
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [{"line": 1, "note": "two"}]}),
     );
-    run(
-        &mut engine,
-        "cursor.set",
-        json!({"view": view, "line": 2, "column": 0, "extend": true}),
-    );
+    // Two lines typed above it: it is two lines further down.
     run(
         &mut engine,
         "edit.insert",
-        json!({"view": view, "text": ""}),
+        json!({"doc": doc, "text": "zero\nhalf\n"}),
     );
-    assert_eq!(places(&mut engine, doc, &[on_four]), [Some((1, 1))]);
-}
-
-#[test]
-fn text_typed_ahead_of_a_mark_on_its_line_moves_it_along() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let in_three = mark(&mut engine, doc, 2, 3);
-    insert(&mut engine, view, 2, 0, "ab");
-    assert_eq!(places(&mut engine, doc, &[in_three]), [Some((2, 5))]);
-}
-
-#[test]
-fn what_is_changed_after_a_mark_leaves_it_alone() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let in_two = mark(&mut engine, doc, 1, 1);
-    insert(&mut engine, view, 3, 0, "more\n");
-    insert(&mut engine, view, 1, 3, "!");
-    assert_eq!(places(&mut engine, doc, &[in_two]), [Some((1, 1))]);
-}
-
-#[test]
-fn lines_put_in_at_the_start_of_a_marked_line_go_above_the_mark() {
-    // A line pasted where a line starts is above that line's text; a
-    // mark at the start of the line stays with the text.
-    let (mut engine, doc, view) = open(SOURCE);
-    let at_three = mark(&mut engine, doc, 2, 0);
-    insert(&mut engine, view, 2, 0, "pasted\n");
-    assert_eq!(places(&mut engine, doc, &[at_three]), [Some((3, 0))]);
-}
-
-#[test]
-fn a_new_line_made_at_the_end_of_a_marked_line_leaves_the_mark_on_its_line() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let end_of_two = mark(&mut engine, doc, 1, 3);
-    insert(&mut engine, view, 1, 3, "\nnew");
-    assert_eq!(places(&mut engine, doc, &[end_of_two]), [Some((1, 3))]);
-}
-
-#[test]
-fn a_mark_whose_text_is_deleted_is_where_the_text_was() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let in_three = mark(&mut engine, doc, 2, 3);
-    // From the start of `two` to the start of `four`.
-    run(
-        &mut engine,
-        "cursor.set",
-        json!({"view": view, "line": 1, "column": 0}),
-    );
-    run(
-        &mut engine,
-        "cursor.set",
-        json!({"view": view, "line": 3, "column": 0, "extend": true}),
-    );
-    run(
-        &mut engine,
-        "edit.insert",
-        json!({"view": view, "text": ""}),
-    );
-    assert_eq!(places(&mut engine, doc, &[in_three]), [Some((1, 0))]);
-}
-
-#[test]
-fn undoing_an_edit_puts_a_mark_back() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let on_three = mark(&mut engine, doc, 2, 3);
-    insert(&mut engine, view, 0, 0, "zero\n");
-    assert_eq!(places(&mut engine, doc, &[on_three]), [Some((3, 3))]);
-    run(&mut engine, "edit.undo", json!({"view": view}));
-    assert_eq!(places(&mut engine, doc, &[on_three]), [Some((2, 3))]);
-}
-
-#[test]
-fn a_dropped_mark_is_gone_and_the_others_stay() {
-    let (mut engine, doc, view) = open(SOURCE);
-    let first = mark(&mut engine, doc, 1, 1);
-    let second = mark(&mut engine, doc, 2, 2);
-    let third = mark(&mut engine, doc, 3, 3);
-    run(
-        &mut engine,
-        "mark.drop",
-        json!({"doc": doc, "marks": [second, 9999]}),
-    );
-    insert(&mut engine, view, 0, 0, "zero\n");
     assert_eq!(
-        places(&mut engine, doc, &[first, second, third]),
-        [Some((2, 1)), None, Some((4, 3))]
+        marks(&mut engine, doc),
+        vec![mark("todo", 3, "two", "blue")]
     );
-}
-
-#[test]
-fn a_mark_past_the_end_is_at_the_end() {
-    let (mut engine, doc, _) = open("one\ntwo");
-    let far = mark(&mut engine, doc, 40, 7);
-    let wide = mark(&mut engine, doc, 0, 99);
+    // And back where it was when that is undone.
+    run(&mut engine, "edit.undo", json!({"doc": doc}));
     assert_eq!(
-        places(&mut engine, doc, &[far, wide]),
-        [Some((1, 3)), Some((0, 3))]
+        marks(&mut engine, doc),
+        vec![mark("todo", 1, "two", "blue")]
     );
 }
 
 #[test]
-fn a_mark_counts_columns_as_the_editor_does() {
-    // The face is two UTF-16 units and four bytes.
-    let (mut engine, doc, view) = open("a\u{1F600}b\n");
-    let after_face = mark(&mut engine, doc, 0, 3);
-    insert(&mut engine, view, 0, 0, "\u{1F600}");
-    assert_eq!(places(&mut engine, doc, &[after_face]), [Some((0, 5))]);
+fn setting_marks_replaces_that_owners_and_nobody_elses() {
+    let (mut engine, doc) = open("one\ntwo\nthree\n");
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [{"line": 0}, {"line": 1}]}),
+    );
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "lint", "marks": [{"line": 1, "color": "yellow"}]}),
+    );
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [{"line": 2}]}),
+    );
+    assert_eq!(
+        marks(&mut engine, doc),
+        vec![mark("lint", 1, "", "yellow"), mark("todo", 2, "", "blue")]
+    );
+    // None is none of that owner's.
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": []}),
+    );
+    assert_eq!(marks(&mut engine, doc), vec![mark("lint", 1, "", "yellow")]);
 }
 
 #[test]
-fn a_mark_is_one_documents() {
-    let (mut engine, doc, _) = open(SOURCE);
-    let other = run(&mut engine, "doc.new", json!({"text": "elsewhere\n"}))["id"]
+fn a_mark_past_the_end_or_in_no_colour_there_is_is_refused() {
+    let (mut engine, doc) = open("one\ntwo\n");
+    assert_eq!(
+        fails(
+            &mut engine,
+            "marks.set",
+            json!({"doc": doc, "owner": "todo", "marks": [{"line": 9}]})
+        ),
+        "bad_arguments"
+    );
+    assert_eq!(
+        fails(
+            &mut engine,
+            "marks.set",
+            json!({"doc": doc, "owner": "todo", "marks": [{"line": 0, "color": "mauve"}]})
+        ),
+        "bad_arguments"
+    );
+    assert_eq!(
+        fails(
+            &mut engine,
+            "marks.set",
+            json!({"doc": 99, "owner": "todo", "marks": []})
+        ),
+        "no_such_document"
+    );
+    assert!(marks(&mut engine, doc).is_empty());
+}
+
+/// A file of its own, in a folder of its own, with `text` in it.
+fn file(name: &str, text: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "drift-marks-{}-{name}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn open_file(path: &std::path::Path) -> (Engine, u64) {
+    let mut engine = Engine::new();
+    let doc = run(&mut engine, "doc.open", json!({"path": path}))["id"]
         .as_u64()
         .unwrap();
-    let here = mark(&mut engine, doc, 1, 1);
-    assert_eq!(places(&mut engine, other, &[here]), [None]);
+    (engine, doc)
 }
 
 #[test]
-fn reading_the_file_again_loses_its_marks() {
-    // The text read is other text: nothing says where in it a mark
-    // would be. Whoever set one finds it gone and sets it again.
-    let dir = std::env::temp_dir().join(format!("drift-marks-{}", std::process::id()));
-    fs::create_dir_all(&dir).expect("create scratch directory");
-    let path: PathBuf = dir.join("read-again.txt");
-    fs::write(&path, SOURCE).unwrap();
-    let mut engine = Engine::new();
-    let opened = run(&mut engine, "doc.open", json!({"path": path}));
-    let doc = opened["id"].as_u64().unwrap();
-    let set = mark(&mut engine, doc, 2, 1);
-    fs::write(&path, "other\ntext\n").unwrap();
+fn a_file_read_again_keeps_its_marks_on_their_text() {
+    let path = file("kept.txt", "one\ntwo\nthree\nfour\n");
+    let (mut engine, doc) = open_file(&path);
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [
+            {"line": 1, "note": "two", "color": "red"},
+            {"line": 3, "note": "four"},
+        ]}),
+    );
+    // Someone else puts two lines at the top: each mark's text is two
+    // lines further down, and the marks go with it.
+    std::fs::write(&path, "zero\nhalf\none\ntwo\nthree\nfour\n").unwrap();
     run(&mut engine, "doc.reload", json!({"doc": doc}));
-    assert_eq!(places(&mut engine, doc, &[set]), [None]);
-    let again = mark(&mut engine, doc, 1, 1);
-    assert_eq!(places(&mut engine, doc, &[again]), [Some((1, 1))]);
-    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        marks(&mut engine, doc),
+        vec![
+            mark("todo", 3, "two", "red"),
+            mark("todo", 5, "four", "blue")
+        ]
+    );
+}
+
+#[test]
+fn a_mark_whose_text_changed_on_disk_stays_on_its_line_or_goes() {
+    let path = file("changed.txt", "one\ntwo\nthree\nfour\n");
+    let (mut engine, doc) = open_file(&path);
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [
+            {"line": 1, "note": "two"},
+            {"line": 3, "note": "four"},
+        ]}),
+    );
+    // Line 1 is other text now, and there is no line 3.
+    std::fs::write(&path, "one\nTWO\nthree").unwrap();
+    run(&mut engine, "doc.reload", json!({"doc": doc}));
+    assert_eq!(
+        marks(&mut engine, doc),
+        vec![mark("todo", 1, "two", "blue")]
+    );
+}
+
+#[test]
+fn the_same_text_twice_keeps_a_mark_on_the_nearer() {
+    let path = file("twice.txt", "a\nx\nb\nc\nd\n");
+    let (mut engine, doc) = open_file(&path);
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [{"line": 1}]}),
+    );
+    std::fs::write(&path, "x\na\nb\nx\nc\nd\n").unwrap();
+    run(&mut engine, "doc.reload", json!({"doc": doc}));
+    assert_eq!(marks(&mut engine, doc), vec![mark("todo", 0, "", "blue")]);
+}
+
+/// The revision `doc`'s marks are at.
+fn revision(engine: &mut Engine, doc: u64) -> u64 {
+    run(engine, "marks.list", json!({"doc": doc}))["revision"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn the_marks_revision_moves_only_when_what_is_listed_changes() {
+    let (mut engine, doc) = open("one\ntwo\nthree\n");
+    let none = revision(&mut engine, doc);
+    // No marks: an edit's answer says nothing of them.
+    let typed = run(&mut engine, "edit.insert", json!({"doc": doc, "text": "x"}));
+    assert!(typed.get("marks").is_none());
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [{"line": 1}]}),
+    );
+    let set = revision(&mut engine, doc);
+    assert!(set > none);
+    // Typing on a line moves no mark: the revision stays, in the
+    // edit's answer and in the list.
+    let typed = run(&mut engine, "edit.insert", json!({"doc": doc, "text": "y"}));
+    assert_eq!(typed["marks"], set);
+    assert_eq!(revision(&mut engine, doc), set);
+    // Asked again since that revision, nothing is listed.
+    let since = run(&mut engine, "marks.list", json!({"doc": doc, "since": set}));
+    assert_eq!(since["unchanged"], true);
+    assert!(since.get("marks").is_none());
+    // A new line above the mark moves it, and the revision.
+    let typed = run(
+        &mut engine,
+        "edit.insert",
+        json!({"doc": doc, "text": "\n"}),
+    );
+    let moved = typed["marks"].as_u64().unwrap();
+    assert!(moved > set);
+    assert_eq!(revision(&mut engine, doc), moved);
+    let since = run(&mut engine, "marks.list", json!({"doc": doc, "since": set}));
+    assert_eq!(since["revision"], moved);
+    assert_eq!(since["marks"].as_array().unwrap().len(), 1);
+    // Setting the same marks again still changes the revision: a note
+    // or a colour may be new.
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [{"line": 2, "note": "new"}]}),
+    );
+    assert!(revision(&mut engine, doc) > moved);
+}
+
+#[test]
+fn reading_a_file_again_moves_the_marks_revision() {
+    let path = file("rev.txt", "one\ntwo\n");
+    let (mut engine, doc) = open_file(&path);
+    run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": [{"line": 1}]}),
+    );
+    let before = revision(&mut engine, doc);
+    std::fs::write(&path, "one\ntwo\n").unwrap();
+    let info = run(&mut engine, "doc.reload", json!({"doc": doc}));
+    let after = info["marks"].as_u64().unwrap();
+    assert!(after > before);
+    assert_eq!(revision(&mut engine, doc), after);
+}
+
+/// Ten thousand marks in a hundred thousand lines: setting them,
+/// listing them, and typing with them there each stay well inside what
+/// a keystroke can spend. The limits are loose, for a slow machine
+/// running an unoptimized build; what they catch is work that grows
+/// with the square of the marks.
+#[test]
+fn ten_thousand_marks_are_set_listed_and_typed_past_quickly() {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+    let mut text = String::new();
+    for line in 0..100_000 {
+        let _ = writeln!(text, "line {line} of some text that is about this long");
+    }
+    let (mut engine, doc) = open(&text);
+    let wanted: Vec<Value> = (0..10_000)
+        .map(|mark| json!({"line": mark * 10, "note": format!("note {mark}"), "color": "red"}))
+        .collect();
+    let started = Instant::now();
+    let set = run(
+        &mut engine,
+        "marks.set",
+        json!({"doc": doc, "owner": "todo", "marks": wanted}),
+    );
+    let setting = started.elapsed();
+    assert_eq!(set["marks"], 10_000);
+
+    let started = Instant::now();
+    let listed = run(&mut engine, "marks.list", json!({"doc": doc}));
+    let listing = started.elapsed();
+    assert_eq!(listed["marks"].as_array().unwrap().len(), 10_000);
+    let revision = listed["revision"].as_u64().unwrap();
+
+    // Typing on the first line moves no mark, and says so.
+    let started = Instant::now();
+    for _ in 0..100 {
+        let typed = run(&mut engine, "edit.insert", json!({"doc": doc, "text": "x"}));
+        assert_eq!(typed["marks"], revision);
+    }
+    let typing = started.elapsed() / 100;
+
+    let started = Instant::now();
+    let since = run(
+        &mut engine,
+        "marks.list",
+        json!({"doc": doc, "since": revision}),
+    );
+    let unchanged = started.elapsed();
+    assert_eq!(since["unchanged"], true);
+
+    eprintln!(
+        "10,000 marks: set {setting:?}, list {listing:?}, a key typed {typing:?}, unchanged {unchanged:?}"
+    );
+    assert!(setting < Duration::from_secs(2), "set took {setting:?}");
+    assert!(listing < Duration::from_secs(1), "list took {listing:?}");
+    assert!(typing < Duration::from_millis(500), "a key took {typing:?}");
+    assert!(
+        unchanged < Duration::from_millis(50),
+        "unchanged took {unchanged:?}"
+    );
 }

@@ -2801,3 +2801,56 @@ fn a_request_about_nothing_is_refused() {
         json!({"events": []})
     );
 }
+
+#[test]
+fn a_server_is_given_the_settings_its_pack_keeps_for_it() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [
+            {"request": "workspace/configuration", "params": {"items": [
+                {"section": "demo"},
+                {"section": "demo.analysis.mode"},
+                {"section": "other"},
+                {},
+            ]}},
+        ]}}),
+        &[("a.demo", A)],
+    );
+    let pack = project.top.join("packs/demo/language.toml");
+    let mut text = fs::read_to_string(&pack).unwrap();
+    text.push_str("\n[lsp.servers.settings.demo]\nstrict = true\n\n[lsp.servers.settings.demo.analysis]\nmode = \"all\"\n");
+    fs::write(&pack, text).unwrap();
+    let (mut engine, _) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    let whole = json!({"demo": {"strict": true, "analysis": {"mode": "all"}}});
+    // When it starts, as its options.
+    let started = project.sent_of("initialize", 1);
+    assert_eq!(started[0]["params"]["initializationOptions"], whole);
+    // And when it asks, by section; all of them for no section.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let answer = loop {
+        run(&mut engine, "lsp.poll", json!({}));
+        let answer = project
+            .log()
+            .into_iter()
+            .find(|message| message.get("method").is_none() && message["result"].is_array());
+        if answer.is_some() || Instant::now() >= deadline {
+            break answer;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(
+        answer.expect("the server was answered")["result"],
+        json!([whole["demo"], "all", null, whole])
+    );
+}
+
+#[test]
+fn a_server_with_no_settings_is_started_with_no_options() {
+    let project = Project::new(json!({}), &[("a.demo", A)]);
+    let (mut engine, _) = project.engine();
+    project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    let started = project.sent_of("initialize", 1);
+    assert!(started[0]["params"].get("initializationOptions").is_none());
+}

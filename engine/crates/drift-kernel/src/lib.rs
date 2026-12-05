@@ -23,6 +23,7 @@ mod estimate;
 mod flow;
 mod fold;
 mod git;
+mod jump_marks;
 mod lsp;
 mod marks;
 mod search;
@@ -202,6 +203,7 @@ impl Engine {
             .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)
             .chain(lsp::COMMANDS)
+            .chain(jump_marks::COMMANDS)
             .chain(marks::COMMANDS)
         {
             engine.register(*command);

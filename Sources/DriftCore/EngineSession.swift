@@ -322,6 +322,8 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case markDrop = "mark.drop"
     case markPlaces = "mark.places"
     case markSet = "mark.set"
+    case marksList = "marks.list"
+    case marksSet = "marks.set"
     case searchCancel = "search.cancel"
     case searchPoll = "search.poll"
     case searchReplace = "search.replace"

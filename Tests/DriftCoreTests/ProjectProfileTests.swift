@@ -59,6 +59,7 @@ struct ProjectProfileTests {
         #expect(profile([project("node", manager: "pnpm", frameworks: ["express"])]).summary == "Node (pnpm, Express)")
         #expect(profile([project("swift", manager: "swiftpm")]).summary == "Swift")
         #expect(profile([project("go", manager: "go", frameworks: ["gin"])]).summary == "Go (Gin)")
+        #expect(profile([project("cmake")]).summary == "CMake", "a kind a pack declares, called what people call it")
         #expect(profile([project("rust", manager: "cargo")]).summary == "Rust")
         #expect(profile([]).summary == "")
     }
