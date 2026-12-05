@@ -77,6 +77,9 @@ extension EditorWindowController {
     /// `view` in a scroll view that scrolls both ways.
     private func scrolling(_ view: NSView) -> NSScrollView {
         let scroll = NSScrollView()
+        // As wide as the window at least, however it is sized: the
+        // view fits itself whenever the scroll view resizes it.
+        view.autoresizingMask = [.width]
         scroll.documentView = view
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
