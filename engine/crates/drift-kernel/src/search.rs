@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use crate::commands::{Target, parse, reload};
 use crate::document::Document;
 use crate::viewport::MOST_PINS;
+use crate::workspace::{Asked, Folders};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// A document larger than this is not searched by `find.next` for a
@@ -103,7 +104,8 @@ pub(crate) struct Highlight {
 
 #[derive(Deserialize)]
 struct StartArgs {
-    workspace: u64,
+    #[serde(flatten)]
+    folders: Folders,
     #[serde(flatten)]
     wanted: Wanted,
     #[serde(default)]
@@ -161,7 +163,26 @@ struct UndoArgs {
 struct SearchArgs {
     search: u64,
     #[serde(default)]
-    after: usize,
+    after: Option<After>,
+}
+
+/// Where to ask a search from: after this many files with matches; or,
+/// of a search across folders, after this many of each folder's, in
+/// the folders' order.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum After {
+    One(usize),
+    Each(Vec<usize>),
+}
+
+/// Where to ask the folder at `place` among a search's from.
+fn after_of(after: Option<&After>, place: usize) -> usize {
+    match after {
+        None => 0,
+        Some(After::One(after)) => *after,
+        Some(After::Each(each)) => each.get(place).copied().unwrap_or(0),
+    }
 }
 
 impl Engine {
@@ -236,39 +257,83 @@ impl Engine {
     }
 }
 
-/// Sets a search of a folder going. Whatever search that folder had is
-/// called off.
+/// Sets a search of a folder going, or of each of several folders at
+/// once. Whatever search a folder had is called off.
 fn search_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let StartArgs {
-        workspace,
+        folders,
         wanted,
         include,
         exclude,
         replacement,
         limit,
     } = parse(args)?;
-    // What is open and not saved is searched as it is now.
-    let unsaved = engine.unsaved_under(workspace)?;
-    let query = Query {
-        pattern: wanted.pattern,
+    let query = |unsaved| Query {
+        pattern: wanted.pattern.clone(),
         regex: wanted.regex,
         case_sensitive: wanted.case_sensitive,
         whole_word: wanted.whole_word,
-        include,
-        exclude,
-        replacement,
+        include: include.clone(),
+        exclude: exclude.clone(),
+        replacement: replacement.clone(),
         unsaved,
         limit,
         ..Query::default()
     };
+    match folders.asked(engine)? {
+        Asked::One(workspace) => {
+            let id = start_in(engine, workspace, query)?;
+            Ok(json!({"search": id}))
+        }
+        Asked::Several(workspaces) => {
+            let mut each = Vec::new();
+            for workspace in workspaces {
+                each.push((workspace, start_in(engine, workspace, query)?));
+            }
+            let id = engine.next_id();
+            let folders: Vec<Value> = each
+                .iter()
+                .map(|(workspace, search)| json!({"workspace": workspace, "search": search}))
+                .collect();
+            engine.search_groups.insert(id, each);
+            Ok(json!({"search": id, "folders": folders}))
+        }
+    }
+}
+
+/// Sets a search of the folder `workspace` going, calling off whatever
+/// search it had, and any search across folders that was of it.
+fn start_in(
+    engine: &mut Engine,
+    workspace: u64,
+    query: impl Fn(HashMap<String, String>) -> Query,
+) -> Result<u64, CommandError> {
+    // What is open and not saved is searched as it is now.
+    let unsaved = engine.unsaved_under(workspace)?;
     let search = engine
         .workspace(workspace)?
-        .search(query)
+        .search(query(unsaved))
         .map_err(bad_pattern)?;
     engine.searches.retain(|_, (of, _)| *of != workspace);
+    engine
+        .search_groups
+        .retain(|_, each| each.iter().all(|(of, _)| *of != workspace));
     let id = engine.next_id();
     engine.searches.insert(id, (workspace, search));
-    Ok(json!({"search": id}))
+    Ok(id)
+}
+
+/// The folders and searches of the search across folders `id`; None if
+/// it is not one. A part that has been let go of lets the whole go.
+fn group(engine: &Engine, id: u64) -> Option<Result<Vec<(u64, u64)>, CommandError>> {
+    let each = engine.search_groups.get(&id)?;
+    if each
+        .iter()
+        .any(|(_, search)| !engine.searches.contains_key(search))
+    {
+        return Some(Err(no_such_search(id)));
+    }
+    Some(Ok(each.clone()))
 }
 
 fn no_such_search(id: u64) -> CommandError {
@@ -319,16 +384,50 @@ fn progress(found: &Progress) -> Value {
 /// `after` of them, and how far it has got.
 fn search_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SearchArgs { search, after } = parse(args)?;
+    if let Some(each) = group(engine, search) {
+        let mut folders = Vec::new();
+        let (mut done, mut cancelled, mut truncated) = (true, false, false);
+        let (mut searched, mut matched, mut matches) = (0, 0, 0);
+        for (place, (workspace, part)) in each?.into_iter().enumerate() {
+            let found = engine.searches[&part]
+                .1
+                .poll(after_of(after.as_ref(), place));
+            done &= found.done;
+            cancelled |= found.cancelled;
+            truncated |= found.truncated;
+            searched += found.searched_files;
+            matched += found.matched_files;
+            matches += found.matches;
+            let mut shown = progress(&found);
+            shown["workspace"] = json!(workspace);
+            folders.push(shown);
+        }
+        return Ok(json!({
+            "folders": folders,
+            "done": done,
+            "cancelled": cancelled,
+            "truncated": truncated,
+            "searched_files": searched,
+            "matched_files": matched,
+            "matches": matches,
+        }));
+    }
     let (_, running) = engine
         .searches
         .get(&search)
         .ok_or_else(|| no_such_search(search))?;
-    Ok(progress(&running.poll(after)))
+    Ok(progress(&running.poll(after_of(after.as_ref(), 0))))
 }
 
 /// Does not answer until a search is over. For tests and measurements.
 fn search_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SearchArgs { search, .. } = parse(args)?;
+    if let Some(each) = group(engine, search) {
+        for (_, part) in each? {
+            engine.searches[&part].1.wait();
+        }
+        return Ok(Value::Null);
+    }
     let (_, running) = engine
         .searches
         .get(&search)
@@ -340,6 +439,12 @@ fn search_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 /// Calls a search off and forgets it.
 fn search_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SearchArgs { search, .. } = parse(args)?;
+    if let Some(each) = engine.search_groups.remove(&search) {
+        for (_, part) in each {
+            engine.searches.remove(&part);
+        }
+        return Ok(Value::Null);
+    }
     engine
         .searches
         .remove(&search)
@@ -460,12 +565,25 @@ fn search_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
 /// text in the editor), any of which may match now.
 fn search_stale(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let SearchArgs { search, .. } = parse(args)?;
-    let (workspace, _) = engine
-        .searches
-        .get(&search)
-        .ok_or_else(|| no_such_search(search))?;
+    if let Some(each) = group(engine, search) {
+        let mut folders = Vec::new();
+        for (workspace, part) in each? {
+            let mut shown = stale_of(engine, part)?;
+            shown["workspace"] = json!(workspace);
+            folders.push(shown);
+        }
+        return Ok(json!({"folders": folders}));
+    }
+    if !engine.searches.contains_key(&search) {
+        return Err(no_such_search(search));
+    }
+    stale_of(engine, search)
+}
+
+/// What has changed since the search `search` of one folder looked.
+fn stale_of(engine: &Engine, search: u64) -> Result<Value, CommandError> {
+    let (workspace, running) = &engine.searches[&search];
     let unsaved = engine.unsaved_under(*workspace)?;
-    let (_, running) = &engine.searches[&search];
     Ok(json!({
         "files": running.stale(&unsaved),
         "unmatched_changed": running.unmatched_changed(&unsaved),
