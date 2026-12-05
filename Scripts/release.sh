@@ -35,6 +35,20 @@ if [[ $PUBLIC != "$(tr -d '[:space:]' <Resources/update-key.txt)" ]]; then
   exit 1
 fi
 
+# A release is signed with the owner's Developer ID when this Mac has
+# one, so its signature names the same team in every release: macOS then
+# knows each update as the same app, and a Keychain item drift was
+# allowed to read stays allowed. DRIFT_SIGN_IDENTITY chooses another;
+# with neither, the release is signed ad hoc, as a build is.
+if [[ -z ${DRIFT_SIGN_IDENTITY:-} ]]; then
+  DRIFT_SIGN_IDENTITY="$(security find-identity -v -p codesigning \
+    | awk -F'"' '/"Developer ID Application: /{print $2; exit}')"
+  if [[ -z $DRIFT_SIGN_IDENTITY ]]; then
+    echo "release: no Developer ID Application identity on this Mac; signing ad hoc" >&2
+  fi
+fi
+export DRIFT_SIGN_IDENTITY
+
 rm -rf "$OUT"
 mkdir -p "$OUT"
 # A release is part of Finder: it carries the Quick Look extension.

@@ -26,6 +26,16 @@ the public half and installs only what the private half signed.
 If the private half is lost, no installed drift accepts another update
 and each one has to be replaced by hand. Keep the Keychain backed up.
 
+## Signing
+
+`make release` signs the app with the first "Developer ID Application"
+identity in your Keychain, or the one `DRIFT_SIGN_IDENTITY` names. Its
+signature then names your team in every release, so macOS knows each
+update as the same app: a Keychain item drift was allowed to read (the
+update token, below) stays allowed after an update. With no Developer
+ID the release is signed ad hoc, and macOS asks again after each update.
+The release is not notarized.
+
 ## Each release
 
 1. Set the version in `engine/Cargo.toml` (`[workspace.package]`). It
