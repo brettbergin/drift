@@ -132,8 +132,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The outline the crumbs come from, and the rest the window keeps
     /// for them.
     var crumbState = BreadcrumbState()
-    /// The folder this window is on, if it is on one.
-    public private(set) var workspace: Workspace?
+    /// The folders this window is on, in the order of the tree's top
+    /// rows: none, one, or several (see
+    /// EditorWindowController+Folders.swift).
+    public internal(set) var folders: [Workspace] = []
+    /// The folder in front: that of the file in front, or else the
+    /// first. What works on one folder (search, Go to File, tasks, git,
+    /// flows) works on this one. Nil for a window on no folder.
+    public var workspace: Workspace? {
+        guard folders.count > 1 else { return folders.first }
+        return tabs.isEmpty ? folders.first : currentTab.path.flatMap(folder(of:)) ?? folders.first
+    }
+    /// The root of the folder in front when the window last looked:
+    /// when another file's folder comes in front, what follows the
+    /// folder in front follows it.
+    var frontRoot: String?
     /// The folder's tree, down the left side while the window is on a
     /// folder and the sidebar has not been put away.
     public let sidebar = NSScrollView()
@@ -315,6 +328,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Asks whether the tasks running in this window are to be stopped
     /// so that its folder can close. A test answers for the person.
     public var askToStopTasks: () -> Bool = { EditorWindowController.askToStopTasks() }
+    /// Asks which folder Add Folder to Window adds. A test answers for
+    /// the person.
+    public var askForFolderToAdd: () -> String? = { EditorWindowController.askForFolderToAdd() }
+    /// Asks whether every folder of the window may close, before Open
+    /// Folder puts a window with several onto one. A test answers.
+    public var askToCloseFolders: () -> Bool = { EditorWindowController.askToCloseFolders() }
+    /// Asks which of the window's folders, by the names their top rows
+    /// have, Remove Folder from Window takes away: its place, or nil
+    /// for none. A test answers.
+    public var chooseFolderToRemove: ([String]) -> Int? = { EditorWindowController.chooseFolderToRemove(among: $0) }
     /// The app's editor windows: where Open Folder looks for one that
     /// is already on the folder chosen.
     public var windowsOfTheApp: () -> [EditorWindowController] = {
@@ -329,28 +352,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Whether the sidebar is wanted. It shows only while there is a
     /// folder as well.
     private var wantsSidebar = true
-    /// Tells the window when something under the folder changes.
-    private var folderWatcher: DirectoryWatcher?
+    /// Tell the window when something under one of its folders
+    /// changes: one for each folder, in the same order.
+    var folderWatchers: [DirectoryWatcher?] = []
     /// What kind of project the folder is, once that is known.
     public private(set) var profile: ProjectProfile?
     private var profileTimer: Timer?
     /// The document whose file the tree last selected, so that the tree
     /// follows a change of tab and is otherwise left as it was put.
-    private var revealed: DocumentID?
+    var revealed: DocumentID?
 
     /// Puts this window on `workspace`: its tree down the side, and its
     /// name in the title bar.
     public func openFolder(_ workspace: Workspace) {
-        self.workspace = workspace
-        fileTree.tree = FileTree { [weak workspace] folder in
-            (try? workspace?.children(of: folder)) ?? []
-        }
-        fileTree.onOpen = { [weak self] entry in self?.openFile(entry.path) }
+        folders = [workspace]
+        frontRoot = workspace.root
+        buildTree(open: [[]], closed: [])
         fileTree.onExpandedChange = { [weak self] in self?.onStateChange?() }
         listenToTree()
-        folderWatcher = DirectoryWatcher(directories: [URL(fileURLWithPath: workspace.root)], latency: 0.5) { [weak self] in
-            MainActor.assumeIsolated { self?.reloadFolder() }
-        }
+        folderWatchers = [watcher(of: workspace)]
         profile = nil
         loadProfile(tries: 100)
         search.workspace = workspace
@@ -374,11 +394,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     func letGoOfFolder() {
         guard workspace != nil else { return }
         let hadKeyboard = keyboardIsInSide
-        folderWatcher = nil
+        folderWatchers = []
         profileTimer?.invalidate()
         profileTimer = nil
         profile = nil
-        workspace = nil
+        folders = []
+        frontRoot = nil
+        fileTree.rootRows = false
+        fileTree.rootDetails = [:]
         worktreeRoot = nil
         search.workspace = nil
         search.panel.field.stringValue = ""
@@ -486,7 +509,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Whether the keyboard is somewhere in the side: the tree, the
     /// search panel's list, or one of its fields.
-    private var keyboardIsInSide: Bool {
+    var keyboardIsInSide: Bool {
         guard let view = window?.firstResponder as? NSView else { return false }
         return view.isDescendant(of: sidebar) || view.isDescendant(of: searchPanel)
             || view.isDescendant(of: changesPanel) || view.isDescendant(of: flowPanel)
@@ -555,12 +578,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Reads the folder again: something in it has changed.
     public func reloadFolder() {
-        guard let workspace, !closesIfWorktreeIsGone() else { return }
+        guard workspace != nil, !closesIfWorktreeIsGone() else { return }
         fileTree.tree.reload()
         // One gathering at a time: a build writes thousands of files,
-        // and each change would start another.
-        if (try? workspace.status())?.indexing != true {
-            try? workspace.refresh()
+        // and each change would start another. Each folder's own.
+        for folder in folders where (try? folder.status())?.indexing != true {
+            try? folder.refresh()
         }
         loadProfile(tries: 100)
         // What changed may be what git would say has changed.
@@ -571,7 +594,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Asks what kind of project the folder is, and asks again shortly
     /// while its files are still being gathered.
-    private func loadProfile(tries: Int) {
+    func loadProfile(tries: Int) {
         profileTimer?.invalidate()
         profileTimer = nil
         guard let workspace, let found = try? workspace.profile() else { return }
@@ -595,14 +618,33 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         window?.subtitle = summary.isEmpty ? workspace.name : "\(workspace.name) - \(summary)"
     }
 
+    /// When a file of another of the window's folders comes in front,
+    /// what works on the folder in front goes to that one: the search,
+    /// the kind of project and its tasks, git, and the name under the
+    /// title.
+    func noteFolderInFront() {
+        let root = workspace?.root
+        guard root != frontRoot else { return }
+        frontRoot = root
+        guard let workspace else { return }
+        search.workspace = workspace
+        profile = nil
+        loadProfile(tries: 100)
+        updateSubtitle()
+        gitStatus = nil
+        fileTree.marks = TreeMarks()
+        refreshGit()
+    }
+
     /// Selects the shown document's file in the tree, when the document
     /// shown has changed.
     private func revealCurrent() {
+        noteFolderInFront()
         let current = currentTab
-        guard let workspace, revealed != current.id else { return }
+        guard workspace != nil, revealed != current.id else { return }
         revealed = current.id
-        if let path = current.path, let relative = workspace.relativePath(of: path) {
-            fileTree.tree.reveal(relative)
+        if let path = current.path, let inTree = treePath(ofWhole: path) {
+            fileTree.tree.reveal(inTree)
         }
     }
     private let status = NSTextField(labelWithString: "")
@@ -1463,10 +1505,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return running[currentTab.id] != nil
         case #selector(closeFolder(_:)):
             return workspace != nil
-        case #selector(openFolderInWindow(_:)):
+        case #selector(openFolderInWindow(_:)), #selector(addFolderToWindow(_:)):
             // A Quick Edit window is on one file; Open in Full Window
             // makes it one that can be on a folder.
             return !isQuickEdit
+        case #selector(removeFolderFromWindow(_:)):
+            return !folders.isEmpty
         case #selector(undoReplaceInFiles(_:)):
             return search.canUndoReplace
         case #selector(toggleSidebar(_:)):
@@ -1890,7 +1934,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refresh()
     }
 
-    private func stop(_ entry: Running?) {
+    func stop(_ entry: Running?) {
         entry?.stopped = true
         entry?.run.stop()
     }
@@ -2084,7 +2128,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         guard let own = savable.first(where: { $0.tab === currentTab }) ?? savable.first else {
             // Nothing open that can come back: a window on a folder
             // still is one.
-            return workspace.map { workspace in
+            return folders.first.map { workspace in
                 var saved = Session.Window(folder: workspace.root, frame: place, wrap: wrapsLines)
                 recordSide(in: &saved)
                 return saved
@@ -2120,7 +2164,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             )
         }
         if several { saved.tabs = savable.map(\.saved) }
-        saved.folder = workspace?.root
+        saved.folder = folders.first?.root
         saved.folds = showsOwn ? Self.folds(of: editor.document) : ownPlace?.folds
         if several { saved.places = places(of: savable.map(\.tab), own: own.tab) }
         if workspace != nil {
@@ -2177,8 +2221,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// wide it was dragged to, for a window on a folder.
     private func recordSide(in saved: inout Session.Window) {
         guard workspace != nil else { return }
-        let open = fileTree.tree.expandedPaths
-        saved.treeOpen = open.isEmpty ? nil : open
+        let open = treeOpenNow().open
+        saved.treeOpen = open[0].isEmpty ? nil : open[0]
+        if folders.count > 1 {
+            saved.folders = zip(folders, open).map { Session.Folder(path: $0.root, treeOpen: $1) }
+        }
         saved.sidebarWidth = treeWidth == Self.sidebarWidth ? nil : Double(treeWidth)
         saved.search = search.saved
     }
@@ -2239,7 +2286,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
         // The tree as it was: its folders open, and as wide.
         if workspace != nil {
-            if let open = saved.treeOpen { fileTree.tree.expand(open) }
+            if let several = saved.folders, several.count > 1 {
+                restoreFolders(several)
+            } else if let open = saved.treeOpen {
+                fileTree.tree.expand(open)
+            }
             if let width = saved.sidebarWidth, width.isFinite { setTreeWidth(CGFloat(width)) }
         }
 

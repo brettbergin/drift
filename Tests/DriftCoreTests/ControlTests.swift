@@ -22,6 +22,8 @@ final class ListeningDrift: @unchecked Sendable {
     /// What the shell was asked to open, and how often it was told
     /// that the engine had been asked something.
     private(set) var opened: [String] = []
+    /// What the shell was asked to add to the window in front.
+    private(set) var added: [String] = []
     private(set) var told = 0
     /// What the shell was told the engine may have changed, each time.
     private(set) var changed: [Control.Changed] = []
@@ -57,6 +59,11 @@ final class ListeningDrift: @unchecked Sendable {
             self?.opened.append(path)
             // A shell may fail to open what is there.
             return !path.hasSuffix("locked.txt")
+        }
+        shell.addFolder = { [weak self] path in
+            self?.added.append(path)
+            // A shell may fail to add what is there.
+            return !path.hasSuffix("locked")
         }
         shell.engineAsked = { [weak self] what in
             self?.told += 1
@@ -302,6 +309,26 @@ struct ControlTests {
         let locked = drift.folder.appendingPathComponent("locked.txt").path
         try Data().write(to: URL(fileURLWithPath: locked))
         #expect(outcome(try client.ask("app.open", ["path": locked])) == "not_opened")
+    }
+
+    @Test("A folder that is there is handed to the shell to add to the window in front; a file, nothing, or not a whole path is refused")
+    func addingFolders() throws {
+        let drift = try ListeningDrift()
+        let client = try drift.client()
+        let file = drift.folder.appendingPathComponent("notes.txt").path
+        try Data("words\n".utf8).write(to: URL(fileURLWithPath: file))
+        #expect(outcome(try client.ask("app.add_folder", ["path": drift.folder.path])) == "ok")
+        #expect(drift.onQueue { drift.added } == [drift.folder.path])
+
+        #expect(outcome(try client.ask("app.add_folder", ["path": file])) == "not_a_folder")
+        #expect(outcome(try client.ask("app.add_folder", ["path": drift.folder.appendingPathComponent("nothing").path])) == "no_such_file")
+        #expect(outcome(try client.ask("app.add_folder", ["path": "code"])) == "bad_arguments")
+        #expect(outcome(try client.ask("app.add_folder")) == "bad_arguments")
+        #expect(drift.onQueue { drift.added.count } == 1, "none of those reached the shell")
+
+        let locked = drift.folder.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        #expect(outcome(try client.ask("app.add_folder", ["path": locked.path])) == "not_added")
     }
 
     @Test("When the engine has done what a program asked, the shell is told, so that the windows show it; not when it refused, and not for what is the shell's own")

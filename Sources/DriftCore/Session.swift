@@ -174,6 +174,12 @@ public struct Session: Codable, Equatable, Sendable {
         /// How wide its sidebar was dragged to, in points at the usual
         /// size of the side; nil for the usual width.
         public var sidebarWidth: Double?
+        /// Every folder of a window that had more than one, in the
+        /// order of the tree's top rows; nil for a window of one folder
+        /// or none. The first is `folder` too, and its open folders are
+        /// `treeOpen`, so that a drift from before several folders
+        /// opens the window on that one.
+        public var folders: [Folder]?
 
         /// How narrow and how wide a sidebar may be, in points at the
         /// usual size of the side.
@@ -250,6 +256,7 @@ public struct Session: Codable, Equatable, Sendable {
             case treeOpen
             case sidebarWidth
             case search
+            case folders
         }
 
         public init(from decoder: any Decoder) throws {
@@ -315,6 +322,20 @@ public struct Session: Codable, Equatable, Sendable {
             sidebarWidth = ((try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)) ?? nil)
             // Only a window on a folder has a search panel to ask.
             search = folder == nil ? nil : (try? container.decodeIfPresent(Search.self, forKey: .search)) ?? nil
+            folders = Self.decodeFolders(from: container, first: folder)
+        }
+
+        /// The window's folders, if it had several: each a folder from
+        /// the root, with what is open in its tree inside it. Nonsense
+        /// costs the folders, and the window is on `folder` alone; so
+        /// does a first folder that is not `folder`, which only
+        /// something that knew nothing of the others could have
+        /// written.
+        private static func decodeFolders(from container: KeyedDecodingContainer<CodingKeys>, first: String?) -> [Folder]? {
+            guard let read = (try? container.decodeIfPresent([Folder].self, forKey: .folders)) ?? nil else { return nil }
+            let kept = read.filter { $0.path.hasPrefix("/") }
+            guard kept.count > 1, kept[0].path == first else { return nil }
+            return kept
         }
 
         /// Whether `path` names something inside a folder, by its path
@@ -324,6 +345,34 @@ public struct Session: Codable, Equatable, Sendable {
             !path.isEmpty && !path.hasPrefix("/")
                 && path.split(separator: "/", omittingEmptySubsequences: false)
                 .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+        }
+    }
+
+    /// One of the folders of a window that has several.
+    public struct Folder: Codable, Equatable, Sendable {
+        /// The folder, from the root.
+        public var path: String
+        /// The folders open under it in the tree, by their paths from
+        /// it, in the order of the tree's rows.
+        public var treeOpen: [String]
+
+        public init(path: String, treeOpen: [String] = []) {
+            self.path = path
+            self.treeOpen = treeOpen
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case path
+            case treeOpen
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            path = try container.decode(String.self, forKey: .path)
+            // As a window's own: nonsense costs the open folders, and a
+            // path that could reach outside the folder is not taken.
+            treeOpen = (((try? container.decodeIfPresent([String].self, forKey: .treeOpen)) ?? nil) ?? [])
+                .filter(Window.isInsideFolder)
         }
     }
 
@@ -389,6 +438,16 @@ public struct Session: Codable, Equatable, Sendable {
         }
         return Session(windows: windows.compactMap { saved in
             var window = saved
+            // Of several folders, those still there; the first of them
+            // is the window's folder, and one alone is written as one.
+            if let folders = window.folders {
+                let kept = folders.filter { isFolder($0.path) }
+                if let first = kept.first, first.path != window.folder {
+                    window.folder = first.path
+                    window.treeOpen = first.treeOpen.isEmpty ? nil : first.treeOpen
+                }
+                window.folders = kept.count > 1 ? kept : nil
+            }
             if let folder = window.folder, !isFolder(folder) { window.folder = nil }
             if window.folder == nil {
                 window.side = nil
@@ -404,6 +463,11 @@ public struct Session: Codable, Equatable, Sendable {
                 window.sidebarWidth = window.sidebarWidth.flatMap { width in
                     width.isFinite
                         ? min(max(width, Window.sidebarWidths.lowerBound), Window.sidebarWidths.upperBound) : nil
+                }
+                window.folders = window.folders.map { folders in
+                    folders.map { folder in
+                        Folder(path: folder.path, treeOpen: folder.treeOpen.filter { isFolder(folder.path + "/" + $0) })
+                    }
                 }
             } else {
                 window.treeOpen = nil

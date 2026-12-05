@@ -108,4 +108,14 @@ struct TreeMarksTests {
     func colours() {
         #expect([TreeMark.added, .modified, .deleted].map(\.changeMark) == [0, 1, 2])
     }
+
+    @Test("In a tree of several folders, the marks are under the folder's own top row, which is marked too")
+    func underATopRow() {
+        let marks = TreeMarks(Self.status([Self.entry("src/changed.txt", .none, .modified)]), folder: Self.root).under("1")
+        #expect(marks.mark(of: "1/src/changed.txt", folder: false) == .modified)
+        #expect(marks.mark(of: "1/src", folder: true) == .modified)
+        #expect(marks.mark(of: "1", folder: true) == .modified)
+        #expect(marks.mark(of: "src/changed.txt", folder: false) == nil)
+        #expect(TreeMarks().under("0").isEmpty)
+    }
 }

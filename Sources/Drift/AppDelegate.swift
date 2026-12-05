@@ -409,6 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 return inOrder.map { $0.described(front: $0 === front) }
             }
             shell.open = { [weak self] path in self?.openFromOutside(path) ?? false }
+            shell.addFolder = { [weak self] path in self?.addFolderFromOutside(path) ?? false }
             shell.engineAsked = { [weak self] changed in
                 for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside(changed) }
             }
@@ -531,6 +532,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private func openFromOutside(_ path: String) -> Bool {
         askedToOpen = true
         return open(path: path) != nil
+    }
+
+    /// Adds the folder at `path` to the window in front, as Add Folder
+    /// to Window does (`drift --add`), and brings that window forward.
+    /// With no window, or only a Quick Edit one, a window opens on it.
+    private func addFolderFromOutside(_ path: String) -> Bool {
+        askedToOpen = true
+        guard let front = frontEditor(), !front.isQuickEdit else { return open(path: path) != nil }
+        let added = front.addFolder(path: path)
+        front.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return added
     }
 
     /// Runs one of the menus' commands for a program outside drift, in
@@ -883,7 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         do {
             let document = try EditorDocument.open(path: path, in: session)
             let existing = editors.first { window in window.tabs.contains { $0.id == document.id } }
-            let home = editors.first { !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
+            let home = editors.first { !$0.isTransient && $0.folder(of: path) != nil }
             let front = frontEditor()
             let route = OpenRoute.route(
                 asked: asked, isOpen: existing != nil, hasFolderWindow: home != nil, hasFrontWindow: front != nil
@@ -928,7 +941,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         do {
             let workspace = try Workspace.open(path: path, in: session)
             noteRecent(workspace.root, folder: true)
-            if let existing = editors.first(where: { $0.workspace?.id == workspace.id }) {
+            if let existing = editors.first(where: { $0.folders.contains { $0.id == workspace.id } }) {
                 existing.window?.makeKeyAndOrderFront(nil)
                 return existing
             }
@@ -1026,13 +1039,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         // And one whose file's folder already has a window joins it.
         controller.windowOnFolder = { [weak self, weak controller] path in
-            self?.editors.first { $0 !== controller && !$0.isTransient && $0.workspace?.relativePath(of: path) != nil }
+            self?.editors.first { $0 !== controller && !$0.isTransient && $0.folder(of: path) != nil }
         }
         // Open Folder finds a window already on the folder among these,
         // and a folder it opens is remembered as Open... remembers one.
         controller.windowsOfTheApp = { [weak self] in self?.editors ?? [] }
         controller.onFolderOpened = { [weak self] opened in
-            guard let self, let folder = opened.workspace?.root else { return }
+            // The folder added last: the one, for Open Folder.
+            guard let self, let folder = opened.folders.last?.root else { return }
             keepsSession = true
             noteRecent(folder, folder: true)
             scheduleSessionSave()

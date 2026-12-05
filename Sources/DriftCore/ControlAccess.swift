@@ -171,6 +171,12 @@ extension Control {
     /// `ControlServer` has, and to the rows of docs/extending.md.
     static let shellCommands: [Described] = [
         described(
+            "app.add_folder", "Add a Folder to the Window", "files",
+            "Adds a folder to the window in front, as Add Folder to Window does and as `drift --add` asks: one the window has, or one inside one it has, is shown in its tree instead. A window on no folder goes onto it.",
+            [param("path", "string", true, "The folder, by its path from the root.")],
+            gives: "`{}`. Refused `no_such_file` if nothing is there, `not_a_folder` for a file, `not_added` if drift did not add it (it says why in the window)."
+        ),
+        described(
             "app.commands", "List Menu Commands", "read",
             "Every menu command, and every command a feature added.", [],
             gives: "`{commands}`: each an `id` and a `title`; a menu command its `key` if it has one, a feature's its `feature`."

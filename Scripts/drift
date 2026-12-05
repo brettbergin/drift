@@ -4,6 +4,7 @@
 #   drift                  bring drift forward, starting it if needed
 #   drift file...          open each file, as a tab of the window in front
 #   drift folder           open a window on the folder
+#   drift --add folder...  add each folder to the window in front
 #   drift --wait file...   open each file in a window of its own, and
 #                          return when the windows are closed
 #   drift ctl <command> [<arguments, as a JSON object>]
@@ -21,7 +22,7 @@ set -euo pipefail
 APP="${DRIFT_APP:-/Applications/drift.app}"
 
 usage() {
-  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # `drift ctl`: what follows is for a drift that is running, and is the
@@ -42,6 +43,7 @@ if [[ ${1:-} == ctl ]]; then
 fi
 
 wait=0
+add=0
 files=()
 folders=0
 for argument in "$@"; do
@@ -52,6 +54,9 @@ for argument in "$@"; do
       ;;
     -w | --wait)
       wait=1
+      ;;
+    -a | --add)
+      add=1
       ;;
     -*)
       echo "drift: unknown option $argument" >&2
@@ -72,6 +77,47 @@ done
 if [[ ! -d $APP ]]; then
   echo "drift: $APP is not installed; run make install in the drift repository" >&2
   exit 69
+fi
+
+# `drift --add`: each folder goes to the window in front of the drift
+# that is running, through the helper (app.add_folder, which
+# docs/extending.md describes). With no drift running, they open as
+# folders always do.
+if ((add)); then
+  if ((wait)); then
+    echo "drift: --add and --wait do not go together" >&2
+    exit 64
+  fi
+  if ((${#files[@]} == 0)); then
+    echo "drift: --add needs a folder to add" >&2
+    exit 64
+  fi
+  for folder in "${files[@]}"; do
+    if [[ ! -d $folder ]]; then
+      echo "drift: $folder is not a folder; --add adds folders" >&2
+      exit 64
+    fi
+  done
+  helper="$APP/Contents/Helpers/drift-ctl"
+  if [[ ! -x $helper ]]; then
+    echo "drift: $APP is too old for --add; run make install in the drift repository" >&2
+    exit 69
+  fi
+  for folder in "${files[@]}"; do
+    whole="$(cd "$folder" && pwd)"
+    # As a JSON string: a backslash and a quote are written escaped.
+    text="${whole//\\/\\\\}"
+    text="${text//\"/\\\"}"
+    status=0
+    "$helper" app.add_folder "{\"path\": \"$text\"}" >/dev/null || status=$?
+    if ((status == 69)); then
+      # No drift is listening: it starts, on the folders.
+      open -a "$APP" "${files[@]}"
+      exit 0
+    fi
+    ((status == 0)) || exit "$status"
+  done
+  exit 0
 fi
 
 if ((wait)); then
