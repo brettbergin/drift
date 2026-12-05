@@ -18,12 +18,19 @@
 //! it was found in, so that it moves as the text does until the server
 //! says again.
 //!
+//! A server has settings: yours, from drift's settings file, and over
+//! them a folder's own, from its `.drift/servers.toml`. It is told all
+//! of them when it starts and when they change, and answered from them
+//! when it asks. Yours can also say how it is started, instead of how
+//! its pack says; a folder's cannot, so that opening a folder does not
+//! choose what is run.
+//!
 //! A server that goes without being told to is started again, a little
 //! later each time, and shown again what it had been shown; one that
 //! goes too often in a short while is left gone, and said to have
 //! failed. One that drift lets go of stays gone.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -109,6 +116,98 @@ const PROJECT_BINS: &[&str] = &["node_modules/.bin", ".venv/bin", "venv/bin"];
 
 /// The protocol's number for "no such thing to ask".
 const METHOD_NOT_FOUND: i64 = -32601;
+
+/// Where in a folder its own settings for servers are.
+const FOLDER_SETTINGS: &str = ".drift/servers.toml";
+
+/// What a settings file says of one server.
+#[derive(Clone, Default, PartialEq)]
+struct ServerSettings {
+    /// How to start it, instead of how its pack says.
+    command: Option<Vec<String>>,
+    /// Its own settings, which only it reads. Null for none.
+    settings: Value,
+}
+
+/// What the settings file at `path` says of each server, by name
+/// (`[servers.<name>]`), and what is wrong with the file, if anything.
+/// A file that is not there says nothing and has nothing wrong with it.
+fn read_settings(path: &Path) -> (BTreeMap<String, ServerSettings>, Vec<String>) {
+    let mut servers = BTreeMap::new();
+    let mut wrong = Vec::new();
+    let Ok(text) = fs::read_to_string(path) else {
+        return (servers, wrong);
+    };
+    let file: toml::Table = match toml::from_str(&text) {
+        Ok(file) => file,
+        Err(error) => {
+            wrong.push(format!(
+                "{} could not be read: {}",
+                path.display(),
+                error.message()
+            ));
+            return (servers, wrong);
+        }
+    };
+    let Some(named) = file.get("servers").and_then(toml::Value::as_table) else {
+        return (servers, wrong);
+    };
+    for (name, said) in named {
+        let mut server = ServerSettings::default();
+        if let Some(command) = said.get("command") {
+            let words: Option<Vec<String>> = command.as_array().and_then(|words| {
+                words
+                    .iter()
+                    .map(|word| word.as_str().map(str::to_owned))
+                    .collect()
+            });
+            match words {
+                Some(words) if !words.is_empty() => server.command = Some(words),
+                _ => wrong.push(format!(
+                    "{}: servers.{name}.command is a list of words, the program first",
+                    path.display()
+                )),
+            }
+        }
+        if let Some(settings) = said.get("settings") {
+            server.settings = serde_json::to_value(settings).unwrap_or(Value::Null);
+        }
+        servers.insert(name.clone(), server);
+    }
+    (servers, wrong)
+}
+
+/// `over` laid over `under`, a setting at a time: a table's settings
+/// are laid over the table's, and anything else replaces what was
+/// there.
+fn laid_over(under: &Value, over: &Value) -> Value {
+    match (under, over) {
+        (_, Value::Null) => under.clone(),
+        (Value::Object(under), Value::Object(over)) => {
+            let mut both = under.clone();
+            for (name, setting) in over {
+                let laid = laid_over(both.get(name).unwrap_or(&Value::Null), setting);
+                both.insert(name.clone(), laid);
+            }
+            Value::Object(both)
+        }
+        _ => over.clone(),
+    }
+}
+
+/// The part of `settings` a server asks for as `section`: a name for
+/// each table on the way down, with dots between. All of it for no
+/// section; none where there is no such part.
+fn section_of(settings: &Value, section: Option<&str>) -> Value {
+    let Some(section) = section.filter(|section| !section.is_empty()) else {
+        return settings.clone();
+    };
+    section
+        .split('.')
+        .try_fold(settings, |inside, name| inside.get(name))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
 
 /// One thing a server found wrong, and the server's own words for it:
 /// what it is handed back when it is asked what can be done about it.
@@ -290,6 +389,11 @@ struct Server {
     arguments: Vec<String>,
     /// The folder it serves.
     root: PathBuf,
+    /// How your settings said to start it, if it was started that way
+    /// and not as its pack says.
+    overridden: Option<Vec<String>>,
+    /// Its settings, as it was last told them. Null for none.
+    settings: Value,
     client: Client,
     /// The documents it has been shown.
     open: BTreeMap<u64, Shown>,
@@ -475,6 +579,11 @@ pub(crate) struct Lsp {
     events: VecDeque<Value>,
     /// The last list of completions answered, as its server gave it.
     listed: Option<Listed>,
+    /// What your settings file says of each server, by name.
+    mine: BTreeMap<String, ServerSettings>,
+    /// What has been said to be wrong with a settings file, so that it
+    /// is said once.
+    said_wrong: BTreeSet<String>,
 }
 
 /// A list of completions, kept as its server gave it so that one of
@@ -500,6 +609,8 @@ impl Default for Lsp {
             requests: BTreeMap::new(),
             events: VecDeque::new(),
             listed: None,
+            mine: BTreeMap::new(),
+            said_wrong: BTreeSet::new(),
         }
     }
 }
@@ -564,6 +675,38 @@ impl Lsp {
         folders
     }
 
+    /// Says, once, each thing in `wrong` that is wrong with a settings
+    /// file.
+    fn say_wrong(&mut self, wrong: Vec<String>) {
+        for text in wrong {
+            if self.said_wrong.insert(text.clone()) {
+                self.events.push_back(json!({
+                    "type": "message", "server": null, "level": "warning", "text": text,
+                }));
+            }
+        }
+    }
+
+    /// The settings of the server called `name` that serves `root`:
+    /// yours, with the folder's own laid over them. Null for none.
+    fn settings_for(&mut self, name: &str, root: &Path) -> Value {
+        let file = root.join(FOLDER_SETTINGS);
+        let (mut theirs, mut wrong) = read_settings(&file);
+        let theirs = theirs.remove(name).unwrap_or_default();
+        if theirs.command.is_some() {
+            wrong.push(format!(
+                "{} cannot say how {name} is started: only your own settings can",
+                file.display()
+            ));
+        }
+        self.say_wrong(wrong);
+        let mine = self
+            .mine
+            .get(name)
+            .map_or(&Value::Null, |mine| &mine.settings);
+        laid_over(mine, &theirs.settings)
+    }
+
     /// Starts a server, and says which of `servers` it is.
     fn start(
         &mut self,
@@ -572,8 +715,17 @@ impl Lsp {
         arguments: Vec<String>,
         root: PathBuf,
         folders: &[PathBuf],
+        overridden: Option<Vec<String>>,
     ) -> std::io::Result<usize> {
-        let client = spawn(&program, &arguments, &root, folders)?;
+        let mut client = spawn(&program, &arguments, &root, folders)?;
+        // It is told its settings before it is shown anything.
+        let settings = self.settings_for(name, &root);
+        if !settings.is_null() {
+            client.notify(
+                "workspace/didChangeConfiguration",
+                json!({"settings": settings}),
+            );
+        }
         self.last_server += 1;
         self.servers.push(Server {
             id: self.last_server,
@@ -581,6 +733,8 @@ impl Lsp {
             program,
             arguments,
             root,
+            overridden,
+            settings,
             client,
             open: BTreeMap::new(),
             problems: BTreeMap::new(),
@@ -929,22 +1083,33 @@ impl Engine {
         let root = self.lsp_root(&path);
         let folders = self.lsp.folders(&root);
         for spec in &named.servers {
-            let Some(program) = find_program(&spec.command[0], &root, &folders) else {
+            // As your settings say to start it, if they say.
+            let overridden = self
+                .lsp
+                .mine
+                .get(&spec.name)
+                .and_then(|mine| mine.command.clone());
+            let command = overridden.as_ref().unwrap_or(&spec.command);
+            let Some(program) = find_program(&command[0], &root, &folders) else {
                 continue;
             };
             self.lsp
                 .missing
                 .retain(|missing| missing.language != language);
-            let arguments = spec.command[1..].to_vec();
+            let arguments = command[1..].to_vec();
             let running = self.lsp.servers.iter().position(|server| {
                 server.program == program && server.arguments == arguments && server.root == root
             });
             let index = match running {
                 Some(index) => index,
-                None => match self
-                    .lsp
-                    .start(&spec.name, program, arguments, root.clone(), &folders)
-                {
+                None => match self.lsp.start(
+                    &spec.name,
+                    program,
+                    arguments,
+                    root.clone(),
+                    &folders,
+                    overridden,
+                ) {
                     Ok(index) => index,
                     Err(error) => {
                         return Ok(json!({
@@ -1044,6 +1209,16 @@ impl Engine {
         let Some(document) = self.documents.get(&id) else {
             return;
         };
+        // A folder's settings for its servers: they are told.
+        if document
+            .path()
+            .is_some_and(|path| path.ends_with(FOLDER_SETTINGS))
+        {
+            self.lsp_settle();
+        }
+        let Some(document) = self.documents.get(&id) else {
+            return;
+        };
         if !self
             .lsp
             .servers
@@ -1069,6 +1244,66 @@ impl Engine {
             self.lsp_closing(id);
             let _ = self.lsp_attach(id);
         }
+    }
+
+    /// Works out every running server's settings again, and tells each
+    /// one whose settings are no longer what it was told.
+    fn lsp_settle(&mut self) {
+        for index in 0..self.lsp.servers.len() {
+            if !self.lsp.servers[index].is_there() {
+                continue;
+            }
+            let (name, root) = {
+                let server = &self.lsp.servers[index];
+                (server.name.clone(), server.root.clone())
+            };
+            let settings = self.lsp.settings_for(&name, &root);
+            let server = &mut self.lsp.servers[index];
+            if settings != server.settings {
+                server.settings = settings;
+                server.client.notify(
+                    "workspace/didChangeConfiguration",
+                    json!({"settings": server.settings}),
+                );
+            }
+        }
+    }
+
+    /// Your settings file is at `file`, and may have changed: it is
+    /// read again. A server whose settings changed is told; one that
+    /// is now to be started another way is let go and started that way,
+    /// with what it had been shown.
+    fn lsp_settings_read(&mut self, file: &Path) {
+        let (mine, wrong) = read_settings(file);
+        self.lsp.say_wrong(wrong);
+        self.lsp.mine = mine;
+        let another_way: Vec<u64> = self
+            .lsp
+            .servers
+            .iter()
+            .filter(|server| {
+                let now = self
+                    .lsp
+                    .mine
+                    .get(&server.name)
+                    .and_then(|mine| mine.command.as_ref());
+                now != server.overridden.as_ref()
+            })
+            .map(|server| server.id)
+            .collect();
+        let shown: Vec<u64> = self
+            .lsp
+            .servers
+            .iter()
+            .filter(|server| another_way.contains(&server.id))
+            .flat_map(|server| server.open.keys().copied())
+            .collect();
+        self.lsp
+            .stop_where(|server| another_way.contains(&server.id));
+        for id in shown {
+            let _ = self.lsp_attach(id);
+        }
+        self.lsp_settle();
     }
 
     /// A folder is closing: the servers started for it are let go.
@@ -1218,6 +1453,12 @@ impl Engine {
         match spawn(&server.program, &server.arguments, &server.root, &folders) {
             Ok(client) => {
                 server.client = client;
+                if !server.settings.is_null() {
+                    server.client.notify(
+                        "workspace/didChangeConfiguration",
+                        json!({"settings": server.settings}),
+                    );
+                }
                 let shown: Vec<(u64, String)> = std::mem::take(&mut server.open)
                     .into_iter()
                     .map(|(id, shown)| (id, shown.language))
@@ -1624,14 +1865,19 @@ impl Engine {
     /// not be left waiting.
     fn lsp_asked(&mut self, index: usize, method: &str, params: &Value) -> Result<Value, RpcError> {
         match method {
-            // drift keeps no settings for servers: none, for each one
-            // asked for.
-            "workspace/configuration" => Ok(Value::Array(vec![
-                Value::Null;
-                params["items"]
-                    .as_array()
-                    .map_or(0, Vec::len)
-            ])),
+            // The part of its settings each item names, in order; none
+            // for a part it has no settings for.
+            "workspace/configuration" => {
+                let settings = &self.lsp.servers[index].settings;
+                Ok(Value::Array(
+                    params["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|item| section_of(settings, item["section"].as_str()))
+                        .collect(),
+                ))
+            }
             "client/registerCapability"
             | "client/unregisterCapability"
             | "window/workDoneProgress/create" => Ok(Value::Null),
@@ -2056,15 +2302,25 @@ struct ConfigureArgs {
     path: Option<Vec<PathBuf>>,
     /// How long a server is given to answer.
     timeout_ms: Option<u64>,
+    /// Where your settings file is. Given again whenever the file may
+    /// have changed: it is read each time.
+    settings: Option<PathBuf>,
 }
 
 fn lsp_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let ConfigureArgs { path, timeout_ms } = parse(args)?;
+    let ConfigureArgs {
+        path,
+        timeout_ms,
+        settings,
+    } = parse(args)?;
     if let Some(path) = path {
         engine.lsp.path = Some(path);
     }
     if let Some(timeout) = timeout_ms {
         engine.lsp.timeout = Duration::from_millis(timeout);
+    }
+    if let Some(file) = settings {
+        engine.lsp_settings_read(&file);
     }
     Ok(Value::Null)
 }
