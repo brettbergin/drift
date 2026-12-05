@@ -433,6 +433,10 @@ public final class Git {
         public var message: String
         public var commit: String
         public var time: Int64
+        /// The files it holds, by path from the repository's top, in
+        /// order: those git knew that it changed, and those git did
+        /// not know, if it took them.
+        public var files: [String] = []
     }
 
     /// One of a repository's worktrees.
@@ -787,6 +791,16 @@ public final class Git {
             .gitTrack, Track(workspace: workspace.id, doc: document.id), read: { try $0.read(as: Tracked.self).tracked },
             then: then
         )
+    }
+
+    /// Lets go of what the index holds of `document`'s file: its lines
+    /// are no longer marked, until it is tracked again. What was asked
+    /// for it before is not kept when it comes. Answers at once.
+    public func untrack(_ document: EditorDocument) throws(EngineError) {
+        struct Doc: Encodable {
+            var doc: DocumentID
+        }
+        let _: Nothing = try session.run(.gitUntrack, Doc(doc: document.id))
     }
 
     /// How `document`'s lines stand against the index, as last
@@ -1301,6 +1315,17 @@ extension Git {
     }
 }
 
+extension Git.Stash {
+    /// What it holds, for a list: how many files, then which.
+    public var holds: String {
+        switch files.count {
+        case 0: "no files"
+        case 1: "1 file: \(files[0])"
+        default: "\(files.count) files: \(files.joined(separator: ", "))"
+        }
+    }
+}
+
 extension Git.Worktree {
     /// What a person calls the worktree: its folder's name.
     public var name: String {
@@ -1334,6 +1359,56 @@ extension Git {
         let safe = String(branch.map { $0.isLetter || $0.isNumber || "._-".contains($0) ? $0 : "-" })
         return (folder.deletingLastPathComponent as NSString)
             .appendingPathComponent("\(folder.lastPathComponent)-\(safe)")
+    }
+
+    /// The folders that hold the own files (`HEAD`, the index, refs)
+    /// of the repository checked out at `root`, other than any inside
+    /// `folder`: what a window on `folder` has to watch besides it to
+    /// see a commit made in a terminal. Read from `root/.git`, a folder
+    /// or a file naming one; a worktree's names a folder inside the
+    /// repository's own, whose files it shares (`commondir`), and then
+    /// only that one is given.
+    public static func repositoryFolders(of root: String, outside folder: String) -> [String] {
+        let files = FileManager.default
+        let dotGit = (root as NSString).appendingPathComponent(".git")
+        var isFolder: ObjCBool = false
+        guard files.fileExists(atPath: dotGit, isDirectory: &isFolder) else { return [] }
+        var own = dotGit
+        if !isFolder.boolValue {
+            guard let said = try? String(contentsOfFile: dotGit, encoding: .utf8),
+                  let line = said.split(separator: "\n").first, line.hasPrefix("gitdir: ")
+            else { return [] }
+            own = resolved(String(line.dropFirst("gitdir: ".count)), from: root)
+        }
+        var found = [own]
+        if let shared = try? String(contentsOfFile: (own as NSString).appendingPathComponent("commondir"), encoding: .utf8) {
+            found.append(resolved(shared.trimmingCharacters(in: .whitespacesAndNewlines), from: own))
+        }
+        // A folder inside another that is watched is watched already.
+        let inside = { (path: String, other: String) in path == other || path.hasPrefix(other + "/") }
+        var kept: [String] = []
+        for path in found where !inside(path, folder) {
+            if kept.contains(where: { inside(path, $0) }) { continue }
+            kept.removeAll { inside($0, path) }
+            kept.append(path)
+        }
+        return kept
+    }
+
+    /// Whether `root`, the top of a checkout, is a worktree other than
+    /// the repository's own folder: its `.git` is a file naming the
+    /// folder its own files are in, not that folder.
+    public static func isWorktree(_ root: String) -> Bool {
+        var isFolder: ObjCBool = false
+        let dotGit = (root as NSString).appendingPathComponent(".git")
+        return FileManager.default.fileExists(atPath: dotGit, isDirectory: &isFolder) && !isFolder.boolValue
+    }
+
+    /// `path` as a whole path: as it is if it is one, else from `base`.
+    private static func resolved(_ path: String, from base: String) -> String {
+        let whole = path.hasPrefix("/") ? path : (base as NSString).appendingPathComponent(path)
+        // Not `standardizingPath`, which takes `/private` off a path.
+        return URL(fileURLWithPath: whole).standardized.path
     }
 
     /// Worktrees as a list shows them: the repository's own folder,
