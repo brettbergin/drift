@@ -1401,6 +1401,18 @@ Done, each with tests written first unless its commit says otherwise:
   unsaved text, its cursors and scroll, and a task still running in
   it. A window left with no tab closes, as Close Tab on the last one
   does, asking nothing.
+- A tab to a window of its own. Let go of anywhere else (the
+  desktop, the text of a window, its own included) a dragged tab
+  becomes a window: as big as the one it left, with its title bar
+  under the pointer, moved in as far as it takes to be on the screen
+  it was let go on (`tornOffFrame`). Move Tab to New Window
+  (`tab.to_new_window`) does the same for the tab that is showing,
+  and puts the window where a new one goes. The window is on the same
+  folder, and the tab is the same document: its unsaved text, its
+  undo, its cursors and scroll, a task still running in it. It is a
+  window like any other, made by the app through `newWindow`, so the
+  session keeps it. A window's only tab taken out is the window
+  moved, and the command is off while there is one tab.
 - Typing to a task. While a task runs, what is typed in its tab shows
   at the end, after what it printed, and Return sends the line to its
   input; Control-C interrupts it and Control-D ends its input
@@ -1465,8 +1477,13 @@ Still owed:
   hand a drop its paths. Seen in the app, through the commands: the
   name field over its row for Rename File... and for New File in
   Folder, the new file on disk, and the question before the Trash.
-- **A tab cannot be dragged out to a window of its own**, onto the
-  desktop; only to a window that is there.
+- **A tab taken out to a window of its own was not tried by hand.**
+  No tab was dragged off a bar with a mouse, and the app was not
+  looked at for it: tests send the bar the press, the drags, and the
+  release, and ask the window where it would put one let go at a
+  point. Nothing is drawn of the window to be while the tab is still
+  held, and the new window does not take the old one's split, its
+  side's width, or which folders its tree had open.
 - **A task is not a terminal.** It is typed to a line at a time, with
   no terminal of its own (a program that asks whether it has one is
   told no, and one that draws a screen cannot); a background color is

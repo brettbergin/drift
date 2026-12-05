@@ -121,6 +121,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public var tabDropTargets: () -> [EditorWindowController] = {
         NSApp.orderedWindows.compactMap { $0.windowController as? EditorWindowController }
     }
+    /// Makes a window of the IDE on `document`, as the app makes any
+    /// other, and answers with it: what a tab taken out to a window of
+    /// its own goes to (see EditorWindowController+TabDrag.swift).
+    public var newWindow: ((_ document: EditorDocument) -> EditorWindowController?)?
     /// Where the caret is, over the panes: the folders down to the file
     /// in front and the things in it the caret is inside (see
     /// EditorWindowController+Breadcrumbs.swift).
@@ -1324,6 +1328,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return editors.count > 1
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
             return tabs.count > 1
+        case #selector(moveTabToNewWindow(_:)):
+            // The only tab has a window of its own already.
+            return tabs.count > 1 && !isTransient && !isQuickEdit
         case #selector(stopTask(_:)):
             return running[currentTab.id] != nil
         case #selector(toggleSidebar(_:)):
