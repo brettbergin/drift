@@ -36,6 +36,7 @@ public struct Settings: Equatable, Sendable {
         Setting(name: "updates.check", summary: "whether drift asks for a newer release by itself", standard: "true"),
         Setting(name: "languages.servers", summary: "whether drift starts the language servers its packs name", standard: "true"),
         Setting(name: "control.socket", summary: "whether drift listens on its socket for programs that drive it", standard: "true"),
+        Setting(name: "git.enabled", summary: "whether drift asks git how a folder's repository stands", standard: "true"),
     ]
 
     /// `editor.soft_wrap`: whether a window you open wraps lines too
@@ -54,6 +55,11 @@ public struct Settings: Equatable, Sendable {
     /// `control.socket`: whether drift listens on its socket for
     /// programs that drive it and add to it (`drift ctl`, features).
     public var controlSocket = true
+
+    /// `git.enabled`: whether drift uses git at all: asks how a
+    /// folder's repository stands, marks what has changed, and offers
+    /// what the Git menu does.
+    public var usesGit = true
 
     /// What is wrong with the file, in the order of its lines.
     public private(set) var diagnostics: [Diagnostic] = []
@@ -97,6 +103,14 @@ public struct Settings: Equatable, Sendable {
                 } else {
                     problems.append(Diagnostic(
                         line: entry.line, message: "control.socket is true or false, without quotes"
+                    ))
+                }
+            case "git.enabled":
+                if case let .boolean(value) = entry.value {
+                    usesGit = value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "git.enabled is true or false, without quotes"
                     ))
                 }
             default:

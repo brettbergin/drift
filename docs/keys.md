@@ -140,17 +140,18 @@ terminal split an editor.
 | `git.discard` | Discard Changes...: throw away what is not staged of that file, putting it back as the index has it, or deleting it if git does not know it. Asks first, saying what goes: it cannot be undone | |
 | `git.next_change` | Next Change: go to the next run of lines that is not as git's index has it. Those lines are marked in the margin: a bar beside a new or changed line, a short stroke where lines are gone | `f7` |
 | `git.previous_change` | Previous Change | `shift+f7` |
-| `git.stage_change` | Stage Change: stage the change the caret is in, which is the run of lines marked there and no other. The file has to be saved: git stages what is on disk | |
+| `git.stage_change` | Stage Change: stage the change the caret is in, which is the run of lines marked there and no other. git stages what is on disk, so a file with unsaved text is saved first, which is asked; declined, nothing is staged. Stage, Discard Changes, and Discard Change ask the same | |
 | `git.discard_change` | Discard Change...: throw away the change the caret is in, putting its lines back as the index has them. Asks first: it cannot be undone | |
 | `git.file_changes` | Show File Changes: show what has changed of the file selected in the list of changes, or the one in front, in a window beside this one: what is staged, then what is not, a hunk at a time, each line with its numbers and what changed inside it drawn stronger. Each hunk has buttons to stage, unstage, or discard it; with the keyboard the arrows go from hunk to hunk, Space stages or unstages, Delete discards (asking first), Return opens the file at the hunk, and Escape goes back to the editor | |
 | `git.commit` | Commit: commit what is staged, with the message in the changes panel. Return in the message does the same; Option-Return starts its next line, for a message with a body under its first line | |
 | `git.amend` | Amend Last Commit: put what is staged into the last commit, with the message in the changes panel, or the one the commit had if there is none | |
 | `git.switch_branch` | Switch Branch...: list the other branches, here and on remotes; choosing one checks it out. A remote's branch is checked out as a branch here that follows it. git refuses if changes would be lost, and its reason is said | |
-| `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out | |
+| `git.new_branch` | New Branch...: ask for a name, make a branch of it where the checkout is, and check it out. Its second row starts the branch elsewhere: it lists every other branch, here and on remotes, to start from | |
+| `git.rename_branch` | Rename Branch...: list the branches here, the one checked out too; choosing one asks for its new name. git refuses a name there is already | |
 | `git.delete_branch` | Delete Branch...: list the branches here that are not checked out; choosing one deletes it. Asks first if it has commits that are on no other branch | |
-| `git.stash` | Stash Changes: put away what has changed in the files git knows, leaving them as the last commit has them | |
-| `git.stash_all` | Stash Changes and New Files: the same, and the files git does not know | |
-| `git.stash_pop` | Pop Stash...: list what is put away; choosing one brings it back and lets it go | |
+| `git.stash` | Stash Changes...: ask what to call it (nothing typed leaves that to git), and put away what has changed in the files git knows, leaving them as the last commit has them | |
+| `git.stash_all` | Stash Changes and New Files...: the same, and the files git does not know | |
+| `git.stash_pop` | Pop Stash...: list what is put away, each with how many files it holds and which; choosing one brings it back and lets it go | |
 | `git.stash_apply` | Apply Stash...: the same, and it stays put away too | |
 | `git.stash_drop` | Drop Stash...: list what is put away; choosing one lets it go without bringing it back. Asks first: it cannot be undone | |
 | `git.fetch` | Fetch: hear what the remote has, changing nothing here. The status line says "Fetching..." while it runs | |
@@ -166,9 +167,9 @@ terminal split an editor.
 | `git.take_ours` | Take Our Side...: settle the conflict in the file selected in the list of changes, or the one in front, by taking the whole of what was here. Asks first: the other side's changes to the file are dropped | |
 | `git.take_theirs` | Take Their Side...: the same, taking the whole of what was being brought in | |
 | `git.worktrees` | Show Worktrees: list every worktree of the repository, its own folder first: what is checked out in each, how much has changed there, how far it is ahead and behind, whether it is locked, and its last commit. Choosing one opens its folder, in the window that is on it already if there is one | |
-| `git.worktree_new` | New Worktree...: ask for a branch and make a worktree for it in a folder beside the repository's, named for both (`drift-fix-it` beside `drift`), then open it. A branch there is not yet is made where this window's checkout is; one there is, is checked out | |
-| `git.worktree_remove` | Remove Worktree...: list the worktrees other than this window's and the repository's own; choosing one removes its folder and keeps its branch. Asks first if files in it have changes that are in no commit | |
-| `git.worktree_lock` | Lock Worktree...: list the worktrees that are not locked; choosing one locks it, so that it is neither removed nor forgotten | |
+| `git.worktree_new` | New Worktree...: ask for a branch and make a worktree for it in a folder beside the repository's, named for both (`drift-fix-it` beside `drift`), then open it. A branch there is not yet is made where this window's checkout is; one there is, is checked out. Its second row chooses: where a new branch starts (this checkout, or any other branch, here or on a remote), then whether the folder goes beside the repository's or somewhere else, chosen in a panel | |
+| `git.worktree_remove` | Remove Worktree...: list the worktrees other than this window's and the repository's own; choosing one removes its folder and keeps its branch. Asks first if files in it have changes that are in no commit. A window on a worktree that is removed, from here or in a terminal, closes; one with unsaved text stays open and says so until that is saved somewhere else | |
+| `git.worktree_lock` | Lock Worktree...: list the worktrees that are not locked; choosing one asks why (nothing need be said), and locks it, so that it is neither removed nor forgotten. The reason is shown in Show Worktrees | |
 | `git.worktree_unlock` | Unlock Worktree...: list the worktrees that are locked; choosing one unlocks it | |
 | `git.worktree_prune` | Prune Worktrees: forget the worktrees whose folders are gone | |
 | `flow.find` | Find Flows: look through the folder for the ways, by calls, from where a stranger's data comes in to where it must not reach unchecked, and list them down the side in the tree's place. It is reachability, not proof: calls are followed, values are not (docs/flow.md). Text that is not saved is looked through as it is | |

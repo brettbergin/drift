@@ -9,6 +9,11 @@
 //! - `search.replace` writes the files. A file that is open with
 //!   unsaved changes is left alone and named; one that is open and
 //!   unchanged is read again.
+//! - `search.undo` puts back the files one replace wrote, as they were,
+//!   each only if it is still what the replace wrote. The last few
+//!   replaces of each folder can be undone, each once.
+//! - `search.stale` says which files a search found matches in are not
+//!   as they were when it searched them.
 //! - `highlight.set` picks text out in every document, in the lines a
 //!   viewport hands over. Slot 0 is what is being looked for, by one
 //!   scope (a window, say) and drawn only for that scope; the slots
@@ -32,6 +37,9 @@ use crate::{CommandError, CommandSpec, Engine};
 /// A document larger than this is not searched by `find.next`: its
 /// text would have to be copied out whole for each key.
 const MOST_FIND_BYTES: usize = 64 * 1024 * 1024;
+
+/// How many replaces of a folder are kept to undo.
+const MOST_UNDOS: usize = 8;
 
 /// The layer of a document's tracked ranges (`Buffer::set_tracked`)
 /// that holds what a find is kept to: what was selected when Find in
@@ -129,6 +137,11 @@ struct Place {
 }
 
 #[derive(Deserialize)]
+struct UndoArgs {
+    undo: u64,
+}
+
+#[derive(Deserialize)]
 struct SearchArgs {
     search: u64,
     #[serde(default)]
@@ -156,6 +169,55 @@ impl Engine {
             })
             .collect())
     }
+
+    /// What is open under the folder `workspace` with unsaved changes,
+    /// as it is now, by each file's path from the folder's root.
+    fn unsaved_under(&self, workspace: u64) -> Result<HashMap<String, String>, CommandError> {
+        Ok(self
+            .open_under(workspace)?
+            .into_iter()
+            .filter(|(_, document)| document.buffer.is_dirty())
+            .map(|(path, document)| {
+                let text = document.buffer.text();
+                (path, text.slice_to_string(0..text.len_bytes()))
+            })
+            .collect())
+    }
+
+    /// The files open under `workspace`, as those with unsaved changes,
+    /// which are not to be written, and the rest, by the document open
+    /// on each.
+    fn dirty_and_clean_under(
+        &self,
+        workspace: u64,
+    ) -> Result<(HashSet<String>, HashMap<String, u64>), CommandError> {
+        let mut dirty = HashSet::new();
+        let mut clean = HashMap::new();
+        for (path, document) in self.open_under(workspace)? {
+            if document.buffer.is_dirty() {
+                dirty.insert(path);
+            } else {
+                clean.insert(path, document.id);
+            }
+        }
+        Ok((dirty, clean))
+    }
+
+    /// Reads again the documents in `clean` (from
+    /// [`Self::dirty_and_clean_under`]) on the files in `paths`, and
+    /// answers with the ids of those read.
+    fn reload_written(&mut self, paths: &[String], clean: &HashMap<String, u64>) -> Vec<u64> {
+        let mut reloaded = Vec::new();
+        for path in paths {
+            if let Some(id) = clean.get(path)
+                && let Some(document) = self.documents.get_mut(id)
+                && reload(document).is_ok()
+            {
+                reloaded.push(*id);
+            }
+        }
+        reloaded
+    }
 }
 
 /// Sets a search of a folder going. Whatever search that folder had is
@@ -170,15 +232,7 @@ fn search_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         limit,
     } = parse(args)?;
     // What is open and not saved is searched as it is now.
-    let unsaved: HashMap<String, String> = engine
-        .open_under(workspace)?
-        .into_iter()
-        .filter(|(_, document)| document.buffer.is_dirty())
-        .map(|(path, document)| {
-            let text = document.buffer.text();
-            (path, text.slice_to_string(0..text.len_bytes()))
-        })
-        .collect();
+    let unsaved = engine.unsaved_under(workspace)?;
     let query = Query {
         pattern: wanted.pattern,
         regex: wanted.regex,
@@ -291,15 +345,7 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
     } = parse(args)?;
     // A file open with unsaved changes is not written under them; one
     // open and unchanged is read again afterwards.
-    let mut leave = HashSet::new();
-    let mut unchanged: HashMap<String, u64> = HashMap::new();
-    for (path, document) in engine.open_under(workspace)? {
-        if document.buffer.is_dirty() {
-            leave.insert(path);
-        } else {
-            unchanged.insert(path, document.id);
-        }
-    }
+    let (leave, unchanged) = engine.dirty_and_clean_under(workspace)?;
     let query = Query {
         pattern: wanted.pattern,
         regex: wanted.regex,
@@ -319,31 +365,89 @@ fn search_replace(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
             .collect(),
         ..Query::default()
     };
-    let done = engine
+    let mut done = engine
         .workspace(workspace)?
         .replace(query, files.as_deref(), &leave)
         .map_err(bad_pattern)?;
-    let mut reloaded = Vec::new();
-    for path in &done.files {
-        if let Some(id) = unchanged.get(path)
-            && let Some(document) = engine.documents.get_mut(id)
-            && reload(document).is_ok()
+    let reloaded = engine.reload_written(&done.files, &unchanged);
+    // What it wrote is kept to undo, for the last few of the folder's.
+    let undo = (!done.undo.is_empty()).then(|| {
+        let id = engine.next_id();
+        engine
+            .replaces
+            .push((id, workspace, std::mem::take(&mut done.undo)));
+        let kept = engine
+            .replaces
+            .iter()
+            .filter(|(_, of, _)| *of == workspace)
+            .count();
+        if kept > MOST_UNDOS
+            && let Some(oldest) = engine
+                .replaces
+                .iter()
+                .position(|(_, of, _)| *of == workspace)
         {
-            reloaded.push(*id);
+            engine.replaces.remove(oldest);
         }
-    }
-    let failed: Vec<Value> = done
-        .failed
-        .iter()
-        .map(|(path, why)| json!({"path": path, "why": why}))
-        .collect();
+        id
+    });
     Ok(json!({
         "files": done.files,
         "replacements": done.replacements,
         "skipped": done.skipped,
-        "failed": failed,
+        "failed": failures(&done.failed),
+        "reloaded": reloaded,
+        "undo": undo,
+    }))
+}
+
+fn failures(failed: &[(String, String)]) -> Vec<Value> {
+    failed
+        .iter()
+        .map(|(path, why)| json!({"path": path, "why": why}))
+        .collect()
+}
+
+/// Undoes a replace across files: puts back each file it wrote as it
+/// was, unless it has changed since or is open with unsaved changes.
+/// A replace is undone once; after that it is forgotten.
+fn search_undo(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let UndoArgs { undo } = parse(args)?;
+    let at = engine
+        .replaces
+        .iter()
+        .position(|(id, _, _)| *id == undo)
+        .ok_or_else(|| {
+            CommandError::new(
+                "no_such_undo",
+                format!("there is no replace {undo} to undo"),
+            )
+        })?;
+    let workspace = engine.replaces[at].1;
+    let (leave, unchanged) = engine.dirty_and_clean_under(workspace)?;
+    let (_, _, written) = engine.replaces.remove(at);
+    let done = engine.workspace(workspace)?.restore(&written, &leave);
+    let reloaded = engine.reload_written(&done.files, &unchanged);
+    Ok(json!({
+        "files": done.files,
+        "skipped": done.skipped,
+        "changed": done.changed,
+        "failed": failures(&done.failed),
         "reloaded": reloaded,
     }))
+}
+
+/// Which files a search found matches in are not as they were when it
+/// searched them: changed on disk or in the editor, or gone.
+fn search_stale(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let SearchArgs { search, .. } = parse(args)?;
+    let (workspace, _) = engine
+        .searches
+        .get(&search)
+        .ok_or_else(|| no_such_search(search))?;
+    let unsaved = engine.unsaved_under(*workspace)?;
+    let (_, running) = &engine.searches[&search];
+    Ok(json!({"files": running.stale(&unsaved)}))
 }
 
 // MARK: Highlights
@@ -719,6 +823,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: search_replace,
     },
     CommandSpec {
+        name: "search.stale",
+        title: "Out-of-Date Search Results",
+        run: search_stale,
+    },
+    CommandSpec {
         name: "search.start",
         title: "Search in Files",
         run: search_start,
@@ -727,5 +836,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "search.wait",
         title: "Finish a Search",
         run: search_wait,
+    },
+    CommandSpec {
+        name: "search.undo",
+        title: "Undo Replace in Files",
+        run: search_undo,
     },
 ];

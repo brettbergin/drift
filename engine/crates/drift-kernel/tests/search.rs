@@ -1063,3 +1063,205 @@ fn replace_all_in_a_document_is_one_step_to_undo() {
         json!("get_a(x) get_b(y)\nget_c(z)\n")
     );
 }
+
+#[test]
+fn a_replace_across_files_can_be_undone_once() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let clean = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("src/b.rs")}),
+    );
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace": workspace, "pattern": "needle", "replacement": "pin"}),
+    );
+    assert_eq!(done["files"], json!(["a.txt", "src/b.rs"]));
+    let undo = done["undo"].as_u64().expect("an undo");
+    assert_eq!(tree.read("a.txt"), "first pin\nnothing\npin and pin\n");
+
+    let undone = run(&mut engine, "search.undo", json!({"undo": undo}));
+    assert_eq!(undone["files"], json!(["a.txt", "src/b.rs"]));
+    assert_eq!(undone["changed"], json!([]));
+    assert_eq!(undone["skipped"], json!([]));
+    assert_eq!(undone["failed"], json!([]));
+    assert_eq!(undone["reloaded"], json!([clean["id"]]));
+    assert_eq!(
+        tree.read("a.txt"),
+        "first needle\nnothing\nNeedle and needle\n"
+    );
+    assert_eq!(tree.read("src/b.rs"), "fn needle() {}\n");
+    let text = run(
+        &mut engine,
+        "doc.text",
+        json!({"view": clean["view"], "start": 0, "end": 100}),
+    );
+    assert_eq!(text, json!("fn needle() {}\n"));
+    // It is gone once used.
+    assert_eq!(
+        refused(&mut engine, "search.undo", json!({"undo": undo})),
+        "no_such_undo"
+    );
+}
+
+#[test]
+fn undoing_a_replace_leaves_alone_a_file_changed_since() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace": workspace, "pattern": "needle", "replacement": "pin"}),
+    );
+    let undo = done["undo"].as_u64().expect("an undo");
+    // One changed on disk since, one open with something typed in it.
+    fs::write(tree.0.join("a.txt"), "rewritten\n").unwrap();
+    let dirty = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("src/b.rs")}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": dirty["view"], "text": "typed "}),
+    );
+    let undone = run(&mut engine, "search.undo", json!({"undo": undo}));
+    assert_eq!(undone["files"], json!([]));
+    assert_eq!(undone["changed"], json!(["a.txt"]));
+    assert_eq!(undone["skipped"], json!(["src/b.rs"]));
+    assert_eq!(tree.read("a.txt"), "rewritten\n");
+    assert_eq!(tree.read("src/b.rs"), "fn pin() {}\n");
+}
+
+#[test]
+fn only_the_last_replaces_of_a_folder_are_kept_to_undo() {
+    let tree = Tree::new(&[("a.txt", "0\n")]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let mut undos = Vec::new();
+    for step in 0..10 {
+        let done = run(
+            &mut engine,
+            "search.replace",
+            json!({"workspace": workspace, "pattern": step.to_string(), "replacement": (step + 1).to_string()}),
+        );
+        undos.push(done["undo"].as_u64().expect("an undo"));
+    }
+    assert_eq!(tree.read("a.txt"), "10\n");
+    // The oldest are let go; the newest undo in turn.
+    assert_eq!(
+        refused(&mut engine, "search.undo", json!({"undo": undos[0]})),
+        "no_such_undo"
+    );
+    for undo in undos.iter().rev().take(3) {
+        run(&mut engine, "search.undo", json!({"undo": undo}));
+    }
+    assert_eq!(tree.read("a.txt"), "7\n");
+}
+
+#[test]
+fn a_replace_that_changes_nothing_has_nothing_to_undo() {
+    let tree = sample();
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let done = run(
+        &mut engine,
+        "search.replace",
+        json!({"workspace": workspace, "pattern": "absent", "replacement": "pin"}),
+    );
+    assert_eq!(done["undo"], json!(null));
+}
+
+#[test]
+fn a_search_says_which_of_its_results_are_out_of_date() {
+    let tree = Tree::new(&[
+        ("a.txt", "needle\n"),
+        ("b.txt", "needle\n"),
+        ("c.txt", "needle\n"),
+        ("d.txt", "needle\n"),
+        ("e.txt", "nothing\n"),
+    ]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let open = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("c.txt")}),
+    );
+    let id = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace": workspace, "pattern": "needle"}),
+    )["search"]
+        .as_u64()
+        .expect("a search");
+    run(&mut engine, "search.wait", json!({"search": id}));
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": []})
+    );
+    // Changed on disk, gone, typed in, and written again as it was: the
+    // first three are out of date; the last is not, nor is a file the
+    // search found nothing in.
+    fs::write(tree.0.join("a.txt"), "needle moved\n").unwrap();
+    fs::remove_file(tree.0.join("b.txt")).unwrap();
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": open["view"], "text": "typed "}),
+    );
+    fs::write(tree.0.join("d.txt"), "needle\n").unwrap();
+    fs::write(tree.0.join("e.txt"), "something\n").unwrap();
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": ["a.txt", "b.txt", "c.txt"]})
+    );
+    assert_eq!(
+        refused(&mut engine, "search.stale", json!({"search": 999_999})),
+        "no_such_search"
+    );
+}
+
+#[test]
+fn a_search_of_unsaved_text_is_out_of_date_once_that_text_changes() {
+    let tree = Tree::new(&[("a.txt", "plain\n")]);
+    let mut engine = Engine::new();
+    let workspace = tree.open(&mut engine);
+    let open = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.0.join("a.txt")}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": open["view"], "text": "needle "}),
+    );
+    let id = run(
+        &mut engine,
+        "search.start",
+        json!({"workspace": workspace, "pattern": "needle"}),
+    )["search"]
+        .as_u64()
+        .expect("a search");
+    run(&mut engine, "search.wait", json!({"search": id}));
+    // What was searched is what is in the editor, not what is on disk.
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": []})
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": open["view"], "text": "more "}),
+    );
+    assert_eq!(
+        run(&mut engine, "search.stale", json!({"search": id})),
+        json!({"files": ["a.txt"]})
+    );
+}

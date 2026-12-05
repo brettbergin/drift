@@ -308,3 +308,28 @@ fn a_match_that_is_not_where_it_was_left_out_is_replaced() {
     assert_eq!(read(&tree, "a.txt"), "new new\n");
     assert_eq!(done.replacements, 2);
 }
+
+#[test]
+fn a_replace_can_be_put_back_where_its_files_have_not_changed_since() {
+    let tree = Tree::new(&[
+        ("a.txt", "old\n"),
+        ("b.txt", "old too\n"),
+        ("c.txt", "old again\n"),
+    ]);
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let done = workspace
+        .replace(replacing("old", "new"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(done.undo.len(), 3);
+    assert_eq!(done.undo[0].before, b"old\n");
+    fs::write(tree.path().join("b.txt"), "changed\n").unwrap();
+    let leave: HashSet<String> = ["c.txt".to_string()].into();
+    let restored = workspace.restore(&done.undo, &leave);
+    assert_eq!(restored.files, ["a.txt"]);
+    assert_eq!(restored.changed, ["b.txt"]);
+    assert_eq!(restored.skipped, ["c.txt"]);
+    assert_eq!(read(&tree, "a.txt"), "old\n");
+    assert_eq!(read(&tree, "b.txt"), "changed\n");
+    assert_eq!(read(&tree, "c.txt"), "new again\n");
+}
