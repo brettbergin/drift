@@ -344,7 +344,8 @@ fn doc_moved(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         let path = Path::new(path);
         fs::canonicalize(path).unwrap_or_else(|_| {
             match (
-                path.parent().and_then(|folder| fs::canonicalize(folder).ok()),
+                path.parent()
+                    .and_then(|folder| fs::canonicalize(folder).ok()),
                 path.file_name(),
             ) {
                 (Some(folder), Some(name)) => folder.join(name),

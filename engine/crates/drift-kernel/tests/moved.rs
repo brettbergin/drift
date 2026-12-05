@@ -73,7 +73,11 @@ fn a_document_follows_its_file_to_a_new_name_with_what_was_typed() {
     let mut engine = Engine::new();
     let opened = run(&mut engine, "doc.open", json!({"path": old}));
     let doc = opened["id"].clone();
-    run(&mut engine, "edit.insert", json!({"doc": doc, "text": "zero\n"}));
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"doc": doc, "text": "zero\n"}),
+    );
 
     scratch.rename("a.txt", "b.txt");
     let moved = run(
@@ -86,8 +90,16 @@ fn a_document_follows_its_file_to_a_new_name_with_what_was_typed() {
     let info = run(&mut engine, "doc.info", json!({"doc": doc}));
     assert_eq!(info["path"], json!(scratch.path("b.txt")));
     assert_eq!(info["name"], json!("b.txt"));
-    assert_eq!(info["dirty"], json!(true), "what was typed is still unsaved");
-    assert_eq!(info["disk"], json!("unchanged"), "the file is as it was read");
+    assert_eq!(
+        info["dirty"],
+        json!(true),
+        "what was typed is still unsaved"
+    );
+    assert_eq!(
+        info["disk"],
+        json!("unchanged"),
+        "the file is as it was read"
+    );
     assert_eq!(text(&mut engine, &doc), "zero\none\n");
     // Nothing was written by being told.
     assert_eq!(fs::read_to_string(scratch.path("b.txt")).unwrap(), "one\n");
@@ -104,7 +116,11 @@ fn a_document_follows_its_file_to_a_new_name_with_what_was_typed() {
     assert!(!scratch.0.join("a.txt").exists(), "and not to the old one");
 
     // Opening the new path finds this document, not another.
-    let again = run(&mut engine, "doc.open", json!({"path": scratch.path("b.txt")}));
+    let again = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": scratch.path("b.txt")}),
+    );
     assert_eq!(again["id"], doc);
 }
 
@@ -137,14 +153,22 @@ fn every_document_under_a_folder_follows_the_folder() {
     expected.sort_unstable();
     assert_eq!(followed, expected);
 
-    let path = |engine: &mut Engine, doc: &Value| run(engine, "doc.info", json!({"doc": doc}))["path"].clone();
-    assert_eq!(path(&mut engine, &one), json!(scratch.path("lib/source/one.txt")));
+    let path = |engine: &mut Engine, doc: &Value| {
+        run(engine, "doc.info", json!({"doc": doc}))["path"].clone()
+    };
+    assert_eq!(
+        path(&mut engine, &one),
+        json!(scratch.path("lib/source/one.txt"))
+    );
     assert_eq!(
         path(&mut engine, &two),
         json!(scratch.path("lib/source/deep/two.txt"))
     );
     // A folder whose name only starts the same is another folder.
-    assert_eq!(path(&mut engine, &other), json!(scratch.path("srcs/three.txt")));
+    assert_eq!(
+        path(&mut engine, &other),
+        json!(scratch.path("srcs/three.txt"))
+    );
     assert_eq!(path(&mut engine, &untitled), Value::Null);
 }
 
