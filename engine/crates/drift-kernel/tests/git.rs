@@ -1313,3 +1313,227 @@ fn a_commit_is_shown_whole_and_what_it_did_to_a_file_is_a_diff() {
     // Nothing is changed by looking.
     assert!(fixture.git(&["status", "--porcelain"]).is_empty());
 }
+
+// Calling off, and hearing how far it has got.
+
+/// A git that, asked to fetch, does `fetching` (a shell script's
+/// lines) in place of fetching. Anything else it is asked, the real
+/// git does.
+#[cfg(unix)]
+fn git_that_fetches_by(fixture: &Fixture, name: &str, fetching: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let real = String::from_utf8(
+        std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let wrapper = fixture.top.join(name);
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in\n*' fetch '*)\n{fetching}\n;;\n*) exec '{}' \"$@\" ;;\nesac\n",
+            real.trim()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    wrapper
+}
+
+/// The progress events among `events` for `request`.
+fn progress_of(events: &[Value], request: u64) -> Vec<Value> {
+    events
+        .iter()
+        .filter(|event| event["type"] == "progress" && event["request"] == request)
+        .cloned()
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_says_how_far_it_has_got_a_little_at_a_time_and_then_answers() {
+    let fixture = Fixture::new();
+    let program = git_that_fetches_by(
+        &fixture,
+        "chatty-git",
+        "i=1; while [ $i -le 3 ]; do printf 'remote: Counting objects: %d%% (%d/3)\\r' $((i * 100 / 3)) $i >&2; i=$((i + 1)); done\n\
+         printf '\\n' >&2\n\
+         i=1; while [ $i -le 400 ]; do printf 'Receiving objects: %d%% (%d/400)\\r' $((i / 4)) $i >&2; i=$((i + 1)); done\n\
+         exit 0",
+    );
+    let (mut engine, workspace) = fixture.engine();
+    run(&mut engine, "git.configure", json!({"program": program}));
+    let request = run(&mut engine, "git.fetch", json!({"workspace": workspace}))["request"]
+        .as_u64()
+        .unwrap();
+    let mut events = Vec::new();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !events
+        .iter()
+        .any(|event: &Value| event["type"] == "answer" && event["request"] == request)
+    {
+        assert!(
+            std::time::Instant::now() < until,
+            "never answered: {events:?}"
+        );
+        let polled = run(&mut engine, "git.poll", json!({}));
+        events.extend(polled["events"].as_array().unwrap().iter().cloned());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let answer = events
+        .iter()
+        .position(|event| event["type"] == "answer" && event["request"] == request)
+        .unwrap();
+    assert_eq!(events[answer]["result"], json!({}));
+    let progress = progress_of(&events, request);
+    assert!(
+        progress_of(&events[answer..], request).is_empty(),
+        "how far it got comes before the answer: {events:?}"
+    );
+    assert!(
+        progress.len() < 40,
+        "not a line at a time: {} events",
+        progress.len()
+    );
+    assert_eq!(
+        progress[0],
+        json!({"type": "progress", "request": request, "workspace": workspace,
+               "phase": "Counting objects", "done": 1, "total": 3, "percent": 33})
+    );
+    assert!(
+        progress.contains(&json!({"type": "progress", "request": request,
+            "workspace": workspace, "phase": "Counting objects", "done": 3, "total": 3,
+            "percent": 100})),
+        "each phase's last word is heard: {progress:?}"
+    );
+    assert_eq!(
+        progress.last().unwrap(),
+        &json!({"type": "progress", "request": request, "workspace": workspace,
+                "phase": "Receiving objects", "done": 400, "total": 400, "percent": 100})
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_that_is_called_off_stops_and_its_answer_says_so() {
+    let fixture = Fixture::new();
+    let program = git_that_fetches_by(
+        &fixture,
+        "slow-git",
+        "printf 'Receiving objects:  45%% (9/20)\\r' >&2\nexec sleep 30",
+    );
+    let (mut engine, workspace) = fixture.engine();
+    run(&mut engine, "git.configure", json!({"program": program}));
+    let first = run(&mut engine, "git.fetch", json!({"workspace": workspace}))["request"]
+        .as_u64()
+        .unwrap();
+    // Asked after it, on the same line of work: it waits its turn.
+    let second = run(&mut engine, "git.fetch", json!({"workspace": workspace}))["request"]
+        .as_u64()
+        .unwrap();
+
+    let mut events = Vec::new();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while progress_of(&events, first).is_empty() {
+        assert!(
+            std::time::Instant::now() < until,
+            "nothing heard: {events:?}"
+        );
+        let polled = run(&mut engine, "git.poll", json!({}));
+        events.extend(polled["events"].as_array().unwrap().iter().cloned());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        progress_of(&events, first),
+        vec![
+            json!({"type": "progress", "request": first, "workspace": workspace,
+                    "phase": "Receiving objects", "done": 9, "total": 20, "percent": 45})
+        ]
+    );
+
+    // Called off before its turn, the second never starts.
+    assert_eq!(
+        run(&mut engine, "git.cancel", json!({"request": second})),
+        json!({"cancelled": true})
+    );
+    let asked = std::time::Instant::now();
+    assert_eq!(
+        run(&mut engine, "git.cancel", json!({"request": first})),
+        json!({"cancelled": true})
+    );
+    // Both answers may come with one handing over.
+    let answered = |events: &[Value], request: u64| {
+        events
+            .iter()
+            .any(|event| event["type"] == "answer" && event["request"] == request)
+    };
+    while asked.elapsed() < std::time::Duration::from_secs(10)
+        && !(answered(&events, first) && answered(&events, second))
+    {
+        let waited = run(&mut engine, "git.wait", json!({"timeout_ms": 100}));
+        events.extend(waited["events"].as_array().unwrap().iter().cloned());
+    }
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(5),
+        "stopped at once: {:?} {events:?}",
+        asked.elapsed()
+    );
+    for request in [first, second] {
+        let answer = events
+            .iter()
+            .find(|event| event["type"] == "answer" && event["request"] == request)
+            .unwrap_or_else(|| panic!("{request} was not answered: {events:?}"));
+        assert_eq!(
+            answer["error"],
+            json!({"code": "cancelled", "message": "called off"})
+        );
+    }
+
+    // What is over, or never was, cannot be called off.
+    for request in [first, second, 999] {
+        assert_eq!(
+            run(&mut engine, "git.cancel", json!({"request": request})),
+            json!({"cancelled": false})
+        );
+    }
+    let refused = engine.run("git.cancel", json!({})).expect_err("no request");
+    assert_eq!(refused.code, "bad_arguments");
+}
+
+#[test]
+fn a_real_fetch_called_off_leaves_a_fetch_after_it_to_be_done() {
+    let fixture = Fixture::new();
+    let origin = fixture.top.join("origin.git");
+    fixture.git(&[
+        "init",
+        "-q",
+        "--bare",
+        "-b",
+        "main",
+        origin.to_str().unwrap(),
+    ]);
+    fixture.git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    fixture.git(&["push", "-q", "-u", "origin", "main"]);
+    let (mut engine, workspace) = fixture.engine();
+    let request = run(&mut engine, "git.fetch", json!({"workspace": workspace}))["request"]
+        .as_u64()
+        .unwrap();
+    // It may be over before it is called off; either way, what comes
+    // after it is done.
+    run(&mut engine, "git.cancel", json!({"request": request}));
+    let waited = run(
+        &mut engine,
+        "git.wait",
+        json!({"request": request, "timeout_ms": 10_000}),
+    );
+    let answered = waited["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|event| event["type"] == "answer" && event["request"] == request);
+    assert!(answered, "{waited}");
+    ask(&mut engine, "git.fetch", json!({"workspace": workspace}));
+}

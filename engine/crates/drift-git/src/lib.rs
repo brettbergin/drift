@@ -3,10 +3,12 @@
 //! It runs the git a person already has and reads what git says: the
 //! formats git makes for programs (`status --porcelain=v2`, `worktree
 //! list --porcelain`, `blame --porcelain`, a log told what to print),
-//! never the words it writes for people. So hooks, signing,
-//! credentials, and settings do here exactly what they do in a
-//! terminal, and nothing here has to agree with git about what a
-//! repository is.
+//! never the words it writes for people, but for one exception: the
+//! lines in which it says how far a fetch, a pull, or a push has got
+//! ([`Progress::read`]), heard through a [`Watch`], which can also call
+//! one off. So hooks, signing, credentials, and settings do here
+//! exactly what they do in a terminal, and nothing here has to agree
+//! with git about what a repository is.
 //!
 //! - [`Git`] is the program. [`Repo`] is one repository as seen from
 //!   one of its worktrees: what has changed, staging by file, hunk, or
@@ -42,5 +44,5 @@ pub use repo::{
     BlameLine, Branch, ChangedFile, NewWorktree, Push, ReflogEntry, Repo, Resolve, Shown, Side,
     Stash, Submodule, SubmoduleState, Tag, Worktree,
 };
-pub use run::{Error, Failure, Git};
+pub use run::{Error, Failure, Git, Progress, Watch};
 pub use status::{Change, Entry, Head, Status, SubmoduleChanges};

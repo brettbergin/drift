@@ -241,6 +241,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case gitBranchDelete = "git.branch_delete"
     case gitBranchRename = "git.branch_rename"
     case gitBranches = "git.branches"
+    case gitCancel = "git.cancel"
     case gitCommit = "git.commit"
     case gitConfigure = "git.configure"
     case gitDiff = "git.diff"
