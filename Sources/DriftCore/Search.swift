@@ -289,7 +289,92 @@ public final class FolderSearch {
     }
 }
 
+/// A search of several folders at once, as a window of several runs
+/// one: each folder's is reported on its own, in the folders' order.
+public final class FoldersSearch {
+    public let session: EngineSession
+    public let id: UInt64
+    /// The folders searched, by their `id`s, in order.
+    public let folders: [UInt64]
+
+    private struct Asked: Encodable {
+        var search: UInt64
+        var after: [Int]
+    }
+
+    private struct Progress: Decodable {
+        var folders: [SearchProgress]
+    }
+
+    private struct Staleness: Decodable {
+        var folders: [FolderSearch.Stale]
+    }
+
+    fileprivate init(session: EngineSession, id: UInt64, folders: [UInt64]) {
+        self.session = session
+        self.id = id
+        self.folders = folders
+    }
+
+    /// What each folder's search has found: the files with matches
+    /// after the first of `after` of that folder's, and how far it has
+    /// got. In the folders' order.
+    public func poll(after: [Int]) throws(EngineError) -> [SearchProgress] {
+        try session.run(.searchPoll, Asked(search: id, after: after), as: Progress.self).folders
+    }
+
+    /// Does not return until every folder's search is over.
+    public func wait() throws(EngineError) {
+        let _: Nothing = try session.run(.searchWait, Asked(search: id, after: []))
+    }
+
+    /// What has changed in each folder since it was searched, in the
+    /// folders' order, by paths from each folder's root.
+    public func staleness() throws(EngineError) -> [FolderSearch.Stale] {
+        try session.run(.searchStale, Asked(search: id, after: []), as: Staleness.self).folders
+    }
+
+    /// Calls every folder's search off. One that is already gone stays
+    /// gone.
+    public func cancel() throws(EngineError) {
+        do {
+            let _: Nothing = try session.run(.searchCancel, Asked(search: id, after: []))
+        } catch {
+            if case .command(code: "no_such_search", _) = error { return }
+            throw error
+        }
+    }
+}
+
 extension Workspace {
+    private struct StartAcross: Encodable {
+        var workspaces: [UInt64]
+        var pattern: String
+        var regex: Bool
+        var caseSensitive: Bool
+        var wholeWord: Bool
+        var include: [String]
+        var exclude: [String]
+        var replacement: String?
+        var limit: Int
+    }
+
+    /// Sets a search of each of `folders` going at once; whatever
+    /// search each had is called off. `limit` is the most matches to
+    /// find in each; 0 is the engine's usual limit. The folders are
+    /// open in one session, and there is at least one.
+    public static func search(
+        _ query: SearchQuery, across folders: [Workspace], limit: Int = 0
+    ) throws(EngineError) -> FoldersSearch {
+        let session = folders[0].session
+        let started: Started = try session.run(.searchStart, StartAcross(
+            workspaces: folders.map(\.id), pattern: query.pattern, regex: query.regex,
+            caseSensitive: query.caseSensitive, wholeWord: query.wholeWord, include: query.include,
+            exclude: query.exclude, replacement: query.replacement, limit: limit
+        ))
+        return FoldersSearch(session: session, id: started.search, folders: folders.map(\.id))
+    }
+
     private struct Start: Encodable {
         var workspace: UInt64
         var pattern: String
@@ -308,7 +393,7 @@ extension Workspace {
         var undo: UInt64
     }
 
-    private struct Started: Decodable {
+    fileprivate struct Started: Decodable {
         var search: UInt64
     }
 

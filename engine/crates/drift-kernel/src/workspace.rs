@@ -33,7 +33,8 @@ struct ChildrenArgs {
 
 #[derive(Deserialize)]
 struct FindArgs {
-    workspace: u64,
+    #[serde(flatten)]
+    folders: Folders,
     query: String,
     #[serde(default = "default_limit")]
     limit: usize,
@@ -41,6 +42,47 @@ struct FindArgs {
 
 fn default_limit() -> usize {
     50
+}
+
+/// Which folders a command is asked of: one, as `workspace`, or
+/// several at once, as `workspaces`, for a window of several folders
+/// (docs/workspaces.md). Exactly one of the two.
+#[derive(Deserialize)]
+pub(crate) struct Folders {
+    workspace: Option<u64>,
+    workspaces: Option<Vec<u64>>,
+}
+
+/// What [`Folders`] asked for, each folder known to be open.
+pub(crate) enum Asked {
+    One(u64),
+    Several(Vec<u64>),
+}
+
+impl Folders {
+    pub(crate) fn asked(self, engine: &Engine) -> Result<Asked, CommandError> {
+        let asked = match (self.workspace, self.workspaces) {
+            (Some(one), None) => Asked::One(one),
+            (None, Some(several)) if !several.is_empty() => Asked::Several(several),
+            _ => {
+                return Err(CommandError::new(
+                    "bad_arguments",
+                    "give either `workspace` or a list of them as `workspaces`",
+                ));
+            }
+        };
+        match &asked {
+            Asked::One(id) => {
+                engine.workspace(*id)?;
+            }
+            Asked::Several(ids) => {
+                for id in ids {
+                    engine.workspace(*id)?;
+                }
+            }
+        }
+        Ok(asked)
+    }
 }
 
 impl Engine {
@@ -125,10 +167,14 @@ fn workspace_children(engine: &mut Engine, args: Value) -> Result<Value, Command
 /// The files that what was typed fits best, best first.
 fn workspace_find(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let FindArgs {
-        workspace,
+        folders,
         query,
         limit,
     } = parse(args)?;
+    let workspace = match folders.asked(engine)? {
+        Asked::One(workspace) => workspace,
+        Asked::Several(workspaces) => return find_across(engine, &workspaces, &query, limit),
+    };
     let ranked = engine.workspace(workspace)?.find(&query, limit);
     let matches: Vec<Value> = ranked
         .matches
@@ -139,6 +185,42 @@ fn workspace_find(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
         "matches": matches,
         "total": ranked.total,
         "indexing": ranked.indexing,
+    }))
+}
+
+/// The files of several folders that what was typed fits best, ranked
+/// together, best first: each says which folder it is of. Of two that
+/// fit as well, the one of the folder listed first comes first.
+fn find_across(
+    engine: &Engine,
+    workspaces: &[u64],
+    query: &str,
+    limit: usize,
+) -> Result<Value, CommandError> {
+    let mut found = Vec::new();
+    let (mut total, mut indexing) = (0, false);
+    for (order, id) in workspaces.iter().enumerate() {
+        // The best of each are enough to have the best of all.
+        let ranked = engine.workspace(*id)?.find(query, limit);
+        total += ranked.total;
+        indexing |= ranked.indexing;
+        found.extend(ranked.matches.into_iter().map(|one| (order, *id, one)));
+    }
+    found.sort_by(|a, b| {
+        b.2.score
+            .cmp(&a.2.score)
+            .then(a.0.cmp(&b.0))
+            .then(a.2.index.cmp(&b.2.index))
+    });
+    found.truncate(limit);
+    let matches: Vec<Value> = found
+        .iter()
+        .map(|(_, id, one)| json!({"path": one.path, "positions": one.positions, "workspace": id}))
+        .collect();
+    Ok(json!({
+        "matches": matches,
+        "total": total,
+        "indexing": indexing,
     }))
 }
 

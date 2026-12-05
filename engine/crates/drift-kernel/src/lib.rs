@@ -146,6 +146,9 @@ pub struct Engine {
     /// The searches that are running or have run and not been let go
     /// of, each with the folder it is a search of.
     searches: BTreeMap<u64, (u64, Search)>,
+    /// The searches across several folders: each by its id, with each
+    /// folder's own search in `searches`, in the folders' order.
+    search_groups: BTreeMap<u64, Vec<(u64, u64)>>,
     /// The replaces across files that can still be undone, oldest
     /// first: each by its id, with its folder and the files it wrote.
     replaces: Vec<(u64, u64, Vec<Written>)>,
@@ -192,6 +195,7 @@ impl Engine {
             languages: RefCell::new(Languages::new(Packs::default())),
             workspaces: BTreeMap::new(),
             searches: BTreeMap::new(),
+            search_groups: BTreeMap::new(),
             replaces: Vec::new(),
             highlights: BTreeMap::new(),
             looked_for: BTreeMap::new(),

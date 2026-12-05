@@ -2076,12 +2076,12 @@ Search Results: What a search has found: the files with matches after the first 
 
 - Access: `read`
 - Changes: nothing
-- Gives: The files with matches after the first `after`, each with its matches (`line`, `column`, `length`, `text`), and how far the search has got.
+- Gives: The files with matches after the first `after`, each with its matches (`line`, `column`, `length`, `text`), and how far the search has got. Of a search across folders, the same for each folder in `folders`, each with its `workspace`, and over them how far the whole has got.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `search` | number | yes | The search, by the number `search.start` gave it. |
-| `after` | number |  | How many files with matches the caller has already: the answer starts after them. |
+| `after` | any |  | How many files with matches the caller has already: the answer starts after them. Of a search across folders, a list of as many for each folder, in their order. |
 
 ### `search.replace`
 
@@ -2110,7 +2110,7 @@ Out-of-Date Search Results: Which files a search found matches in are not as the
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{files}`: the paths of the files that have changed since.
+- Gives: `{files, unmatched_changed}`: the paths of the files listed that have changed since, and of those it found nothing in that have. Of a search across folders, `{folders}`: the same for each folder, each with its `workspace`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -2119,15 +2119,16 @@ Out-of-Date Search Results: Which files a search found matches in are not as the
 
 ### `search.start`
 
-Search in Files: Sets a search of a folder going. Whatever search that folder had is called off.
+Search in Files: Sets a search of a folder going, or of each of several at once. Whatever search a folder had is called off, and with it any search across folders that was of it.
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{search}`: the search's number, for `search.poll`.
+- Gives: `{search}`: the search's number, for `search.poll`. Asked of `workspaces`, also `folders`: each folder's own `{workspace, search}`, which can be asked on its own.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
-| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `workspace` | number |  | The open folder, by the number `workspace.open` gave it. Give this or `workspaces`. |
+| `workspaces` | array of number |  | Several open folders at once, in their order, in place of `workspace`: for a window of several folders. |
 | `pattern` | string | yes | What to look for. |
 | `regex` | boolean |  | Whether `pattern` is a regular expression and not plain text. |
 | `case_sensitive` | boolean |  | Whether capitals matter. |
@@ -2208,15 +2209,16 @@ Where a Name Is Defined: Where a name is defined: every file that defines it, th
 
 ### `symbols.find`
 
-Find a Symbol: The names that what was typed fits best, best first; with nothing typed, every name in order.
+Find a Symbol: The names that what was typed fits best, best first; with nothing typed, every name in order. Of several folders, ranked together.
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{symbols, total, indexing}`.
+- Gives: `{symbols, total, indexing}`: asked of `workspaces`, each symbol also says the `workspace` it is of.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
-| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `workspace` | number |  | The open folder, by the number `workspace.open` gave it. Give this or `workspaces`. |
+| `workspaces` | array of number |  | Several open folders at once, in their order, in place of `workspace`: for a window of several folders. |
 | `query` | string |  | What was typed. |
 | `limit` | number |  | The most to give. |
 
@@ -2394,15 +2396,16 @@ Close Folder: Lets go of an open folder, and of its searches, its index, and wha
 
 ### `workspace.find`
 
-Find a File: The files that what was typed fits best, best first.
+Find a File: The files that what was typed fits best, best first; of several folders, ranked together.
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{matches, total, indexing}`: each match a `path` and the `positions` in it that fit what was typed.
+- Gives: `{matches, total, indexing}`: each match a `path` and the `positions` in it that fit what was typed; asked of `workspaces`, each also says the `workspace` it is of.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
-| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `workspace` | number |  | The open folder, by the number `workspace.open` gave it. Give this or `workspaces`. |
+| `workspaces` | array of number |  | Several open folders at once, in their order, in place of `workspace`: for a window of several folders. |
 | `query` | string | yes | What was typed. |
 | `limit` | number |  | The most to give. |
 

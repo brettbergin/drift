@@ -1609,6 +1609,23 @@ Done, each with tests written first unless its commit says otherwise:
   is dropped when it comes back, and top rows come back open.
   `drift --add <folder>` adds through the new shell command
   `app.add_folder`. Not tried by hand.
+- Several folders in a window, phase 2 of `docs/workspaces.md`: the
+  lists cover every folder. `workspace.find`, `search.start` and
+  `symbols.find` take `workspaces`, a list of open folders, in place
+  of `workspace`; files and symbols are ranked together and each says
+  the folder it is of; a search across folders is one search per
+  folder under one number, and `search.poll` and `search.stale` say
+  how each folder stands (`after` may be a list, one for each). Asked
+  of one folder, each answers as before. In a window of two or more,
+  Go to File and Go to Symbol in Folder rank every folder's files and
+  names together, each row with its folder's name (and its parent's
+  where two clash, as in the tree); Find in Files searches all of
+  them, its results under a row for each folder, then its files;
+  Replace All asks once and replaces in each folder, and Undo Replace
+  puts back each folder's replace; Find References with no server is
+  that search; Run Task lists every folder's tasks, each "in" its
+  folder, runs each there, and names its tab with the folder. A
+  window of one folder is as before. Not tried by hand.
 
 Still owed:
 - **A pack's kind of project is marker files and fixed tasks.** It

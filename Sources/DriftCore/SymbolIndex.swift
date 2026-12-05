@@ -20,18 +20,26 @@ public struct FolderSymbol: Decodable, Equatable, Sendable {
     /// Which of the name's letters matched what was typed, in UTF-16
     /// units. Empty when it was not found by typing.
     public var positions: [Int]
+    /// The folder it is of, by its `id`, when several were asked at
+    /// once (`Workspace.symbols(matching:across:limit:)`); nil when one
+    /// was.
+    public var workspace: UInt64?
 
-    public init(name: String, kind: String, path: String, line: UInt64, column: UInt64, positions: [Int] = []) {
+    public init(
+        name: String, kind: String, path: String, line: UInt64, column: UInt64, positions: [Int] = [],
+        workspace: UInt64? = nil
+    ) {
         self.name = name
         self.kind = kind
         self.path = path
         self.line = line
         self.column = column
         self.positions = positions
+        self.workspace = workspace
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, kind, path, line, column, positions
+        case name, kind, path, line, column, positions, workspace
     }
 
     public init(from decoder: any Decoder) throws {
@@ -42,6 +50,7 @@ public struct FolderSymbol: Decodable, Equatable, Sendable {
         line = try values.decode(UInt64.self, forKey: .line)
         column = try values.decode(UInt64.self, forKey: .column)
         positions = try values.decodeIfPresent([Int].self, forKey: .positions) ?? []
+        workspace = try values.decodeIfPresent(UInt64.self, forKey: .workspace)
     }
 
     public var position: TextPosition { TextPosition(line: line, column: column) }
@@ -120,6 +129,24 @@ extension Workspace {
     /// nothing typed, the first `limit` names in order.
     public func symbols(matching query: String, limit: Int = 50) throws(EngineError) -> FoundSymbols {
         try session.run(.symbolsFind, Typed(workspace: id, query: query, limit: limit))
+    }
+
+    private struct TypedAcross: Encodable {
+        var workspaces: [UInt64]
+        var query: String
+        var limit: Int
+    }
+
+    /// The `limit` names all of `folders` define that `query` fits
+    /// best, ranked together, best first: each says which folder it is
+    /// of. The folders are open in one session.
+    public static func symbols(
+        matching query: String, across folders: [Workspace], limit: Int = 50
+    ) throws(EngineError) -> FoundSymbols {
+        guard let first = folders.first else { return FoundSymbols(symbols: [], total: 0, indexing: false) }
+        return try first.session.run(
+            .symbolsFind, TypedAcross(workspaces: folders.map(\.id), query: query, limit: limit)
+        )
     }
 }
 

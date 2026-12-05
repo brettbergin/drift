@@ -25,6 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::commands::{Target, parse};
+use crate::workspace::{Asked, Folders};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// A file larger than this is asked what it defines only after every
@@ -426,7 +427,8 @@ struct DefinitionsArgs {
 
 #[derive(Deserialize)]
 struct FindArgs {
-    workspace: u64,
+    #[serde(flatten)]
+    folders: Folders,
     #[serde(default)]
     query: String,
     #[serde(default = "default_limit")]
@@ -530,28 +532,54 @@ fn symbols_definitions(engine: &mut Engine, args: Value) -> Result<Value, Comman
 /// typed, every name in order.
 fn symbols_find(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let FindArgs {
-        workspace,
+        folders,
         query,
         limit,
     } = parse(args)?;
-    let (files, indexing) = engine.defined_in(workspace)?;
-    let mut all: Vec<(&str, &Defined)> = files
+    let (workspaces, several) = match folders.asked(engine)? {
+        Asked::One(workspace) => (vec![workspace], false),
+        Asked::Several(workspaces) => (workspaces, true),
+    };
+    let mut each = Vec::new();
+    let mut indexing = false;
+    for workspace in &workspaces {
+        let (files, still) = engine.defined_in(*workspace)?;
+        indexing |= still;
+        each.push(files);
+    }
+    let mut all: Vec<(usize, &str, &Defined)> = each
         .iter()
-        .flat_map(|(path, symbols)| symbols.iter().map(move |symbol| (path.as_str(), symbol)))
+        .enumerate()
+        .flat_map(|(order, files)| {
+            files.iter().flat_map(move |(path, symbols)| {
+                symbols
+                    .iter()
+                    .map(move |symbol| (order, path.as_str(), symbol))
+            })
+        })
         .collect();
     // By name, whatever its case; names that are the same, in the
-    // order of their files. Of two that fit as well, the first is
-    // listed first.
-    all.sort_by_cached_key(|(path, symbol)| (symbol.name.to_lowercase(), *path, symbol.line));
-    let names: Vec<&str> = all.iter().map(|(_, symbol)| symbol.name.as_str()).collect();
+    // order of their folders and then of their files. Of two that fit
+    // as well, the first is listed first.
+    all.sort_by_cached_key(|(order, path, symbol)| {
+        (symbol.name.to_lowercase(), *order, *path, symbol.line)
+    });
+    let names: Vec<&str> = all
+        .iter()
+        .map(|(_, _, symbol)| symbol.name.as_str())
+        .collect();
     let ranked = drift_workspace::rank(&names, &query, limit);
     let symbols: Vec<Value> = ranked
         .matches
         .iter()
         .map(|found| {
-            let (path, symbol) = all[found.index];
+            let (order, path, symbol) = all[found.index];
             let mut entry = listed(path, symbol);
             entry["positions"] = json!(found.positions);
+            // Across folders, each says which it is of.
+            if several {
+                entry["workspace"] = json!(workspaces[order]);
+            }
             entry
         })
         .collect();

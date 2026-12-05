@@ -71,6 +71,8 @@ struct FindInFilesTests {
     private func rows(_ controller: EditorWindowController) -> [String] {
         controller.search.results.rows.map { row in
             switch row {
+            case let .folder(_, name, count):
+                "\(name) (\(count))"
             case let .file(path, count, collapsed):
                 "\(collapsed ? ">" : "v") \(path) (\(count))"
             case let .hit(_, hit):

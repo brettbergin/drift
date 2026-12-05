@@ -7,6 +7,10 @@
 public struct SearchResults {
     /// One row of the list.
     public enum Row: Equatable, Sendable {
+        /// One of several folders searched at once: its place among
+        /// them, the name it is shown by, and how many matches are
+        /// listed in it. Its files come under it.
+        case folder(index: Int, name: String, count: Int)
         /// A file with matches: its path, how many, and whether its
         /// matches are put away.
         case file(path: String, count: Int, isCollapsed: Bool)
@@ -36,8 +40,65 @@ public struct SearchResults {
     private var matchedFiles = 0
     private var truncated = false
     private var started = false
+    /// The names of the folders searched, in the window's order, when
+    /// there are two or more; empty for one. With several, each
+    /// folder's files come under a row of its own, and every path is
+    /// the folder's place, a slash, and the path from it
+    /// (`WindowFolders.treePath`).
+    public private(set) var folderNames: [String] = []
+    /// How each of several folders' searches stands, by place.
+    private var parts: [Int: SearchProgress] = [:]
 
     public init() {}
+
+    /// Results of a search of several folders at once, which `names`
+    /// are, in their order. One name is a search of one folder.
+    public init(folders names: [String]) {
+        folderNames = names.count > 1 ? names : []
+    }
+
+    /// Whether this lists the results of several folders.
+    public var isAcrossFolders: Bool { !folderNames.isEmpty }
+
+    /// Which of several folders searched `path`, a path of these
+    /// results, is in. Nil for results of one folder.
+    public func folder(of path: String) -> Int? {
+        guard isAcrossFolders else { return nil }
+        return WindowFolders.split(path)?.folder
+    }
+
+    /// `path`, a path of these results, as it is shown: from its own
+    /// folder's root.
+    public func shownPath(_ path: String) -> String {
+        guard isAcrossFolders, let (_, relative) = WindowFolders.split(path) else { return path }
+        return relative
+    }
+
+    /// How many files with matches have been taken in from the folder
+    /// at place `folder` among several: where to ask its search from.
+    public func received(folder: Int) -> Int {
+        parts[folder].map { _ in files.count { WindowFolders.split($0.path)?.folder == folder } } ?? 0
+    }
+
+    /// Takes in what the search of the folder at place `folder` among
+    /// several has found since it was last asked.
+    public mutating func add(_ progress: SearchProgress, folder: Int) {
+        guard isAcrossFolders else {
+            add(progress)
+            return
+        }
+        started = true
+        files += progress.files.map { file in
+            SearchFile(path: WindowFolders.treePath(folder: folder, file.path), hits: file.hits)
+        }
+        parts[folder] = progress
+        let all = parts.values
+        matches = all.map(\.matches).reduce(0, +)
+        matchedFiles = all.map(\.matchedFiles).reduce(0, +)
+        truncated = all.contains(where: \.truncated)
+        isDone = parts.count == folderNames.count && all.allSatisfy(\.done)
+        rebuild()
+    }
 
     /// Places a language server gave, as the results of a search: by
     /// file in the order the files first came, each file's places in
@@ -116,6 +177,7 @@ public struct SearchResults {
     private func selectedPlace() -> (path: String, hit: SearchHit?)? {
         guard let selection else { return nil }
         switch rows[selection] {
+        case let .folder(index, _, _): return (String(index), nil)
         case let .file(path, _, _): return (path, nil)
         case let .hit(path, hit): return (path, hit)
         }
@@ -124,7 +186,14 @@ public struct SearchResults {
     private mutating func rebuild() {
         let place = selectedPlace()
         rows = []
-        for file in files {
+        var shownFolder: Int?
+        for file in isAcrossFolders ? acrossOrder() : files {
+            if let place = self.folder(of: file.path), place != shownFolder {
+                shownFolder = place
+                let count = files.filter { self.folder(of: $0.path) == place }.map(\.hits.count).reduce(0, +)
+                let name = folderNames.indices.contains(place) ? folderNames[place] : ""
+                rows.append(.folder(index: place, name: name, count: count))
+            }
             let isCollapsed = collapsed.contains(file.path)
             rows.append(.file(path: file.path, count: file.hits.count, isCollapsed: isCollapsed))
             if !isCollapsed {
@@ -138,8 +207,18 @@ public struct SearchResults {
             return false
         } ?? rows.firstIndex { row in
             if case let .file(path, _, _) = row { return path == place.path }
+            if case let .folder(index, _, _) = row { return String(index) == place.path }
             return false
         }
+    }
+
+    /// The files of several folders, a folder's after another's, each
+    /// folder's in the order they came.
+    private func acrossOrder() -> [SearchFile] {
+        files.enumerated().sorted { a, b in
+            let (one, other) = (folder(of: a.element.path) ?? 0, folder(of: b.element.path) ?? 0)
+            return one != other ? one < other : a.offset < b.offset
+        }.map(\.element)
     }
 
     /// Puts the matches of the file in row `index` away, or brings them

@@ -135,10 +135,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The folders this window is on, in the order of the tree's top
     /// rows: none, one, or several (see
     /// EditorWindowController+Folders.swift).
-    public internal(set) var folders: [Workspace] = []
+    public internal(set) var folders: [Workspace] = [] {
+        // Find in Files looks through all of them (docs/workspaces.md).
+        didSet { search.folders = folders }
+    }
     /// The folder in front: that of the file in front, or else the
-    /// first. What works on one folder (search, Go to File, tasks, git,
-    /// flows) works on this one. Nil for a window on no folder.
+    /// first. What works on one folder (git, flows) works on this one;
+    /// the lists (Go to File, Find in Files, tasks) cover `folders`. Nil for a window on no folder.
     public var workspace: Workspace? {
         guard folders.count > 1 else { return folders.first }
         return tabs.isEmpty ? folders.first : currentTab.path.flatMap(folder(of:)) ?? folders.first
@@ -1794,8 +1797,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// The folder's files that `query` fits, best first, as rows of a
     /// list: each a file's name, with the folder it is in beside it.
+    /// Of several folders, ranked together, each with its folder's name
+    /// first.
     func fileResults(_ query: String) -> [PaletteModel.Result] {
-        guard let workspace, let found = try? workspace.find(query, limit: 50) else { return [] }
+        guard let workspace else { return [] }
+        let across = listsAcrossFolders
+        let asked = across ? try? Workspace.find(query, across: folders, limit: 50) : try? workspace.find(query, limit: 50)
+        guard let found = asked else { return [] }
         return found.matches.map { match in
             let name = (match.path as NSString).lastPathComponent
             let folder = (match.path as NSString).deletingLastPathComponent
@@ -1809,6 +1817,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 units += character.utf16.count
             }
             let marked = match.positions.compactMap { places[$0 - before] }
+            if across, let owner = windowFolder(id: match.workspace) {
+                let detail = folder.isEmpty ? folderLabel(owner) : "\(folderLabel(owner))  \(folder)"
+                let item = PaletteItem(title: name, detail: detail) { [weak self, weak owner] in
+                    guard let owner else { return }
+                    self?.jump(toWhole: owner.path(of: match.path))
+                }
+                return PaletteModel.Result(item: item, positions: marked)
+            }
             let item = PaletteItem(title: name, detail: folder) { [weak self] in self?.jump(toFile: match.path) }
             return PaletteModel.Result(item: item, positions: marked)
         }
@@ -1821,8 +1837,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return PaletteModel(items: [], emptyMessage: "Open a folder to find files in it")
         }
         let model = PaletteModel { [weak self] query in self?.fileResults(query) ?? [] }
-        // While the folder's files are being gathered, the list fills.
-        model.stillFilling = { [weak self] in (try? self?.workspace?.status())?.indexing ?? false }
+        // While the folders' files are being gathered, the list fills.
+        model.stillFilling = { [weak self] in self?.anyFolderGathering() ?? false }
         model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         return model
     }
@@ -1877,7 +1893,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// What Run Task lists: every task of the folder's projects, the
     /// command to run with its name and where it runs.
     func taskItems() -> [PaletteItem] {
-        (profile?.runnableTasks ?? []).map { task in
+        if listsAcrossFolders { return taskItemsAcrossFolders() }
+        return (profile?.runnableTasks ?? []).map { task in
             PaletteItem(title: task.command, detail: task.detail) { [weak self] in self?.run(task) }
         }
     }
@@ -1885,10 +1902,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Runs `task` in its project's folder, with what it prints in a tab
     /// named for the command. A task run again starts over in the tab
     /// it has.
-    public func run(_ task: ProjectProfile.RunnableTask) {
-        guard let workspace else { return }
+    /// In a window of several folders, `folder` is the one it is of,
+    /// and its tab is named for the folder as well.
+    public func run(_ task: ProjectProfile.RunnableTask, in folder: Workspace? = nil) {
+        guard let workspace = folder ?? workspace else { return }
+        let label = listsAcrossFolders ? "\(task.command) - \(folderLabel(workspace))" : task.command
         let tab: WindowTab
-        if let had = tabs.first(where: { $0.isScratch && $0.label == task.command }) {
+        if let had = tabs.first(where: { $0.isScratch && $0.label == label }) {
             tab = had
             stop(running.removeValue(forKey: tab.id))
             select(tab)
@@ -1899,7 +1919,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         } else {
             guard let document = try? EditorDocument.untitled(in: workspace.session) else { return }
             tab = open(document)
-            tab.label = task.command
+            tab.label = label
             tab.isScratch = true
         }
         let heading = "$ \(task.command)\n"

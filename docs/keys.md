@@ -85,8 +85,8 @@ terminal split an editor.
 | `find.previous` | Find Previous | `cmd+shift+g` |
 | `find.use_selection` | Use Selection for Find: what is selected becomes what Find Next looks for, without showing the bar | `cmd+e` |
 | `find.in_selection` | Find in Selection: keep the find bar to what is selected, as the edits move it, or let go of that; the bar shows, and the switch on the bar beside Regular Expression does the same. What it keeps to is shaded. With nothing selected it stays off, and it is turned off when the bar is put away or another document is shown | `cmd+opt+l` |
-| `find.in_files` | Find in Files...: search the folder, in a panel where its tree was; the arrows go through the results and show each in the editor, Return opens one, and Replace All asks before it writes. In the search field the up arrow steps back through what was looked for before and the down arrow comes forward, as they do in the find bar's. In the results, Delete (or a click with Option) leaves a match out of Replace All, or on a file's row the whole file, and again takes it back in; what is left out is struck out | `cmd+shift+f` |
-| `find.undo_replace_in_files` | Undo Replace in Files: put back the files the last Replace All in this window's folder wrote, as they were before it; the Undo Replace button under the summary does the same. A file that has changed since, or is open with unsaved changes, is left alone and named | |
+| `find.in_files` | Find in Files...: search the folder (every folder of a window of several, each folder's results under a row with its name), in a panel where its tree was; the arrows go through the results and show each in the editor, Return opens one, and Replace All asks before it writes. In the search field the up arrow steps back through what was looked for before and the down arrow comes forward, as they do in the find bar's. In the results, Delete (or a click with Option) leaves a match out of Replace All, or on a file's row the whole file, and again takes it back in; what is left out is struck out | `cmd+shift+f` |
+| `find.undo_replace_in_files` | Undo Replace in Files: put back the files the last Replace All in this window's folders wrote, as they were before it; the Undo Replace button under the summary does the same. A file that has changed since, or is open with unsaved changes, is left alone and named | |
 | `pin.add` | Pin Selection: keep what is selected (or, from the find bar or the search panel, what that is looking for) picked out in every file, in a color of its own; up to eight at once. Clicking a pin's chip in the status line lets go of it | `cmd+shift+h` |
 | `pin.clear` | Clear Pins: let go of every pin | |
 | `selection.select_next_occurrence` | Select Next Occurrence | `cmd+opt+e` |
@@ -119,18 +119,18 @@ terminal split an editor.
 | `view.fold_all` | Fold All: fold everything that can be, at every depth | |
 | `view.unfold_all` | Unfold All: show every line | |
 | `go.command_palette` | Command Palette... | `cmd+shift+p` |
-| `go.file` | Go to File...: a list of the folder's files that narrows as you type some of a path; what git ignores is left out | `cmd+p` |
+| `go.file` | Go to File...: a list of the folder's files (every folder's, each named, in a window of several) that narrows as you type some of a path; what git ignores is left out | `cmd+p` |
 | `go.line` | Go to Line... | `ctrl+g` |
 | `go.symbol` | Go to Symbol...: a list of what the file defines (functions, classes, headings); choosing one goes to it | `cmd+shift+o` |
 | `go.matching_bracket` | Go to Matching Bracket: each cursor by a bracket goes to just before its partner | `cmd+shift+\` |
 | `go.definition` | Go to Definition: go to where the name at the caret is defined. The file's language server is asked, if it has one; if that has nothing to say, or takes too long, the folder's own index of names answers: one definition is gone to, and so is the one in the file being read; several that are no likelier than each other are a list. A click on a name with Command held does the same | `f12` |
 | `go.peek_definition` | Peek Definition: show where the name at the caret is defined, in a few lines laid under the caret's line, without leaving the file. It is found as Go to Definition finds it; of several definitions the first is shown, and the bar over it says how many there are. Return goes there, as a jump Back returns from; Escape, or leaving the line, puts it away | |
-| `go.references` | Find References: list every place the name at the caret is used, in the search panel: where the file's language server says, or with no server every place in the folder the name is written, whole and as it is | `shift+f12` |
+| `go.references` | Find References: list every place the name at the caret is used, in the search panel: where the file's language server says, or with no server every place in the window's folders the name is written, whole and as it is | `shift+f12` |
 | `go.implementation` | Go to Implementation: where the name at the caret is implemented, as its language server has it | `cmd+f12` |
 | `go.type_definition` | Go to Type Definition: where the type of the name at the caret is defined, as its language server has it | |
 | `go.callers` | Show Callers: a list of who calls the function at the caret, as its language server has it; choosing one goes to where it calls | `ctrl+shift+h` |
 | `go.callees` | Show Callees: a list of whom the function at the caret calls; choosing one goes to it | |
-| `go.symbol_in_folder` | Go to Symbol in Folder...: a list of what the folder's files define that narrows as you type some of a name | `cmd+opt+o` |
+| `go.symbol_in_folder` | Go to Symbol in Folder...: a list of what the folder's files define (every folder's, each named, in a window of several) that narrows as you type some of a name | `cmd+opt+o` |
 | `go.back` | Back: return to where the last jump was made from (a definition, a symbol, a line, a file, a search result) | `ctrl+-` |
 | `go.forward` | Forward: go again to where Back was pressed | `ctrl+shift+-` |
 | `code.hover` | Show Hover: say, in a panel by the caret, what is wrong there and what the file's language server says of the name; so does resting the pointer on a name | `cmd+shift+i` |
@@ -142,7 +142,7 @@ terminal split an editor.
 | `problem.next` | Next Problem: go to the next thing a language server found wrong in the file, and say what it is in the status line | `f8` |
 | `problem.previous` | Previous Problem | `shift+f8` |
 | `problem.list` | Show Problems...: a list of what language servers have found wrong in every file, the worst first in each; choosing one goes to it | `cmd+shift+m` |
-| `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands); what one prints goes in a tab of its own, in the colors it printed it in. While it runs, what you type in that tab goes to it: see the end of this page | `cmd+shift+b` |
+| `task.run` | Run Task...: a list of what the folder's projects can run (Makefile targets, package scripts, the usual build and test commands; every folder's, each run in its own, in a window of several); what one prints goes in a tab of its own, in the colors it printed it in. While it runs, what you type in that tab goes to it: see the end of this page | `cmd+shift+b` |
 | `task.stop` | Stop Task: end the task whose output is showing | |
 | `project.servers` | Show Language Servers...: a list of the language servers that have been started, each with how it is doing (starting, running, stopped, or crashed, and why) and the folder it serves, and of those a language needs that are missing; choosing a server starts it again, and choosing a missing one says how to get it | |
 | `git.changes` | Show Changes: put what has changed in the folder's repository down the side, in the tree's place: what is staged, then what is not, with a field for a commit's message above, which grows with its lines. In the list the up and down arrows move, the right arrow shows the file's changes (as Show File Changes does), Return opens the file, Space stages it or unstages it, and Delete discards its changes | `ctrl+shift+g` |

@@ -176,3 +176,32 @@ extension UndoOutcome {
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 }
+
+extension ReplaceOutcome {
+    /// What replaces in several folders did, together: each folder's
+    /// files named from the folder, by its name, and the first undo
+    /// (each folder keeps its own; see the replaces themselves).
+    public static func across(_ each: [(folder: String, outcome: ReplaceOutcome)]) -> ReplaceOutcome {
+        func named(_ folder: String, _ path: String) -> String { "\(folder)/\(path)" }
+        return ReplaceOutcome(
+            files: each.flatMap { folder, outcome in outcome.files.map { named(folder, $0) } },
+            replacements: each.map(\.outcome.replacements).reduce(0, +),
+            skipped: each.flatMap { folder, outcome in outcome.skipped.map { named(folder, $0) } },
+            failed: each.flatMap { folder, outcome in
+                outcome.failed.map { Failure(path: named(folder, $0.path), why: $0.why) }
+            },
+            reloaded: each.flatMap(\.outcome.reloaded),
+            undo: each.lazy.compactMap(\.outcome.undo).first
+        )
+    }
+}
+
+extension UndoOutcome {
+    /// What undoing replaces in several folders did, together.
+    public static func across(_ each: [UndoOutcome]) -> UndoOutcome {
+        UndoOutcome(
+            files: each.flatMap(\.files), skipped: each.flatMap(\.skipped), changed: each.flatMap(\.changed),
+            failed: each.flatMap(\.failed), reloaded: each.flatMap(\.reloaded)
+        )
+    }
+}
