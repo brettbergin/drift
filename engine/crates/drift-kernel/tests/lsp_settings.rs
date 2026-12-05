@@ -148,7 +148,9 @@ fn a_server_is_told_its_settings_when_it_starts_and_when_they_change() {
         told[0]["params"]["settings"],
         json!({"demo": {"strict": true, "lint": lint()}})
     );
-    // After it was introduced to, and before it was shown anything.
+    // After it was introduced to, and before it was shown anything:
+    // looked at once it has written down being shown the document.
+    project.sent_of(&mut engine, "textDocument/didOpen", 1);
     let order: Vec<String> = project
         .log_of("log.jsonl")
         .iter()
