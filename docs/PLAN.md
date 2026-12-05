@@ -480,10 +480,18 @@ As built, the engine's half of the client:
   for (`lsp.poll`). Three threads to a server, beside the one that
   types: one reads, one writes, one keeps the last of what it
   complains of. Only `lsp.wait` waits, and it is for tests.
-- **A server is shown the whole text**, each time events are asked for
-  and before anything is asked of it. Sending only what changed is not
-  built. What is said before a server has answered its introduction is
-  held, and sent in order once it has.
+- **A server is told what changed**, each time events are asked for
+  and before anything is asked of it: only the stretch that changed,
+  if it says it can take that (`textDocumentSync` change 2), and the
+  whole text if not. What changed is found by setting the text the
+  server has beside the text as it is (`drift-lsp`'s `sync`), so it
+  does not matter what made the edits. What is said before a server
+  has answered its introduction is held, and sent in order once it
+  has.
+- **A server that dies is started again**, a little later each time,
+  and shown again what it had been shown. One that dies too often in
+  a short while is left dead and said once to have failed; one drift
+  lets go of stays gone.
 - **A server is named by its pack** (`[lsp]`, `docs/packs.md`), looked
   for in the project and then on the search path the shell gives, and
   started once for a folder however many documents it serves. One that
@@ -1420,6 +1428,31 @@ Rename, quick fix, formatting,
 callers, the problems list, and semantic colors have not been looked
 at in the running app; tests drive them against the scripted server.
 
+Done since, each with tests written first:
+- **Only what changed is sent**, to a server that says it can take
+  that; one that does not is sent the whole text, as before. A change
+  is told as the stretch of the server's text it replaces, counted in
+  the encoding agreed with the server, and never starts or ends inside
+  a character or a `\r\n`. Edits at several places at once are told
+  as one stretch, from the first to the last. A text holding a `\r`
+  on its own, which ends a line for a server and not for the editor,
+  is sent whole until it has none. A test applies what is sent, the
+  way the protocol says, to random text edited at random in every
+  encoding, and another does the same end to end against the scripted
+  server with undos and two cursors.
+- **A server's own trigger characters are read.** Completions are
+  asked for after the keys its `completionProvider` lists, and
+  signature help after those its `signatureHelpProvider` lists, and
+  after its `retriggerCharacters` while one is shown. A server that
+  lists none for either keeps the keys drift used before: `.`, and
+  `(` and `,`.
+- **A server that dies is started again**, under the same number,
+  after 0.2 s, then 0.4 s, then 0.8 s, and shown again every document
+  it had been shown, as each is now. A fourth death within a minute
+  leaves it dead, and that is said once in the status line, as a
+  death was before. A server drift lets go of (`lsp.stop`, closing its
+  folder, Restart Language Servers) is not started again.
+
 Still owed by the client:
 - **Python and TypeScript, which the exit names, have never run.**
   Neither server is on this Mac, and drift does not fetch servers. The
@@ -1429,10 +1462,11 @@ Still owed by the client:
   run, that clause of the exit is not met.
 - **sourcekit-lsp was asked only for a definition.** Its uses and
   callers come from an index a build writes, which no test waits for.
-- **The whole text is sent on every change.** For a megabyte that is a
-  megabyte each time; only what changed should be.
-- **A server that dies stays dead** until it is restarted by hand
-  (`lsp.restart`).
+- **Columns are counted in UTF-16 only.** It is all drift offers a
+  server, since the editor counts that way and every position a
+  server gives is read as UTF-16. Offering UTF-8, which some servers
+  prefer, needs every position in every answer read in what was
+  agreed; what is sent on a change already can be.
 - **An edit that makes, renames, or deletes a file is refused**, and
   says so.
 - **Text with no grammar gets no semantic colors**, only text a pack's
@@ -1443,9 +1477,6 @@ Still owed by the client:
 Still owed by the editor's use of servers:
 - **A file opened on its own gets no server**, and neither does a
   Quick Edit window. Only the files of a window's folder do.
-- **A server's own trigger characters are not read.** Signature help
-  is asked for after `(` and `,`, and completions after `.` and as a
-  name is typed, whatever the server says sets it off.
 - **A completion shows its name, its kind, and what the server puts
   beside it, not its documentation.**
 - **A hover is plain text.** Markdown's marks are taken off, not
