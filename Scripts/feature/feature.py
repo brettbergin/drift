@@ -49,6 +49,11 @@ class Drift:
         self.lines = self.socket.makefile("rwb")
         self.asked = 0
         self.told = []
+        # drift gives a feature it starts a token to be known by: what
+        # this feature may ask is what its feature.toml allows it.
+        token = os.environ.get("DRIFT_TOKEN")
+        if token:
+            self.call("connection.identify", token=token)
 
     def call(self, cmd, **args):
         """Runs a command in drift and gives its result."""

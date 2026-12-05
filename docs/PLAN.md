@@ -2366,6 +2366,44 @@ Done since, each with tests written first:
   `feature_gone` if it goes first). `"wait": false` is the old
   answer on handing over. `make feature`'s feature says when it is
   done.
+- **Every command is described** (`commands.describe`, over the
+  socket and from `drift ctl`): what it takes, each parameter with
+  its kind and whether it is needed; what it gives, in words; the
+  permission a feature needs to send it; and what a window must take
+  in again after it. The engine's 168 are in `drift-kernel`'s
+  `describe.rs`, written beside the commands and held to them by
+  tests: a command with no description fails, and each parameter
+  described is put to its command, left out and of the wrong kind,
+  to see that it is read as described. `docs/commands.md` is the
+  descriptions written out, and a test fails when it is not. The
+  shell's fifteen are described in the same shape, and a test reads
+  the server's source for a case that has none.
+- **A window takes in only what a program could have changed.** A
+  command that only reads has no window do anything; one that names
+  a document or a view has the windows that show it take that
+  document in; the rest have every window take in everything, as all
+  once did. Timed in a test on four windows of three tabs, a hundred
+  commands cost the windows' thread 252 ms and 163 ms in two runs
+  when each had everything taken in, 35 ms and 25 ms when each named
+  one document, and nothing when each only read.
+- **A feature has permissions** (`read`, `edit`, `files`, `git`,
+  `run`), which its `feature.toml` lists. drift gives each feature it
+  starts a token in `DRIFT_TOKEN`; the feature gives it back
+  (`connection.identify`), and from then on a command outside its
+  permissions is refused `not_allowed`, saying what it needs and what
+  it has, with nothing done. A `feature.toml` that says nothing of
+  permissions allows everything, as before. A program that gives no
+  token does as it always could, unless `control.require_token` is
+  set, when it is refused everything; the user's own token is kept
+  beside the socket, for the user alone, and `drift ctl` gives it.
+  `docs/extending.md` says what this does not keep out, which is any
+  program that means harm.
+- **`app.run` stops waiting on a feature** after half a minute, or
+  the `timeout` the call gives, and answers `timed_out`. The feature
+  is not stopped.
+- **A command with nothing to say is answered `null`** over the
+  socket. It was answered as refused, with the command done: found
+  by the test of what windows take in.
 
 - **Trees, tables, and forms are panel kinds** (`Features.Kind`,
   `FeatureList`, `FeatureListView`). A tree's items have `children`
@@ -2402,6 +2440,13 @@ Done since, each with tests written first:
   table, a form that adds one, a status item that counts what is
   left, a mark on a saved file until its item is done, and two
   settings.
+- **A window asks for marks only when they moved, and a reload is
+  told to the feature.** A pane keeps the revision of the marks it
+  draws; the pane on the document in front is left alone while
+  `doc.info` names that revision, and any other is asked with `since`.
+  A window that reads a file again draws the marks where the engine
+  put them, and each feature with marks there is sent `marks.changed`
+  with the ones it still has.
 
 Still owed:
 - **Diff and graph are not panel kinds.** A table's columns cannot be
@@ -2412,18 +2457,19 @@ Still owed:
   clicked, and neither can a status item. A line two features marked
   shows one dot; a line that is a step of the open flow path shows
   that and not a feature's mark.
-- **Marks are asked for after every change** to a window while any
-  feature has marks: one engine command for each pane. The engine now
-  says when nothing moved (an edit's answer carries the marks'
-  revision as `marks`, and `marks.list` takes `since`), but the window
-  does not use it yet. Timed in the engine with 10,000 marks in
-  100,000 lines (`tests/marks.rs`; a 4-core Linux machine in the
-  cloud, not this Mac): setting them 23 ms, listing them 28 ms, a key
-  typed 2.3 ms with them there, and `marks.list` with `since` when
-  nothing moved 5 microseconds. Not timed: drawing them.
-- **A file read again from disk keeps its marks** in the engine, each
-  on its text or its line, but the window is not asked to draw them
-  again and the feature is not told that some moved or went.
+- **A pane on another document than the one in front is asked about
+  its marks after every change**, with the revision it has, and is
+  answered that nothing moved; the pane on the document in front is
+  not asked at all unless its marks' revision moved. Timed in the
+  engine with 10,000 marks in 100,000 lines (`tests/marks.rs`; a
+  4-core Linux machine in the cloud, not this Mac): setting them
+  23 ms, listing them 28 ms, a key typed 2.3 ms with them there, and
+  `marks.list` with `since` when nothing moved 5 microseconds. Not
+  timed: drawing them.
+- **A feature is told its marks changed only when a window reads the
+  file again** (`marks.changed`): not when an edit takes a marked
+  line away, and not when a replace across files reads a document
+  again that no window reloads.
 - **A feature cannot give its command a default key**, only
   `keys.toml` can.
 - **A feature drift does not start declares no settings drift can
@@ -2435,19 +2481,24 @@ Still owed:
   panels**: that a document was opened, saved, or closed, and where
   the caret came to rest. Not that text was typed, the selection
   changed, or git's state did; it can ask, and is not told.
-- **Whoever can open the socket can do anything drift can**: there is
-  no permission narrower than being the user. A command that would
-  lose work answers with its question first, and a program can
-  answer it itself.
-- **A feature that never says its command is done** keeps whoever ran
-  it with `app.run` waiting until it goes; nothing times it out but
-  `drift ctl`'s minute.
-- **The engine's commands are described nowhere but in the engine**:
-  `commands.list` gives their names and titles, and what each takes
-  is read from `engine/crates/drift-kernel`. There is no schema.
-- **After every engine command from outside, every window takes in
-  every document again**: a program that asks a hundred things a
-  second makes drift do that a hundred times. It has not been timed.
+- **Permissions hold a feature that keeps to them and no other
+  program.** A feature runs as the user: it can do without drift
+  what drift refuses it, read the user's token, or give none.
+  Nobody is asked before a `feature.toml` is believed, a file that
+  says nothing of permissions allows everything, and there is none
+  narrower than the five: not one folder, not one document. A
+  command that would lose work answers with its question first, and
+  a program can answer it itself.
+- **What a command gives is described in words.** Its parameters are
+  held to the command by tests; its result is not, and a parameter a
+  command reads that is not needed and not described is seen by no
+  test.
+- **A command that does not name its document has every window take
+  everything in**: git's, a search's replacing, a pin. And
+  `git.poll` and `lsp.poll` hand each event over once, so a program
+  that polls takes what a window was waiting for.
+- **A menu command run with `app.run` is not timed out**, only a
+  feature's; and a feature whose command timed out is not told.
 - **That a connection from another user is refused has no test**: a
   test cannot be another user.
 - **In-repo features** (a `features/` folder of crates behind a
