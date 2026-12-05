@@ -455,7 +455,8 @@ As built so far, the half that needs no server:
 - The index is in the kernel (`symbols.*`). Each file a pack can read
   is parsed with the pack's grammar and asked what it defines, as a
   document's outline is, on threads of its own; a file that has not
-  changed since it was last asked is not asked again, and what is open
+  changed since it was last asked is not asked again; one over 2 MB is
+  asked after the rest, and one over 16 MB not at all; and what is open
   and unsaved answers for its own file. Answers come from the last
   pass that finished, so a name is found a moment late and never half
   found.
@@ -1826,7 +1827,10 @@ Still owed by the half that needs no server:
   being read.** It asks again when you type, as the file finder does.
 - **The index is never measured.** `make bench` does not hold it to a
   limit, and nothing says how long a large folder takes.
-- **A file over 2 MB defines nothing**, as far as the index knows.
+- **A file over 16 MB defines nothing**, as far as the index knows.
+  One over 2 MB is asked after the rest, so that it does not hold
+  them up: what the smaller files define can be found while it is
+  read, and it keeps what it said before until it has been.
 
 **M8 - Git and worktrees.** Section 7.8.
 Exit: in scripted fixture repos, status, staging by hunk, commit, branch,
@@ -1970,6 +1974,17 @@ running app:
 - A window on a folder inside a repository, or on a worktree, watches
   the repository's own files too, so a commit made in a terminal shows
   without the window coming to the front.
+- What the index holds of an open file is fetched from git only when
+  the index has changed since it was last fetched. The engine
+  (`git.track`) keeps what it fetched of each file with how git's
+  index file stood just before (its size, when it was written, and
+  which file it is on the disk; git writes a new one each time), and
+  answers from that while the index file stands the same. Staging or
+  committing, in drift or in a terminal, writes a new index, so the
+  next track fetches again. At most 256 files are kept at once. Where
+  the index cannot be found (git told to keep it elsewhere), every
+  track fetches, as before. Finding the repository is still asked of
+  git each time.
 
 Still owed by the editor's use of git:
 - **The diff view has no syntax color**, and is a window beside the
@@ -1990,9 +2005,6 @@ Still owed by the engine's half:
   with the first come, not by how alike they are: where lines were
   moved as well as changed, a pair may have little in common and be
   marked all over.
-- **What the index holds of a file is fetched again for every open
-  file** each time a window asks how the repository stands, changed
-  or not.
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
