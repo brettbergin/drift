@@ -726,6 +726,24 @@ struct FindInFilesTests {
         #expect(panel.summaryLabel.stringValue == "3 results in 1 file")
     }
 
+    @Test("A file the search found nothing in that has changed since says so too, with no row to dim")
+    func staleElsewhere() throws {
+        let folder = try sample()
+        let controller = try window(on: folder)
+        let panel = controller.searchPanel
+        look(for: "needle", in: controller)
+        try "a needle now\n".write(toFile: folder.path + "/c.txt", atomically: true, encoding: .utf8)
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(panel.notice == .stale)
+        #expect(panel.noticeLabel.stringValue == "Results may be out of date")
+        #expect(controller.search.results.stale.isEmpty, "none of the files listed has changed")
+        #expect(controller.search.results.isStale)
+        panel.searchAgainButton.performClick(nil)
+        controller.search.finish()
+        #expect(panel.notice == .none)
+        #expect(panel.summaryLabel.stringValue == "5 results in 3 files")
+    }
+
     @Test("Saving a file the results are in says they may be out of date")
     func staleAfterSave() throws {
         let folder = try sample()

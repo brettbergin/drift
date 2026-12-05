@@ -284,12 +284,15 @@ public final class FolderSearchController {
         }
     }
 
-    /// Asks whether the files listed are still as they were when they
-    /// were searched, and says so if any is not: when the window comes
-    /// to the front, and after a save. Their rows are drawn fainter.
+    /// Asks whether the files searched are still as they were, and
+    /// says so if any is not: when the window comes to the front, and
+    /// after a save. The rows of a listed file that has changed are
+    /// drawn fainter; a file that had no match and has changed may
+    /// have one now, and has no row to show it.
     public func checkStale() {
-        guard let search, results.isDone, !results.rows.isEmpty, let stale = try? search.stale() else { return }
-        guard panel.list.results.markStale(stale) else { return }
+        guard let search, results.isDone, !results.rows.isEmpty, let stale = try? search.staleness() else { return }
+        let elsewhere = stale.unmatchedChanged?.isEmpty == false
+        guard panel.list.results.markStale(stale.files, elsewhere: elsewhere) else { return }
         panel.notice = results.isStale ? .stale : .none
     }
 

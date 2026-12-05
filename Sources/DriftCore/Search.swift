@@ -255,16 +255,27 @@ public final class FolderSearch {
         let _: Nothing = try session.run(.searchWait, Asked(search: id, after: 0))
     }
 
-    private struct Stale: Decodable {
-        var files: [String]
+    /// What has changed since a search looked: the files it found
+    /// matches in, and the files it found nothing in, each by its path
+    /// from the folder's root.
+    public struct Stale: Decodable, Equatable, Sendable {
+        public var files: [String]
+        /// Nil from an engine that does not say.
+        public var unmatchedChanged: [String]?
+    }
+
+    /// The files this search looked through that are no longer as they
+    /// were: those it listed, and apart from them those it found
+    /// nothing in, any of which may match now.
+    public func staleness() throws(EngineError) -> Stale {
+        try session.run(.searchStale, Asked(search: id, after: 0))
     }
 
     /// The files this search found matches in that are no longer as
     /// they were when it searched them: changed on disk or in the
     /// editor, or gone. By their paths from the folder's root.
     public func stale() throws(EngineError) -> [String] {
-        let stale: Stale = try session.run(.searchStale, Asked(search: id, after: 0))
-        return stale.files
+        try staleness().files
     }
 
     /// Calls the search off. One that is already gone stays gone.

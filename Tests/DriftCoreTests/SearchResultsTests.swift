@@ -232,4 +232,19 @@ struct SearchResultsTests {
         #expect(step2)
         #expect(!results.isStale)
     }
+
+    @Test("A change in a file that is not listed makes the list out of date too, and is news once")
+    func staleElsewhere() {
+        var results = SearchResults()
+        results.add(progress(two))
+        let first = results.markStale([], elsewhere: true)
+        #expect(first)
+        #expect(results.isStale)
+        #expect(results.stale.isEmpty)
+        let again = results.markStale([], elsewhere: true)
+        #expect(!again)
+        let gone = results.markStale([])
+        #expect(gone)
+        #expect(!results.isStale)
+    }
 }

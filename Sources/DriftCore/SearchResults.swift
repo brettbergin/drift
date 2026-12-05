@@ -28,6 +28,9 @@ public struct SearchResults {
     /// The files that are no longer as they were when they were
     /// searched, by their paths (`markStale`).
     public internal(set) var stale: Set<String> = []
+    /// Whether a file the search found nothing in has changed since:
+    /// it may match now, and is not in the list to say so.
+    public internal(set) var changedElsewhere = false
     private var collapsed: Set<String> = []
     private var matches = 0
     private var matchedFiles = 0

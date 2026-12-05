@@ -93,17 +93,20 @@ extension SearchResults {
     }
 
     /// Takes in which files are no longer as they were when they were
-    /// searched, by their paths. False if that is what was known.
+    /// searched, by their paths, and with `elsewhere` that a file with
+    /// no match in it has changed too. False if that is what was known.
     @discardableResult
-    public mutating func markStale(_ paths: [String]) -> Bool {
+    public mutating func markStale(_ paths: [String], elsewhere: Bool = false) -> Bool {
         let now = Set(paths)
-        guard now != stale else { return false }
+        guard now != stale || elsewhere != changedElsewhere else { return false }
         stale = now
+        changedElsewhere = elsewhere
         return true
     }
 
-    /// Whether any file listed has changed since it was searched.
-    public var isStale: Bool { !stale.isEmpty }
+    /// Whether the list may no longer be right: a file listed has
+    /// changed since it was searched, or one that had no match has.
+    public var isStale: Bool { !stale.isEmpty || changedElsewhere }
 
     /// The words for a list that may no longer be right.
     public static let staleNotice = "Results may be out of date"

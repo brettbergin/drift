@@ -1569,9 +1569,10 @@ Done, each with tests written first:
   looked for. The engine takes it as `leave_out`: whole files, and
   matches by where the search said they start.
 - Out of date: when the window comes to the front, and after a save,
-  the panel asks which of the listed files have changed. If any has
-  it says "Results may be out of date" with Search Again beside it,
-  and those files' rows are drawn fainter.
+  the panel asks which of the listed files have changed, and whether
+  any file with no match has. If any has it says "Results may be out
+  of date" with Search Again beside it, and the changed files' rows
+  are drawn fainter.
 - A history of searches: the up arrow in the find bar's field, or the
   search panel's, steps back through what was looked for before, and
   the down arrow comes forward again to what was being typed (in the
