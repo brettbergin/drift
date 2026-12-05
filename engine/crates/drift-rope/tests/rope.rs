@@ -597,3 +597,80 @@ fn from_utf8_refuses_bytes_that_are_not_utf8_wherever_they_are() {
     bytes[2000..2010].fill(0x80);
     assert!(Rope::from_utf8(&bytes).is_none());
 }
+
+// MARK: Reading straight into a rope
+
+/// Reads from `bytes` as a file would, giving back at most `most` bytes a
+/// call, so every way a read can come up short is gone through.
+fn reader(bytes: &[u8], most: usize) -> impl Fn(u64, &mut [u8]) -> std::io::Result<usize> + Sync {
+    move |at, into| {
+        let at = usize::try_from(at).expect("offset fits");
+        let available = bytes.len().saturating_sub(at).min(into.len()).min(most);
+        into[..available].copy_from_slice(&bytes[at..at + available]);
+        Ok(available)
+    }
+}
+
+#[test]
+fn read_utf8_builds_what_from_utf8_builds() {
+    let large = large_mixed_text();
+    for model in [
+        String::new(),
+        "x".into(),
+        "ab\u{1F600}\n".repeat(700),
+        large,
+    ] {
+        for most in [usize::MAX, 4096, 777] {
+            let rope =
+                Rope::read_utf8(model.len() as u64, reader(model.as_bytes(), most), |_| true)
+                    .expect("reads")
+                    .expect("valid UTF-8 builds");
+            assert_matches(&rope, &model);
+        }
+    }
+}
+
+#[test]
+fn read_utf8_gives_none_for_bytes_that_are_not_utf8_or_text_refused() {
+    let model = large_mixed_text();
+    let mut bytes = model.clone().into_bytes();
+    let middle = bytes.len() / 2;
+    bytes[middle] = 0xFF;
+    let read = Rope::read_utf8(bytes.len() as u64, reader(&bytes, usize::MAX), |_| true);
+    assert!(read.expect("reads").is_none());
+
+    // Refused wherever it is: here, any carriage return.
+    let mut with_cr = model.clone();
+    with_cr.insert(model.floor_char_boundary(model.len() - 10), '\r');
+    let read = Rope::read_utf8(
+        with_cr.len() as u64,
+        reader(with_cr.as_bytes(), 9000),
+        |text| !text.contains('\r'),
+    );
+    assert!(read.expect("reads").is_none());
+}
+
+#[test]
+fn read_utf8_passes_on_a_failed_read_and_a_file_that_got_shorter() {
+    let model = large_mixed_text();
+    let failing = |at: u64, into: &mut [u8]| {
+        if at > 5 << 20 {
+            Err(std::io::Error::other("disk gone"))
+        } else {
+            reader(model.as_bytes(), usize::MAX)(at, into)
+        }
+    };
+    let read = Rope::read_utf8(model.len() as u64, failing, |_| true);
+    assert_eq!(read.err().map(|e| e.to_string()), Some("disk gone".into()));
+
+    // Said to be longer than it is: the reads run out.
+    let read = Rope::read_utf8(
+        model.len() as u64 + 100,
+        reader(model.as_bytes(), usize::MAX),
+        |_| true,
+    );
+    assert_eq!(
+        read.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::UnexpectedEof)
+    );
+}

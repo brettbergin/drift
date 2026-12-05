@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use drift_buffer::file::{
-    DiskState, Encoding, FileFormat, LineEnding, decode, disk_state, encode, load, save,
+    DiskState, Encoding, FileFormat, LineEnding, Loading, decode, disk_state, encode, load, save,
 };
 use drift_rope::Rope;
 
@@ -420,6 +420,78 @@ fn load_reads_every_kind_of_file_as_decode_does() {
         assert_eq!(loaded.format, decoded.format, "{name}");
         assert_eq!(loaded.is_binary, decoded.is_binary, "{name}");
     }
+}
+
+#[test]
+fn a_load_in_the_background_ends_as_load_does_and_counts_its_way_there() {
+    let scratch = Scratch::new();
+    let path = scratch.path("big.log");
+    let text = "2026-12-05 worker caf\u{e9} \u{1F600} request ok\n".repeat(200_000);
+    fs::write(&path, &text).expect("write fixture");
+    let loading = Loading::start(&path);
+    assert_eq!(loading.total(), Some(text.len() as u64));
+    let loaded = loading.wait().expect("load");
+    assert!(loaded.text.to_string() == text, "the text differs");
+    assert_eq!(loaded.format.line_ending, LineEnding::Lf);
+    assert_eq!(disk_state(&path, &loaded.stamp), DiskState::Unchanged);
+}
+
+#[test]
+fn a_load_in_the_background_can_be_asked_whether_it_is_done() {
+    let scratch = Scratch::new();
+    let path = scratch.path("small.txt");
+    fs::write(&path, b"one\r\ntwo\r\n").expect("write fixture");
+    let mut loading = Loading::start(&path);
+    let loaded = loop {
+        if let Some(done) = loading.try_finish() {
+            break done.expect("load");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(loaded.text.to_string(), "one\ntwo\n");
+    assert_eq!(loaded.format.line_ending, LineEnding::Crlf);
+    assert_eq!(loading.read(), 10, "all of it was read");
+}
+
+#[test]
+fn a_cancelled_load_ends_as_interrupted() {
+    let scratch = Scratch::new();
+    let path = scratch.path("big.log");
+    fs::write(&path, "x".repeat(64 << 20)).expect("write fixture");
+    let loading = Loading::start(&path);
+    loading.cancel();
+    // Cancelled before it ended, or it was quicker than the cancel.
+    match loading.wait() {
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::Interrupted),
+        Ok(loaded) => assert_eq!(loaded.text.len_bytes(), 64 << 20),
+    }
+}
+
+#[test]
+fn a_background_load_of_what_cannot_be_read_says_so() {
+    let scratch = Scratch::new();
+    let loading = Loading::start(&scratch.path("missing.txt"));
+    assert_eq!(loading.total(), None);
+    assert_eq!(
+        loading.wait().err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::NotFound)
+    );
+}
+
+#[test]
+fn the_start_of_a_file_can_be_shown_before_it_has_loaded() {
+    let scratch = Scratch::new();
+    let path = scratch.path("big.log");
+    let line = "caf\u{e9} \u{1F600} line\r\n";
+    fs::write(&path, line.repeat(100_000)).expect("write fixture");
+    let head = drift_buffer::file::peek(&path, 1000).expect("peek");
+    // Whole lines only, CR LF as \n, and no more than asked.
+    assert!(head.len() <= 1000);
+    assert!(head.ends_with('\n'));
+    assert_eq!(
+        head,
+        "caf\u{e9} \u{1F600} line\n".repeat(head.lines().count())
+    );
 }
 
 // MARK: Changes on disk
