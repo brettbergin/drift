@@ -205,6 +205,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public static let featureWidth: CGFloat = 300
     /// Which feature's panel the side holds, if it holds one.
     public internal(set) var featurePanelShown: String?
+    /// What features' status items say, as the status line last showed
+    /// them.
+    var featureStatusesShown: [String] = []
 
     /// The look through the folder that is under way, or the last
     /// that was.
@@ -1392,6 +1395,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         control?.caretMoved(in: editorDocument.id, path: info.path, line: info.caret.line, column: info.caret.column)
         // Whichever file a pane shows now has its own steps marked.
         updateFlowMarks()
+        updateFeatureMarks()
         // A file that was only being looked at, once typed in, is open
         // to stay.
         if info.dirty { currentTab.isPreview = false }
@@ -1402,7 +1406,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
         let said = (underWay + [notice, wrong].compactMap(\.self)).joined(separator: StatusLine.between)
         statusSaid = said.isEmpty ? nil : said
-        statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self)
+        statusRest = [Self.statusLine(info), gitStatus?.summary].compactMap(\.self) + featureStatuses
         fitStatus()
         reloadTabBar()
         updateBreadcrumbs(info)

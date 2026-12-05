@@ -35,3 +35,19 @@ numbers, booleans, and arrays.
 | `control.socket` | Whether drift listens on its socket, `~/Library/Application Support/drift/ctl.sock`, for programs that drive it and add to it: `drift ctl`, and features ([extending.md](extending.md)). Only you can open the socket. With `false` drift stops listening and lets go of every program that was connected, and what they had added goes. | `true` |
 | `git.enabled` | Whether drift uses git: says where the checkout is in the status line, marks what has changed in the tree and beside the lines, lists the changes, and does what the Git menu offers. With `false` drift asks git nothing, every window forgets what it was showing of its repository and closes git's views, and the Git menu is off. Saving `true` again brings it all back. | `true` |
 | `editor.soft_wrap` | Whether a window wraps lines too long for its panes. A window you open starts this way; View > Soft Wrap then switches that window alone, and a window that comes back from your last session comes back as it was. | `false` |
+
+## A feature's settings
+
+A feature that declares settings ([extending.md](extending.md)) has
+them changed here, in a table named for it:
+
+```toml
+[features.todo]
+item = "Task"
+mark_saved = false
+```
+
+What it may hold is the feature's to say, in its `feature.toml`. A
+value that is not the kind of thing the feature's own is, and a name
+the feature does not declare, is left out and said in the log. The
+feature is told as soon as the file is saved.

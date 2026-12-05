@@ -2181,15 +2181,63 @@ Done since, each with tests written first:
   answer on handing over. `make feature`'s feature says when it is
   done.
 
+- **Trees, tables, and forms are panel kinds** (`Features.Kind`,
+  `FeatureList`, `FeatureListView`). A tree's items have `children`
+  and may say they are `open`; a person opens and closes rows with
+  the arrows or a click, and that outlasts the feature setting the
+  tree again. A table has `columns` and `rows` of `cells`. A form has
+  `fields` (text, check, choice) drawn as the system's own controls
+  and a button; pressing it sends the feature `panel.submitted` with
+  what each field holds, and what a person typed outlasts the feature
+  setting the form again.
+- **A status item** (`status.set`): a few words of a feature's at the
+  end of every window's status line, gone when it says nothing or
+  goes.
+- **Marks** (`marks.set`, and the engine's `marks.set` and
+  `marks.list` in `drift-kernel/src/marks.rs`): a coloured dot in the
+  margin of a line, with a note the pointer is told. Each is a
+  tracked range over its line's text (layer 3), so it follows edits
+  and undo; a window asks where they are after each change, and only
+  while some feature has marks. They are a feature's by its name, and
+  go when it goes.
+- **Settings**: `[settings]` in a feature's `feature.toml` declares
+  them with defaults, `[features.<id>]` in config.toml gives a
+  person's values, and `FeatureSettings.resolve` lays one over the
+  other, leaving out and reporting what is not the default's kind or
+  not declared. The feature is told them in the answer to
+  `feature.register` and by `settings.changed` when they change.
+- **The features folder is read again when it changes**
+  (`FeatureFolder.watch`, `FeatureRunner.update`): a feature put in
+  is started, one taken out is stopped, one run another way is run
+  that way, and one that is as it was is left running.
+- **A feature's command is listed with its key** in `app.commands`,
+  when keys.toml gives it one.
+- **`make feature`'s feature shows each**: its items as a tree and a
+  table, a form that adds one, a status item that counts what is
+  left, a mark on a saved file until its item is done, and two
+  settings.
+
 Still owed:
-- **The features folder is read once**, when drift starts listening:
-  a feature put there later waits for the next drift, and one taken
-  away goes on running until drift quits.
-- **Panels are lists and text.** Tree, table, diff, graph, and form
-  are not kinds. A feature cannot draw in the editor: no marks, no
-  highlights of its own, no text between lines, no status item.
+- **Diff and graph are not panel kinds.** A table's columns cannot be
+  sorted or sized by a person; a form has text, checks, and choices
+  and no other field.
+- **A feature draws marks in the editor and nothing else**: no
+  highlights of its own, no text between lines. A mark cannot be
+  clicked, and neither can a status item. A line two features marked
+  shows one dot; a line that is a step of the open flow path shows
+  that and not a feature's mark.
+- **Marks are asked for after every change** to a window while any
+  feature has marks: one engine command for each pane. It has not
+  been timed with thousands of marks.
+- **A file read again from disk loses its marks**, and the feature is
+  not told.
 - **A feature cannot give its command a default key**, only
-  `keys.toml` can; and a feature has no settings.
+  `keys.toml` can.
+- **A feature drift does not start declares no settings drift can
+  read**: it is told what `[features.<id>]` holds, unchecked.
+- **The features folder is watched with everything under it**: a
+  feature that writes files in its own folder has the folder read
+  again each time, which changes nothing but is work.
 - **A feature is told four things besides its own commands and
   panels**: that a document was opened, saved, or closed, and where
   the caret came to rest. Not that text was typed, the selection
