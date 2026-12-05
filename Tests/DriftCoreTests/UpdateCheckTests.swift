@@ -13,6 +13,16 @@ private final class FakeTransport: UpdateTransport, @unchecked Sendable {
         guard let answer = answers[request.url.absoluteString] else { throw .status(404) }
         return try answer.get()
     }
+
+    /// How far along each address says it is while it answers. One
+    /// with nothing here says nothing, as a server that sends no
+    /// length and a transport that cannot count would.
+    var reports: [String: [UpdateProgress]] = [:]
+
+    func fetch(_ request: UpdateRequest, progress: @escaping @Sendable (UpdateProgress) -> Void) async throws(UpdateError) -> Data {
+        for report in reports[request.url.absoluteString] ?? [] { progress(report) }
+        return try await fetch(request)
+    }
 }
 
 /// A release signed with a key made for the test.
@@ -368,6 +378,108 @@ struct UpdateModelTests {
         #expect(sink.archives.first?.0 == release.archive)
         #expect(sink.archives.first?.1 == SemanticVersion("0.2.0"))
         #expect(transport.requests.last == UpdateRequest(url: URL(string: archiveURL)!))
+    }
+
+    /// What the button said each time the model said something changed.
+    private func labels(of model: UpdateModel) -> () -> [String] {
+        final class Said { var labels: [String] = [] }
+        let said = Said()
+        let note = { [unowned model] in
+            if let notice = UpdateNotice(model.state, installed: model.installed, download: model.download) {
+                said.labels.append(notice.label)
+            }
+        }
+        model.onChange = { _ in note() }
+        model.onProgress = { _ in note() }
+        return { said.labels }
+    }
+
+    @Test("While the archive comes down, how much of it has come is said, in order")
+    func downloadProgress() async {
+        let (model, transport) = model()
+        transport.reports[archiveURL] = [
+            UpdateProgress(received: 0, expected: 200), UpdateProgress(received: 80, expected: 200),
+            UpdateProgress(received: 200, expected: 200),
+        ]
+        var seen: [UpdateProgress?] = []
+        model.onProgress = { seen.append($0) }
+        await model.check(quietly: false)
+        #expect(model.download == nil, "nothing is coming down yet")
+        await model.install()
+        // That it began is the state's change to say, not this.
+        #expect(seen == [
+            UpdateProgress(received: 0, expected: 200), UpdateProgress(received: 80, expected: 200),
+            UpdateProgress(received: 200, expected: 200),
+        ])
+        #expect(model.download == UpdateProgress(received: 200, expected: 200))
+        #expect(model.state == .installing(SemanticVersion("0.2.0")!))
+    }
+
+    @Test("The button counts the download in percent, and says each percent once")
+    func downloadLabels() async {
+        let (model, transport) = model()
+        transport.reports[archiveURL] = [
+            UpdateProgress(received: 0, expected: 1000), UpdateProgress(received: 401, expected: 1000),
+            UpdateProgress(received: 405, expected: 1000), UpdateProgress(received: 409, expected: 1000),
+            UpdateProgress(received: 1000, expected: 1000),
+        ]
+        await model.check(quietly: false)
+        let labels = labels(of: model)
+        await model.install()
+        #expect(labels() == ["Installing 0.2.0...", "Installing 0.2.0... 0%", "Installing 0.2.0... 40%", "Installing 0.2.0... 100%"])
+    }
+
+    @Test("A download whose length the server did not give has no percent: it is under way, and that is all")
+    func downloadOfUnknownLength() async {
+        let (model, transport) = model()
+        transport.reports[archiveURL] = [
+            UpdateProgress(received: 10, expected: nil), UpdateProgress(received: 4000, expected: nil),
+        ]
+        await model.check(quietly: false)
+        let labels = labels(of: model)
+        await model.install()
+        #expect(model.download == UpdateProgress(received: 4000, expected: nil))
+        #expect(labels() == ["Installing 0.2.0..."])
+        let notice = UpdateNotice(model.state, installed: model.installed, download: model.download)
+        #expect(notice?.progress == .indeterminate)
+    }
+
+    @Test("A transport that says nothing of how far along it is leaves the download under way, with no percent")
+    func downloadSayingNothing() async {
+        let (model, _) = model()
+        await model.check(quietly: false)
+        await model.install()
+        #expect(model.download == UpdateProgress(received: 0, expected: nil))
+        #expect(UpdateNotice(model.state, installed: model.installed, download: model.download)?.progress == .indeterminate)
+    }
+
+    @Test("A download that failed, or a quit that was called off, leaves no progress behind")
+    func progressGoesWithTheInstall() async {
+        let sink = Installed()
+        sink.failure = .badArchive("the unpacked app is not drift 0.2.0")
+        let (model, transport) = model(into: sink)
+        transport.reports[archiveURL] = [UpdateProgress(received: 50, expected: 100)]
+        await model.check(quietly: false)
+        await model.install()
+        #expect(model.download == nil)
+
+        sink.failure = nil
+        await model.check(quietly: false)
+        await model.install()
+        #expect(model.download == UpdateProgress(received: 50, expected: 100))
+        model.installWasCalledOff()
+        #expect(model.download == nil)
+    }
+
+    @Test("Checking for a release reports no download")
+    func checkingIsNotDownloading() async {
+        let (model, transport) = model()
+        transport.reports[feed.absoluteString] = [UpdateProgress(received: 5, expected: 10)]
+        var seen: [UpdateProgress?] = []
+        model.onProgress = { seen.append($0) }
+        await model.check(quietly: false)
+        #expect(seen.isEmpty)
+        #expect(model.download == nil)
     }
 
     @Test("An archive that was not signed with our key is never handed over")

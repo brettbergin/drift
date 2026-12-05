@@ -614,7 +614,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         updates.asksByItself = settings.checksForUpdates
         updates.onChange = { [weak self] in
             guard let self else { return }
-            for editor in editors { editor.updateLabel = self.updates?.notice?.label }
+            let notice = self.updates?.notice
+            for editor in editors {
+                editor.updateLabel = notice?.label
+                editor.updateProgress = notice?.progress
+            }
         }
         self.updates = updates
         updates.start()
@@ -1008,6 +1012,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label
+        controller.updateProgress = updates?.notice?.progress
         controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }
         if let front = editors.last?.window {
             // Each new window steps down and right from the last.
