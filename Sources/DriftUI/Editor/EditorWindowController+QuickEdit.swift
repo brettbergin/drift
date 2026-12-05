@@ -28,11 +28,23 @@ extension EditorWindowController {
     /// Makes a Quick Edit window a window of the IDE: full size, on the
     /// project its file belongs to if it belongs to one, and part of
     /// the session from here on. The document is the same one, so what
-    /// was typed is still there, saved or not.
+    /// was typed is still there, saved or not. If a window is already
+    /// on the file's folder (`windowOnFolder`), the file becomes a tab
+    /// of that one instead, and this window closes.
     @objc public func openInFullWindow(_: Any?) {
         guard isQuickEdit else { return }
         isQuickEdit = false
         isTransient = false
+        if let path = currentTab.path, let home = windowOnFolder?(path), joins(home) {
+            // One window on a project: its tabs go there, the file
+            // that was being looked at last, so that it is the one
+            // shown, and this window goes with its last tab.
+            let shown = currentTab
+            for tab in tabs where tab !== shown { move(tab, to: home, at: home.tabs.count) }
+            move(shown, to: home, at: home.tabs.count)
+            if let there = home.window, there.isVisible { there.makeKeyAndOrderFront(nil) }
+            return
+        }
         window?.setContentSize(Self.fullSize)
         window?.center()
         if let path = currentTab.path, let root = ProjectRoot.find(for: path),
@@ -44,6 +56,13 @@ extension EditorWindowController {
         onPromote?(self)
         refresh()
         onStateChange?()
+    }
+
+    /// Whether this window's tabs can go to `home`: another window, of
+    /// the IDE, that has none of these documents as a tab already.
+    private func joins(_ home: EditorWindowController) -> Bool {
+        home !== self && home.window != nil && !home.isTransient && !home.isQuickEdit
+            && !tabs.contains { tab in home.tabs.contains { $0.id == tab.id } }
     }
 
     /// What Escape does in a pane, beyond what the pane does with it

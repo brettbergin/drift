@@ -16,4 +16,13 @@ permissions = ["read"]
 
 # What it adds: the same as it tells drift (`feature.register`).
 commands = ["__NAME__.add"]
-panels = ["__NAME__.list"]
+panels = ["__NAME__.list", "__NAME__.tree", "__NAME__.table", "__NAME__.new"]
+
+# Its settings, and what each is unless your config.toml says otherwise
+# under [features.__NAME__]. drift tells the feature what they are when
+# it connects, and again whenever they change.
+[settings]
+# What a new item is called.
+item = "Item"
+# Whether a saved file's first line is marked in the margin.
+mark_saved = true

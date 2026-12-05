@@ -241,10 +241,15 @@ extension Control {
             [
                 param("id", "string", true, "The feature's name: small letters, digits, `-` and `_`, starting with a letter."),
                 param("title", "string", false, "What a person reads."),
-                param("commands", "array", false, "Its commands, each an `id` that starts with the feature's and a `title`."),
-                param("panels", "array", false, "Its panels, each an `id` that starts with the feature's, a `title`, and a `kind`."),
+                param("commands", "array", false, "Its commands, each an `id` that starts with the feature's, a `title`, and if wanted a `key`."),
+                param(
+                    "panels", "array", false,
+                    "Its panels, each an `id` that starts with the feature's, a `title`, and a `kind`: "
+                        + "`list`, `text`, `tree`, `table`, or `form`."
+                ),
             ],
-            gives: "`{feature, commands, panels}`: its name, and how many of each it has. Refused `feature_taken` if another program has the name."
+            gives: "`{feature, commands, panels, settings}`: its name, how many of each it has, and its settings. "
+                + "Refused `feature_taken` if another program has the name."
         ),
         described(
             "feature.unregister", "Take a Feature Away", "always", "Takes away a feature this program added.",
@@ -255,8 +260,12 @@ extension Control {
             "panel.set", "Set a Panel", "always", "Says what one of this program's panels shows.",
             [
                 param("panel", "string", true, "The panel, by its id."),
-                param("items", "array", false, "For a list: its rows, each a `title`, and if wanted a `detail` and an `id`."),
+                param("items", "array", false, "For a list or a tree: its rows, each a `title`, and if wanted a `detail`, an `id`, and for a tree `children`."),
                 param("text", "string", false, "For a text: the text."),
+                param("columns", "array", false, "For a table: the name of each column."),
+                param("rows", "array", false, "For a table: its rows, each its `cells` and if wanted an `id`."),
+                param("fields", "array", false, "For a form: its fields, each an `id`, and if wanted a `label`, a `kind`, a `value`, and `options`."),
+                param("submit", "string", false, "For a form: what its button says."),
             ],
             gives: "`{}`. Refused `no_such_panel`, or `not_yours`."
         ),
@@ -264,6 +273,25 @@ extension Control {
             "panel.show", "Show a Panel", "always",
             "Puts a panel down the side of the window in front. The keyboard stays where it was.",
             [param("panel", "string", true, "The panel, by its id.")], gives: "`{}`. Refused `no_such_panel`."
+        ),
+        described(
+            "status.set", "Set a Status Item", "always",
+            "Says what one of this program's features reads in the status line. Empty text takes it away.",
+            [
+                param("feature", "string", true, "The feature, by its name."),
+                param("text", "string", true, "What it reads: one line."),
+            ],
+            gives: "`{}`. Refused `no_such_feature`, or `not_yours`."
+        ),
+        described(
+            "marks.set", "Set Marks", "always",
+            "Makes the marks of one of this program's features in a document the ones given, in place of those it had there.",
+            [
+                param("feature", "string", true, "The feature, by its name."),
+                param("doc", "number", true, "The document, by its number."),
+                param("marks", "array", false, "The marks, each a `line` from 0, and if wanted a `note` and a `color`. None when left out."),
+            ],
+            gives: "`{marks}`: how many it has there now. Refused `no_such_feature`, or `not_yours`."
         ),
     ]
 }

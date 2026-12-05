@@ -267,6 +267,19 @@ Document Information: Everything about a document that is shown around its text.
 | `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
 | `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
 
+### `doc.moved`
+
+File Was Moved: A file or a folder was moved, by whoever says so: every document that was open on it, or on something in it, is now open on where that went. Nothing is read or written.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{documents}`: the numbers of the documents that followed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `from` | string | yes | Where it was, by its path. |
+| `to` | string | yes | Where it is now, by its path. |
+
 ### `doc.new`
 
 New Document: A new document with no file, in the engine and in no window. Given `text`, it starts with that text, which counts as unsaved. Given `like`, it is in the language a file of that name would be.
@@ -678,6 +691,14 @@ Look for Flows in a Folder: Sets a look through a folder going. Whatever look th
 | `returns` | number |  | The most of them that may go back to a caller. |
 | `each` | number |  | The most paths kept from one source to one sink. |
 | `limit` | number |  | The most paths kept in all. |
+| `calls` | array of object |  | What a language server said calls reach, to follow besides what drift reads for itself. |
+| `calls.path` | string | yes | The file the call is in, by its whole path or its path from the folder's root. |
+| `calls.line` | number | yes | The line of the call, from 0. |
+| `calls.column` | number | yes | The column of the call. |
+| `calls.to` | object |  | The function it reaches: a `path`, a `line`, and a `column`. Null for nothing in the folder. |
+| `calls.to.path` | string | yes | The file, by its whole path or its path from the folder's root. |
+| `calls.to.line` | number | yes | The line, from 0. |
+| `calls.to.column` | number | yes | The column. |
 
 ### `flow.wait`
 
@@ -837,6 +858,18 @@ List Branches: The branches, local and remote.
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 
+### `git.cancel`
+
+Call Off a Fetch, Pull, or Push: Calls off a fetch, a pull, or a push, running or waiting its turn. The request's own answer, when it comes, is a refusal that says it was called off.
+
+- Access: `git`
+- Changes: nothing
+- Gives: `{cancelled}`: whether there was one to call off. Answers at once.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `request` | number | yes | The request, by the number its command answered with. |
+
 ### `git.commit`
 
 Commit: Commits what is staged. Its answer is the commit. Amending with an empty message keeps the message the last commit had.
@@ -864,6 +897,19 @@ Say Where git Is: Says where git is, or is to be looked for.
 | `path` | array of string |  | The folders to look for git in, before the search path. |
 | `program` | string |  | The program to run, wherever it is. |
 | `env` | object |  | What every run of git is also told. For tests, which keep a person's own settings out of what they make. |
+
+### `git.conflicts`
+
+List a File's Conflicts: The blocks git marked in a file it could not merge.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{regions}`: each with its `start_line` and `end_line` from 0, the labels of its sides (`ours_label`, `base_label`, `theirs_label`), and each side's lines (`ours`, `base`, `theirs`).
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
 
 ### `git.diff`
 
@@ -1031,6 +1077,23 @@ Take One Side of a Conflict: Settles a conflict by taking one side of it whole. 
 | `side` | string | yes | `ours` or `theirs`. |
 | `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
 
+### `git.resolve_region`
+
+Settle One Conflict: Settles one block of a conflict with one side's lines, both, or the lines both started from. Asks first unless it is both. Once no block is left in a file git has as unmerged, the file is staged.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file in conflict, by its path from the repository's root. |
+| `region` | number | yes | Which block, from 0, as `git.conflicts` lists them now. |
+| `key` | string | yes | The block's key, as `git.conflicts` gave it: if the file has changed so that block `region` is no longer that block, nothing is done and nothing is asked. |
+| `take` | string | yes | `ours`, `theirs`, `both`, or `base`. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
 ### `git.show`
 
 Show a Commit: A commit: itself as the log lists it, its whole message, and the files it changed.
@@ -1182,6 +1245,33 @@ What Has Changed: Where the checkout is and what has changed in it. A folder tha
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 
+### `git.submodule_update`
+
+Update Submodules: Checks out in each submodule the commit the repository records for it, cloning those not yet checked out if told to. It may go to the network. Asks first if one of them has moved to another commit or has changes of its own.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `paths` | array of string |  | The submodules to update, by path: every one, if none. |
+| `init` | boolean |  | Clone those not yet checked out. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.submodules`
+
+List Submodules: Every submodule the repository records, with how each stands.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{submodules}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
 ### `git.switch`
 
 Switch Branch: Checks a branch out.
@@ -1197,6 +1287,66 @@ Switch Branch: Checks a branch out.
 | `base` | string |  | The commit or branch to start a new branch from. |
 | `switch` | boolean |  | Check a new branch out once it is made. |
 | `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.tag_create`
+
+New Tag: Makes a tag: on a commit or branch, or on what is checked out; annotated if it is given a message.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The tag's name. |
+| `target` | string |  | The commit or branch to put a new tag on. |
+| `message` | string |  | What a new tag says, which makes it annotated. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.tag_delete`
+
+Delete Tag: Deletes a tag, here only. Asks first, saying which commit it is on.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The tag's name. |
+| `target` | string |  | The commit or branch to put a new tag on. |
+| `message` | string |  | What a new tag says, which makes it annotated. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.tag_push`
+
+Push Tag: Pushes one tag to the remote the branch follows, or `origin`.
+
+- Access: `git`
+- Changes: everything
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `name` | string | yes | The tag's name. |
+| `target` | string |  | The commit or branch to put a new tag on. |
+| `message` | string |  | What a new tag says, which makes it annotated. |
+| `confirmed` | boolean |  | True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question. |
+
+### `git.tags`
+
+List Tags: The tags, each with the commit it is on.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{tags}`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 
 ### `git.track`
 
@@ -1807,6 +1957,37 @@ Wait for a Language Server: Does not answer until something has happened, or the
 |---|---|---|---|
 | `request` | number |  | Wait for the answer to this; without it, for anything at all. |
 | `timeout_ms` | number |  | How long to wait at most, in milliseconds. |
+
+## marks
+
+### `marks.list`
+
+List Marks: A document's marks, in the order of its lines and then of their owners' names.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{marks}`: each an `owner`, the `line` it is on now, a `note`, and a `color`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number | yes | The document, by its number. |
+
+### `marks.set`
+
+Set Marks: Makes an owner's marks in a document the ones given, in place of those it had. Over the socket this is the shell's command, which takes a `feature` in place of an `owner`.
+
+- Access: `edit`
+- Changes: document
+- Gives: `{marks}`: how many the owner has there now.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number | yes | The document, by its number. |
+| `owner` | string | yes | Whose marks they are, by a name. |
+| `marks` | array of object | yes | The marks, each on a line. |
+| `marks.line` | number | yes | The line to mark, from 0. |
+| `marks.note` | string |  | What the mark says. |
+| `marks.color` | string |  | Its colour. Blue when left out. One of `blue`, `green`, `yellow`, `orange`, `red`, `purple`, `gray`. |
 
 ## search
 

@@ -15,6 +15,6 @@ function: alert
 tag: h1
 attribute: className
 number: 3
-variable: function scale(value: number, {{MAX_SIZE}}: number)
-variable: return value * {{MAX_SIZE}}
+parameter: function scale(value: number, {{MAX_SIZE}}: number)
+parameter: return value * {{MAX_SIZE}}
 constant: console.log({{MAX_SIZE}})

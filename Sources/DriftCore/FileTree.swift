@@ -144,6 +144,41 @@ public struct FileTree {
         return selection
     }
 
+    /// The folder something new made at row `index` goes in, and
+    /// something dropped there: the row's own folder if it is one, the
+    /// folder a file's row is in, and the root (the empty path) for no
+    /// row.
+    public func folder(forRow index: Int?) -> String {
+        guard let index, rows.indices.contains(index) else { return "" }
+        let entry = rows[index].entry
+        return entry.kind == .folder ? entry.path : TreeFiles.folder(of: entry.path)
+    }
+
+    /// Reads the folders again after what was at `from` went to `to`,
+    /// on disk: a folder that was open is open where it is now, with
+    /// what was open in it, and the selection is on what moved, or on
+    /// what it was on if that was in it.
+    public mutating func moved(from: String, to: String) {
+        let kept = selected?.path
+        open = Set(open.map { TreeFiles.path($0, afterMoving: from, to: to) ?? $0 })
+        read = [:]
+        for path in open where entry(at: path)?.kind != .folder {
+            open.remove(path)
+        }
+        let wanted = kept.flatMap { TreeFiles.path($0, afterMoving: from, to: to) } ?? to
+        if entry(at: wanted) != nil {
+            // Shown, whatever it is now in.
+            var above = wanted
+            while let slash = above.lastIndex(of: "/") {
+                above = String(above[..<slash])
+                open.insert(above)
+            }
+            rebuild(keeping: wanted)
+        } else {
+            rebuild(keeping: kept.flatMap { entry(at: $0) == nil ? nil : $0 })
+        }
+    }
+
     /// Reads every folder in view again. Folders that are still there
     /// stay open, and the selection stays on its entry if that is.
     public mutating func reload() {

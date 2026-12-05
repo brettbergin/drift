@@ -4,13 +4,19 @@ import Foundation
 // folder for each, and each has a feature.toml that says how to run
 // it, as `make feature` writes one:
 //
+//     id = "todo"
 //     run = ["python3", "todo.py"]
+//
+//     [settings]
+//     greeting = "hello"
 //
 // drift runs that from the feature's folder when it starts listening,
 // with `DRIFT_SOCKET` saying where; starts it again if it stops, a
 // little later each time it stops at once; and stops it when drift
-// stops. What a feature adds, it adds by connecting, as any program
-// does (docs/extending.md).
+// stops. The folder is read again when it changes. What a feature
+// adds, it adds by connecting, as any program does (docs/extending.md).
+// Its settings are what `[settings]` declares, with what the settings
+// file gives in their place under `[features.<id>]`.
 
 /// A feature drift starts: what it is called, where it is, and how it
 /// is run.
@@ -21,6 +27,12 @@ public struct FeatureProgram: Equatable, Sendable {
     /// The program and its arguments, run from `folder`. The program is
     /// looked for on the search path unless it is a path.
     public var run: [String]
+    /// What it calls itself when it connects: `id` in its
+    /// feature.toml, or its folder's name. Its settings are under it.
+    public var id: String
+    /// The settings it declares, each with what it is unless the
+    /// settings file says otherwise.
+    public var settings: [String: TOMLValue]
     /// What it may ask of drift: what `permissions` in its feature.toml
     /// lists. Nil if the file says nothing of it, which allows it
     /// everything, as a feature was before there was anything to say.
@@ -28,6 +40,17 @@ public struct FeatureProgram: Equatable, Sendable {
     /// What it is to give drift to be known by (`connection.identify`),
     /// handed to it as `DRIFT_TOKEN`. Nil until drift gives it one.
     public var token: String?
+
+    public init(name: String, folder: URL, run: [String], id: String? = nil, settings: [String: TOMLValue] = [:],
+        permissions: Set<Control.Permission>? = nil
+    ) {
+        self.name = name
+        self.folder = folder
+        self.run = run
+        self.id = id ?? name
+        self.settings = settings
+        self.permissions = permissions
+    }
 }
 
 /// Where the features drift starts are: a folder of them.
@@ -93,6 +116,12 @@ public struct FeatureFolder: Equatable, Sendable {
                 ))
                 continue
             }
+            var id = name
+            if case let .string(said)? = file.entries.first(where: { $0.path == "id" })?.value, !said.isEmpty { id = said }
+            var settings: [String: TOMLValue] = [:]
+            for entry in file.entries where entry.path.hasPrefix("settings.") {
+                settings[String(entry.path.dropFirst("settings.".count))] = entry.value
+            }
             // What it is allowed (docs/extending.md, Permissions).
             var permissions: Set<Control.Permission>?
             if let said = file.entries.first(where: { $0.path == "permissions" })?.value {
@@ -104,9 +133,98 @@ public struct FeatureFolder: Equatable, Sendable {
                     continue
                 }
             }
-            programs.append(FeatureProgram(name: name, folder: folder, run: run, permissions: permissions))
+            programs.append(FeatureProgram(
+                name: name, folder: folder, run: run, id: id, settings: settings, permissions: permissions
+            ))
         }
         return (programs, problems)
+    }
+
+    /// Watches the folder, and says when anything in it changed: a
+    /// feature put in, taken out, or its feature.toml written. Until
+    /// the folder is there, the nearest folder above it that is, is
+    /// watched, so that making it is noticed. `onChange` is called on
+    /// `queue`.
+    public func watch(queue: DispatchQueue = .main, onChange: @escaping @Sendable () -> Void) -> DirectoryWatcher? {
+        var watched = directory.standardizedFileURL
+        var isDirectory: ObjCBool = false
+        while !(FileManager.default.fileExists(atPath: watched.path, isDirectory: &isDirectory) && isDirectory.boolValue),
+              watched.path != "/" {
+            watched = watched.deletingLastPathComponent()
+        }
+        return DirectoryWatcher(directories: [watched.resolvingSymlinksInPath()], queue: queue, onChange: onChange)
+    }
+}
+
+/// Features' settings: what each declares in its feature.toml, with
+/// what the settings file gives in its place.
+public enum FeatureSettings {
+    /// Something in the settings file that is not a feature's setting.
+    public struct Problem: Equatable, Sendable {
+        /// The line it is on, counted from 1.
+        public var line: Int
+        public var message: String
+    }
+
+    /// Each feature's settings, by its id. A feature of `programs` has
+    /// what it declares, and in the place of each what `file` gives
+    /// under `[features.<id>]`, if that is the kind of thing the
+    /// declared one is; what is not, and what it does not declare, is
+    /// a problem and is left out. A feature that is not of `programs`
+    /// (one a person runs by hand) declares nothing drift can read,
+    /// and has what the file gives it, as it is.
+    public static func resolve(
+        programs: [FeatureProgram], file: TOMLDocument?
+    ) -> (settings: [String: [String: JSONValue]], problems: [Problem]) {
+        var settings: [String: [String: JSONValue]] = [:]
+        var declared: [String: [String: TOMLValue]] = [:]
+        for program in programs where !program.settings.isEmpty {
+            declared[program.id] = program.settings
+            settings[program.id] = program.settings.mapValues(json)
+        }
+        var problems: [Problem] = []
+        for entry in file?.entries ?? [] where entry.path.hasPrefix("features.") {
+            let parts = entry.path.dropFirst("features.".count).split(separator: ".", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let (feature, key) = (parts[0], parts[1])
+            guard let declares = declared[feature] else {
+                settings[feature, default: [:]][key] = json(entry.value)
+                continue
+            }
+            guard let standard = declares[key] else {
+                problems.append(Problem(line: entry.line, message: "the feature \(feature) has no setting named \(key)"))
+                continue
+            }
+            guard kind(standard) == kind(entry.value) else {
+                problems.append(Problem(
+                    line: entry.line, message: "features.\(feature).\(key) is \(kind(standard)), as its feature.toml has it"
+                ))
+                continue
+            }
+            settings[feature]?[key] = json(entry.value)
+        }
+        return (settings, problems)
+    }
+
+    /// What kind of thing a value is, in words.
+    private static func kind(_ value: TOMLValue) -> String {
+        switch value {
+        case .string: "words in quotes"
+        case .integer, .float: "a number"
+        case .boolean: "true or false"
+        case .array: "a list"
+        }
+    }
+
+    /// A value as a feature is told it.
+    private static func json(_ value: TOMLValue) -> JSONValue {
+        switch value {
+        case let .string(text): .string(text)
+        case let .integer(number): .number(Double(number))
+        case let .float(number): .number(number)
+        case let .boolean(flag): .bool(flag)
+        case let .array(values): .array(values.map(json))
+        }
     }
 }
 
@@ -220,6 +338,36 @@ public final class FeatureRunner: @unchecked Sendable {
             stopping()
         } else {
             queue.sync(execute: stopping)
+        }
+    }
+
+    /// Takes `programs` as the features there are now: one that is new
+    /// is started, one that is no longer there is stopped, and one
+    /// that is to be run another way is stopped and run that way. One
+    /// that is as it was is left as it is, running or waiting.
+    public func update(programs: [FeatureProgram]) {
+        let updating = { [self] in
+            let wanted = Dictionary(programs.map { ($0.name, $0) }) { first, _ in first }
+            for (name, feature) in features where wanted[name]?.run != feature.program.run || wanted[name]?.folder != feature.program.folder {
+                // Its ending is not heard of: it is not this feature's
+                // process any more.
+                feature.process?.terminate()
+                features[name] = nil
+            }
+            for name in wanted.keys.sorted() {
+                guard let program = wanted[name] else { continue }
+                if features[name] != nil {
+                    features[name]?.program = program
+                } else {
+                    features[name] = Running(program: program, wait: backoff.first)
+                    if !stopped { launch(name) }
+                }
+            }
+        }
+        if DispatchQueue.getSpecific(key: Self.onQueue) == ObjectIdentifier(self) {
+            updating()
+        } else {
+            queue.sync(execute: updating)
         }
     }
 

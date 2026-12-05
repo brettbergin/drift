@@ -88,6 +88,9 @@ public struct EditorTheme {
     /// The color of each syntax role, by the role's number. A role
     /// with no entry is drawn as plain text.
     public var syntax: [NSColor] = []
+    /// The syntax roles drawn slanted: in the font's italic, or in the
+    /// font leaned over if it has none (`slanted(_:)`).
+    public var slanted: Set<SyntaxRole> = Set(SyntaxRole.allCases.filter(\.isItalic))
     /// The sixteen colors a program printing in color asks for by
     /// number (the theme's palette): what a task's output is drawn in.
     public var ansi: [DriftCore.RGBColor] = ThemeColors.ghosttyDefault.palette
@@ -124,7 +127,24 @@ public struct EditorTheme {
         colors.foreground = RGBColor(red: 0xCD, green: 0xD6, blue: 0xF4)
         colors.background = RGBColor(red: 0x0A, green: 0x0A, blue: 0x0A)
         theme.syntax = syntaxColors(colors, overrides: overrides, text: theme.text)
+        theme.slanted = Set(SyntaxRole.allCases.filter(overrides.isItalic))
         return theme
+    }
+
+    /// How far a font with no italic of its own is leaned: a fifth of
+    /// its height, about what an italic leans.
+    private static let lean: CGFloat = 0.2
+
+    /// `font` slanted: its own italic if its family has one, and
+    /// otherwise the same face leaned to the right. Each character
+    /// keeps its width either way, so columns still line up.
+    static func slanted(_ font: CTFont) -> CTFont {
+        if let italic = CTFontCreateCopyWithSymbolicTraits(font, 0, nil, .traitItalic, .traitItalic),
+           CTFontGetSymbolicTraits(italic).contains(.traitItalic) {
+            return italic
+        }
+        var leaned = CGAffineTransform(a: 1, b: 0, c: lean, d: 1, tx: 0, ty: 0)
+        return CTFontCreateCopyWithAttributes(font, 0, &leaned, nil)
     }
 
     /// The color of each syntax role, by number: what `colors` gives

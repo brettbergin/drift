@@ -25,8 +25,8 @@ struct Point: Equatable {
     ^^^^ keyword
          ^^^^^^^^ function
                  ^ punctuation
-                  ^^ variable
-                     ^^^^^ variable
+                  ^^ parameter
+                     ^^^^^ parameter
                           ^ punctuation
                             ^^^^^ type
                                  ^ punctuation

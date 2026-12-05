@@ -6,8 +6,8 @@ mod common;
 
 use std::fs;
 
-use common::{Fixture, twins};
-use drift_git::{Error, Repo, Resolve};
+use common::{Fixture, twenty, twins, with_line};
+use drift_git::{Error, Repo, Resolve, Take};
 
 fn one_commit(fixture: &Fixture) {
     fixture.write("a.txt", "one\n");
@@ -568,4 +568,237 @@ fn a_conflict_is_settled_by_taking_one_side_whole() {
     gits.git(&["add", "a.txt"]);
     assert_eq!(ours.state(), gits.state());
     assert_eq!(ours.read("a.txt"), "ours\n");
+}
+
+/// A merge that stops on one file with two conflicts far apart: line 2
+/// and line 19 of twenty, each changed one way here and another way on
+/// `side`.
+fn merge_that_stops_twice(fixture: &Fixture) {
+    fixture.write("a.txt", &twenty());
+    fixture.write("b.txt", "two\n");
+    fixture.commit("first");
+    fixture.git(&["switch", "-q", "-c", "side"]);
+    fixture.write(
+        "a.txt",
+        &with_line(&with_line(&twenty(), 2, "theirs 2"), 19, "theirs 19"),
+    );
+    fixture.commit("theirs");
+    fixture.git(&["switch", "-q", "main"]);
+    fixture.write(
+        "a.txt",
+        &with_line(&with_line(&twenty(), 2, "ours 2"), 19, "ours 19"),
+    );
+    fixture.commit("ours");
+    assert!(
+        fixture.try_git(&["merge", "-q", "side"]).is_err(),
+        "the merge stops"
+    );
+}
+
+fn conflicted(fixture: &Fixture) -> bool {
+    fixture
+        .repo()
+        .status()
+        .unwrap()
+        .entries
+        .iter()
+        .any(|entry| entry.conflicted)
+}
+
+#[test]
+fn the_conflicts_in_a_file_are_the_blocks_git_marked() {
+    let fixture = Fixture::new();
+    merge_that_stops_twice(&fixture);
+    let found = fixture.repo().conflicts("a.txt").unwrap();
+    assert_eq!(found.regions.len(), 2);
+    let [first, second] = found.regions.as_slice() else {
+        unreachable!()
+    };
+    assert_eq!((first.start_line, first.end_line), (1, 5));
+    assert_eq!(first.ours, ["ours 2\n"]);
+    assert_eq!(first.theirs, ["theirs 2\n"]);
+    assert_eq!(first.ours_label, "HEAD");
+    assert_eq!(first.theirs_label, "side");
+    assert_eq!(first.base, None);
+    assert_eq!((second.start_line, second.end_line), (22, 26));
+    assert_eq!(second.ours, ["ours 19\n"]);
+    assert_eq!(second.theirs, ["theirs 19\n"]);
+    // A file with none has none.
+    assert!(
+        fixture
+            .repo()
+            .conflicts("b.txt")
+            .unwrap()
+            .regions
+            .is_empty()
+    );
+}
+
+#[test]
+fn conflicts_are_settled_one_at_a_time_and_the_file_is_staged_when_none_are_left() {
+    let (ours, gits) = twins(merge_that_stops_twice);
+    let expected = with_line(&with_line(&twenty(), 2, "ours 2"), 19, "theirs 19");
+
+    ours.repo()
+        .resolve_region("a.txt", 0, None, Take::Ours)
+        .unwrap();
+    let left = ours.repo().conflicts("a.txt").unwrap();
+    assert_eq!(left.regions.len(), 1, "the other is as it was");
+    assert_eq!(left.regions[0].theirs, ["theirs 19\n"]);
+    assert!(
+        ours.read("a.txt")
+            .starts_with(&expected[..expected.find("line 18").unwrap()]),
+        "{}",
+        ours.read("a.txt")
+    );
+    assert!(conflicted(&ours), "not staged while a conflict is left");
+
+    // What was the second is now the first.
+    assert!(matches!(
+        ours.repo().resolve_region("a.txt", 1, None, Take::Ours),
+        Err(Error::Refused(_))
+    ));
+    ours.repo()
+        .resolve_region("a.txt", 0, None, Take::Theirs)
+        .unwrap();
+    assert_eq!(ours.read("a.txt"), expected);
+    assert!(!conflicted(&ours));
+
+    // A person who made the same edit and added the file.
+    gits.write("a.txt", &expected);
+    gits.git(&["add", "a.txt"]);
+    assert_eq!(ours.state(), gits.state());
+}
+
+#[test]
+fn both_sides_can_be_taken_and_with_diff3_the_base() {
+    let steps = |fixture: &Fixture| {
+        fixture.git(&["config", "merge.conflictStyle", "diff3"]);
+        merge_that_stops_twice(fixture);
+    };
+    let (ours, gits) = twins(steps);
+    let found = ours.repo().conflicts("a.txt").unwrap();
+    assert_eq!(
+        found.regions[0].base.as_deref(),
+        Some(&["line 2\n".to_string()][..])
+    );
+    assert!(found.regions[0].base_label.is_some());
+
+    ours.repo()
+        .resolve_region("a.txt", 0, None, Take::Base)
+        .unwrap();
+    ours.repo()
+        .resolve_region("a.txt", 0, None, Take::Both)
+        .unwrap();
+    let expected = with_line(&twenty(), 19, "ours 19\ntheirs 19");
+    assert_eq!(ours.read("a.txt"), expected);
+    gits.write("a.txt", &expected);
+    gits.git(&["add", "a.txt"]);
+    assert_eq!(ours.state(), gits.state());
+
+    // Without diff3 there is no base to take, and nothing changes.
+    let fixture = Fixture::new();
+    merge_that_stops_twice(&fixture);
+    let was = fixture.read("a.txt");
+    assert!(matches!(
+        fixture.repo().resolve_region("a.txt", 0, None, Take::Base),
+        Err(Error::Refused(_))
+    ));
+    assert_eq!(fixture.read("a.txt"), was);
+}
+
+#[test]
+fn a_marker_size_the_attributes_set_is_the_one_read() {
+    let fixture = Fixture::new();
+    fixture.write(".gitattributes", "a.txt conflict-marker-size=10\n");
+    merge_that_stops_twice(&fixture);
+    assert!(fixture.read("a.txt").contains("<<<<<<<<<< HEAD\n"));
+    let found = fixture.repo().conflicts("a.txt").unwrap();
+    assert_eq!(found.regions.len(), 2);
+    fixture
+        .repo()
+        .resolve_region("a.txt", 1, None, Take::Ours)
+        .unwrap();
+    fixture
+        .repo()
+        .resolve_region("a.txt", 0, None, Take::Ours)
+        .unwrap();
+    assert_eq!(
+        fixture.read("a.txt"),
+        with_line(&with_line(&twenty(), 2, "ours 2"), 19, "ours 19")
+    );
+    assert!(!conflicted(&fixture));
+}
+
+#[test]
+fn line_endings_of_crlf_are_kept() {
+    let fixture = Fixture::new();
+    let crlf = |text: String| text.replace('\n', "\r\n");
+    fixture.write("a.txt", &crlf(twenty()));
+    fixture.commit("first");
+    fixture.git(&["switch", "-q", "-c", "side"]);
+    fixture.write("a.txt", &crlf(with_line(&twenty(), 2, "theirs 2")));
+    fixture.commit("theirs");
+    fixture.git(&["switch", "-q", "main"]);
+    fixture.write("a.txt", &crlf(with_line(&twenty(), 2, "ours 2")));
+    fixture.commit("ours");
+    assert!(fixture.try_git(&["merge", "-q", "side"]).is_err());
+    let found = fixture.repo().conflicts("a.txt").unwrap();
+    assert_eq!(found.regions[0].theirs, ["theirs 2\r\n"]);
+    fixture
+        .repo()
+        .resolve_region("a.txt", 0, None, Take::Theirs)
+        .unwrap();
+    assert_eq!(
+        fs::read(fixture.root().join("a.txt")).unwrap(),
+        crlf(with_line(&twenty(), 2, "theirs 2")).into_bytes()
+    );
+}
+
+#[test]
+fn a_block_named_by_a_key_that_no_longer_matches_is_refused_and_nothing_changes() {
+    let fixture = Fixture::new();
+    merge_that_stops_twice(&fixture);
+    let read = fixture.repo().conflicts("a.txt").unwrap();
+    let (first, second) = (&read.regions[0], &read.regions[1]);
+    assert_ne!(first.key, second.key, "each block has a key of its own");
+    assert_eq!(
+        fixture.repo().conflicts("a.txt").unwrap().regions[0].key,
+        first.key,
+        "and the same block read again has the same key"
+    );
+
+    // Someone settles the first block in the file after it was read:
+    // what was the second is now numbered 0.
+    let text = fixture.read("a.txt");
+    let start = text.find("<<<<<<<").unwrap();
+    let end = text.find(">>>>>>> side\n").unwrap() + ">>>>>>> side\n".len();
+    let edited = format!("{}ours 2\n{}", &text[..start], &text[end..]);
+    fixture.write("a.txt", &edited);
+
+    assert!(matches!(
+        fixture
+            .repo()
+            .resolve_region("a.txt", 0, Some(&first.key), Take::Theirs),
+        Err(Error::Refused(_))
+    ));
+    assert_eq!(fixture.read("a.txt"), edited, "nothing was settled");
+
+    // Its own key still names it, at the number it has now... no: its
+    // line moved, so its key changed too, and the old one is refused.
+    assert!(matches!(
+        fixture
+            .repo()
+            .resolve_region("a.txt", 0, Some(&second.key), Take::Theirs),
+        Err(Error::Refused(_))
+    ));
+    let now = fixture.repo().conflicts("a.txt").unwrap();
+    fixture
+        .repo()
+        .resolve_region("a.txt", 0, Some(&now.regions[0].key), Take::Theirs)
+        .unwrap();
+    assert_eq!(
+        fixture.read("a.txt"),
+        with_line(&with_line(&twenty(), 2, "ours 2"), 19, "theirs 19")
+    );
 }

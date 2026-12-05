@@ -32,7 +32,8 @@ fn a_capture_is_the_role_of_its_longest_known_beginning() {
         ("constant.builtin", Role::Constant),
         ("boolean", Role::Constant),
         ("variable", Role::Variable),
-        ("variable.parameter", Role::Variable),
+        ("variable.parameter", Role::Parameter),
+        ("variable.parameter.builtin", Role::Parameter),
         ("variable.builtin", Role::Variable),
         ("variable.member", Role::Property),
         ("property", Role::Property),
@@ -107,6 +108,7 @@ fn roles_keep_their_numbers_and_names() {
             "link",
             "emphasis",
             "strong",
+            "parameter",
         ]
     );
     for (number, role) in Role::ALL.iter().enumerate() {

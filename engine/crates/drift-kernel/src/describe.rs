@@ -136,6 +136,33 @@ const CURSOR: &[Param] = &[
     .fields(PLACE),
 ];
 
+/// A mark, as `marks.set` takes one.
+const MARK: &[Param] = &[
+    req("line", NUMBER, "The line to mark, from 0."),
+    opt("note", STRING, "What the mark says."),
+    opt("color", STRING, "Its colour. Blue when left out.")
+        .one_of(&["blue", "green", "yellow", "orange", "red", "purple", "gray"]),
+];
+
+/// What a language server said a call reaches, as `flow.start` takes it.
+const CALL: &[Param] = &[
+    req("path", STRING, "The file the call is in, by its whole path or its path from the folder's root."),
+    req("line", NUMBER, "The line of the call, from 0."),
+    req("column", NUMBER, "The column of the call."),
+    opt("to", OBJECT, "The function it reaches: a `path`, a `line`, and a `column`. Null for nothing in the folder.").fields(SPOT),
+];
+
+/// A place a server named.
+const SPOT: &[Param] = &[
+    req(
+        "path",
+        STRING,
+        "The file, by its whole path or its path from the folder's root.",
+    ),
+    req("line", NUMBER, "The line, from 0."),
+    req("column", NUMBER, "The column."),
+];
+
 /// An edit across files, as a server's answer is handed over.
 const EDIT: &[Param] = &[
     req(
@@ -687,6 +714,17 @@ const ALL: &[Described] = &[
             ),
         ],
         result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
+    },
+    Described {
+        name: "doc.moved",
+        about: "A file or a folder was moved, by whoever says so: every document that was open on it, or on something in it, is now open on where that went. Nothing is read or written.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req("from", STRING, "Where it was, by its path."),
+            req("to", STRING, "Where it is now, by its path."),
+        ],
+        result: "`{documents}`: the numbers of the documents that followed.",
     },
     Described {
         name: "doc.new",
@@ -1308,6 +1346,7 @@ const ALL: &[Described] = &[
                 "The most paths kept from one source to one sink.",
             ),
             opt("limit", NUMBER, "The most paths kept in all."),
+            opt("calls", ARRAY, "What a language server said calls reach, to follow besides what drift reads for itself.").of(CALL),
         ],
         result: "`{flow, listing}`: the look's number, and whether the folder was still being listed.",
     },
@@ -1544,6 +1583,16 @@ const ALL: &[Described] = &[
         result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{branches}`.",
     },
     Described {
+        name: "git.cancel",
+        about: "Calls off a fetch, a pull, or a push, running or waiting its turn. The request's own answer, when it comes, is a refusal that says it was called off.",
+        access: "git",
+        changes: "nothing",
+        params: &[
+            req("request", NUMBER, "The request, by the number its command answered with."),
+        ],
+        result: "`{cancelled}`: whether there was one to call off. Answers at once.",
+    },
+    Described {
         name: "git.commit",
         about: "Commits what is staged. Its answer is the commit. Amending with an empty message keeps the message the last commit had.",
         access: "git",
@@ -1579,6 +1628,17 @@ const ALL: &[Described] = &[
             ),
         ],
         result: "Nothing: `null`.",
+    },
+    Described {
+        name: "git.conflicts",
+        about: "The blocks git marked in a file it could not merge.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("path", STRING, "The file, by its path from the repository's root."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{regions}`: each with its `start_line` and `end_line` from 0, the labels of its sides (`ours_label`, `base_label`, `theirs_label`), and each side's lines (`ours`, `base`, `theirs`).",
     },
     Described {
         name: "git.diff",
@@ -1833,6 +1893,21 @@ const ALL: &[Described] = &[
         result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
     },
     Described {
+        name: "git.resolve_region",
+        about: "Settles one block of a conflict with one side's lines, both, or the lines both started from. Asks first unless it is both. Once no block is left in a file git has as unmerged, the file is staged.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("path", STRING, "The file in conflict, by its path from the repository's root."),
+            req("region", NUMBER, "Which block, from 0, as `git.conflicts` lists them now."),
+            req("key", STRING, "The block's key, as `git.conflicts` gave it: if the file has changed so that block `region` is no longer that block, nothing is done and nothing is asked."),
+            req("take", STRING, "`ours`, `theirs`, `both`, or `base`."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
         name: "git.show",
         about: "A commit: itself as the log lists it, its whole message, and the files it changed.",
         access: "read",
@@ -2055,6 +2130,29 @@ const ALL: &[Described] = &[
         result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is the branch, how it stands against its remote, and the files that have changed; or `{repository: false}`.",
     },
     Described {
+        name: "git.submodule_update",
+        about: "Checks out in each submodule the commit the repository records for it, cloning those not yet checked out if told to. It may go to the network. Asks first if one of them has moved to another commit or has changes of its own.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            opt("paths", ARRAY, "The submodules to update, by path: every one, if none.").items(STRING),
+            opt("init", BOOLEAN, "Clone those not yet checked out."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.submodules",
+        about: "Every submodule the repository records, with how each stands.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{submodules}`.",
+    },
+    Described {
         name: "git.switch",
         about: "Checks a branch out.",
         access: "git",
@@ -2079,6 +2177,58 @@ const ALL: &[Described] = &[
             ),
         ],
         result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.tag_create",
+        about: "Makes a tag: on a commit or branch, or on what is checked out; annotated if it is given a message.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("name", STRING, "The tag's name."),
+            opt("target", STRING, "The commit or branch to put a new tag on."),
+            opt("message", STRING, "What a new tag says, which makes it annotated."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.tag_delete",
+        about: "Deletes a tag, here only. Asks first, saying which commit it is on.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("name", STRING, "The tag's name."),
+            opt("target", STRING, "The commit or branch to put a new tag on."),
+            opt("message", STRING, "What a new tag says, which makes it annotated."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; or `{confirm: {message, detail}}`, the question to ask first, with nothing done.",
+    },
+    Described {
+        name: "git.tag_push",
+        about: "Pushes one tag to the remote the branch follows, or `origin`.",
+        access: "git",
+        changes: "everything",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+            req("name", STRING, "The tag's name."),
+            opt("target", STRING, "The commit or branch to put a new tag on."),
+            opt("message", STRING, "What a new tag says, which makes it annotated."),
+            opt("confirmed", BOOLEAN, "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{}` when it is done; an `error` if git refused.",
+    },
+    Described {
+        name: "git.tags",
+        about: "The tags, each with the commit it is on.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("workspace", NUMBER, "The open folder, by the number `workspace.open` gave it."),
+        ],
+        result: "`{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{tags}`.",
     },
     Described {
         name: "git.track",
@@ -3013,6 +3163,28 @@ const ALL: &[Described] = &[
             ),
         ],
         result: "What `lsp.poll` gives.",
+    },
+    Described {
+        name: "marks.list",
+        about: "A document's marks, in the order of its lines and then of their owners' names.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req("doc", NUMBER, "The document, by its number."),
+        ],
+        result: "`{marks}`: each an `owner`, the `line` it is on now, a `note`, and a `color`.",
+    },
+    Described {
+        name: "marks.set",
+        about: "Makes an owner's marks in a document the ones given, in place of those it had. Over the socket this is the shell's command, which takes a `feature` in place of an `owner`.",
+        access: "edit",
+        changes: "document",
+        params: &[
+            req("doc", NUMBER, "The document, by its number."),
+            req("owner", STRING, "Whose marks they are, by a name."),
+            req("marks", ARRAY, "The marks, each on a line.").of(MARK),
+        ],
+        result: "`{marks}`: how many the owner has there now.",
     },
     Described {
         name: "search.cancel",
