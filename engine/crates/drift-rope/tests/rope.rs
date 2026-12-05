@@ -513,3 +513,87 @@ fn what_two_ropes_have_in_common_at_each_end() {
         }
     }
 }
+
+#[test]
+fn a_text_large_enough_to_build_in_parallel_holds_it_exactly() {
+    // Characters of every width at every offset modulo four, so the cuts
+    // between leaves, and between the runs built side by side, fall beside
+    // characters of every width.
+    let model = large_mixed_text();
+    let rope = Rope::from(model.as_str());
+    assert_matches(&rope, &model);
+    assert_conversions(&rope, &model);
+    assert!(rope.height() <= 7, "height {}", rope.height());
+}
+
+#[test]
+fn utf16_counts_are_right_for_every_length_and_width() {
+    // Lengths on both sides of any block the counting is done in.
+    let pieces = ["x", "\u{e9}", "\u{4e2d}", "\u{1F600}", "\n"];
+    for (offset, _) in pieces.iter().enumerate() {
+        let mut model = String::new();
+        for step in 0..700 {
+            model.push_str(pieces[(step * 3 + offset) % pieces.len()]);
+            let rope = Rope::from(model.as_str());
+            assert_eq!(rope.len_utf16(), utf16_len(&model), "{model:?}");
+            assert_eq!(rope.len_lines(), newlines(&model) + 1);
+        }
+    }
+}
+
+/// About 12 MB with characters of every width, enough to be built on
+/// several threads.
+fn large_mixed_text() -> String {
+    let pieces = ["a", "\u{e9}", "\u{4e2d}", "\u{1F600}", "\n", "bc"];
+    let mut model = String::new();
+    let mut step = 0usize;
+    while model.len() < 12 << 20 {
+        model.push_str(pieces[step % pieces.len()]);
+        if step.is_multiple_of(7) {
+            model.push_str(pieces[(step / 7) % pieces.len()]);
+        }
+        step += 1;
+    }
+    model
+}
+
+#[test]
+fn from_utf8_holds_text_of_every_size_around_the_leaf_limit() {
+    for len in [
+        0, 1, 2, 1023, 1024, 1025, 1500, 2047, 2048, 2049, 4096, 9000,
+    ] {
+        let model: String = "ab\u{e9}\u{1F600}\n".chars().cycle().take(len).collect();
+        let rope = Rope::from_utf8(model.as_bytes()).expect("valid UTF-8 builds");
+        assert_matches(&rope, &model);
+    }
+}
+
+#[test]
+fn from_utf8_builds_a_large_text_the_same_as_from_str() {
+    let model = large_mixed_text();
+    let rope = Rope::from_utf8(model.as_bytes()).expect("valid UTF-8 builds");
+    assert_matches(&rope, &model);
+    assert_conversions(&rope, &model);
+    assert_eq!(rope, Rope::from(model.as_str()));
+}
+
+#[test]
+fn from_utf8_refuses_bytes_that_are_not_utf8_wherever_they_are() {
+    let model = large_mixed_text();
+    // At the start, in the middle (inside some thread's run), at the end.
+    for at in [0, model.len() / 2, model.len() - 1] {
+        let mut bytes = model.clone().into_bytes();
+        bytes[at] = 0xFF;
+        assert!(Rope::from_utf8(&bytes).is_none(), "0xFF at {at}");
+    }
+    // A character cut short at the very end, and one cut short in a small
+    // text.
+    let mut bytes = model.clone().into_bytes();
+    bytes.extend_from_slice(&[0xF0, 0x9F]);
+    assert!(Rope::from_utf8(&bytes).is_none());
+    assert!(Rope::from_utf8(b"ok \xE2\x9C").is_none());
+    // Lone continuation bytes, more than a character could hold.
+    let mut bytes = vec![b'a'; 5000];
+    bytes[2000..2010].fill(0x80);
+    assert!(Rope::from_utf8(&bytes).is_none());
+}

@@ -1219,8 +1219,18 @@ Still owed before M1 is finished:
   method that asks where its text is drawn is told where that text
   starts, not where the caret has got to, which is where it hangs its
   candidates.
-- **Large files:** a load reads the whole file into memory (0.6 s for
-  1 GB), and the window is not up until it has.
+- **Large files:** a load reads the whole file into memory, and the
+  window is not up until it has. The rope is now built on up to eight
+  threads, and a file that is plain UTF-8 (no byte order mark, no
+  carriage returns) is checked as it is built rather than first, so the
+  load is mostly copying. On a 4-core Linux machine in the cloud a 1 GB
+  file went from 2.3 s to 1.2 s; not yet measured on this Mac, where it
+  was 0.6 s. `make bench` now holds it to 600 ms
+  (`drift-buffer --example load-budget`), what it took before. Still
+  owed: opening the window first and loading behind it (the Swift side),
+  and reading without one whole-file copy (mmap, or reading in pieces on
+  each thread). A file with CR LF endings, a byte order mark, or bytes
+  that are not UTF-8 still takes the old way.
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
@@ -1997,11 +2007,28 @@ Still owed by the engine's half:
   that each reads back as made, with the patches written from it. The
   randomness is seeded and learns nothing from what it covers, which
   is less than the fuzzing section 10 asks for.
+<<<<<<< HEAD
+||||||| 9b3ec1a
+- **A conflict can only be settled whole**, one side or the other.
+- **Some lines of a hunk at a file's last line**, where that line has
+  no line ending, may make a patch git refuses.
+=======
+- **Some lines of a hunk at a file's last line**, where that line has
+  no line ending, may make a patch git refuses.
+>>>>>>> origin/main
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is not there.
+<<<<<<< HEAD
 - **The editor does not yet use** tags or submodules: the engine has
   them (section 7.8) and the shell has only their command names.
+||||||| 9b3ec1a
+- **Submodules, tags, and a stash of some files only** are not there.
+=======
+- **The editor does not yet use** progress, `git.cancel`, conflict
+  blocks, tags, or submodules: the engine has them (section 7.8) and
+  the shell has only their command names.
+>>>>>>> origin/main
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.
