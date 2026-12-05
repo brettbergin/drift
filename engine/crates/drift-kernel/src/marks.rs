@@ -56,7 +56,7 @@ struct ListArgs {
 /// The bytes of line `line` of `text`, without what ends it: where a
 /// mark on that line is tracked, so that what is typed above it, or at
 /// its start, takes the mark along.
-fn line_text(text: &drift_rope::Rope, line: usize) -> std::ops::Range<usize> {
+pub(crate) fn line_text(text: &drift_rope::Rope, line: usize) -> std::ops::Range<usize> {
     let lines = text.len_lines();
     let start = text.line_to_byte(line);
     let end = if line + 1 < lines {
