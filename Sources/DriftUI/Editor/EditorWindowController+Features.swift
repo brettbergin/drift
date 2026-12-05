@@ -14,6 +14,10 @@ extension EditorWindowController {
             guard let self, let panel = featurePanelShown else { return }
             control?.choose(item.id, in: panel)
         }
+        list.onSubmit = { [weak self] values in
+            guard let self, let panel = featurePanelShown else { return }
+            control?.submit(values, in: panel)
+        }
         list.onLeave = { [weak self] in
             guard let self else { return }
             window?.makeFirstResponder(editor)
@@ -39,7 +43,8 @@ extension EditorWindowController {
         featurePanelShown = id
         featurePanel.show(panel)
         showSide(.feature)
-        if takingKeyboard { window?.makeFirstResponder(featurePanel.list) }
+        // In a form, the keyboard is in its first field.
+        if takingKeyboard { window?.makeFirstResponder(featurePanel.list.controls.first?.control ?? featurePanel.list) }
         return true
     }
 
@@ -54,9 +59,39 @@ extension EditorWindowController {
         )
     }
 
+    /// What features' status items say, in order of the features'
+    /// names: they are at the end of the status line.
+    var featureStatuses: [String] {
+        control?.features.statuses.map(\.text) ?? []
+    }
+
+    /// Marks, in each pane, the lines features have marked of the
+    /// document it shows. The engine is asked where they are now, and
+    /// only while some feature has marked something.
+    func updateFeatureMarks() {
+        for view in editors {
+            var marks: [UInt64: FeatureMark] = [:]
+            if control?.hasMarks == true {
+                let asked: JSONValue = .object(["doc": .number(Double(view.document.id))])
+                if let listed: JSONValue = try? view.document.session.run(named: "marks.list", asked) {
+                    marks = FeatureMark.byLine(listed)
+                }
+            }
+            if view.featureMarks != marks { view.featureMarks = marks }
+        }
+    }
+
     /// What features have added has changed: a panel shows something
-    /// else, or has gone with its program.
+    /// else, or has gone with its program; a status item says
+    /// something else.
     public func featuresChanged() {
+        if featureStatuses != featureStatusesShown {
+            featureStatusesShown = featureStatuses
+            refresh()
+        } else {
+            // A feature that has gone has taken its marks with it.
+            updateFeatureMarks()
+        }
         guard let shown = featurePanelShown else { return }
         if let panel = control?.features.panel(shown) {
             featurePanel.show(panel)
