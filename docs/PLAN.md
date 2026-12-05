@@ -1551,9 +1551,9 @@ Still owed:
   finds nothing until it is turned off and on again.
 - **A match across lines has edges.** On screen it is marked only if
   it starts less than 64 KB above what is shown. A folder's files are
-  searched as they are on disk, so in a file with Windows line endings
-  `\n` does not match (`\r\n` does); a document is searched with them
-  as `\n`.
+  searched as they are on disk, but a line's end in the pattern (`\n`,
+  or a line break pasted in) matches `\r\n` too; a replacement with a
+  line break in it puts in `\n` whatever the file has.
 - **Results go stale, and the panel does not say so.** The engine
   names the result files that have changed (`search.stale`), but the
   panel does not ask it or offer to search again. A file the search
