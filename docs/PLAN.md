@@ -1965,6 +1965,17 @@ running app:
 - A window on a folder inside a repository, or on a worktree, watches
   the repository's own files too, so a commit made in a terminal shows
   without the window coming to the front.
+- What the index holds of an open file is fetched from git only when
+  the index has changed since it was last fetched. The engine
+  (`git.track`) keeps what it fetched of each file with how git's
+  index file stood just before (its size, when it was written, and
+  which file it is on the disk; git writes a new one each time), and
+  answers from that while the index file stands the same. Staging or
+  committing, in drift or in a terminal, writes a new index, so the
+  next track fetches again. At most 256 files are kept at once. Where
+  the index cannot be found (git told to keep it elsewhere), every
+  track fetches, as before. Finding the repository is still asked of
+  git each time.
 
 Still owed by the editor's use of git:
 - **The diff view has no syntax color**, and is a window beside the
@@ -1985,9 +1996,6 @@ Still owed by the engine's half:
   with the first come, not by how alike they are: where lines were
   moved as well as changed, a pair may have little in common and be
   marked all over.
-- **What the index holds of a file is fetched again for every open
-  file** each time a window asks how the repository stands, changed
-  or not.
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
