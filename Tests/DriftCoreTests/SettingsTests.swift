@@ -57,6 +57,20 @@ struct SettingsTests {
         #expect(listed?.standard == "true")
     }
 
+    @Test("Whether drift uses git is read from the git table, and it does unless it says not")
+    func usesGit() {
+        #expect(Settings().usesGit)
+        #expect(!settings("[git]\nenabled = false\n").usesGit)
+        #expect(settings("git.enabled = true").usesGit)
+        #expect(settings("[git]\nenabled = false\n").diagnostics.isEmpty)
+        #expect(settings("[git]\nenabled = false\n") != Settings())
+        let wrong = settings("[git]\nenabled = \"no\"\n")
+        #expect(wrong.usesGit, "a value that is not one changes nothing")
+        #expect(wrong.diagnostics.map(\.message) == ["git.enabled is true or false, without quotes"])
+        let listed = Settings.all.first { $0.name == "git.enabled" }
+        #expect(listed?.standard == "true")
+    }
+
     @Test("A language server's table is not a mistake, and a change to it is a change")
     func servers() throws {
         let file = """
