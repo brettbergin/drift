@@ -809,9 +809,18 @@ pub(crate) fn restore(root: &Path, written: &[Written], leave: &HashSet<String>)
     done
 }
 
+/// The file `path` names: through any symbolic links, as `save` in
+/// drift-buffer writes it.
+fn target_of(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Writes `text` over the file at `path` in one step: to a file beside
 /// it, which then takes its place, keeping what the file was allowed.
+/// Through a symbolic link, the file it names is written and the link
+/// stays a link.
 fn write_over(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    let path = &target_of(path);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let beside = path.with_file_name(format!(".{name}.drift-{}", std::process::id()));
     let permissions = fs::metadata(path)?.permissions();
@@ -840,8 +849,19 @@ pub(crate) fn replace(
     }
     let plan = Plan::new(root, query)?;
     let mut done = Replaced::default();
+    // A file is listed once by its own name and once by each link to it:
+    // it is rewritten once, and left alone under every name if under one.
+    let left: HashSet<PathBuf> = leave
+        .iter()
+        .map(|path| target_of(&root.join(path)))
+        .collect();
+    let mut seen = HashSet::new();
     for path in files {
         if only.is_some_and(|only| !only.contains(path)) || !plan.wants(root, path) {
+            continue;
+        }
+        let target = target_of(&root.join(path));
+        if !seen.insert(target.clone()) {
             continue;
         }
         let Some(before) = plan.read(root, path) else {
@@ -850,7 +870,7 @@ pub(crate) fn replace(
         let Some((becomes, count)) = plan.rewritten(&before) else {
             continue;
         };
-        if leave.contains(path) {
+        if leave.contains(path) || left.contains(&target) {
             done.skipped.push(path.clone());
             continue;
         }
