@@ -57,6 +57,18 @@ struct SettingsTests {
         #expect(listed?.standard == "true")
     }
 
+    @Test("Whether a program must give a token before it is listened to is read from the control table, and it need not unless it says so")
+    func controlRequireToken() {
+        #expect(!Settings().controlRequiresToken)
+        #expect(settings("[control]\nrequire_token = true\n").controlRequiresToken)
+        #expect(settings("[control]\nrequire_token = true\n").diagnostics.isEmpty)
+        #expect(settings("[control]\nrequire_token = true\n") != Settings())
+        let wrong = settings("[control]\nrequire_token = \"yes\"\n")
+        #expect(!wrong.controlRequiresToken, "a value that is not one changes nothing")
+        #expect(wrong.diagnostics.map(\.message) == ["control.require_token is true or false, without quotes"])
+        #expect(Settings.all.first { $0.name == "control.require_token" }?.standard == "false")
+    }
+
     @Test("Settings that say the same are equal, however the file was written")
     func equality() {
         #expect(settings("[editor]\nsoft_wrap = true") == settings("# mine\neditor.soft_wrap = true"))

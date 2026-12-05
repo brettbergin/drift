@@ -21,6 +21,13 @@ public struct FeatureProgram: Equatable, Sendable {
     /// The program and its arguments, run from `folder`. The program is
     /// looked for on the search path unless it is a path.
     public var run: [String]
+    /// What it may ask of drift: what `permissions` in its feature.toml
+    /// lists. Nil if the file says nothing of it, which allows it
+    /// everything, as a feature was before there was anything to say.
+    public var permissions: Set<Control.Permission>?
+    /// What it is to give drift to be known by (`connection.identify`),
+    /// handed to it as `DRIFT_TOKEN`. Nil until drift gives it one.
+    public var token: String?
 }
 
 /// Where the features drift starts are: a folder of them.
@@ -86,7 +93,18 @@ public struct FeatureFolder: Equatable, Sendable {
                 ))
                 continue
             }
-            programs.append(FeatureProgram(name: name, folder: folder, run: run))
+            // What it is allowed (docs/extending.md, Permissions).
+            var permissions: Set<Control.Permission>?
+            if let said = file.entries.first(where: { $0.path == "permissions" })?.value {
+                switch Control.Permission.read(said) {
+                case let .success(read):
+                    permissions = read
+                case let .failure(wrong):
+                    problems.append(Problem(name: name, message: "feature.toml: \(wrong.message)"))
+                    continue
+                }
+            }
+            programs.append(FeatureProgram(name: name, folder: folder, run: run, permissions: permissions))
         }
         return (programs, problems)
     }
@@ -220,7 +238,10 @@ public final class FeatureRunner: @unchecked Sendable {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = feature.program.run
         process.currentDirectoryURL = feature.program.folder
-        process.environment = environment.merging(["DRIFT_SOCKET": socket]) { _, ours in ours }
+        var told = environment.merging(["DRIFT_SOCKET": socket]) { _, ours in ours }
+        // Its own token, and never one drift itself was started with.
+        told[Control.tokenVariable] = feature.program.token
+        process.environment = told
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         // What it writes to its standard error is read as it comes, so

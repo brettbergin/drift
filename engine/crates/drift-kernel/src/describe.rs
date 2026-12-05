@@ -692,7 +692,7 @@ const ALL: &[Described] = &[
         name: "doc.new",
         about: "A new document with no file, in the engine and in no window. Given `text`, it starts with that text, which counts as unsaved. Given `like`, it is in the language a file of that name would be.",
         access: "edit",
-        changes: "nothing",
+        changes: "everything",
         params: &[
             opt("text", STRING, "Text for the document to start with."),
             opt(
@@ -707,7 +707,7 @@ const ALL: &[Described] = &[
         name: "doc.open",
         about: "Opens a file as a document in the engine. It is in no window: `app.open` is what shows a file to a person.",
         access: "files",
-        changes: "nothing",
+        changes: "everything",
         params: &[req("path", STRING, "The file to open, by its path.")],
         result: "The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.",
     },

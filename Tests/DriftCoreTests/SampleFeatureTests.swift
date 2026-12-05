@@ -56,7 +56,7 @@ struct SampleFeatureTests {
         #expect(FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("todo-list.py").path), "it can be run as it is")
         let tested = try run("python3", ["-m", "unittest", "test_todo_list.py"], in: folder)
         #expect(tested.status == 0, "\(tested.said)")
-        #expect(tested.said.contains("Ran 8 tests"), "\(tested.said)")
+        #expect(tested.said.contains("Ran 9 tests"), "\(tested.said)")
     }
 
     @Test("make feature makes one where it is told to, and says how to ask when it is given no name")

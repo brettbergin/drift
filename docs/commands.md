@@ -272,7 +272,7 @@ Document Information: Everything about a document that is shown around its text.
 New Document: A new document with no file, in the engine and in no window. Given `text`, it starts with that text, which counts as unsaved. Given `like`, it is in the language a file of that name would be.
 
 - Access: `edit`
-- Changes: nothing
+- Changes: everything
 - Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
 
 | Takes | Kind | Needed | What it is |
@@ -285,7 +285,7 @@ New Document: A new document with no file, in the engine and in no window. Given
 Open File: Opens a file as a document in the engine. It is in no window: `app.open` is what shows a file to a person.
 
 - Access: `files`
-- Changes: nothing
+- Changes: everything
 - Gives: The document: `id`, `view`, `path` and `name`, whether it is `dirty`, its `language` and `language_title`, `revision`, `lines`, `length`, `encoding`, `line_ending`, `indent_tabs`, `indent_width`, whether it is `binary`, how its file on `disk` stands, how many `cursors`, the main `caret` and its `selection`.
 
 | Takes | Kind | Needed | What it is |

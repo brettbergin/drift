@@ -176,9 +176,11 @@ public struct ControlShell {
     /// Open the file or the folder at a path, as the launcher does.
     /// Whether it could.
     public var open: (String) -> Bool = { _ in false }
-    /// The engine did something a program asked of it: the windows
-    /// are to show what it holds now.
-    public var engineAsked: () -> Void = {}
+    /// The engine did something a program asked of it that may have
+    /// changed what a window shows: the windows it may have changed
+    /// are to show what the engine holds now. Not called for a command
+    /// that only reads.
+    public var engineAsked: (Control.Changed) -> Void = { _ in }
 
     /// Say something in the status line of the window in front.
     public var say: (String) -> Void
@@ -468,6 +470,23 @@ public final class ControlServer {
     private var caretMoving: [DocumentID: (caret: Caret, move: Int)] = [:]
     private var caretMoves = 0
 
+    /// Who each connection that has given a token is.
+    private var identities: [ControlSocket.Connection: Control.Identity] = [:]
+    /// The tokens there are, and whose each is.
+    private var tokens: [String: Control.Identity] = [:]
+    /// Whether a connection must give a token before anything else it
+    /// sends is done (`control.require_token`).
+    public var requiresToken = false
+    /// How long `app.run` waits on a feature to say its command is
+    /// done, unless the call says.
+    public var runPatience = Control.runPatience
+    /// The user's own token, kept beside the socket for `drift ctl`
+    /// and for whatever else the user runs: it is allowed everything.
+    public let userToken = Control.newToken()
+    /// Every command, by name: the engine's as the engine describes
+    /// them, and the shell's.
+    private var described: [String: Control.Described] = [:]
+
     /// Where it listens.
     public let path: String
 
@@ -489,6 +508,31 @@ public final class ControlServer {
             onClose: { connection in handing.server?.closed(connection) }
         )
         handing.server = self
+        for command in Control.shellCommands { described[command.name] = command }
+        if let engines = try? session.run(.commandsDescribe, JSONValue.object([:]), as: JSONValue.self) {
+            for one in engines["commands"]?.array ?? [] {
+                // The shell answers `commands.describe` itself, for both.
+                guard let command = Control.Described(one), described[command.name] == nil else { continue }
+                described[command.name] = command
+            }
+        }
+        tokens[userToken] = Control.Identity(name: "you", permissions: nil)
+        if !Control.keep(token: userToken, socket: path) {
+            DriftLog.problem("could not keep a token beside the socket: drift ctl has none to give", category: "control")
+        }
+    }
+
+    /// From now on, a connection that gives `token` is `identity`, and
+    /// is allowed what it is.
+    public func admit(token: String, as identity: Control.Identity) {
+        tokens[token] = identity
+    }
+
+    /// `token` is nobody's from now on. A connection that gave it
+    /// already goes on as it was, for as long as it lasts.
+    public func forget(token: String) {
+        guard token != userToken else { return }
+        tokens[token] = nil
     }
 
     deinit {
@@ -508,6 +552,8 @@ public final class ControlServer {
         socket = nil
         waiting = [:]
         subscriptions = [:]
+        identities = [:]
+        if Control.token(socket: path, environment: [:]) == userToken { unlink(Control.tokenPath(socket: path)) }
         features.closedAll()
     }
 
@@ -529,9 +575,92 @@ public final class ControlServer {
         case let .failure(refused):
             send(Control.refusal(refused.id, refused.why), to: connection)
         case let .success(request):
+            if let refusal = refusal(of: request.cmd, from: connection) {
+                return send(Control.refusal(request.id, refusal), to: connection)
+            }
             // Answered when the command is done, which may be later.
             if request.cmd == "app.run" { return runCommand(request, from: connection) }
             answer(request.id, run(request, from: connection), to: connection)
+        }
+    }
+
+    /// Why `connection` may not send `command`, if it may not: it has
+    /// given no token and one is required, or it is a feature whose
+    /// feature.toml does not allow it.
+    private func refusal(of command: String, from connection: ControlSocket.Connection) -> Control.Failure? {
+        if command == "connection.identify" { return nil }
+        guard let identity = identities[connection] else {
+            guard requiresToken else { return nil }
+            return Control.Failure(
+                "token_needed",
+                "drift is set to listen only to programs that give a token (control.require_token): "
+                    + "send connection.identify with the token in DRIFT_TOKEN, or in ctl.token beside the socket"
+            )
+        }
+        guard let allowed = identity.permissions else { return nil }
+        // One nobody has described is one nobody can have allowed: the
+        // engine's are all described, and the shell's (a test holds
+        // both), so this is a command there is not.
+        guard let described = described[command] else {
+            return Control.Failure("unknown_command", "there is no command named \"\(command)\"")
+        }
+        guard let needed = described.access, !allowed.contains(needed) else { return nil }
+        let has = identity.allowed.isEmpty ? "nothing" : identity.allowed.map(\.rawValue).joined(separator: ", ")
+        return Control.Failure(
+            "not_allowed",
+            "the feature \(identity.name) is not allowed \(command): it needs \"\(needed.rawValue)\", "
+                + "and the permissions in its feature.toml allow \(has)"
+        )
+    }
+
+    /// `connection` says who it is, by the token it was started with.
+    private func identify(_ args: JSONValue, _ connection: ControlSocket.Connection) -> Result<JSONValue, Control.Failure> {
+        guard let token = args["token"]?.string else {
+            return .failure(Control.Failure("bad_arguments", "which program this is: \"token\", from DRIFT_TOKEN"))
+        }
+        guard let identity = tokens[token] else {
+            return .failure(Control.Failure("bad_token", "that is no token drift gave: it gives a new one each time it starts a feature"))
+        }
+        identities[connection] = identity
+        return .success(.object([
+            "name": .string(identity.name), "permissions": .array(identity.allowed.map { .string($0.rawValue) }),
+        ]))
+    }
+
+    /// What `commands.describe` answers: every command, in order of
+    /// name, or the one `args["command"]` names.
+    private func describe(_ args: JSONValue) -> Result<JSONValue, Control.Failure> {
+        switch args["command"] {
+        case nil:
+            let all = described.values.sorted { $0.name < $1.name }.map(\.whole)
+            return .success(.object(["commands": .array(all)]))
+        case let .string(name):
+            guard let one = described[name] else {
+                return .failure(Control.Failure("unknown_command", "there is no command named \"\(name)\""))
+            }
+            return .success(.object(["commands": .array([one.whole])]))
+        default:
+            return .failure(Control.Failure("bad_arguments", "which command: \"command\", its name"))
+        }
+    }
+
+    /// Has the windows take in what the command `name`, sent with
+    /// `args`, may have changed in the engine: nothing, if it only
+    /// reads; the document it named; or everything.
+    private func changed(by name: String, _ args: JSONValue) {
+        switch described[name]?.changes ?? .everything {
+        case .nothing:
+            break
+        case .document:
+            if let doc = args["doc"]?.number.flatMap({ UInt64(exactly: $0) }) {
+                shell.engineAsked(.document(doc))
+            } else if let view = args["view"]?.number.flatMap({ UInt64(exactly: $0) }) {
+                shell.engineAsked(.view(view))
+            } else {
+                shell.engineAsked(.everything)
+            }
+        case .everything:
+            shell.engineAsked(.everything)
         }
     }
 
@@ -540,6 +669,7 @@ public final class ControlServer {
     /// feature's commands is told it will not be done.
     private func closed(_ connection: ControlSocket.Connection) {
         subscriptions[connection] = nil
+        identities[connection] = nil
         for (run, waiter) in waiting where waiter.asker == connection || waiter.feature == connection {
             waiting[run] = nil
             guard waiter.asker != connection else { continue }
@@ -563,10 +693,24 @@ public final class ControlServer {
         case let .bool(wanted): waits = wanted
         default: return answer(id, .failure(Control.Failure("bad_arguments", "\"wait\" is true or false")), to: connection)
         }
-        // A feature's: done when the feature says so.
+        let patience: TimeInterval
+        switch request.args["timeout"] {
+        case nil: patience = runPatience
+        case let .number(seconds) where seconds > 0: patience = seconds
+        default:
+            return answer(id, .failure(Control.Failure("bad_arguments", "\"timeout\" is a number of seconds, more than 0")), to: connection)
+        }
+        // A feature's: done when the feature says so, or when it has
+        // been waited on long enough.
         if let (run, feature) = tell(command) {
             if waits {
                 waiting[run] = Waiting(asker: connection, request: id, feature: feature)
+                let deliver = deliver
+                let handing = Handing()
+                handing.server = self
+                DispatchQueue.global().asyncAfter(deadline: .now() + patience) {
+                    deliver { handing.server?.waitedLongEnough(on: run, of: command, for: patience) }
+                }
             } else {
                 answer(id, .success(.object([:])), to: connection)
             }
@@ -589,6 +733,22 @@ public final class ControlServer {
         case .notNow:
             answer(id, .failure(Control.Failure("not_now", "\(command) has nothing to act on now")), to: connection)
         }
+    }
+
+    /// Run `run` of the feature's command `command` has been waited on
+    /// for `patience` seconds: if it is waited on still, whoever waits
+    /// is told it was not said to be done. The feature is not stopped,
+    /// and may say so yet, to nobody.
+    private func waitedLongEnough(on run: Int, of command: String, for patience: TimeInterval) {
+        guard let waiter = waiting[run] else { return }
+        waiting[run] = nil
+        let time = patience == patience.rounded() ? String(Int(patience)) : String(patience)
+        let why = Control.Failure(
+            "timed_out",
+            "\(command) was not said to be done in \(time) seconds: its feature has not sent command.done for run \(run). "
+                + "It may be running still; \"timeout\" waits longer, and \"wait\": false does not wait"
+        )
+        answer(waiter.request, .failure(why), to: waiter.asker)
     }
 
     /// A feature says a run of its command is done: whoever waits on
@@ -706,6 +866,10 @@ public final class ControlServer {
             return commandDone(args, from: connection)
         case "events.subscribe":
             return subscribe(args, for: connection)
+        case "connection.identify":
+            return identify(args, connection)
+        case "commands.describe":
+            return describe(args)
         case "panel.show":
             guard let panel = args["panel"]?.string else {
                 return .failure(Control.Failure("bad_arguments", "which panel: \"panel\""))
@@ -769,7 +933,7 @@ public final class ControlServer {
                 return .failure(Control.Failure("engine", "\(error)"))
             }
             // It may have changed what a window shows.
-            shell.engineAsked()
+            changed(by: request.cmd, args)
             return .success(result)
         }
     }

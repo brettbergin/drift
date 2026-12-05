@@ -411,15 +411,32 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refresh()
     }
 
-    /// The engine did something a program outside drift asked of it,
-    /// to any document or none: every view takes in what its document
-    /// holds now, without being moved, and the title, the tabs, and
-    /// the status line are brought up to date.
-    public func engineWasAskedFromOutside() {
-        for views in paneViews.values {
-            for view in views.values { view.documentChangedInAnotherView() }
+    /// The engine did something a program outside drift asked of it
+    /// that may have changed what is shown: the views of what it may
+    /// have changed take in what their documents hold now, without
+    /// being moved, and the title, the tabs, and the status line are
+    /// brought up to date. A window that shows none of it does
+    /// nothing: a program that asks a hundred things a second of one
+    /// document costs the other windows nothing.
+    public func engineWasAskedFromOutside(_ changed: Control.Changed = .everything) {
+        let only: DocumentID?
+        switch changed {
+        case .everything:
+            only = nil
+        case let .document(id):
+            guard tabs.contains(where: { $0.id == id }) else { return }
+            only = id
+        case let .view(asked):
+            // A view of one of this window's documents: a tab's own,
+            // or a split's.
+            let shown = paneViews.values.lazy.flatMap(\.values).first { $0.document.view == asked }?.document.id
+            guard let id = shown ?? tabs.first(where: { $0.document.view == asked })?.id else { return }
+            only = id
         }
-        for tab in tabs { tab.info = (try? tab.document.info()) ?? tab.info }
+        for views in paneViews.values {
+            for (id, view) in views where only == nil || id == only { view.documentChangedInAnotherView() }
+        }
+        for tab in tabs where only == nil || tab.id == only { tab.info = (try? tab.document.info()) ?? tab.info }
         refresh()
     }
 

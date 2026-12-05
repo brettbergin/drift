@@ -73,6 +73,16 @@ class FeatureTests(unittest.TestCase):
     def asked(self, cmd):
         return [request["args"] for request in self.drift.asked if request["cmd"] == cmd]
 
+    def test_it_gives_the_token_it_was_started_with(self):
+        os.environ["DRIFT_TOKEN"] = "a-token"
+        self.addCleanup(os.environ.pop, "DRIFT_TOKEN", None)
+        other = StandIn()
+        self.addCleanup(other.close)
+        connection = feature.Drift(other.path)
+        self.addCleanup(connection.socket.close)
+        self.assertEqual(other.asked[0]["cmd"], "connection.identify")
+        self.assertEqual(other.asked[0]["args"], {"token": "a-token"})
+
     def test_it_adds_a_command_and_a_panel(self):
         self.feature.register()
         registered = self.asked("feature.register")

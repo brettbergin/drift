@@ -357,6 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         if settings.controlSocket != before.controlSocket {
             useControlSocket()
         }
+        control?.requiresToken = settings.controlRequiresToken
     }
 
     // MARK: The control channel
@@ -384,11 +385,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 return inOrder.map { $0.described(front: $0 === front) }
             }
             shell.open = { [weak self] path in self?.openFromOutside(path) ?? false }
-            shell.engineAsked = { [weak self] in
-                for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside() }
+            shell.engineAsked = { [weak self] changed in
+                for editor in self?.editors ?? [] { editor.engineWasAskedFromOutside(changed) }
             }
             do {
                 let server = try ControlServer(path: Control.socketPath(), session: session, shell: shell)
+                server.requiresToken = settings.controlRequiresToken
                 server.features.onChange = { [weak self] in self?.featuresChanged() }
                 control = server
                 let menu = FeaturesMenu(server: server)
@@ -425,7 +427,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         guard !found.programs.isEmpty else { return }
         var environment = ProcessInfo.processInfo.environment
         if let toolFolders { environment["PATH"] = toolFolders.joined(separator: ":") }
-        let runner = FeatureRunner(programs: found.programs, socket: control.path, environment: environment)
+        // Each is given a token of its own, by which drift knows it
+        // when it connects, and what its feature.toml allows it.
+        let programs = found.programs.map { program -> FeatureProgram in
+            var known = program
+            let token = Control.newToken()
+            known.token = token
+            control.admit(token: token, as: Control.Identity(name: program.name, permissions: program.permissions))
+            return known
+        }
+        let runner = FeatureRunner(programs: programs, socket: control.path, environment: environment)
         runner.onFailure = { [weak self] name, why in
             MainActor.assumeIsolated { self?.featureDidNotStart(name, why) }
         }
