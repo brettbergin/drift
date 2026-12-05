@@ -28,7 +28,6 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -96,28 +95,6 @@ impl Shared {
 /// look after it.
 pub(crate) type KeptFiles = Arc<Mutex<Kept>>;
 
-/// How much of a file with no ending to its name is read to see
-/// whether it is a script, and of what language.
-const SCRIPT_START_BYTES: u64 = 512;
-
-/// How the file at `path` under `root` begins, if it begins as a
-/// script does, with `#!`: enough of it to tell its language by.
-fn script_start(root: &Path, path: &str, unsaved: &HashMap<String, String>) -> Option<String> {
-    let start = match unsaved.get(path) {
-        Some(text) => text.chars().take(SCRIPT_START_BYTES as usize).collect(),
-        None => {
-            let mut start = Vec::new();
-            fs::File::open(root.join(path))
-                .ok()?
-                .take(SCRIPT_START_BYTES)
-                .read_to_end(&mut start)
-                .ok()?;
-            String::from_utf8_lossy(&start).into_owned()
-        }
-    };
-    start.starts_with("#!").then_some(start)
-}
-
 /// A look through a folder, under way or over.
 pub(crate) struct Look {
     /// The folder's root, which the files' paths are from.
@@ -179,17 +156,11 @@ fn look(
     let wanted: Vec<(String, String)> = files
         .iter()
         .filter_map(|path| {
-            let named = languages
-                .packs()
-                .detect(Some(Path::new(path)), "")
-                .is_some();
-            let name = path.rsplit('/').next().unwrap_or(path);
-            let start = if named || name.trim_start_matches('.').contains('.') {
-                String::new()
-            } else {
-                script_start(root, path, unsaved)?
-            };
-            let language = readers.language(&languages, path, &start)?;
+            let language =
+                readers.language_of(&languages, path, || match unsaved.get(path.as_str()) {
+                    Some(text) => Some(text.clone()),
+                    None => drift_syntax::read_start(&root.join(path)),
+                })?;
             Some((path.clone(), language))
         })
         .collect();

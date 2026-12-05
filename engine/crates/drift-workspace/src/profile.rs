@@ -7,6 +7,12 @@
 //! what manages its packages, the interpreter or toolchain it asks for,
 //! the frameworks and tools it uses, and what it can run.
 //!
+//! A kind with no code here can be declared by a language pack: a
+//! [`Detector`] names the files that mark such a project and what it
+//! can run. Code stays for the kinds whose files need reading (the
+//! hard cases); a pack's detector of a kind the code already found in
+//! a folder adds nothing there.
+//!
 //! Nothing is run to find any of this out, and nothing is guessed that
 //! a file does not say. A file that cannot be read as what it is still
 //! names the kind.
@@ -75,6 +81,37 @@ const MARKERS: &[&str] = &[
     "go.mod",
     "Package.swift",
 ];
+
+/// A kind of project declared as data, by a language pack.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detector {
+    /// The kind it is: `cmake`.
+    pub kind: String,
+    /// File names, any one of which in a folder makes it a project of
+    /// this kind.
+    pub markers: Vec<String>,
+    /// What manages its packages, if the kind says.
+    pub manager: Option<String>,
+    /// Files whose first line that says anything is the interpreter or
+    /// toolchain it asks for, the first there first.
+    pub runtime: Vec<String>,
+    /// Folders that are its own environment, the first there first.
+    pub environment: Vec<String>,
+    /// What it can run.
+    pub tasks: Vec<DetectorTask>,
+}
+
+/// A task a [`Detector`] offers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DetectorTask {
+    /// What it is called.
+    pub name: String,
+    /// The command line, run in the project's folder.
+    pub command: String,
+    /// Files, one of which must be in the folder for it to be offered;
+    /// empty for always.
+    pub when: Vec<String>,
+}
 
 /// Folders that hold what a project depends on or builds, whose own
 /// project files are not projects of this workspace, whether or not an
@@ -691,11 +728,47 @@ fn docker(folder: &Path, path: &str) -> Option<Project> {
     Some(project)
 }
 
+// MARK: Declared by packs
+
+/// The project `detector` says the folder at `folder` is, if one of its
+/// markers is there.
+fn declared(folder: &Path, path: &str, detector: &Detector) -> Option<Project> {
+    if !detector.markers.iter().any(|name| exists(folder, name)) {
+        return None;
+    }
+    let mut project = bare(path, &detector.kind);
+    project.manager.clone_from(&detector.manager);
+    project.runtime = detector
+        .runtime
+        .iter()
+        .find_map(|name| first_line(folder, name));
+    project.environment = detector
+        .environment
+        .iter()
+        .find(|name| folder.join(name).is_dir())
+        .cloned();
+    project.tasks = detector
+        .tasks
+        .iter()
+        .filter(|offered| {
+            offered.when.is_empty() || offered.when.iter().any(|name| exists(folder, name))
+        })
+        .map(|offered| task(&offered.name, offered.command.clone()))
+        .collect();
+    Some(project)
+}
+
 /// Every kind of project the folder at `folder` is. `path` is where it
 /// is from the root, and `in_cargo_workspace` says a folder above it is
-/// a Cargo workspace.
-fn detect(folder: &Path, path: &str, in_cargo_workspace: bool) -> Vec<Project> {
-    [
+/// a Cargo workspace. The kinds code reads come first, then those
+/// `detectors` declare, in their order, less any the code found.
+fn detect(
+    folder: &Path,
+    path: &str,
+    in_cargo_workspace: bool,
+    detectors: &[Detector],
+) -> Vec<Project> {
+    let mut found: Vec<Project> = [
         python(folder, path),
         node(folder, path),
         rust(folder, path, in_cargo_workspace),
@@ -706,20 +779,37 @@ fn detect(folder: &Path, path: &str, in_cargo_workspace: bool) -> Vec<Project> {
     ]
     .into_iter()
     .flatten()
-    .collect()
+    .collect();
+    for detector in detectors {
+        if found.iter().any(|project| project.kind == detector.kind) {
+            continue;
+        }
+        found.extend(declared(folder, path, detector));
+    }
+    found
 }
 
 /// The profile of the folder at `root`, whose files, by path from it,
 /// are `files`.
-pub(crate) fn profile(root: &Path, files: &[String], indexing: bool) -> Profile {
-    let mut projects = detect(root, "", false);
+/// `detectors` are the kinds packs declare.
+pub(crate) fn profile(
+    root: &Path,
+    files: &[String],
+    indexing: bool,
+    detectors: &[Detector],
+) -> Profile {
+    let mut projects = detect(root, "", false, detectors);
     // The folders under the root that hold a project file of their own.
     let mut folders: BTreeSet<&str> = BTreeSet::new();
     for file in files {
         let Some((folder, name)) = file.rsplit_once('/') else {
             continue;
         };
-        if MARKERS.contains(&name) && !folder.split('/').any(|part| NOT_OURS.contains(&part)) {
+        let marks = MARKERS.contains(&name)
+            || detectors
+                .iter()
+                .any(|detector| detector.markers.iter().any(|marker| marker == name));
+        if marks && !folder.split('/').any(|part| NOT_OURS.contains(&part)) {
             folders.insert(folder);
             if folders.len() >= MOST_PROJECTS {
                 break;
@@ -733,7 +823,12 @@ pub(crate) fn profile(root: &Path, files: &[String], indexing: bool) -> Profile 
                 && above.workspace
                 && (above.path.is_empty() || folder.starts_with(&format!("{}/", above.path)))
         });
-        projects.extend(detect(&root.join(folder), folder, in_cargo_workspace));
+        projects.extend(detect(
+            &root.join(folder),
+            folder,
+            in_cargo_workspace,
+            detectors,
+        ));
     }
     Profile { projects, indexing }
 }
@@ -744,14 +839,27 @@ pub(crate) fn profile(root: &Path, files: &[String], indexing: bool) -> Profile 
 /// looked in (the shell gives the home folder, so that a stray Makefile
 /// there does not make a project of everything in it), and never takes
 /// the top of the disk. None for a file in no project.
+/// Only the kinds read in code count; [`project_root_with`] also counts
+/// those packs declare.
 #[must_use]
 pub fn project_root(path: &Path, stop: Option<&Path>) -> Option<PathBuf> {
+    project_root_with(path, stop, &[])
+}
+
+/// [`project_root`], where a folder that is a project of a kind one of
+/// `detectors` declares is a project too.
+#[must_use]
+pub fn project_root_with(
+    path: &Path,
+    stop: Option<&Path>,
+    detectors: &[Detector],
+) -> Option<PathBuf> {
     let mut folder = path.parent();
     while let Some(here) = folder {
         if Some(here) == stop || here.parent().is_none() {
             return None;
         }
-        if exists(here, ".git") || !detect(here, "", false).is_empty() {
+        if exists(here, ".git") || !detect(here, "", false, detectors).is_empty() {
             return Some(here.to_path_buf());
         }
         folder = here.parent();

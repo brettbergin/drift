@@ -5,6 +5,14 @@ __TITLE__", and a panel, "__TITLE__". The command adds an item to the
 panel, and so does saving a file (to look it over); choosing an item
 marks it done.
 
+It also shows each other thing a feature can add, small enough to
+read: the same items as a tree ("__TITLE__ by State") and as a table
+("__TITLE__ as a Table"); a form ("New in __TITLE__") whose button
+adds an item with the words typed into it; a status item at the end of
+drift's status line that says how many are left to do; a mark in the
+margin of the first line of a file that was saved, until its item is
+done; and two settings.
+
 Run it while drift is running, and stop it with Ctrl+C:
 
 ```
@@ -25,12 +33,22 @@ A key for its command goes in `~/.config/drift/keys.toml`:
 __NAME__.add = "cmd+ctrl+t"
 ```
 
+Its settings are declared in `feature.toml`, and changed in
+`~/.config/drift/config.toml`; the feature is told when you save it:
+
+```toml
+[features.__NAME__]
+item = "Task"
+mark_saved = false
+```
+
 - `__NAME__.py`: the feature. `Drift` is the connection; `Feature` is
   what it adds and what it does when it is used. Change `register` and
   `handle` into what you want.
 - `test___MODULE__.py`: its tests, against a stand-in for drift.
   `python3 -m unittest test___MODULE__.py`
-- `feature.toml`: what it is, and how drift runs it (`run`).
+- `feature.toml`: what it is, how drift runs it (`run`), and its
+  settings (`[settings]`).
 
 `docs/extending.md` in drift's repository lists what a feature can ask
 of drift and what drift tells it. `drift ctl <command>` asks the same

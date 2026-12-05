@@ -3,6 +3,8 @@ title = "Go"
 
 [detect]
 extensions = ["go"]
+# What a fence can call it.
+aliases = ["golang"]
 
 [comment]
 line = "//"

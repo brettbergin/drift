@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use drift_syntax::{Pack, Packs};
-use drift_workspace::{Kind, Workspace};
+use drift_workspace::{Detector, DetectorTask, Kind, Workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -173,8 +173,9 @@ fn workspace_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
 fn workspace_profile(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let WorkspaceArgs { workspace } = parse(args)?;
     let open = engine.workspace(workspace)?;
-    let profile = open.profile();
-    let languages = census(&open.files(), engine.languages.borrow().packs());
+    let packs = engine.languages.borrow();
+    let profile = open.profile_with(&detectors(packs.packs()));
+    let languages = census(open.root(), &open.files(), packs.packs());
     Ok(json!({
         "projects": profile.projects,
         "languages": languages,
@@ -182,24 +183,56 @@ fn workspace_profile(engine: &mut Engine, args: Value) -> Result<Value, CommandE
     }))
 }
 
+/// The kinds of project `packs` declare, in the order of the packs.
+pub(crate) fn detectors(packs: &Packs) -> Vec<Detector> {
+    packs
+        .all()
+        .iter()
+        .flat_map(|pack| &pack.projects)
+        .map(|kind| Detector {
+            kind: kind.kind.clone(),
+            markers: kind.markers.clone(),
+            manager: kind.manager.clone(),
+            runtime: kind.runtime.clone(),
+            environment: kind.environment.clone(),
+            tasks: kind
+                .tasks
+                .iter()
+                .map(|task| DetectorTask {
+                    name: task.name.clone(),
+                    command: task.command.clone(),
+                    when: task.when.clone(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// The most files that are counted by language. A share of the first
 /// two hundred thousand is share enough, and a folder is asked for its
 /// profile on the thread that types.
 const CENSUS_FILES: usize = 200_000;
 
-/// `files` counted by the language pack each one's name says it is:
-/// the most files first, then by name. A file no pack knows is not
-/// counted, and each share is of the files that are.
-fn census(files: &[String], packs: &Packs) -> Vec<Value> {
+/// `files`, which are paths from `root`, counted by the language pack
+/// each one's name says it is, or for a name with no extension how it
+/// begins (a script's `#!` line): the most files first, then by name.
+/// A file no pack knows is not counted, and each share is of the files
+/// that are.
+fn census(root: &Path, files: &[String], packs: &Packs) -> Vec<Value> {
     // What each name of a file has been found to be: names repeat.
     let mut known: HashMap<&str, Option<&Pack>> = HashMap::new();
     let mut counts: HashMap<&str, (&Pack, usize)> = HashMap::new();
     let mut counted = 0_usize;
     for file in files.iter().take(CENSUS_FILES) {
         let name = file.rsplit('/').next().unwrap_or(file);
-        let pack = *known
+        let pack = known
             .entry(name)
-            .or_insert_with(|| packs.detect(Some(Path::new(name)), ""));
+            .or_insert_with(|| packs.detect(Some(Path::new(name)), ""))
+            .or_else(|| {
+                packs.detect_file(Path::new(name), || {
+                    drift_syntax::read_start(&root.join(file))
+                })
+            });
         if let Some(pack) = pack {
             counts.entry(pack.name.as_str()).or_insert((pack, 0)).1 += 1;
             counted += 1;

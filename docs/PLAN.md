@@ -405,8 +405,9 @@ panel kinds, list and text.
   matcher, the detectors); the kernel's `workspace.*` commands wrap it,
   and `Workspace`, `ProjectProfile`, `FileTree`, `RecentItems`, and
   `TaskRun` in DriftCore are what the window is built from. The
-  detectors are code, one for each kind of project; packs do not
-  declare any yet.
+  detectors of kinds whose files need reading (Python, Node, Rust, Go,
+  Swift, Make, Docker) are code; a pack declares any other kind as
+  `[[project]]` (the C pack declares CMake), and docs/packs.md says how.
 
 ### 7.5 Global search (M5)
 
@@ -455,7 +456,8 @@ As built so far, the half that needs no server:
 - The index is in the kernel (`symbols.*`). Each file a pack can read
   is parsed with the pack's grammar and asked what it defines, as a
   document's outline is, on threads of its own; a file that has not
-  changed since it was last asked is not asked again, and what is open
+  changed since it was last asked is not asked again; one over 2 MB is
+  asked after the rest, and one over 16 MB not at all; and what is open
   and unsaved answers for its own file. Answers come from the last
   pass that finished, so a name is found a moment late and never half
   found.
@@ -734,8 +736,8 @@ As built so far, the engine's half:
   the text as it is now. Comparing starts when events are asked for
   (`git.poll`), which also says whether any is still going on.
 - **A changed line says what changed inside it.** In each run of a
-  hunk's changes, the lines gone and the lines come are paired in
-  order, and `within` marks the words of each pair that differ, in
+  hunk's changes, the lines gone and the lines come are paired by how
+  alike they are, and `within` marks the words of each pair that differ, in
   bytes of the line's text (`within` on each line `git.diff` gives).
   A line left over has no partner and nothing marked, nor has a pair
   with nothing in common: the whole line is the change.
@@ -1450,8 +1452,9 @@ Done, each with tests written first unless its commit says otherwise:
   document if that was all it had.
 
 Still owed:
-- **Detectors declared by packs.** Each kind of project is a detector
-  written in Rust; a pack cannot add one.
+- **A pack's kind of project is marker files and fixed tasks.** It
+  cannot read a manifest for a name, frameworks, or tools; those kinds
+  stay in Rust.
 - **One row at a time in the tree.** There is no selecting several
   rows to move or trash together, no Duplicate, no Reveal in Finder,
   and no undo of a rename or a move (the Trash's Put Back undoes a
@@ -1543,6 +1546,10 @@ Done, each with tests written first:
 - Out-of-date results, in the engine: `search.stale` names the files a
   search found matches in whose text is not what it searched any more:
   changed on disk, gone, or (open and unsaved) changed in the editor.
+  Apart from them (`unmatched_changed`), it names the files the search
+  found nothing in that have changed since: by length and time written
+  on disk, gone, or changed in the editor. It keeps eight bytes a file
+  searched to tell, and does not look for the pattern again.
 
 Still owed:
 - **A replace across files is undone only in the engine.** The search
@@ -1555,17 +1562,26 @@ Still owed:
   finds nothing until it is turned off and on again.
 - **A match across lines has edges.** On screen it is marked only if
   it starts less than 64 KB above what is shown. A folder's files are
-  searched as they are on disk, so in a file with Windows line endings
-  `\n` does not match (`\r\n` does); a document is searched with them
-  as `\n`.
+  searched as they are on disk, but a line's end in the pattern (`\n`,
+  or a line break pasted in) matches `\r\n` too; a replacement with a
+  line break in it puts in `\n` whatever the file has.
 - **Results go stale, and the panel does not say so.** The engine
   names the result files that have changed (`search.stale`), but the
-  panel does not ask it or offer to search again. A file the search
-  found nothing in and that matches now is not noticed. There is no
-  history of searches.
-- **A document over 64 MB is not searched by the find bar**, which
-  says so: finding copies the text out whole. The search of a folder
-  has no such limit.
+  panel does not ask it or offer to search again. The engine also names
+  the files the search found nothing in that have changed
+  (`unmatched_changed`), any of which may match now, but the panel does
+  not ask for them either. There is no history of searches.
+- **The find bar searches a document of any size** for a pattern on
+  one line: past 4 MB it looks through windows of whole lines, about
+  4 MB each, on up to eight threads, without copying the text out
+  whole (a 1.1 GB log: 110 to 150 ms a find on a 4-core Linux machine
+  in the cloud, not yet timed on this Mac). A pattern that may run
+  across lines (it has `\n` in it) is looked for past 4 MB in
+  overlapping windows of 8 MB, one after another on one thread (0.6
+  to 0.9 s a find in that log, there); a match of it longer than 4 MB
+  may be found shorter than it is. Only a regular expression with
+  `\A` or `\z` still copies the text out whole, so over 64 MB it is
+  still refused as too large, and the find bar says so.
 - **Not tried:** a real checkout of a gigabyte in the app (the search
   is measured on a made-up one, by itself), a cold disk, and a list
   of twenty thousand results, which is where a search stops.
@@ -1804,8 +1820,11 @@ Still owed by the editor's use of servers:
 - **Markdown is read a line at a time.** A paragraph's lines are not
   joined, a list is as it was written, there are no tables, and HTML
   is shown as it is but for a few entities.
-- **A fence whose language no pack is, is drawn plain**: clangd's
-  `cpp` among them, though the C pack would color most of it.
+- **A hover's fence goes by the shell's own list of short names**,
+  so clangd's `cpp` is still drawn plain there. The engine now knows
+  every name a pack answers to (`aliases` in a pack; `cpp` is C) and
+  says them in `syntax.languages` as `names`; `Markdown.pack(forFence:)`
+  has yet to use them in place of its list.
 - **The list of servers is as it was when it was opened**: it does
   not change while it is up.
 - **Only clangd and pyright have been looked at in the running app**,
@@ -1828,7 +1847,10 @@ Still owed by the half that needs no server:
   being read.** It asks again when you type, as the file finder does.
 - **The index is never measured.** `make bench` does not hold it to a
   limit, and nothing says how long a large folder takes.
-- **A file over 2 MB defines nothing**, as far as the index knows.
+- **A file over 16 MB defines nothing**, as far as the index knows.
+  One over 2 MB is asked after the rest, so that it does not hold
+  them up: what the smaller files define can be found while it is
+  read, and it keeps what it said before until it has been.
 
 **M8 - Git and worktrees.** Section 7.8.
 Exit: in scripted fixture repos, status, staging by hunk, commit, branch,
@@ -1947,6 +1969,68 @@ having kept the width it had before its window was laid out. It now
 follows its window, and was looked at again, mended. Staging from the
 view was not done there; tests do it.
 
+Done since, each with tests written first (the engine's seen to fail
+first; the shell's were written before what they test, which they
+could not be built without):
+
+- **Some lines of a hunk at a file's last line.** Where a line has no
+  line ending, leaving changes out could put lines after it on one
+  side of the patch. git did not refuse such a patch: it took it and
+  put the wrong text in the index (the line and the one after it run
+  together). A line that ends its file with no ending on one side of
+  the patch and not on the other is now written as a change of its
+  own, gone as it is on one side and come as it is on the other
+  (`FileDiff::patch_of_lines`). Six tests against git itself: staging,
+  unstaging, and discarding. With every change chosen the patch is
+  still the hunk's own, byte for byte.
+- **The lines of a changed run are paired by how alike they are**
+  (`pairs` in `diff.rs`): each pair is the two most alike of those not
+  yet paired, by the share of their bytes that is in words they have
+  in common; of pairs as alike as each other, the nearest in order,
+  then the earliest, so lines that are all alike pair in order as
+  before.
+- **The graph goes on across pages** (`graph_from`): `git.log` answers
+  with the commit each column is `waiting` for under its last commit,
+  and takes that back with the next page. A log drawn a page at a time
+  is the log drawn at once, wherever it is cut.
+- **The diff view is colored** as the file's language, with the
+  editor's highlighter (`EngineSession.syntaxRoles(of:like:)`): the
+  old side's lines are one text and the new side's another
+  (`DiffSheet.text(of:)`, `color`), and a line that did not change is
+  colored as the new side has it.
+- **Some lines of a hunk are staged, unstaged, or discarded from the
+  diff view** (`DiffSheet.lines`, `chosenLines`): chosen by a click, a
+  click with Shift, or a drag; or the right arrow goes into the hunk
+  at its first change, the arrows move a line at a time, Shift takes
+  every line passed, and the left arrow or Escape comes back out. The
+  buttons and Space and Delete then act on those lines ("Stage
+  Lines"). What a commit did, and a file git does not know, have no
+  lines to choose.
+- **The drawn log reads its next page** (200 commits) when its end
+  comes within 40 rows of what is in view, or its last commit is
+  chosen, until a page comes back short.
+- **Blame is read again** 0.4 seconds after the text of its file last
+  changed, and when the repository changes, in the view that is up:
+  the selection stays where it was. An answer about text that has
+  changed again since is dropped.
+- **A file in conflict is shown a place at a time** in the diff view
+  (`ConflictSheet`, from the engine's `git.conflicts`): our lines,
+  what was there before if the file says, and their lines. Each place
+  is settled by itself with Ours, Theirs, or Both (O, T, B), by the
+  engine (`git.resolve_region`), in the file on disk: one side asks
+  first, both does not, and the file is staged with the last place.
+  The key the engine gave a place is sent back with it, so a place
+  that has moved or changed since it was shown is refused, and the
+  file is shown again. A file open with unsaved text is saved first,
+  which is asked.
+- **A fetch, a pull, or a push says how far it has got** in the
+  status line, after what is running ("Fetching... Receiving objects
+  45%"), from the engine's `progress` events (`Git.Event.progress`),
+  and **is called off** by Stop Fetch, Pull, or Push (`git.stop`,
+  `Git.cancel`), which is on only while one runs or waits its turn.
+  One called off says so in a line ("Fetch called off"), with no
+  alert.
+
 Done since, each with tests written first; not yet looked at in the
 running app:
 - A file with unsaved text has a change staged or discarded once it is
@@ -1972,29 +2056,47 @@ running app:
 - A window on a folder inside a repository, or on a worktree, watches
   the repository's own files too, so a commit made in a terminal shows
   without the window coming to the front.
+- What the index holds of an open file is fetched from git only when
+  the index has changed since it was last fetched. The engine
+  (`git.track`) keeps what it fetched of each file with how git's
+  index file stood just before (its size, when it was written, and
+  which file it is on the disk; git writes a new one each time), and
+  answers from that while the index file stands the same. Staging or
+  committing, in drift or in a terminal, writes a new index, so the
+  next track fetches again. At most 256 files are kept at once. Where
+  the index cannot be found (git told to keep it elsewhere), every
+  track fetches, as before. Finding the repository is still asked of
+  git each time.
 
 Still owed by the editor's use of git:
-- **The diff view has no syntax color**, and is a window beside the
-  editor's, not a tab. What is staged is unstaged a hunk at a time
-  from it, not a run of lines within a hunk, and nothing there takes
-  some lines of a hunk.
+- **The diff view is a window beside the editor's**, not a tab. Each
+  side of the changes is colored as a text of its own, the lines the
+  view shows and no others, so a line inside something that starts
+  above its hunk (a long string, a comment) may be colored as code.
+- **Our lines and theirs of a place in conflict are not colored** as
+  the file's language, a place cannot be settled with some lines of
+  each side, and nothing in the view takes what both sides started
+  from, though the engine can (`take: base`). The view shows the file
+  as it is on disk, not text typed since.
+- **Tags and submodules have nothing in a window**: no command lists,
+  makes, deletes, or pushes a tag, or lists or updates submodules, and
+  `Git` (DriftCore) has no calls for them. The engine has both.
 - **Staging from text not yet saved saves it**: there is no staging
   of the text in the window while the file on disk is left as it was,
   which would need the engine to stage text git has not got.
-- **The drawn log is its first 200 commits**, and reads no more as it
-  is scrolled; nothing is found in it by typing.
-- **Blame is a window of its own**, not a gutter in the editor, and is
-  of the text as it was when it was asked for: it is not read again
-  as the text changes.
+- **Nothing is found in the drawn log by typing.** A page that does
+  not fill its view is not followed by the next until the last commit
+  is chosen; and a log whose branches move while it is being read a
+  page at a time (`--skip`) may show a commit twice or miss one until
+  it is shown again.
+- **Blame is a window of its own**, not a gutter in the editor, which
+  section 7.8 does not ask for.
 
 Still owed by the engine's half:
-- **The lines of a changed run are paired by order**, the first gone
-  with the first come, not by how alike they are: where lines were
-  moved as well as changed, a pair may have little in common and be
-  marked all over.
-- **What the index holds of a file is fetched again for every open
-  file** each time a window asks how the repository stands, changed
-  or not.
+- **Lines of a changed run are paired by likeness only up to 1024
+  pairs compared** (32 lines gone and 32 come): a longer run is paired
+  in order. Any two lines with a word in common may be paired, however
+  little that is.
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
@@ -2005,14 +2107,11 @@ Still owed by the engine's half:
   that each reads back as made, with the patches written from it. The
   randomness is seeded and learns nothing from what it covers, which
   is less than the fuzzing section 10 asks for.
-- **Some lines of a hunk at a file's last line**, where that line has
-  no line ending, may make a patch git refuses.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is not there.
-- **The editor does not yet use** progress, `git.cancel`, conflict
-  blocks, tags, or submodules: the engine has them (section 7.8) and
-  the shell has only their command names.
+- **The editor does not yet use** tags or submodules: the engine has
+  them (section 7.8) and the shell has only their command names.
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.
@@ -2061,8 +2160,6 @@ Done since, in the engine:
   MB): the first look, 4 s; a look after it, with nothing changed or
   with one file changed, 1.2 s. Before, each took 4.1 s; now the
   first takes about 1.0 s and one after it about 0.2 s.
-- **A script with no ending to its name is read**, by what its first
-  line says runs it.
 - **The SARIF is held to the SARIF 2.1.0 schema**, vendored as OASIS
   publishes it. No JSON Schema library was taken on: the schema uses
   a dozen words, and the test checks each itself and refuses a schema
@@ -2104,6 +2201,8 @@ Still owed by the engine's half:
 - **A fix that checks a value is not seen**: there is no value
   tracking and no catalog of sanitizers, which the plan has as
   "later". The fixed fixture apps take the call away.
+- **Only a script with no extension is read by its `#!` line.** A
+  script named `deploy.cgi`, whose extension no pack knows, is not.
 
 **M10 - Open the extension API.**
 `make feature` scaffolder and `docs/extending.md` are finished; the
@@ -2207,15 +2306,66 @@ Done since, each with tests written first:
   answer on handing over. `make feature`'s feature says when it is
   done.
 
+- **Trees, tables, and forms are panel kinds** (`Features.Kind`,
+  `FeatureList`, `FeatureListView`). A tree's items have `children`
+  and may say they are `open`; a person opens and closes rows with
+  the arrows or a click, and that outlasts the feature setting the
+  tree again. A table has `columns` and `rows` of `cells`. A form has
+  `fields` (text, check, choice) drawn as the system's own controls
+  and a button; pressing it sends the feature `panel.submitted` with
+  what each field holds, and what a person typed outlasts the feature
+  setting the form again.
+- **A status item** (`status.set`): a few words of a feature's at the
+  end of every window's status line, gone when it says nothing or
+  goes.
+- **Marks** (`marks.set`, and the engine's `marks.set` and
+  `marks.list` in `drift-kernel/src/marks.rs`): a coloured dot in the
+  margin of a line, with a note the pointer is told. Each is a
+  tracked range over its line's text (layer 3), so it follows edits
+  and undo; a window asks where they are after each change, and only
+  while some feature has marks. They are a feature's by its name, and
+  go when it goes.
+- **Settings**: `[settings]` in a feature's `feature.toml` declares
+  them with defaults, `[features.<id>]` in config.toml gives a
+  person's values, and `FeatureSettings.resolve` lays one over the
+  other, leaving out and reporting what is not the default's kind or
+  not declared. The feature is told them in the answer to
+  `feature.register` and by `settings.changed` when they change.
+- **The features folder is read again when it changes**
+  (`FeatureFolder.watch`, `FeatureRunner.update`): a feature put in
+  is started, one taken out is stopped, one run another way is run
+  that way, and one that is as it was is left running.
+- **A feature's command is listed with its key** in `app.commands`,
+  when keys.toml gives it one.
+- **`make feature`'s feature shows each**: its items as a tree and a
+  table, a form that adds one, a status item that counts what is
+  left, a mark on a saved file until its item is done, and two
+  settings.
+
 Still owed:
-- **The features folder is read once**, when drift starts listening:
-  a feature put there later waits for the next drift, and one taken
-  away goes on running until drift quits.
-- **Panels are lists and text.** Tree, table, diff, graph, and form
-  are not kinds. A feature cannot draw in the editor: no marks, no
-  highlights of its own, no text between lines, no status item.
+- **Diff and graph are not panel kinds.** A table's columns cannot be
+  sorted or sized by a person; a form has text, checks, and choices
+  and no other field.
+- **A feature draws marks in the editor and nothing else**: no
+  highlights of its own, no text between lines. A mark cannot be
+  clicked, and neither can a status item. A line two features marked
+  shows one dot; a line that is a step of the open flow path shows
+  that and not a feature's mark.
+- **Marks are asked for after every change** to a window while any
+  feature has marks: one engine command for each pane. The engine now
+  says when nothing moved (an edit's answer carries the marks'
+  revision as `marks`, and `marks.list` takes `since`), but the window
+  does not use it yet. It has not been timed with thousands of marks.
+- **A file read again from disk keeps its marks** in the engine, each
+  on its text or its line, but the window is not asked to draw them
+  again and the feature is not told that some moved or went.
 - **A feature cannot give its command a default key**, only
-  `keys.toml` can; and a feature has no settings.
+  `keys.toml` can.
+- **A feature drift does not start declares no settings drift can
+  read**: it is told what `[features.<id>]` holds, unchecked.
+- **The features folder is watched with everything under it**: a
+  feature that writes files in its own folder has the folder read
+  again each time, which changes nothing but is work.
 - **A feature is told four things besides its own commands and
   panels**: that a document was opened, saved, or closed, and where
   the caret came to rest. Not that text was typed, the selection

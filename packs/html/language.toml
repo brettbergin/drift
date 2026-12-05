@@ -3,6 +3,8 @@ title = "HTML"
 
 [detect]
 extensions = ["html", "htm", "xhtml"]
+# What a fence can call it.
+aliases = ["html5"]
 first_line = ["<!DOCTYPE html", "<!doctype html", "<html"]
 
 [comment]

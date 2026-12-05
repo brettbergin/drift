@@ -875,7 +875,8 @@ impl Engine {
             return open.to_path_buf();
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        drift_workspace::project_root(path, home.as_deref())
+        let detectors = crate::workspace::detectors(self.languages.borrow().packs());
+        drift_workspace::project_root_with(path, home.as_deref(), &detectors)
             .or_else(|| path.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from("/"))
     }
