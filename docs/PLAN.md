@@ -1542,6 +1542,28 @@ Push were not tried (this repository had no remote then), nor anything
 that stashes, switches, deletes, or makes a worktree here; tests do
 all of those in repositories of their own.
 
+Done since, each with tests written first; not yet looked at in the
+running app:
+- A remote's branch is told from the remote's own name. The engine
+  says which configured remote each of a remote's branches is on (the
+  longest whose name and a `/` start it), so Switch Branch on
+  `team/origin/idea` checks out `idea`, not `origin/idea`.
+- A commit's message can have more than one line. In the changes
+  panel Option-Return starts the next line and the field grows to
+  show up to eight; Return still commits, and git gets the message as
+  typed, its body under its first line. The down arrow goes down the
+  lines, and from the last into the list.
+- The tree marks what has changed: a dot at the end of each row git
+  says is new (green), changed (blue), or going (red), in the look's
+  change colours. A folder has one if anything in it has changed, as
+  that has if it is all one way, and blue if not; a file that is gone
+  has no row, so its folders say so. Which mark a row has is decided
+  in DriftCore (`TreeMarks`).
+- While a fetch, a pull, or a push runs the status line says so
+  ("Fetching...", "Pulling...", "Pushing main..."), before anything
+  else said there, until it is done or refused. Typing does not take
+  it away.
+
 Still owed by the editor's use of git:
 - **There is no view of a file's changes**, and what is staged cannot
   be unstaged a change at a time: both are in the engine.
@@ -1561,13 +1583,6 @@ Still owed by the editor's use of git:
   from a window, though the engine can do both.
 - **A stash is made with git's own words for it**, and a list of
   stashes does not say what each holds.
-- **Nothing is said while a fetch, a pull, or a push runs**: the
-  status line says when it is done.
-- **A remote's branch is told from its name**: what follows the first
-  `/` is taken as the branch, which is wrong for a remote whose own
-  name has a `/` in it.
-- **A commit's message is one line.**
-- **The tree does not show which files have changed.**
 - **Nothing turns git off**: there is no setting for it.
 - **A window on a folder inside a repository does not see a commit
   made in a terminal** until it comes to the front: the folder it
