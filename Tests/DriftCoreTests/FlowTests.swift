@@ -57,7 +57,7 @@ struct FlowTests {
         #expect(path.hops[0].from == "search")
         #expect(path.hops[0].toFile == "store/db.py")
         #expect(path.hops[0].toAt.start == TextPosition(line: 0, column: 4))
-        #expect(path.hops[0].resolved == Flow.Resolved(how: "name", candidates: 1, sameFile: false))
+        #expect(path.hops[0].resolved == Flow.Resolved(how: "import", candidates: 1, sameFile: nil))
     }
 
     @Test("The top of a file and a function with no name are told apart")
