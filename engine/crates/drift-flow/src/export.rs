@@ -50,15 +50,16 @@ fn worked_out(hop: &Hop) -> String {
             same_file: false,
         } => format!("By name: one of {candidates} functions of that name."),
         Resolved::Import { candidates: 1 } => {
-            "By what this file imports: the function of that name in the module it names."
-                .to_string()
+            "By import: the function of that name in the file it is imported from.".to_string()
         }
         Resolved::Import { candidates } => format!(
-            "By what this file imports: one of {candidates} functions of that name in the module \
-             it names."
+            "By import: one of {candidates} functions of that name in the file it is imported from."
         ),
-        Resolved::Server => "By the language server: it says this is what is called.".to_string(),
         Resolved::Written => "Written inside it.".to_string(),
+        Resolved::Server { candidates: 1 } => "By the language server.".to_string(),
+        Resolved::Server { candidates } => {
+            format!("By the language server: one of {candidates} it says the call may reach.")
+        }
     }
 }
 

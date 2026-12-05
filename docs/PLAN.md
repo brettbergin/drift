@@ -591,7 +591,8 @@ it):
 - **A catalog is a pack's `flow.toml`**: what a function and a call
   are in the language, as tree-sitter queries, and its sources and
   sinks, each found by a query, by names of things whose calls are its
-  places (`*.execute`), or both. Python and JavaScript have one;
+  places (`*.execute`), or both. Python, JavaScript, Go, Rust, and
+  Bash have one;
   TypeScript and TSX inherit JavaScript's, and languages that share a
   catalog are a family, whose functions call each other.
 - **A folder's own rules are `.drift/flow.toml`**, read over the
@@ -603,19 +604,19 @@ it):
   what is written wholly before the data is there is not reached. A
   path goes back up before it goes down, never after, and by default
   once.
-- **An edge is resolved three ways, the surest first.** A language
-  server that is running for the folder and knows call hierarchies is
-  asked what each function calls, between one `flow.poll` and the
-  next, and a call it places is to where it says. Failing that, a
-  call of what the calling file imports is to the function the import
-  names: a catalog says what a file imports and hands out, as
-  queries, and how a module's name finds its file. Failing that, by
-  name, from the functions the catalogs' own queries find, not from
-  the symbol index: a function of the name in the calling file is the
-  one meant, and else each one there is, the hop saying "one of 3".
-  More than four of a name and the call is not followed. Each hop
-  carries how it was resolved and a trust from 0 to 1; a path's is
-  its hops' multiplied.
+- **An edge is resolved by a language server, by import, or by
+  name.** A call a server answered for (`flow.start` with `calls`, from
+  `lsp.call_hierarchy`) reaches only what it named, trusted 0.95. A
+  name a file imports, from a file in the folder, reaches only the
+  function of that name there, trusted 0.9; one imported from outside
+  the folder reaches nothing. Python and JavaScript catalogs say what
+  an import is (`imports` in `flow.toml`). Every other edge is
+  resolved by name, from the functions the catalogs' own queries
+  find, not from the symbol index: a function of the name
+  in the calling file is the one meant, and failing that each one
+  there is, the hop saying "one of 3". More than four of a name and
+  the call is not followed. Each hop carries how it was resolved and a
+  trust from 0 to 1; a path's is its hops' multiplied.
 - **What a look finds in a file is kept** for the look after it, by
   the file's text, and files are read several at a time: a look with
   nothing changed parses nothing. A script with no ending to its name
@@ -747,6 +748,38 @@ As built so far, the engine's half:
   to a commit's first parent, another parent takes the line already
   waiting for it or a free column, and lines waiting for the same
   commit meet at it.
+- **A fetch, a pull, or a push says how far it has got and can be
+  called off.** git is run with `--progress` and the lines of its
+  meter (`Receiving objects:  45% (9/20)`) are the one thing it writes
+  for people that is read; everything else it says is passed on.
+  They are `progress` events in `git.poll`, at most one a phase every
+  100 ms and always the last of each, before the answer. `git.cancel`
+  calls off a request that is running or waiting its turn: git runs in
+  a process group of its own, is asked to stop, and after two seconds
+  told, so it leaves no lock behind, and the answer is `cancelled`.
+- **A conflict is settled a block at a time** (`git.conflicts`,
+  `git.resolve_region`): the blocks git marked in the file, with our
+  side, the base when the style shows it, and theirs, read as bytes at
+  the marker size the file's attributes give. Taking ours, theirs,
+  both, or the base rewrites that block and nothing else, and the
+  file is staged when no block is left. Taking one side asks first;
+  taking both does not, since no line is lost. Each block has a key,
+  made from its bytes and the line it starts on, and
+  `git.resolve_region` is given it with the block's number: if the file
+  has changed so that the number names another block, or the block is
+  not what it was, nothing is done or asked and the answer says to
+  read the conflicts again. A block that is not
+  closed or is out of order is no block.
+- **Tags** (`git.tags`, `git.tag_create`, `git.tag_delete`,
+  `git.tag_push`): a tag is annotated when it has a message, deleting
+  one asks first and names its commit, and a tag is pushed alone to
+  the remote the branch follows, else `origin`.
+- **Submodules** (`git.submodules`, `git.submodule_update`): each with
+  its URL, the commit recorded, the one checked out, and whether it is
+  not set up, up to date, moved, or changed; status says which entries
+  are submodules and how. Updating one that moved or has changes asks
+  first, and goes on the line to the remote, since it may clone.
+  drift never changes what a person allows git to clone from.
 
 As built so far, in the editor:
 
@@ -1201,8 +1234,20 @@ Still owed before M1 is finished:
   method that asks where its text is drawn is told where that text
   starts, not where the caret has got to, which is where it hangs its
   candidates.
-- **Large files:** a load reads the whole file into memory (0.6 s for
-  1 GB), and the window is not up until it has.
+- **Large files:** a load of plain UTF-8 (no byte order mark, no
+  carriage returns) no longer reads the whole file into one piece: up to
+  eight threads each read their own part a megabyte at a time, with
+  positioned reads, and check and build it into the rope as they go. On
+  a 4-core Linux machine in the cloud a 1 GB file went from 2.3 s to
+  about 0.4 s at best, and the file is in memory once, not twice; not
+  yet measured on this Mac, where it was 0.6 s. `make bench` holds it to
+  600 ms (`drift-buffer --example load-budget`). A file with CR LF
+  endings, a byte order mark, or bytes that are not UTF-8 still takes the
+  old way. For the window: `file::Loading` loads on a thread of its own,
+  says how many bytes it has read, can be cancelled, and is asked whether
+  it is done or waited on; `file::peek` gives the file's first lines to
+  show meanwhile. Still owed: using them, so the window is up before the
+  load is done (the kernel's `doc.open` and the Swift side).
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
@@ -1250,7 +1295,7 @@ Done, each with tests written first:
   Markdown, a script in HTML) are colored in place.
 - Detection by file name, extension, `#!` line, modeline, and first
   line; View > Set Language... overrides it for a document.
-- Colors from the Ghostty theme, nineteen roles, any of them changed in
+- Colors from the Ghostty theme, twenty roles, any of them changed in
   `~/.config/drift/theme.toml` ([theme.md](theme.md)). Text no pack
   knows gets strings, numbers, comments, and brackets.
 - Parsing that does not hold up typing (section 7.3).
@@ -1292,17 +1337,24 @@ Done, each with tests written first:
   the parameter's color whatever the name looks like (`MAX_SIZE` as a
   parameter is not a constant), and the same name outside is not.
   Python, JavaScript, TypeScript, TSX, and Rust have one; Python's and
-  Rust's are drift's own, their grammars having none. A parameter is
-  painted as a variable, as a language server's are. Only what is in
+  Rust's are drift's own, their grammars having none. Only what is in
   some scope, within 16 KB above what is on screen, is looked at.
+- A parameter has a role of its own, the twentieth: what a pack
+  captures as `variable.parameter` and what a language server calls a
+  `parameter` are it (one a server says is not to be changed is still
+  a constant). It is a variable's color, slanted: in the font's italic
+  if it has one, and otherwise in the font leaned over, each character
+  as wide as it was. `theme.toml` gives it a color of its own under
+  `[syntax]`, and says which roles slant under `[italic]`. The packs'
+  snapshots changed where a parameter is declared or used, and
+  nowhere else; each was read.
 
 Still owed:
 - **Folds are kept only as the outermost ones.** Folds inside a fold
   are not in the session, so unfolding one that came back shows what
   is in it unfolded. A file read again from disk comes back unfolded.
-- **A parameter has no role of its own**, so a theme cannot color one
-  apart from any other variable; locals show only where a name's
-  spelling would have made it something else.
+- **Code in a hover or a completion's notes is colored but not
+  slanted**: a parameter there looks like any other variable.
 - **Not tried:** a grammar that needs a C++ scanner (none of the
   seventeen does), and the grammars on Linux, where CI builds them.
 
@@ -1364,12 +1416,55 @@ Done, each with tests written first unless its commit says otherwise:
   start to first output of `echo hi` through zsh, median of 15: 25 ms
   through a login shell and 3 ms now with this machine's own startup
   files; 513 ms and 3 ms with a `.zprofile` that takes half a second.
+- The tree does things to files. A right click on a row offers New
+  File, New Folder, Rename..., and Move to Trash, and below the rows
+  the first two for the folder itself; with the keyboard in the tree
+  F2 renames and Cmd+Delete moves to the Trash, and Return still
+  opens ([keys.md](keys.md)). The four are commands as well
+  (`tree.*`), with no keys of their own, acting on the tree's
+  selection, which is the file being looked at. A new file or folder
+  is made as `untitled` and its name asked in a field over its row;
+  named, a file opens. A row dragged onto a folder moves into it (onto
+  a file, into that file's folder; below the rows, into the folder
+  itself), a file dragged in from Finder is copied in, and a row
+  dragged out of drift is offered as a copy only, so that a file never
+  leaves its folder by being dropped somewhere.
+- What that may not do is `TreeFiles`'s to say (DriftCore), for paths
+  from the folder's root: a name is something, with no slash, and not
+  `.` or `..`; nothing is made, moved, or renamed outside the folder,
+  not through a link in it that leads out either; a folder does not
+  go into itself; and nothing that is there is written over. That last
+  is a question: asked, and answered yes, what was in the way goes to
+  the Trash first. Move to Trash asks first and goes through the
+  Trash; nothing is removed any other way. A file open with changes
+  not saved is never replaced: the window says to save or close it.
+- A document follows its file. The shell moves the file and tells
+  the engine (`doc.moved`, a file or a folder): every document open on
+  it, or in it, is the same document at the new path, with its unsaved
+  text, its undo history, and its cursors; nothing is read or
+  written. It is another document to its language server (closed as
+  one, opened as the other) and another language if its new name says
+  so, and its tab says the new name in every window that has it. A
+  trashed file's tab closes unless it has changes not saved, in which
+  case it stays, with its text; the window stays, on an empty
+  document if that was all it had.
 
 Still owed:
 - **Detectors declared by packs.** Each kind of project is a detector
   written in Rust; a pack cannot add one.
-- **The tree only opens files.** No new file, rename, move, or delete
-  from it, and nothing can be dragged into or out of it.
+- **One row at a time in the tree.** There is no selecting several
+  rows to move or trash together, no Duplicate, no Reveal in Finder,
+  and no undo of a rename or a move (the Trash's Put Back undoes a
+  trashing). Go > Back passes over a place in a file renamed since,
+  and Open Recent forgets a file that was renamed.
+- **The tree's menu and its drags were not tried by hand.** The
+  running app could not be sent a right click or a drag (nothing here
+  has permission to send it input), so the menu was never seen open,
+  and no row was dragged with a mouse, to a folder, from Finder, or
+  out to it. Tests bring the menu up by asking the tree for it and
+  hand a drop its paths. Seen in the app, through the commands: the
+  name field over its row for Rename File... and for New File in
+  Folder, the new file on disk, and the question before the Trash.
 - **A tab cannot be dragged out to a window of its own**, onto the
   desktop; only to a window that is there.
 - **A task is not a terminal.** It is typed to a line at a time, with
@@ -1493,6 +1588,11 @@ section 7.9 says how each is built:
   request.
 - The preview's budget in `make bench`.
 - The spike's code is gone: its extension, its probe, its scripts.
+- Open in Full Window looks for a window already on the file's folder
+  (any window of the IDE whose folder holds the file, as a file from
+  Finder does): the file becomes a tab of that window, with what was
+  typed and not saved, and the Quick Edit window closes. With no such
+  window it becomes the project's window itself, as before.
 
 Checked with a debug build registered on this Mac and unregistered
 after (`qlmanage -p`, which is macOS's own Quick Look, with the app
@@ -1521,8 +1621,6 @@ Still owed:
 - **A preview asked for in the same second its app starts failed
   once**: macOS was still taking the app in and killed the plug-in.
   The next preview was fine.
-- **Open in Full Window does not look for a window already on the
-  project**: there are then two.
 - **`.ts` files and files with no extension are not previewed**, by
   the choices in section 7.9, which are yours to change.
 - **A second copy of the packs and grammars** rides in the
@@ -1897,8 +1995,6 @@ Still owed by the engine's half:
 - **What the index holds of a file is fetched again for every open
   file** each time a window asks how the repository stands, changed
   or not.
-- **A fetch, a pull, or a push cannot be called off**, and says
-  nothing of how far it has got.
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
@@ -1909,12 +2005,14 @@ Still owed by the engine's half:
   that each reads back as made, with the patches written from it. The
   randomness is seeded and learns nothing from what it covers, which
   is less than the fuzzing section 10 asks for.
-- **A conflict can only be settled whole**, one side or the other.
 - **Some lines of a hunk at a file's last line**, where that line has
   no line ending, may make a patch git refuses.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
-- **Submodules, tags, and a stash of some files only** are not there.
+- **A stash of some files only** is not there.
+- **The editor does not yet use** progress, `git.cancel`, conflict
+  blocks, tags, or submodules: the engine has them (section 7.8) and
+  the shell has only their command names.
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.
@@ -1957,13 +2055,6 @@ Done since, in the editor:
   that is not what was found before.
 
 Done since, in the engine:
-- **A language server is asked who calls whom**, before imports and
-  names, where one is running for the folder and knows call
-  hierarchies. Tested against the scripted server.
-- **Imports are read**, for Python, JavaScript, TypeScript, and TSX,
-  and a call of what a file imports is to the function the import
-  names. Two fixture apps in which several functions share a name and
-  only the imports say which is called, every path listed.
 - **Files are read several at a time, and a file that has not changed
   is not read again.** `make bench` holds a look to limits over
   twelve thousand made-up files (9,000 Python, 3,000 JavaScript, 47
@@ -1991,23 +2082,25 @@ Still owed by the editor's use of flow:
   file of many thousand lines.
 
 Still owed by the engine's half:
-- **A server is asked about every function that makes a call**, up to
-  two thousand, not only those a path could go through; it is asked
-  what a function calls and never who calls it; and one that is not
-  running is not started. It has been tried against the scripted
-  server only, not a real one.
-- **An import that does not name a file of the folder falls back to
-  the name**: `export ... from`, a class imported and then called on,
-  a module found through `sys.path` or a bundler's aliases. So
-  `subprocess.run` is still a call to a `run` of the folder's, if
-  there is one.
+- **The engine does not ask a language server itself.** A look takes
+  what a server said calls reach (`flow.start` with `calls`), and the
+  shell has to gather it with `lsp.call_hierarchy` first; nothing in
+  the editor does yet, and no bound or timeout is on the asking.
+- **Imports are read for Python and JavaScript only**, for the whole
+  file: a local function of an imported name does not hide the
+  import, a method of an imported class is still matched by name, and
+  TypeScript's `import x = require()` and re-exports are not read.
 - **Calls are found by the catalog's own queries, not from the symbol
   index**, which keeps what files define and not what they call. So
   a folder is parsed once for the index and again for a look.
 - **Every file is still read from disk for every look**, to see
   whether its text has changed; what is kept goes when the folder is
   closed; and the bench's folder is made up, and warm.
-- **Only Python, JavaScript, TypeScript, and TSX have catalogs.**
+- **Go, Rust, and Bash have catalogs of calls only.** In Go a gin
+  call with a key that is not a literal is read as SQL; Rust's
+  extractors are sources by type, but `query!` macros are not sinks;
+  in Bash a function's own `$1` is a source too. A Rust path
+  (`db::run`) is matched by its last name.
 - **A fix that checks a value is not seen**: there is no value
   tracking and no catalog of sanitizers, which the plan has as
   "later". The fixed fixture apps take the call away.

@@ -49,12 +49,12 @@ public enum Flow {
         case encloses
     }
 
-    /// How a hop was worked out: by a language `server`, which said
-    /// what is called; by what the calling file imports (`import`: the
-    /// function called is one of `candidates` of that name in the
-    /// module it names); by `name` (one of `candidates` of that name,
-    /// all in the calling file if `sameFile`); or as `written` (one
-    /// function is inside another).
+    /// How a hop was worked out: by `name` (the function called is one
+    /// of `candidates` of that name, all in the calling file if
+    /// `sameFile`), by `import` (one of `candidates` of the name in the
+    /// file it is imported from), by `server` (one of `candidates` a
+    /// language server named), or as `written` (one function is inside
+    /// another).
     public struct Resolved: Decodable, Equatable, Sendable {
         public var how: String
         public var candidates: Int?
@@ -141,27 +141,25 @@ extension Flow.Hop {
 
     /// How it was worked out, in a few words.
     public var workedOut: String {
-        let candidates = resolved.candidates ?? 1
-        switch resolved.how {
-        case "written":
-            return "written inside it"
-        case "server":
-            return "by the language server"
-        case "import":
-            return candidates == 1
-                ? "by what this file imports"
-                : "by what this file imports: one of \(candidates) functions of that name there"
-        case "name":
-            let here = resolved.sameFile == true
-            switch (candidates, here) {
-            case (1, true): return "by name: the function of that name in this file"
-            case (1, false): return "by name: the only function of that name"
-            case let (many, true): return "by name: one of \(many) functions of that name in this file"
-            case let (many, false): return "by name: one of \(many) functions of that name"
-            }
-        default:
-            // A way this does not know yet, said as it came.
-            return "by \(resolved.how)"
+        if resolved.how == "import" {
+            let many = resolved.candidates ?? 1
+            return many == 1
+                ? "by import: the function of that name in the file it is imported from"
+                : "by import: one of \(many) functions of that name in the file it is imported from"
+        }
+        if resolved.how == "server" {
+            let many = resolved.candidates ?? 1
+            return many == 1
+                ? "by the language server: the function it says is called"
+                : "by the language server: one of \(many) functions it says may be called"
+        }
+        guard resolved.how == "name" else { return "written inside it" }
+        let here = resolved.sameFile == true
+        switch (resolved.candidates ?? 1, here) {
+        case (1, true): return "by name: the function of that name in this file"
+        case (1, false): return "by name: the only function of that name"
+        case let (many, true): return "by name: one of \(many) functions of that name in this file"
+        case let (many, false): return "by name: one of \(many) functions of that name"
         }
     }
 }

@@ -322,6 +322,20 @@ fn what_a_server_says_a_name_is_colors_it_over_what_the_grammar_said() {
 }
 
 #[test]
+fn what_a_server_calls_a_parameter_is_one() {
+    // `run` as a parameter (token type 1), which the grammar would
+    // never say of it; and `Limit` as a parameter that is not to be
+    // changed, which is a constant like any other name that is not.
+    let data = json!([0, 4, 3, 1, 0, 2, 0, 5, 1, 1]);
+    let project = Project::new(&with_tokens(data.clone(), data), CODE);
+    let (mut engine, _, view) = project.open();
+    assert_eq!(role_of(&engine, view, 0, "run"), Some("function"));
+    wait_for(&mut engine, &["tokens"]);
+    assert_eq!(role_of(&engine, view, 0, "run"), Some("parameter"));
+    assert_eq!(role_of(&engine, view, 2, "Limit"), Some("constant"));
+}
+
+#[test]
 fn a_names_color_stays_on_it_as_text_is_typed_and_is_asked_for_again() {
     let first = json!([0, 8, 3, 2, 0]);
     // After the change: the same name, a line further down.

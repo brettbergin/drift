@@ -25,6 +25,7 @@ struct ThemeRolesTests: GhosttyTesting {
         (.link, 0x94E2D5), // 6, cyan (teal)
         (.emphasis, 0xCDD6F4), // foreground (text)
         (.strong, 0xCDD6F4), // foreground (text)
+        (.parameter, 0xCDD6F4), // foreground (text), as a variable
     ] as [(SyntaxRole, UInt32)])
     func syntaxOnMocha(role: SyntaxRole, hex: UInt32) {
         #expect(Catppuccin.mocha.color(for: role) == rgb(hex))
@@ -103,10 +104,17 @@ struct ThemeRolesTests: GhosttyTesting {
             "plain", "keyword", "string", "number", "comment", "function",
             "type", "constant", "variable", "operator", "punctuation",
             "property", "tag", "attribute", "escape", "heading", "link", "emphasis", "strong",
+            "parameter",
         ])
         #expect(AccentRole.allCases.map(\.rawValue) == [
             "focus", "success", "failure", "bell", "flash", "text", "subtext", "overlay",
         ])
+    }
+
+    @Test("A parameter is slanted, as prose with emphasis is, and nothing else")
+    func slanted() {
+        #expect(SyntaxRole.allCases.filter(\.isItalic) == [.emphasis, .parameter])
+        #expect(!SyntaxRole.parameter.isBold)
     }
 
     @Test("Roles resolve on any scheme, including Ghostty's default colors")

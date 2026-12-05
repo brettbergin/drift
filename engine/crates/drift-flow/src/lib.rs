@@ -25,15 +25,13 @@ mod catalogs;
 mod export;
 mod facts;
 mod graph;
-mod imports;
 mod readers;
 
-pub use catalog::{Catalog, Modules, Project, Rule, names};
+pub use catalog::{Catalog, Defined, Project, Rule, names};
 pub use catalogs::Catalogs;
 pub use export::{markdown, sarif};
-pub use facts::{Call, Export, Facts, Function, Import, Imported, Place, Reader, Site, shown};
+pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, shown};
 pub use graph::{
-    Bounds, End, File, Found, Hop, HopKind, Path, Resolved, Told, ToldCall, calling, paths,
-    paths_told,
+    Bounds, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
 };
 pub use readers::{Kept, Read, Readers};

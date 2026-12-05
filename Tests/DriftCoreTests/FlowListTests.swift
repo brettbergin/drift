@@ -85,22 +85,6 @@ struct FlowListTests {
         #expect(top.steps.first?.detail == "at the top of the file")
     }
 
-    @Test("A hop worked out by what a file imports, or by a language server, says so")
-    func importsAndServers() {
-        func said(_ resolved: Flow.Resolved) -> String {
-            var hop = hop(.calls, to: "run", "app.py", 4)
-            hop.resolved = resolved
-            let path = Flow.Path(source: through.source, hops: [hop], sink: through.sink, confidence: 1)
-            return path.steps.dropFirst().first?.detail ?? "no such step"
-        }
-        #expect(said(Flow.Resolved(how: "import", candidates: 1, sameFile: nil)) == "by what this file imports")
-        #expect(said(Flow.Resolved(how: "import", candidates: 3, sameFile: nil)) == "by what this file imports: one of 3 functions of that name there")
-        #expect(said(Flow.Resolved(how: "server", candidates: nil, sameFile: nil)) == "by the language server")
-        // A way of working one out that this does not know is said as
-        // it came, not as something it is not.
-        #expect(said(Flow.Resolved(how: "types", candidates: nil, sameFile: nil)) == "by types")
-    }
-
     // MARK: The list
 
     @Test("A list of what was found has the first path open: its row, then its steps, then the other paths")

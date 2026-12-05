@@ -13,8 +13,10 @@
 //! such trees and repairs the join, so a split followed by concats always
 //! ends in a valid tree.
 
-use std::ops::Add;
+use std::io;
+use std::ops::{Add, Range};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 /// Most bytes in a leaf.
 pub const MAX_LEAF: usize = 1024;
@@ -37,19 +39,35 @@ pub struct Info {
 impl Info {
     pub fn of(text: &str) -> Info {
         let bytes = text.as_bytes();
-        // One UTF-16 unit per character (a byte that is not a continuation
-        // byte starts one), plus a second unit for each character outside
-        // the basic plane (its UTF-8 lead byte is 0xF0 or above).
-        let utf16 = bytes
-            .iter()
-            .map(|&byte| usize::from(byte & 0xC0 != 0x80) + usize::from(byte >= 0xF0))
-            .sum();
         Info {
             bytes: bytes.len(),
-            utf16,
+            utf16: utf16_len(bytes),
             newlines: memchr::memchr_iter(b'\n', bytes).count(),
         }
     }
+}
+
+/// UTF-16 units in UTF-8 `bytes`: one per character (a byte that is not a
+/// continuation byte starts one), plus a second for each character outside
+/// the basic plane (its lead byte is 0xF0 or above).
+///
+/// Counted in blocks small enough for a byte to hold a block's total, which
+/// lets the compiler count many bytes at once; building a rope for a large
+/// file spends much of its time here.
+fn utf16_len(bytes: &[u8]) -> usize {
+    const BLOCK: usize = 64;
+    let units = |byte: &u8| u8::from(byte & 0xC0 != 0x80) + u8::from(*byte >= 0xF0);
+    let (blocks, tail) = bytes.as_chunks::<BLOCK>();
+    let mut total = 0usize;
+    for block in blocks {
+        // At most 2 a byte, 128 a block: a u8 holds it.
+        total += usize::from(block.iter().map(units).fold(0u8, u8::wrapping_add));
+    }
+    total
+        + tail
+            .iter()
+            .map(|byte| usize::from(units(byte)))
+            .sum::<usize>()
 }
 
 impl Add for Info {
@@ -211,27 +229,271 @@ fn group(nodes: Vec<Arc<Node>>) -> Vec<Arc<Node>> {
     branches
 }
 
+/// Text from this size up is built into leaves on several threads.
+const PARALLEL_FROM: usize = 4 << 20;
+
 /// A tree holding `text`, with full leaves.
 pub fn build(text: &str) -> Arc<Node> {
-    if text.len() <= MAX_LEAF {
-        return Node::leaf(text.to_owned());
+    // Text that is already a `str` needs no checking.
+    build_from(text.as_bytes(), |range| Some(text[range].to_owned())).unwrap_or_else(Node::empty)
+}
+
+/// A tree holding `bytes`, with full leaves, or None if they are not UTF-8.
+/// Each leaf is checked as it is made, so a large file is checked on as
+/// many threads as it is built on, not once more beforehand.
+pub fn build_utf8(bytes: &[u8]) -> Option<Arc<Node>> {
+    build_from(bytes, |range| String::from_utf8(bytes[range].to_vec()).ok())
+}
+
+fn build_from(
+    bytes: &[u8],
+    to_text: impl Fn(Range<usize>) -> Option<String> + Sync,
+) -> Option<Arc<Node>> {
+    if bytes.len() <= MAX_LEAF {
+        return to_text(0..bytes.len()).map(Node::leaf);
     }
-    let mut leaves = Vec::with_capacity(text.len() / MAX_LEAF + 1);
-    let mut rest = text;
-    while !rest.is_empty() {
-        let wanted = if rest.len() <= MAX_LEAF {
-            rest.len()
-        } else if rest.len() < MAX_LEAF + MIN_LEAF + 4 {
-            // Too little would be left for a leaf of its own: halve.
-            rest.len() / 2
+    let ends = leaf_ends(bytes);
+    let threads = if bytes.len() < PARALLEL_FROM {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8)
+    };
+    leaves(&ends, threads, &to_text).map(join)
+}
+
+/// How much of a file each thread reads at a time when building a tree
+/// straight from it.
+const READ_CHUNK: usize = 1 << 20;
+
+/// A tree holding the `len` bytes that `read_at` reads, or None if they are
+/// not UTF-8 or `accept` refuses a piece of their text.
+///
+/// The bytes are never all in memory at once outside the tree: from 4 MB
+/// up the file is shared out in runs, one to a thread, and each thread
+/// reads its run a chunk at a time, checks each leaf's worth, and builds
+/// it. `read_at(offset, buffer)` reads at `offset` into `buffer` and says
+/// how many bytes it read, as a positioned read on a file does; reading
+/// none before `len` is reached is an `UnexpectedEof` error. Any error
+/// stops every thread and is passed on.
+pub fn read_utf8(
+    len: usize,
+    read_at: &(impl Fn(u64, &mut [u8]) -> io::Result<usize> + Sync),
+    accept: &(impl Fn(&str) -> bool + Sync),
+) -> io::Result<Option<Arc<Node>>> {
+    if len == 0 {
+        return Ok(Some(Node::empty()));
+    }
+    let threads = if len < PARALLEL_FROM {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8)
+    };
+    // Where each run starts: evenly spaced, then moved back to the start of
+    // a character, which takes the few bytes before the spot.
+    let mut starts = vec![0];
+    for run in 1..threads {
+        let at = len * run / threads;
+        let mut probe = [0u8; 4];
+        read_fully(read_at, at - 3, &mut probe)?;
+        starts.push(at - 3 + floor_utf8_boundary(&probe, 3));
+    }
+    starts.push(len);
+    let stop = AtomicBool::new(false);
+    let runs: Vec<io::Result<Option<Vec<Arc<Node>>>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = starts
+            .windows(2)
+            .map(|run| {
+                let (start, end, stop) = (run[0], run[1], &stop);
+                scope.spawn(move || {
+                    let read = read_run(read_at, start..end, accept, stop);
+                    if !matches!(read, Ok(Some(_))) {
+                        stop.store(true, AtomicOrdering::Relaxed);
+                    }
+                    read
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok(read) => read,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    });
+    let mut all = Vec::with_capacity(len / MAX_LEAF + 1);
+    let mut refused = false;
+    for run in runs {
+        match run? {
+            Some(leaves) => all.extend(leaves),
+            None => refused = true,
+        }
+    }
+    Ok((!refused).then(|| join(all)))
+}
+
+/// The leaves of the bytes in `run`, read a chunk at a time and cut as
+/// [`leaf_ends`] cuts, so every leaf is a whole one, the run's last
+/// included. None if a leaf is not UTF-8, `accept` refuses it, or another
+/// run has stopped.
+fn read_run(
+    read_at: &impl Fn(u64, &mut [u8]) -> io::Result<usize>,
+    run: Range<usize>,
+    accept: &impl Fn(&str) -> bool,
+    stop: &AtomicBool,
+) -> io::Result<Option<Vec<Arc<Node>>>> {
+    let mut leaves = Vec::with_capacity((run.end - run.start) / MAX_LEAF + 1);
+    // The bytes from `held_from` on that have been read and not yet built.
+    let mut held: Vec<u8> = Vec::with_capacity(READ_CHUNK + 2 * MAX_LEAF);
+    let mut held_from = run.start;
+    let mut start = run.start;
+    while start < run.end {
+        if stop.load(AtomicOrdering::Relaxed) {
+            return Ok(None);
+        }
+        let left = run.end - start;
+        let wanted = if left <= MAX_LEAF {
+            left
+        } else if left < MAX_LEAF + MIN_LEAF + 4 {
+            left / 2
         } else {
             MAX_LEAF
         };
-        let (now, later) = rest.split_at(floor_char_boundary(rest, wanted));
-        leaves.push(Node::leaf(now.to_owned()));
-        rest = later;
+        // The cut, and the byte at it, which says whether it is between
+        // characters. The run's own end always is.
+        let needed = (start + wanted + 1).min(run.end);
+        if held_from + held.len() < needed {
+            held.drain(..start - held_from);
+            held_from = start;
+            let target = (start + READ_CHUNK).max(needed).min(run.end);
+            while held_from + held.len() < target {
+                let filled = held.len();
+                held.resize(target - held_from, 0);
+                let read = read_at((held_from + filled) as u64, &mut held[filled..])?;
+                held.truncate(filled + read);
+                if read == 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+            }
+        }
+        let end = if start + wanted == run.end {
+            run.end
+        } else {
+            held_from + floor_utf8_boundary(&held[..needed - held_from], start + wanted - held_from)
+        };
+        let Ok(text) = String::from_utf8(held[start - held_from..end - held_from].to_vec()) else {
+            return Ok(None);
+        };
+        if !accept(&text) {
+            return Ok(None);
+        }
+        leaves.push(Node::leaf(text));
+        start = end;
     }
-    join(leaves)
+    Ok(Some(leaves))
+}
+
+/// Fills `into` from `offset`, or fails.
+fn read_fully(
+    read_at: &impl Fn(u64, &mut [u8]) -> io::Result<usize>,
+    offset: usize,
+    into: &mut [u8],
+) -> io::Result<()> {
+    let mut filled = 0;
+    while filled < into.len() {
+        match read_at((offset + filled) as u64, &mut into[filled..])? {
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            read => filled += read,
+        }
+    }
+    Ok(())
+}
+
+/// Where each leaf of `bytes` ends: as full as possible, with the last two
+/// sized so neither is under-full, and every cut between characters.
+fn leaf_ends(bytes: &[u8]) -> Vec<usize> {
+    let mut ends = Vec::with_capacity(bytes.len() / MAX_LEAF + 1);
+    let mut start = 0;
+    while start < bytes.len() {
+        let left = bytes.len() - start;
+        let wanted = if left <= MAX_LEAF {
+            left
+        } else if left < MAX_LEAF + MIN_LEAF + 4 {
+            // Too little would be left for a leaf of its own: halve.
+            left / 2
+        } else {
+            MAX_LEAF
+        };
+        start = floor_utf8_boundary(bytes, start + wanted);
+        ends.push(start);
+    }
+    ends
+}
+
+/// The nearest character start in UTF-8 `bytes` at or before `at`: back
+/// over at most three continuation bytes, which is as many as a character
+/// has. Bytes that are not UTF-8 may be cut anywhere; they fail their
+/// check later.
+fn floor_utf8_boundary(bytes: &[u8], at: usize) -> usize {
+    let at = at.min(bytes.len());
+    (at.saturating_sub(3)..=at)
+        .rev()
+        .find(|&cut| bytes.get(cut).is_none_or(|&byte| byte & 0xC0 != 0x80))
+        .unwrap_or(at)
+}
+
+/// The leaves that end at `ends`, made on up to `threads`
+/// threads, or None if `to_text` refuses any of them. Copying the text and
+/// counting it is most of the work of opening a large file, and each leaf
+/// is made on its own, so the leaves are shared out in runs and put back in
+/// order.
+fn leaves(
+    ends: &[usize],
+    threads: usize,
+    to_text: &(impl Fn(Range<usize>) -> Option<String> + Sync),
+) -> Option<Vec<Arc<Node>>> {
+    // The leaves ending at `ends`, the first of them starting at `start`.
+    let make = |mut start: usize, ends: &[usize]| -> Option<Vec<Arc<Node>>> {
+        ends.iter()
+            .map(|&end| {
+                let leaf = to_text(start..end).map(Node::leaf);
+                start = end;
+                leaf
+            })
+            .collect()
+    };
+    if threads <= 1 {
+        return make(0, ends);
+    }
+    let per_thread = ends.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = ends
+            .chunks(per_thread)
+            .enumerate()
+            .map(|(run, run_ends)| {
+                let start = if run == 0 {
+                    0
+                } else {
+                    ends[run * per_thread - 1]
+                };
+                scope.spawn(move || make(start, run_ends))
+            })
+            .collect();
+        let mut all = Vec::with_capacity(ends.len());
+        for run in runs {
+            // A thread that panicked has nothing to give; its panic is
+            // passed on, as it would be had the work been done here.
+            match run.join() {
+                Ok(leaves) => all.extend(leaves?),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        Some(all)
+    })
 }
 
 /// Cuts a tree in two at byte `at`, which must be a character boundary.

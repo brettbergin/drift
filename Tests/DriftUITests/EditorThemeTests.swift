@@ -42,6 +42,44 @@ struct EditorThemeTests {
         #expect(theme.rowColors(selected: true).text.alphaComponent == 1)
     }
 
+    @Test("A slanted role is drawn in the font's italic, or in the font leaned over if it has none")
+    func slantedFont() throws {
+        // Menlo has an italic of its own.
+        let menlo = try #require(NSFont(name: "Menlo-Regular", size: 14)) as CTFont
+        let italic = EditorTheme.slanted(menlo)
+        #expect(CTFontGetSymbolicTraits(italic).contains(.traitItalic))
+        #expect(CTFontCopyPostScriptName(italic) as String == "Menlo-Italic")
+        #expect(CTFontGetMatrix(italic).c == 0, "its own italic is not leaned any further")
+        #expect(CTFontGetSize(italic) == 14)
+
+        // Monaco has not: the same face, leaned, each character as wide
+        // as it was so that columns still line up.
+        let monaco = try #require(NSFont(name: "Monaco", size: 14)) as CTFont
+        let leaned = EditorTheme.slanted(monaco)
+        #expect(CTFontCopyPostScriptName(leaned) as String == "Monaco")
+        #expect(CTFontGetMatrix(leaned).c > 0.1, "leaned to the right")
+        #expect(CTFontGetSize(leaned) == 14)
+        func width(_ font: CTFont) -> CGFloat {
+            NSAttributedString(string: "0", attributes: [.font: font as NSFont]).size().width
+        }
+        #expect(width(leaned) == width(monaco))
+    }
+
+    @Test("A parameter is slanted unless theme.toml says not, and is a variable's color")
+    func slantedRoles() throws {
+        var appearance = GhosttyAppearance()
+        appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
+        #expect(EditorTheme.standard.slanted == [.emphasis, .parameter])
+        #expect(EditorTheme(appearance: appearance, dark: true).slanted == [.emphasis, .parameter])
+        let overrides = ThemeOverrides(file: TOMLDocument.parse(
+            "[syntax]\nvariable = \"#00ff00\"\n[italic]\nparameter = false\ncomment = true\n"
+        ))
+        let said = EditorTheme(appearance: appearance, dark: true, overrides: overrides)
+        #expect(said.slanted == [.emphasis, .comment])
+        #expect(EditorTheme.standard(overrides: overrides).slanted == [.emphasis, .comment])
+        #expect(hex(said.syntax[SyntaxRole.parameter.number]) == "#00ff00")
+    }
+
     @Test("Every syntax role has its color from the scheme, with theme.toml's on top")
     func syntaxColors() throws {
         var appearance = GhosttyAppearance()

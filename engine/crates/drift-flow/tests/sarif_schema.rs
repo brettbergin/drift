@@ -317,8 +317,9 @@ fn what_is_written_out_of_every_fixture_app_is_sarif_as_the_schema_has_it() {
         "flask/fixed",
         "express/vulnerable",
         "express/fixed",
-        "imports/python",
-        "imports/node",
+        "nethttp/vulnerable",
+        "axum/vulnerable",
+        "script/vulnerable",
     ] {
         let files = under(&apps.join(name));
         let sources: Vec<(&str, &str)> = files

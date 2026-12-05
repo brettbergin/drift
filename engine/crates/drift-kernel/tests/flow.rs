@@ -109,7 +109,7 @@ fn app() -> Tree {
             "README.md",
             "# An app\n\nrequest.args and cursor.execute are words here.\n",
         ),
-        ("build.rs", "fn main() { execute(); }\n"),
+        ("build.c", "int main(void) { execute(); }\n"),
     ])
 }
 
@@ -170,7 +170,7 @@ fn a_folder_is_looked_through_and_what_is_found_is_handed_over_whole() {
     assert_eq!(found["problems"], json!([]));
     assert_eq!(
         found["files"], 2,
-        "the two a catalog can read: not the Markdown, not the Rust"
+        "the two a catalog can read: not the Markdown, not the C"
     );
     assert_eq!(found["read"], 2);
     assert_eq!(
@@ -205,14 +205,11 @@ fn a_folder_is_looked_through_and_what_is_found_is_handed_over_whole() {
         (&hop["from"], &hop["to"], &hop["to_file"]),
         (&json!("search"), &json!("run_query"), &json!("store/db.py"))
     );
-    assert_eq!(
-        hop["resolved"],
-        json!({"how": "name", "candidates": 1, "same_file": false})
-    );
+    assert_eq!(hop["resolved"], json!({"how": "import", "candidates": 1}));
     assert_eq!(hop["to_at"]["line"], 0);
     assert_eq!(path["sink"]["text"], "cursor.execute(q)");
     let trust = path["confidence"].as_f64().expect("a number");
-    assert!((trust - 0.6).abs() < 0.001, "{trust}");
+    assert!((trust - 0.9).abs() < 0.001, "{trust}");
 }
 
 #[test]
@@ -391,7 +388,7 @@ fn what_was_found_is_written_out_as_a_report_and_as_sarif() {
         text.starts_with("# Flow: 1 path from a source to a sink\n"),
         "{text}"
     );
-    assert!(text.contains("\n2. **Calls** `run_query`, `app.py:8`. By name: the only function of that name.\n\n       return db.run_query(q)\n"), "{text}");
+    assert!(text.contains("\n2. **Calls** `run_query`, `app.py:8`. By import: the function of that name in the file it is imported from.\n\n       return db.run_query(q)\n"), "{text}");
 
     let sarif = run(
         &mut engine,
@@ -506,8 +503,19 @@ fn what_is_looked_for_can_be_asked() {
         .iter()
         .filter_map(|language| language["pack"].as_str())
         .collect();
-    assert_eq!(packs, ["javascript", "python", "tsx", "typescript"]);
-    let python = &languages[1];
+    assert_eq!(
+        packs,
+        [
+            "bash",
+            "go",
+            "javascript",
+            "python",
+            "rust",
+            "tsx",
+            "typescript"
+        ]
+    );
+    let python = &languages[3];
     assert_eq!(python["family"], "python");
     let sinks: Vec<&str> = python["sinks"]
         .as_array()
@@ -533,7 +541,116 @@ fn what_is_looked_for_can_be_asked() {
         (&flask["kind"], &flask["framework"]),
         (&json!("request"), &json!("flask"))
     );
-    assert_eq!(languages[3]["family"], "javascript");
+    assert_eq!(languages[6]["family"], "javascript");
+    assert_eq!(languages[4]["family"], "rust");
+}
+
+#[test]
+fn rules_a_folder_switches_off_are_listed_with_their_language_and_kind() {
+    let tree = app();
+    tree.write(".drift/flow.toml", "disable = [\"Code evaluation\"]\n");
+    let (mut engine, workspace) = tree.open();
+    let catalog = run(&mut engine, "flow.catalog", json!({"workspace": workspace}));
+    let disabled = catalog["disabled"].as_array().expect("disabled");
+    let python: Vec<&Value> = disabled
+        .iter()
+        .filter(|rule| rule["language"] == "python")
+        .collect();
+    assert_eq!(
+        python,
+        [
+            &json!({"name": "Code evaluation", "language": "python", "kind": "eval",
+                 "framework": null, "as": "sink"})
+        ]
+    );
+    let languages: Vec<&str> = disabled
+        .iter()
+        .filter_map(|rule| rule["language"].as_str())
+        .collect();
+    assert_eq!(
+        languages,
+        ["bash", "javascript", "python", "tsx", "typescript"],
+        "each language that has it, inherited or not"
+    );
+    // And a rule switched off is not one in force.
+    let python = &catalog["languages"][3];
+    assert!(
+        !python["sinks"]
+            .as_array()
+            .expect("sinks")
+            .iter()
+            .any(|rule| rule["name"] == "Code evaluation")
+    );
+    // A folder that switches nothing off has none.
+    tree.write(".drift/flow.toml", "");
+    let catalog = run(&mut engine, "flow.catalog", json!({"workspace": workspace}));
+    assert_eq!(catalog["disabled"], json!([]));
+}
+
+#[test]
+fn a_mark_tied_to_one_definition_is_only_of_calls_to_it() {
+    let tree = app();
+    let text = "def audit(v):\n    pass\n\n\ndef handle(m):\n    audit(read_queue())\n";
+    tree.write("app.py", text);
+    tree.write("other.py", text);
+    let (mut engine, workspace) = tree.open();
+    run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "read_queue", "as": "source"}),
+    );
+    let marked = run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "audit", "as": "sink",
+               "defined": {"file": "other.py", "line": 0}}),
+    );
+    assert_eq!(marked["changed"], true);
+    assert_eq!(marked["defined"], true);
+    let written = tree.read(".drift/flow.toml");
+    assert!(written.contains("kind = \"marked\""), "{written}");
+    assert!(written.contains("other.py"), "{written}");
+    assert_eq!(
+        told(&looked(&mut engine, workspace, json!({}))),
+        [[
+            "other.py:5 read_queue (marked)",
+            "other.py:5 audit (marked at other.py:1)"
+        ]],
+        "the call in app.py is to app.py's audit, which is not marked"
+    );
+    // Marked again, nothing is written; and a mark of the name alone is
+    // another rule, of every call of it.
+    let again = run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "audit", "as": "sink",
+               "defined": {"file": "other.py", "line": 0}}),
+    );
+    assert_eq!(again["changed"], false);
+    let plain = run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "audit", "as": "sink"}),
+    );
+    assert_eq!(plain["defined"], false);
+    let now = told(&looked(&mut engine, workspace, json!({})));
+    assert!(
+        now.contains(&vec![
+            "app.py:5 read_queue (marked)".to_string(),
+            "app.py:5 audit (marked)".to_string()
+        ]),
+        "the name alone is of app.py's call too: {now:?}"
+    );
+    // A definition is a file under the folder and a line.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.mark",
+            json!({"workspace": workspace, "name": "audit", "as": "sink",
+                   "defined": {"file": "../x.py", "line": 0}})
+        ),
+        "bad_arguments"
+    );
 }
 
 #[test]
@@ -552,7 +669,10 @@ fn a_script_with_no_extension_is_read_by_what_its_first_line_runs() {
         "LICENSE",
         "request.args and eval(sys.argv) are words here.\n",
     );
-    tree.write("bin/build", "#!/bin/sh\neval \"$1\"\n");
+    tree.write(
+        "bin/build",
+        "#!/usr/bin/awk -f\nBEGIN { system(ARGV[1]) }\n",
+    );
     let (mut engine, workspace) = tree.open();
     let found = looked(&mut engine, workspace, json!({}));
     assert_eq!(found["problems"], json!([]));

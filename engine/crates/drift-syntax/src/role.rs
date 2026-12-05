@@ -48,6 +48,8 @@ pub enum Role {
     Emphasis,
     /// Prose with strong emphasis.
     Strong,
+    /// A parameter, where it is declared and where it is used.
+    Parameter,
 }
 
 /// Capture names, and beginnings of capture names, that drift knows.
@@ -106,11 +108,12 @@ const CAPTURES: &[(&str, Role)] = &[
     ("type", Role::Type),
     ("variable", Role::Variable),
     ("variable.member", Role::Property),
+    ("variable.parameter", Role::Parameter),
 ];
 
 impl Role {
     /// Every role, by number.
-    pub const ALL: [Role; 19] = [
+    pub const ALL: [Role; 20] = [
         Role::Plain,
         Role::Keyword,
         Role::String,
@@ -130,6 +133,7 @@ impl Role {
         Role::Link,
         Role::Emphasis,
         Role::Strong,
+        Role::Parameter,
     ];
 
     /// The role's name, as a theme file writes it.
@@ -155,6 +159,7 @@ impl Role {
             Role::Link => "link",
             Role::Emphasis => "emphasis",
             Role::Strong => "strong",
+            Role::Parameter => "parameter",
         }
     }
 

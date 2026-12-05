@@ -31,85 +31,32 @@ calls = '''
 (new_expression constructor: (_) @callee) @call
 '''
 
-# What a file imports: the module as @module, and what the file calls
-# what it has from it. All of the module is @namespace, its default is
-# @default, and one name of it is @name, called @local here if it is
-# given another name. A call of what is imported is to the function
-# the import names, where the module is a file of the folder.
+# What a file takes from another: the module as @module, the name taken
+# from it, if one is, as @name, and the name it goes by, if another,
+# as @local. A call to a name imported from a file of the folder is to
+# that file's function; one imported from a package, to none.
 imports = '''
 (import_statement
-  (import_clause (identifier) @default)
+  (import_clause (named_imports (import_specifier name: (_) @name alias: (identifier)? @local)))
   source: (string (string_fragment) @module))
 (import_statement
-  (import_clause (namespace_import (identifier) @namespace))
-  source: (string (string_fragment) @module))
-(import_statement
-  (import_clause
-    (named_imports (import_specifier name: _ @name alias: (identifier)? @local)))
+  (import_clause [(identifier) @local (namespace_import (identifier) @local)])
   source: (string (string_fragment) @module))
 (variable_declarator
-  name: (identifier) @namespace
+  name: (identifier) @local
   value: (call_expression
-    function: (identifier) @_require
-    arguments: (arguments . (string (string_fragment) @module) .))
-  (#eq? @_require "require"))
-(variable_declarator
-  name: (object_pattern (shorthand_property_identifier_pattern) @name)
-  value: (call_expression
-    function: (identifier) @_require
-    arguments: (arguments . (string (string_fragment) @module) .))
-  (#eq? @_require "require"))
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
 (variable_declarator
   name: (object_pattern
-    (pair_pattern key: (property_identifier) @name value: (identifier) @local))
+    [(shorthand_property_identifier_pattern) @name
+     (pair_pattern key: (property_identifier) @name value: (identifier) @local)])
   value: (call_expression
-    function: (identifier) @_require
-    arguments: (arguments . (string (string_fragment) @module) .))
-  (#eq? @_require "require"))
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
 '''
-
-# What a file hands out under a name that is not the one it is written
-# under: its default as @default, and what is written @local and
-# handed out as @name. Each is a function, or the name of one.
-exports = '''
-(export_statement "default" declaration: (_) @default)
-(export_statement "default" value: (_) @default)
-(export_statement
-  (export_clause (export_specifier name: (identifier) @local alias: _ @name)))
-(assignment_expression
-  left: (member_expression
-    object: (identifier) @_module
-    property: (property_identifier) @_exports)
-  right: (_) @default
-  (#eq? @_module "module")
-  (#eq? @_exports "exports"))
-(assignment_expression
-  left: (member_expression
-    object: (identifier) @_module
-    property: (property_identifier) @_exports)
-  right: (object (pair key: (property_identifier) @name value: (identifier) @local))
-  (#eq? @_module "module")
-  (#eq? @_exports "exports"))
-(assignment_expression
-  left: (member_expression
-    object: (identifier) @_exports
-    property: (property_identifier) @name)
-  right: (identifier) @local
-  (#eq? @_exports "exports"))
-(assignment_expression
-  left: (member_expression
-    object: (member_expression
-      object: (identifier) @_module
-      property: (property_identifier) @_exports)
-    property: (property_identifier) @name)
-  right: (identifier) @local
-  (#eq? @_module "module")
-  (#eq? @_exports "exports"))
-'''
-
-# How a module's name finds its file: `./a` is a.js, or the like, or
-# a/index.js.
-modules = "node"
 
 # Where data comes in.
 

@@ -115,7 +115,7 @@ impl Readers {
         self.make_ready(languages, &pack);
         let (language, reader) = self.ready.get(&pack)?.as_ref()?;
         let family = self.catalogs.family(&pack)?;
-        parsed(language, reader, family, &pack, path, text)
+        parsed(language, reader, family, path, text)
     }
 
     /// The language the file a report calls `path`, which begins with
@@ -208,7 +208,7 @@ impl Readers {
                     .and_then(Option::as_ref)
                     .zip(catalogs.family(pack))
                     .and_then(|((language, reader), family)| {
-                        parsed(language, reader, family, pack, path, &text)
+                        parsed(language, reader, family, path, &text)
                     })
             };
             let held = Held {
@@ -292,14 +292,13 @@ impl Readers {
     }
 }
 
-/// What `reader`, the catalog of the pack `pack` made ready, finds in
+/// What `reader`, a pack's catalog made ready, finds in
 /// the file a report calls `path`, whose text is `text`. None if the
 /// text cannot be parsed.
 fn parsed(
     language: &Arc<Language>,
     reader: &Reader,
     family: &str,
-    pack: &str,
     path: &str,
     text: &str,
 ) -> Option<File> {
@@ -311,7 +310,6 @@ fn parsed(
     Some(File {
         path: path.to_string(),
         family: family.to_string(),
-        language: pack.to_string(),
         facts: reader.read(&syntax, &rope),
     })
 }

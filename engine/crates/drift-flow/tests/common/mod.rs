@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 
 use drift_flow::{
-    Bounds, Catalog, Catalogs, Facts, File, Found, Hop, HopKind, Path, Reader, Readers, paths,
+    Bounds, Catalog, Catalogs, Facts, File, Found, Hop, HopKind, Path, Reader, Readers, Resolved,
+    paths,
 };
 use drift_rope::Rope;
 use drift_syntax::{Languages, Packs, Syntax};
@@ -31,6 +32,14 @@ functions = '''
 (lambda) @function
 '''
 calls = "(call function: (_) @callee) @call"
+imports = '''
+(import_statement name: (dotted_name) @module)
+(import_statement name: (aliased_import name: (dotted_name) @module alias: (identifier) @local))
+(import_from_statement module_name: (_) @module name: (dotted_name) @name)
+(import_from_statement
+  module_name: (_) @module
+  name: (aliased_import name: (dotted_name) @name alias: (identifier) @local))
+'''
 
 [[source]]
 name = "Request"
@@ -66,6 +75,28 @@ functions = '''
 (function_expression) @function
 '''
 calls = "(call_expression function: (_) @callee) @call"
+imports = '''
+(import_statement
+  (import_clause (named_imports (import_specifier name: (_) @name alias: (identifier)? @local)))
+  source: (string (string_fragment) @module))
+(import_statement
+  (import_clause [(identifier) @local (namespace_import (identifier) @local)])
+  source: (string (string_fragment) @module))
+(variable_declarator
+  name: (identifier) @local
+  value: (call_expression
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
+(variable_declarator
+  name: (object_pattern
+    [(shorthand_property_identifier_pattern) @name
+     (pair_pattern key: (property_identifier) @name value: (identifier) @local)])
+  value: (call_expression
+    function: (identifier) @require
+    arguments: (arguments . (string (string_fragment) @module)))
+  (#eq? @require "require"))
+'''
 
 [[source]]
 name = "Request"
@@ -129,7 +160,6 @@ pub fn files(sources: &[(&str, &str)]) -> Vec<File> {
             File {
                 path: (*path).to_string(),
                 family: language.to_string(),
-                language: language.to_string(),
                 facts: read_with(reader, language, source),
             }
         })
@@ -146,22 +176,30 @@ pub fn told(sources: &[(&str, &str)]) -> Vec<Vec<String>> {
     found(sources).paths.iter().map(lines).collect()
 }
 
-/// How a hop was worked out, in a few words: read from what a hop
-/// says of itself as JSON, which is what a window is handed.
+/// How a hop was worked out, in a few words.
 pub fn resolved(hop: &Hop) -> String {
-    let said = serde_json::to_value(hop.resolved).expect("it is JSON");
-    let candidates = said["candidates"].as_u64().unwrap_or(1);
-    let same_file = said["same_file"] == true;
-    match (said["how"].as_str().expect("how"), candidates, same_file) {
-        ("name", 1, true) => "in this file".to_string(),
-        ("name", candidates, true) => format!("one of {candidates} in this file"),
-        ("name", 1, false) => "the only one".to_string(),
-        ("name", candidates, false) => format!("one of {candidates}"),
-        ("written", _, _) => "written inside".to_string(),
-        ("import", 1, _) => "imported".to_string(),
-        ("import", candidates, _) => format!("one of {candidates} imported"),
-        ("server", _, _) => "the server says".to_string(),
-        (how, _, _) => panic!("a hop worked out by {how}"),
+    match hop.resolved {
+        Resolved::Name {
+            candidates: 1,
+            same_file: true,
+        } => "in this file".to_string(),
+        Resolved::Name {
+            candidates,
+            same_file: true,
+        } => format!("one of {candidates} in this file"),
+        Resolved::Name {
+            candidates: 1,
+            same_file: false,
+        } => "the only one".to_string(),
+        Resolved::Name {
+            candidates,
+            same_file: false,
+        } => format!("one of {candidates}"),
+        Resolved::Import { candidates: 1 } => "imported".to_string(),
+        Resolved::Import { candidates } => format!("one of {candidates} imported"),
+        Resolved::Written => "written inside".to_string(),
+        Resolved::Server { candidates: 1 } => "the server".to_string(),
+        Resolved::Server { candidates } => format!("one of {candidates} the server says"),
     }
 }
 

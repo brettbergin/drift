@@ -100,6 +100,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public internal(set) var isQuickEdit = false
     /// Called when a Quick Edit window has become a window of the IDE.
     public var onPromote: ((EditorWindowController) -> Void)?
+    /// Answers with the window of the IDE whose folder holds the file
+    /// at a path, if there is one: where Open in Full Window puts a
+    /// Quick Edit window's file, so that a project keeps one window.
+    public var windowOnFolder: ((_ path: String) -> EditorWindowController?)?
+
+    /// What doing things to the folder's files from the tree needs
+    /// from outside: the Trash, and the questions asked first (see
+    /// EditorWindowController+TreeFiles.swift).
+    public var treeFiles = TreeFileActions()
 
     /// The frosted glass behind everything, as in ghostgrid.
     public let glass = NSVisualEffectView()
@@ -299,6 +308,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         fileTree.onOpen = { [weak self] entry in self?.openFile(entry.path) }
         fileTree.onExpandedChange = { [weak self] in self?.onStateChange?() }
+        listenToTree()
         folderWatcher = DirectoryWatcher(directories: [URL(fileURLWithPath: workspace.root)], latency: 0.5) { [weak self] in
             MainActor.assumeIsolated { self?.reloadFolder() }
         }
@@ -594,6 +604,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     public init(document: EditorDocument, theme: EditorTheme = .standard, contentSize: NSSize = NSSize(width: 1100, height: 720)) {
+        TestWindows.keepOffScreen()
         editor = EditorView(document: document, theme: theme)
         grid = PaneGridView(first: editor)
         tabs = [WindowTab(document: document)]
@@ -735,6 +746,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         ])
 
         super.init(window: window)
+        TestWindows.keepOffScreen(window)
         window.delegate = self
         window.center()
         window.initialFirstResponder = editor
@@ -1284,6 +1296,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Commands that need another pane are off while there is only one.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if let gitView = validateGitView(item) { return gitView }
+        if let tree = validateTreeFiles(item) { return tree }
         switch item.action {
         case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)), #selector(focusPaneUp(_:)),
              #selector(focusPaneDown(_:)), #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),

@@ -8,7 +8,8 @@ can be handed to that query". It does not say the data arrives, or
 arrives unchecked, and a check on the way does not remove the path.
 
 It is `engine/crates/drift-flow`, and the engine's `flow.*` commands.
-Python, JavaScript, TypeScript, and TSX have catalogs so far.
+Python, JavaScript, TypeScript, TSX, Go, Rust, and Bash have catalogs
+so far.
 
 ## In a window
 
@@ -49,36 +50,33 @@ file. Data moves from one place to another in three ways:
 A path is a source, some of those hops, and a sink in the place they
 end at. Each hop says how it was worked out and how far to trust it.
 
-- **A call is worked out three ways, the surest first**, and the hop
-  says which it was.
-  - **By a language server.** Where a server that is running for the
-    folder says it knows call hierarchies, it is asked what each
-    function that makes calls calls. A call it places is to where it
-    says, and one it places outside what was read is not followed.
-    What it does not place, does not know, or is too long saying is
-    left to the next two. Nothing waits on it: it is asked between
-    one `flow.poll` and the next, is given the time a server is given
-    to answer and at most ten seconds in all, and is asked about at
-    most two thousand functions. A file the editor has not open is
-    shown to it for the asking and taken back after.
-  - **By what the calling file imports.** `db.run(q)` after `import
-    db` is a call to the `run` of `db.py`, whatever else is called
-    `run`. Python: `import x`, `import x.y as z`, `from x import y as
-    z`, relative imports, and a name a package's `__init__.py` hands
-    on. JavaScript, TypeScript, and TSX: `import` in each of its
-    forms, `require` with and without `{ }`, a module's default, and
-    a name exported as another. A module is looked for among the
-    folder's files: Python's from the importing file's folder and
-    each above it, Node's from the importing file's folder, and a
-    package (`require('express')`) is not in the folder. Where the
-    module is not found, or has nothing of the name, the call is
-    matched by name.
-  - **By name.** `self.db.run(q)` is a call to `run`. A function
-    called `run` in the calling file is taken to be the one meant.
-    Failing that, every function of that name in a language of the
-    same family is a candidate, and the hop says "one of 3". More
-    than four, and the name says too little: the call is not
-    followed.
+- **A call to an imported name goes where the import says.** If the
+  calling file imports the name (`from store import run`, `import
+  store as s` then `s.run()`, `const { run } = require('./store')`,
+  `import { run as go } from './store'`), the call is to the function
+  of the imported name in the file the module is, and only there. A
+  Python module is looked for beside the importing file, from the
+  top of the folder, then as the end of any path (`a.b` is `a/b.py`
+  or `a/b/__init__.py`); leading dots are relative to the importing
+  file's package. A JavaScript module is a relative path, with or
+  without `.js`, `.ts`, `.tsx`, `.jsx`, `.mjs`, `.cjs`, or an
+  `index` file of a folder. A name imported from outside the folder
+  (a library) is a call to nothing in it, and is not followed. If
+  the file has no function of the name (it hands on another's), or
+  the module is one a build tool names (`@/x`, `~/x`), the call is
+  resolved by name.
+- **Any other call is resolved by name.** `self.db.run(q)` is a call to `run`.
+  A function called `run` in the calling file is taken to be the one
+  meant. Failing that, every function of that name in a language of
+  the same family is a candidate, and the hop says "one of 3". More
+  than four, and the name says too little: the call is not followed.
+- **Unless a language server said where it goes.** A look can be
+  handed what a server said calls reach (`calls`, below). Such a call
+  goes to the function the server named and to no other, and a call
+  the server says reaches nothing in the folder (a library's, or a
+  file not looked through) is not followed. A call with no answer is
+  resolved by name. The look does not ask a server itself: the shell
+  asks, and hands the answers over.
 - **Order inside a function is kept to.** Nothing is followed inside a
   function, but a sink or a call written wholly before the source is
   not reached by it, nor is one written inside the source's own
@@ -88,16 +86,20 @@ end at. Each hop says how it was worked out and how far to trust it.
   callers. By default a path goes back up once.
 - **The top of a file is not a function.** What is read there is not,
   for that, in reach of every function written under it.
+- **A call by a path is followed by its last name.** Rust's
+  `db::run(q)` is a call to `run`, as `store.run(q)` is; which `run`
+  is not worked out from the path.
 - **Languages of one family call each other.** JavaScript,
-  TypeScript, and TSX are one family; Python is another.
+  TypeScript, and TSX are one family; Python, Go, Rust, and Bash are each
+  their own.
 
-Trust is a number from 0 to 1: 0.95 for a call a language server
-placed; 0.9 for one to what the calling file imports, 0.8 for one to
-a function of the name in the calling file, and 0.6 for one
-elsewhere, each divided by the number of candidates; 0.9 for a
-function written inside another; and a hop that hands back is trusted
-0.7 as much as the call it goes back up. A path's trust is its hops'
-multiplied.
+Trust is a number from 0 to 1: 0.9 for a call to a function by
+import, 0.8 for one to a function in the calling file by name, 0.6
+for one elsewhere, divided by the number of candidates; 0.95 for a
+call a server worked out, divided by the number of functions it
+named; 0.9 for a function written inside another; and a hop that
+hands back is trusted 0.7 as much as the call it goes back up. A
+path's trust is its hops' multiplied.
 
 ## Bounds
 
@@ -134,17 +136,13 @@ calls = '''
 (call function: (_) @callee) @call
 '''
 
-# What a file imports: the module as @module, and what the file
-# calls what it has from it: all of the module as @namespace, its
-# default as @default, one name of it as @name (called @local here,
-# if it is given another name).
+# Optional. What an import is: the module as @module, the name taken
+# from it, if one is, as @name, the name it goes by, if another, as
+# @local.
 imports = '''
-(import_statement name: (dotted_name) @module @namespace)
+(import_statement name: (dotted_name) @module)
 (import_from_statement module_name: (_) @module name: (dotted_name) @name)
 '''
-
-# How a module's name finds its file: "python" or "node".
-modules = "python"
 
 [[source]]
 name = "Flask request data"   # what a report calls it
@@ -164,15 +162,11 @@ kind = "sql"
 symbols = ["*.execute", "sqlalchemy.text"]
 ```
 
-- `functions` and `calls` are tree-sitter queries over the pack's
-  grammar. A function several patterns find is one function, with a
+- `functions`, `calls`, and `imports` are tree-sitter queries over
+  the pack's grammar. Imports are understood for Python and the
+  JavaScript family; a catalog without `imports` resolves every call
+  by name. A function several patterns find is one function, with a
   name if any of them gives it one.
-- `imports`, `exports`, and `modules` are what lets a call be
-  followed to what its file imports; a catalog without them has its
-  calls matched by name. `exports` is a query for what a file hands
-  out under a name that is not the one it is written under: its
-  default as `@default`, and what is written `@local` and handed out
-  as `@name`, each a function or the name of one.
 - A rule finds its places by a `query` (each place is what it captures
   as `@source`, or `@sink`), by `symbols`, or by both.
 - `symbols` are names of things whose calls are the places. A name is
@@ -211,23 +205,50 @@ query = "(call function: (identifier) @f (#eq? @f \"take\")) @source"
 
 A rule of the same name as a pack's takes its place. `flow.mark` adds
 a rule that makes calls of a name sources or sinks, and leaves the
-rest of the file as it is written.
+rest of the file as it is written. Given `defined`, the rule is tied to
+one definition, `defined = { file = "store/db.py", line = 11 }` (the
+file from the folder, the line of the function's name from 0), and is
+called `run (marked at store/db.py:12)`: a call of the name is its
+place only where the look works out that the call is to that function
+(by a server, by import, or by name). The mark of the name alone, and
+marks at other definitions, are rules of their own.
 
 ## Commands
 
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
-| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
-| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, asked, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `asked` is how many functions a language server was asked about |
+| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
-| `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`)    | `{path, changed}` |
-| `flow.catalog` | `workspace`                                       | `{languages, problems}`: for each language, its family and the rules in force |
+| `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |
+| `flow.catalog` | `workspace`                                       | `{languages, disabled, problems}`: for each language, its family and the rules in force; and each rule the folder switches off, as `{name, language, kind, framework, as}` |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 
 Nothing waits on a look: it runs on a thread of its own. A folder has
 one at a time, and starting another calls off the one before. Text
 that is open and not saved is read as it is in the editor.
+
+`calls` is what a language server said calls reach, at most 100,000:
+
+```json
+"calls": [
+  {"path": "app.py", "line": 5, "column": 4,
+   "to": {"path": "/abs/c.py", "line": 0, "column": 4}},
+  {"path": "app.py", "line": 9, "column": 4, "to": null}
+]
+```
+
+`path`, `line`, and `column` are a place in the call: in what it calls,
+as a server's `fromRanges` or the caret given `lsp.call_hierarchy` is.
+`to` is where the name of the function it reaches is, or `null` for
+nothing in the folder. A path is whole or from the folder's root, and
+anything else in `to` is let be, so an item from `lsp.call_hierarchy`
+or a call's `item` from `lsp.outgoing_calls` can be handed over as it
+came. The shell gathers them: `lsp.call_hierarchy` at a call gives
+what it reaches; `lsp.outgoing_calls` of a function gives each
+function it calls with its `sites`, one entry for each site. A call
+several entries are about reaches each function they name.
 
 A path, as `flow.poll` gives it:
 
@@ -259,9 +280,9 @@ engine. `function` is the function's name, `""` for one with no name,
 and `null` for the top of a file; `function_at` is where its name is,
 or all of it if it has none, and `null` for the top of a file. That,
 not the name, is what tells one function from another. A hop's `kind` is `calls`,
-`returns`, or `encloses`; its `resolved.how` is `server`, `import`
-(with `candidates`), `name` (with `candidates` and `same_file`), or
-`written`.
+`returns`, or `encloses`; its `resolved.how` is `name`, `import` (with
+`candidates`), `written`, or `server` (with `candidates`, how many
+functions the server named).
 
 ## Written out
 
@@ -278,9 +299,8 @@ not the name, is what tells one function from another. A hop's `kind` is `calls`
 
 - It does not follow values, so it cannot tell a checked value from
   an unchecked one. There is no catalog of sanitizers.
-- It asks a language server only about functions, never about a call
-  written at the top of a file, and only a server that is already
-  running: it starts none.
+- It does not ask a language server who calls whom itself: it takes
+  what it is handed (`calls`).
 - It does not follow `export ... from`, a class that is imported and
   then called on (`User.create()`), or a module found through a path
   the program sets up as it runs (`sys.path`, a bundler's aliases):
