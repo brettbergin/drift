@@ -2725,7 +2725,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "lsp.configure",
-        about: "Says where language servers are looked for, and how long one is given to answer.",
+        about: "Says where language servers are looked for, how long one is given to answer, and where your settings for them are.",
         access: "run",
         changes: "everything",
         params: &[
@@ -2739,6 +2739,11 @@ const ALL: &[Described] = &[
                 "timeout_ms",
                 NUMBER,
                 "How long a server is given to answer.",
+            ),
+            opt(
+                "settings",
+                STRING,
+                "Where your settings file is, for what it says of servers (`[servers.<name>]`). Read each time it is given: a server whose settings changed is told, and one to be started another way is started again.",
             ),
         ],
         result: "Nothing: `null`.",
@@ -3136,7 +3141,7 @@ const ALL: &[Described] = &[
         access: "read",
         changes: "nothing",
         params: &[],
-        result: "`{servers, missing}`.",
+        result: "`{servers, missing}`. Each server says how it counts columns, once it has said (`encoding`: `utf-16`, `utf-8`, or `utf-32`).",
     },
     Described {
         name: "lsp.stop",

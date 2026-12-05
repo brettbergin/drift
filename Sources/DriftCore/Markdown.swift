@@ -2,9 +2,11 @@ import Foundation
 
 // Markdown, as a language server writes it in a hover or a
 // completion's documentation, made into text with what each stretch of
-// it is: bold, italic, code, a heading, a link, a fenced block. Enough
-// of CommonMark for what servers write, and no more: no tables, no
-// HTML beyond a few of its entities, and a line stays a line.
+// it is: bold, italic, code, a heading, a link, a fenced block, an item
+// of a list, a row of a table. Enough of CommonMark for what servers
+// write, and no more: a paragraph's lines are joined, for the panel to
+// wrap; a list's items are a line each; a table is set in columns; and
+// of HTML only a few entities are read.
 
 /// Text with what each stretch of it is.
 public struct StyledText: Equatable, Sendable {
@@ -19,6 +21,14 @@ public struct StyledText: Equatable, Sendable {
         /// A fenced block of code, in the language its fence names if
         /// it names one.
         case block(language: String?)
+        /// An item of a list, all of its line: `mark` is how much of
+        /// the line, in UTF-16 units, is the space it is set in by and
+        /// its bullet or number. What wraps is set in under its words.
+        case item(mark: Int)
+        /// A row of a table: its cells padded with spaces to the width
+        /// of their columns, so drawn in a font whose letters are all
+        /// one width.
+        case table
     }
 
     /// A stretch of the text, in UTF-16 units, and what it is.
@@ -77,9 +87,7 @@ enum MarkdownLine {
     static func read(_ line: String) -> (text: String, runs: [StyledText.Run]) {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         // A rule is an empty line.
-        if trimmed.count >= 3, let mark = trimmed.first, "-*_".contains(mark), trimmed.allSatisfy({ $0 == mark || $0 == " " }) {
-            return ("", [])
-        }
+        if isRule(trimmed) { return ("", []) }
         var body = line
         var heading = false
         if trimmed.hasPrefix("#") {
@@ -93,6 +101,110 @@ enum MarkdownLine {
         let (text, runs) = flatten(inline(Array(body)))
         guard heading, !text.isEmpty else { return (text, runs) }
         return (text, [StyledText.Run(range: 0..<text.utf16.count, style: .heading)] + runs)
+    }
+
+    /// Whether `trimmed`, a line without the space around it, is a
+    /// rule: three or more of one mark and nothing else.
+    static func isRule(_ trimmed: String) -> Bool {
+        guard trimmed.count >= 3, let mark = trimmed.first, "-*_".contains(mark) else { return false }
+        return trimmed.allSatisfy { $0 == mark || $0 == " " } && trimmed.filter { $0 == mark }.count >= 3
+    }
+
+    /// Whether `trimmed` is a heading: up to six hashes, and a space
+    /// before anything else.
+    static func isHeading(_ trimmed: String) -> Bool {
+        let hashes = trimmed.prefix { $0 == "#" }
+        guard (1...6).contains(hashes.count) else { return false }
+        let rest = trimmed.dropFirst(hashes.count)
+        return rest.isEmpty || rest.first == " "
+    }
+
+    /// What is in a line, read: its text without its marks, and what
+    /// each stretch of it is. Not a heading or a rule, whatever it
+    /// starts with: for a paragraph, an item of a list, a cell.
+    static func inlined(_ body: String) -> (text: String, runs: [StyledText.Run]) {
+        flatten(inline(Array(body)))
+    }
+
+    /// `line` as an item of a list, if it starts one: what it is shown
+    /// behind (the space it is set in by, two for each list it is
+    /// inside, and a bullet or its own number), and the rest of it.
+    static func item(_ line: String) -> (mark: String, rest: String)? {
+        let indent = line.prefix { $0 == " " }.count
+        let body = line.dropFirst(indent)
+        var mark: String
+        var rest: Substring
+        if let first = body.first, "-*+".contains(first) {
+            mark = "\u{2022}"
+            rest = body.dropFirst()
+        } else {
+            let digits = body.prefix { $0.isASCII && $0.isNumber }
+            let after = body.dropFirst(digits.count)
+            guard (1...9).contains(digits.count), let end = after.first, end == "." || end == ")" else { return nil }
+            mark = String(digits) + String(end)
+            rest = after.dropFirst()
+        }
+        // A mark is followed by a space, and then by something.
+        guard rest.first == " " else { return nil }
+        let said = rest.trimmingCharacters(in: .whitespaces)
+        guard !said.isEmpty else { return nil }
+        return (String(repeating: "  ", count: min(indent / 2, 6)) + mark + " ", said)
+    }
+
+    /// Which side of its column a table's cells are set to.
+    enum Side {
+        case left, right, center
+    }
+
+    /// The cells of `line` as a row of a table: what is between its
+    /// bars, a bar at either edge being the edge. A bar that is escaped
+    /// or in code is in a cell. Nil for a line with no bar in it.
+    static func cells(_ line: String) -> [String]? {
+        var cells: [String] = []
+        var cell = ""
+        var inCode = false
+        var found = false
+        var characters = Array(line.trimmingCharacters(in: .whitespaces))[...]
+        while let character = characters.first {
+            characters = characters.dropFirst()
+            switch character {
+            case "\\" where characters.first == "|":
+                // The bar is the cell's; outside code it stays
+                // escaped, for whatever reads the cell.
+                cell += inCode ? "|" : "\\|"
+                characters = characters.dropFirst()
+            case "`":
+                inCode.toggle()
+                cell.append(character)
+            case "|" where !inCode:
+                found = true
+                cells.append(cell)
+                cell = ""
+            default:
+                cell.append(character)
+            }
+        }
+        cells.append(cell)
+        guard found else { return nil }
+        if cells.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { cells.removeFirst() }
+        if cells.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { cells.removeLast() }
+        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// `line` as the row under a table's heading: dashes for each
+    /// column, with a colon at the side its cells are set to. Nil for
+    /// any other line.
+    static func sides(_ line: String) -> [Side]? {
+        guard let cells = cells(line), !cells.isEmpty else { return nil }
+        var sides: [Side] = []
+        for cell in cells {
+            let dashes = cell.drop { $0 == ":" }.prefix { $0 == "-" }
+            let left = cell.hasPrefix(":")
+            let right = cell.hasSuffix(":") && cell.count > 1
+            guard !dashes.isEmpty, dashes.count + (left ? 1 : 0) + (right ? 1 : 0) == cell.count else { return nil }
+            sides.append(left && right ? .center : right ? .right : .left)
+        }
+        return sides
     }
 
     // MARK: Reading a line
@@ -327,33 +439,17 @@ extension HoverText {
     /// `text`, Markdown or not, as `styled(_:lines:)` has a hover.
     public static func styled(_ text: String, markdown: Bool, lines: Int = 30) -> StyledText {
         var kept: [(text: String, runs: [StyledText.Run])] = []
-        var fence: (mark: String, language: String?)?
-        for line in text.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if markdown, let open = fence {
-                if trimmed.hasPrefix(open.mark), trimmed.allSatisfy({ String($0) == String(open.mark.first ?? "`") }) {
-                    fence = nil
-                    continue
-                }
-            } else if markdown, trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let mark = String(trimmed.prefix { $0 == trimmed.first })
-                let language = trimmed.dropFirst(mark.count).split(separator: " ").first.map(String.init)
-                fence = (mark, language)
-                continue
-            }
-            var said: (text: String, runs: [StyledText.Run])
-            if let open = fence {
-                said = (line, line.isEmpty ? [] : [StyledText.Run(range: 0..<line.utf16.count, style: .block(language: open.language))])
-            } else if markdown {
-                said = MarkdownLine.read(line)
-            } else {
-                said = (line, [])
-            }
-            // The space at its end goes, and what was styled with it.
+        /// Keeps a line: the space at its end goes, and what was styled
+        /// with it; and an empty line after an empty line is not kept.
+        func keep(_ said: (text: String, runs: [StyledText.Run])) {
             let ended = said.text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-            said = (ended, clip(said.runs, to: ended.utf16.count))
-            if ended.isEmpty, kept.last?.text.isEmpty ?? true { continue }
-            kept.append(said)
+            if ended.isEmpty, kept.last?.text.isEmpty ?? true { return }
+            kept.append((ended, clip(said.runs, to: ended.utf16.count)))
+        }
+        if markdown {
+            read(text, keep: keep)
+        } else {
+            for line in text.components(separatedBy: "\n") { keep((line, [])) }
         }
         while kept.last?.text.isEmpty == true { kept.removeLast() }
         if let first = kept.first {
@@ -371,6 +467,120 @@ extension HoverText {
             kept = Array(kept.prefix(lines)) + [("...", [])]
         }
         return join(kept)
+    }
+
+    /// Reads `text` as Markdown, a block at a time, and hands `keep`
+    /// each line there is to show: a fenced block's lines as they are;
+    /// a heading; a paragraph, its lines joined into one for the panel
+    /// to wrap; each item of a list, likewise; and each row of a table.
+    private static func read(_ text: String, keep: ((text: String, runs: [StyledText.Run])) -> Void) {
+        var fence: (mark: String, language: String?)?
+        // The paragraph or item being read: what it is shown behind,
+        // and its lines so far.
+        var open: (mark: String, isItem: Bool, parts: [String])?
+        func close() {
+            guard let said = open else { return }
+            open = nil
+            let (text, runs) = MarkdownLine.inlined(said.parts.joined(separator: " "))
+            let units = said.mark.utf16.count
+            var all = runs.map { StyledText.Run(range: ($0.range.lowerBound + units)..<($0.range.upperBound + units), style: $0.style) }
+            let whole = said.mark + text
+            if said.isItem {
+                all.insert(StyledText.Run(range: 0..<whole.utf16.count, style: .item(mark: units)), at: 0)
+            }
+            keep((whole, all))
+        }
+        /// Adds `line` to what is being read, and ends that there if
+        /// the line says to: with two spaces at its end, or a backslash.
+        func add(_ line: String) {
+            var part = line.trimmingCharacters(in: .whitespaces)
+            var ends = line.hasSuffix("  ")
+            if part.hasSuffix("\\") {
+                part.removeLast()
+                ends = true
+            }
+            open?.parts.append(part)
+            if ends { close() }
+        }
+        let all = text.components(separatedBy: "\n")
+        var index = 0
+        while index < all.count {
+            let line = all[index]
+            index += 1
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let inside = fence {
+                if trimmed.hasPrefix(inside.mark), trimmed.allSatisfy({ String($0) == String(inside.mark.first ?? "`") }) {
+                    fence = nil
+                } else {
+                    let block = StyledText.Run(range: 0..<line.utf16.count, style: .block(language: inside.language))
+                    keep((line, line.isEmpty ? [] : [block]))
+                }
+            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                close()
+                let mark = String(trimmed.prefix { $0 == trimmed.first })
+                fence = (mark, trimmed.dropFirst(mark.count).split(separator: " ").first.map(String.init))
+            } else if trimmed.isEmpty {
+                close()
+                keep(("", []))
+            } else if MarkdownLine.isRule(trimmed) || MarkdownLine.isHeading(trimmed) {
+                close()
+                keep(MarkdownLine.read(line))
+            } else if let item = MarkdownLine.item(line) {
+                close()
+                open = (item.mark, true, [])
+                add(item.rest)
+            } else if let heading = MarkdownLine.cells(line), index < all.count,
+                      let sides = MarkdownLine.sides(all[index]), sides.count == heading.count {
+                close()
+                index += 1
+                var rows = [heading]
+                while index < all.count, let row = MarkdownLine.cells(all[index]) {
+                    rows.append(row)
+                    index += 1
+                }
+                table(rows, sides: sides).forEach(keep)
+            } else {
+                if open == nil { open = ("", false, []) }
+                add(line)
+            }
+        }
+        close()
+    }
+
+    /// The rows of a table as lines: each cell read, and padded with
+    /// spaces to the width of its column on the side away from the one
+    /// its column is set to; two spaces between columns; the first row,
+    /// its heading, bold. A row with too few cells has empty ones, and
+    /// one with too many loses the rest.
+    private static func table(
+        _ rows: [[String]], sides: [MarkdownLine.Side]
+    ) -> [(text: String, runs: [StyledText.Run])] {
+        let read = rows.map { row in
+            sides.indices.map { MarkdownLine.inlined($0 < row.count ? row[$0] : "") }
+        }
+        let widths = sides.indices.map { column in read.map { $0[column].text.count }.max() ?? 0 }
+        return read.enumerated().map { number, row in
+            var text = ""
+            var runs: [StyledText.Run] = []
+            for (column, cell) in row.enumerated() {
+                if column > 0 { text += "  " }
+                let spare = widths[column] - cell.text.count
+                let before = switch sides[column] {
+                case .left: 0
+                case .right: spare
+                case .center: spare / 2
+                }
+                text += String(repeating: " ", count: before)
+                let offset = text.utf16.count
+                runs += cell.runs.map {
+                    StyledText.Run(range: ($0.range.lowerBound + offset)..<($0.range.upperBound + offset), style: $0.style)
+                }
+                text += cell.text + String(repeating: " ", count: spare - before)
+            }
+            let whole = 0..<text.utf16.count
+            let row = [StyledText.Run(range: whole, style: .table)]
+            return (text, row + (number == 0 ? [StyledText.Run(range: whole, style: .strong)] : []) + runs)
+        }
     }
 
     /// `runs`, cut to the first `length` units, and those with nothing

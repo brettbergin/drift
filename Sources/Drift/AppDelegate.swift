@@ -368,6 +368,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             for editor in editors { editor.wrapsLines = settings.softWrap }
         }
         updates?.asksByItself = settings.checksForUpdates
+        if settings.servers != before.servers {
+            // The engine reads what the file says of servers itself.
+            try? session?.languageServers.readSettings(at: location.config.path)
+        }
         if settings.languageServers != before.languageServers {
             useLanguageServers()
         }

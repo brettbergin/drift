@@ -552,6 +552,48 @@ struct LanguageServerWindowTests {
         #expect(controller.serverItems().map(\.detail) == ["running   \(folder.root)"])
     }
 
+    @Test("The list of servers follows the servers while it is up")
+    func listFollows() throws {
+        // One that dies each time it starts, so that starting it again
+        // of itself gives up.
+        let folder = try ServedFolder(
+            script: "{\"capabilities\": {\"hoverProvider\": true}, \"after\": {\"initialized\": [{\"exit\": 7}]}}",
+            files: ["a.demo": text]
+        )
+        let controller = try folder.window()
+        controller.openFile("a.demo")
+        controller.showLanguageServers(nil)
+        let list = try #require(controller.palette)
+        defer { list.close() }
+        #expect(list.listed.map(\.title) == ["fake"])
+        #expect(list.listed.first?.detail.hasPrefix("starting") == true, "\(list.listed)")
+        try hear(controller) { events in
+            events.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } }
+        }
+        #expect(list.listed.map(\.title) == ["fake"])
+        #expect(
+            list.listed.first?.detail.hasPrefix("crashed: the server exited with status 7") == true, "\(list.listed)"
+        )
+    }
+
+    @Test("A list of anything else is as it was when it was opened, whatever the servers do")
+    func otherListsStay() throws {
+        let folder = try ServedFolder(
+            script: "{\"capabilities\": {\"hoverProvider\": true}, \"after\": {\"initialized\": [{\"exit\": 7}]}}",
+            files: ["a.demo": text]
+        )
+        let controller = try folder.window()
+        controller.openFile("a.demo")
+        controller.showProblems(nil)
+        let list = try #require(controller.palette)
+        defer { list.close() }
+        let before = list.listed.map(\.title)
+        try hear(controller) { events in
+            events.contains { if case .server(_, _, .failed, _) = $0 { true } else { false } }
+        }
+        #expect(list.listed.map(\.title) == before)
+    }
+
     @Test("A server that is missing is listed with how to get it, which choosing it says")
     func listingMissing() throws {
         let folder = try ServedFolder(script: "{}", files: ["a.demo": text], command: ["drift-no-such-server"])

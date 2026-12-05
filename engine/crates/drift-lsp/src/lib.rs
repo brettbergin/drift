@@ -5,8 +5,9 @@
 //! out. This crate is the speaking: how a message travels
 //! ([`framing`]), how a file is named ([`uri`]), one server's life from
 //! being started to being let go ([`client`]), how a server's copy of
-//! a document is kept in step with the editor's ([`sync`]), and what
-//! servers answer, read into one shape each ([`read`]). It knows nothing of documents
+//! a document is kept in step with the editor's ([`sync`]), how a
+//! column is counted the server's way and the editor's ([`columns`]),
+//! and what servers answer, read into one shape each ([`read`]). It knows nothing of documents
 //! or windows; the kernel does that part.
 //!
 //! [`fake`] is a server that follows a script, for tests: drift's own
@@ -17,6 +18,7 @@
 //! over when it is asked for.
 
 pub mod client;
+pub mod columns;
 pub mod fake;
 pub mod framing;
 pub mod pipe;

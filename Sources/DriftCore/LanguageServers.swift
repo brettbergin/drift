@@ -764,6 +764,29 @@ public final class LanguageServers {
         )
     }
 
+    /// Has the engine read the settings file at `file` for what it says
+    /// of servers (`[servers.<name>]`): now, and again whenever the file
+    /// may have changed. A server whose settings changed is told. One
+    /// the file now says to start another way is let go and started
+    /// that way, so which server each document has is asked again.
+    public func readSettings(at file: String) throws(EngineError) {
+        struct Configure: Encodable {
+            var settings: String
+        }
+        let _: Nothing = try session.run(.lspConfigure, Configure(settings: file))
+        let shown = Array(serving.keys)
+        guard !shown.isEmpty else { return }
+        live.removeAll()
+        serving.removeAll()
+        for id in shown {
+            guard let again = try? session.run(.lspOpen, Doc(doc: id), as: Shown.self), let server = again.server else {
+                continue
+            }
+            serving[id] = server.id
+            live[server.id] = server
+        }
+    }
+
     /// Lets every server go.
     public func stop() throws(EngineError) {
         let _: Nothing = try session.run(.lspStop, NoArguments())

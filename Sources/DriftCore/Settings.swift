@@ -7,7 +7,10 @@ import Foundation
 ///     soft_wrap = true
 ///
 /// The look is not here (it comes from the Ghostty config) and neither
-/// are keys (`keys.toml`). A mistake in the file is reported with its
+/// are keys (`keys.toml`). A table for a language server
+/// (`[servers.<name>]`) is not one of the settings listed in `all`: it
+/// holds how to start the server and the server's own settings, which
+/// the engine reads. A mistake in the file is reported with its
 /// line and changes nothing else.
 ///
 /// Adding a setting: a property, a line in `all`, a case in
@@ -58,6 +61,12 @@ public struct Settings: Equatable, Sendable {
     /// `control.socket`: whether drift listens on its socket for
     /// programs that drive it and add to it (`drift ctl`, features).
     public var controlSocket = true
+
+    /// What the file says of language servers, each line of it by its
+    /// whole name: `servers.pyright.settings.python.analysis.typeCheckingMode`.
+    /// The engine reads the file for these itself (`lsp.configure`);
+    /// they are kept here so that a change to them is a change.
+    public private(set) var servers: [String: TOMLValue] = [:]
 
     /// `control.require_token`: whether a program that connects to the
     /// socket must give a token (`connection.identify`) before anything
@@ -127,6 +136,17 @@ public struct Settings: Equatable, Sendable {
                 } else {
                     problems.append(Diagnostic(
                         line: entry.line, message: "git.enabled is true or false, without quotes"
+                    ))
+                }
+            case let path where path.hasPrefix("servers."):
+                // `servers.<name>.command`, or anything under
+                // `servers.<name>.settings`, which is the server's own.
+                let parts = path.split(separator: ".", omittingEmptySubsequences: false)
+                if parts.count >= 3, parts[2] == "command" && parts.count == 3 || parts[2] == "settings" {
+                    servers[path] = entry.value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "a server has command and settings: there is no \(path)"
                     ))
                 }
             case let path where path.hasPrefix("features.") && path.dropFirst("features.".count).contains("."):

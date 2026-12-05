@@ -28,6 +28,30 @@ struct PaletteTests {
         #expect(model.selected == 0)
     }
 
+    @Test("A list can be given other items while it is up: what is typed still narrows them, and what was selected stays")
+    func replacing() {
+        let log = Log()
+        let model = model(["clangd", "pyright", "gopls"], log: log)
+        model.moveSelection(by: 1)
+        #expect(model.results[model.selected].item.title == "pyright")
+        model.replace(items: ["gopls", "pyright", "rust-analyzer"].map { title in
+            PaletteItem(title: title, detail: "running") { log.ran.append("new " + title) }
+        })
+        #expect(model.results.map(\.item.title) == ["gopls", "pyright", "rust-analyzer"])
+        #expect(model.results.map(\.item.detail) == ["running", "running", "running"])
+        #expect(model.results[model.selected].item.title == "pyright", "what was selected is, where it now is")
+        model.activate()
+        #expect(log.ran == ["new pyright"])
+        // What has been typed still narrows.
+        model.query = "ru"
+        model.replace(items: ["rust-analyzer", "ruff", "gopls"].map { PaletteItem(title: $0, detail: "") {} })
+        #expect(Set(model.results.map(\.item.title)) == ["rust-analyzer", "ruff"])
+        // What was selected has gone: the first is.
+        model.query = ""
+        model.replace(items: [PaletteItem(title: "only", detail: "") {}])
+        #expect(model.selected == 0)
+    }
+
     @Test("Typing narrows and ranks the list")
     func filtering() {
         let model = model(commands, log: Log())

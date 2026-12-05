@@ -405,6 +405,30 @@ impl Viewport {
         }
     }
 
+    /// What `paint_generic` would color, as stretches of the whole
+    /// text rather than of each line, in the order of the text: for
+    /// something else to be laid over.
+    #[must_use]
+    pub fn generic_spans(&self) -> Vec<drift_syntax::Span> {
+        let mut spans = Vec::new();
+        for line in &self.lines {
+            if line.long {
+                continue;
+            }
+            let text = self.text.get(line.text.clone()).unwrap_or("");
+            spans.extend(
+                drift_syntax::generic::highlight(text)
+                    .into_iter()
+                    .map(|span| drift_syntax::Span {
+                        start: line.bytes.start + span.start,
+                        end: line.bytes.start + span.end,
+                        role: span.role,
+                    }),
+            );
+        }
+        spans
+    }
+
     /// Colors each line as any text is colored: strings, numbers,
     /// comments, brackets.
     pub fn paint_generic(&mut self) {

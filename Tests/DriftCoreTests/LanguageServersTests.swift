@@ -167,6 +167,67 @@ struct LanguageServersTests {
         #expect(servers.isServing(document))
     }
 
+    @Test("A server is answered from your settings file, told when it changes, and started as it says")
+    func settingsFile() throws {
+        let asks = #"{"textDocument/didOpen": [{"request": "workspace/configuration", "params": {"items": [{"section": "demo.level"}]}}]}"#
+        let project = try ServedProject(
+            script: "{\"capabilities\": {}, \"after\": \(asks)}", files: ["a.demo": text]
+        )
+        let config = project.top.appendingPathComponent("config.toml")
+        try Data("[servers.fake.settings.demo]\nlevel = 3\n".utf8).write(to: config)
+        let (session, workspace) = try project.session()
+        let servers = session.languageServers
+        try servers.readSettings(at: config.path)
+        let document = try EditorDocument.open(path: project.path("a.demo"), in: session)
+        _ = try servers.open(document)
+        kept.things += [project, session, workspace, document]
+
+        /// What the server has been sent, once `enough` holds of it.
+        func sent(_ enough: ([[String: Any]]) -> Bool) throws -> [[String: Any]] {
+            let deadline = Date().addingTimeInterval(30)
+            while true {
+                _ = try servers.pump()
+                let text = (try? String(contentsOf: project.top.appendingPathComponent("log.jsonl"), encoding: .utf8)) ?? ""
+                let messages = text.split(separator: "\n").compactMap {
+                    try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+                }
+                if enough(messages) || Date() > deadline { return messages }
+                usleep(5000)
+            }
+        }
+        func told(_ messages: [[String: Any]]) -> [[String: Any]] {
+            messages.filter { $0["method"] as? String == "workspace/didChangeConfiguration" }
+        }
+        // Answered, and told at the start.
+        let first = try sent { $0.contains { $0["method"] == nil && $0["result"] != nil } }
+        let answer = try #require(first.first { $0["method"] == nil })
+        #expect(answer["result"] as? [Int] == [3])
+        #expect(told(first).count == 1)
+
+        // Saved with another value: told again, and still serving.
+        try Data("[servers.fake.settings.demo]\nlevel = 4\n".utf8).write(to: config)
+        try servers.readSettings(at: config.path)
+        let second = told(try sent { told($0).count >= 2 })
+        try #require(second.count == 2)
+        let settings = (second[1]["params"] as? [String: Any])?["settings"] as? [String: Any]
+        #expect((settings?["demo"] as? [String: Any])?["level"] as? Int == 4)
+        #expect(servers.isServing(document))
+
+        // Saved with another way to start it: the one that was running
+        // is let go, and the document is the new one's.
+        let before = try #require(try servers.status().servers.first?.id)
+        try project.write(script: "{}")
+        let other = project.top.appendingPathComponent("other.json")
+        try FileManager.default.copyItem(at: project.top.appendingPathComponent("script.json"), to: other)
+        try Data("[servers.fake]\ncommand = [\"\(ServedProject.fake)\", \"\(other.path)\"]\n".utf8).write(to: config)
+        try servers.readSettings(at: config.path)
+        let after = try servers.status().servers
+        #expect(after.count == 1)
+        #expect(after.first?.id != before)
+        #expect(servers.isServing(document))
+        #expect(servers.server(for: document)?.id == after.first?.id)
+    }
+
     @Test("Until a server has said what it can do it is taken to be able to, and then at its word")
     func beforeItHasSaid() throws {
         let (_, servers, document) = try served(capabilities: "{}")

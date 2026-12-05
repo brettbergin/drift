@@ -105,6 +105,7 @@ dependencies = [
  "drift-workspace",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
