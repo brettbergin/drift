@@ -4,10 +4,14 @@ Small services written to be wrong, and the same services with the
 dangerous calls taken out. They are read by `tests/apps.rs` and never
 run: nothing here is installed, started, or imported.
 
-- `flask/vulnerable`, `express/vulnerable`: what a request brings
+- `flask/vulnerable`, `express/vulnerable`, `nethttp/vulnerable` (Go,
+  net/http), `axum/vulnerable` (Rust, axum): what a request brings
   reaches SQL, a shell, a file's path, and a template. The test lists
   every path drift has to find in each.
-- `flask/fixed`, `express/fixed`: the same routes, with the calls that
+- `script/vulnerable` (Bash): what a script is handed and what is
+  typed reach `eval` and `bash -c`.
+- `flask/fixed`, `express/fixed`, `nethttp/fixed`, `axum/fixed`,
+  `script/fixed`: the same routes, with the calls that
   carried a request's data to those places removed. The test asks that
   no path is found.
 

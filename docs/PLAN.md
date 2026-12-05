@@ -591,7 +591,8 @@ it):
 - **A catalog is a pack's `flow.toml`**: what a function and a call
   are in the language, as tree-sitter queries, and its sources and
   sinks, each found by a query, by names of things whose calls are its
-  places (`*.execute`), or both. Python and JavaScript have one;
+  places (`*.execute`), or both. Python, JavaScript, Go, Rust, and
+  Bash have one;
   TypeScript and TSX inherit JavaScript's, and languages that share a
   catalog are a family, whose functions call each other.
 - **A folder's own rules are `.drift/flow.toml`**, read over the
@@ -603,8 +604,15 @@ it):
   what is written wholly before the data is there is not reached. A
   path goes back up before it goes down, never after, and by default
   once.
-- **Every edge is resolved by name**, from the functions the catalogs'
-  own queries find, not from the symbol index: a function of the name
+- **An edge is resolved by a language server, by import, or by
+  name.** A call a server answered for (`flow.start` with `calls`, from
+  `lsp.call_hierarchy`) reaches only what it named, trusted 0.95. A
+  name a file imports, from a file in the folder, reaches only the
+  function of that name there, trusted 0.9; one imported from outside
+  the folder reaches nothing. Python and JavaScript catalogs say what
+  an import is (`imports` in `flow.toml`). Every other edge is
+  resolved by name, from the functions the catalogs' own queries
+  find, not from the symbol index: a function of the name
   in the calling file is the one meant, and failing that each one
   there is, the hop saying "one of 3". More than four of a name and
   the call is not followed. Each hop carries how it was resolved and a
@@ -1219,18 +1227,20 @@ Still owed before M1 is finished:
   method that asks where its text is drawn is told where that text
   starts, not where the caret has got to, which is where it hangs its
   candidates.
-- **Large files:** a load reads the whole file into memory, and the
-  window is not up until it has. The rope is now built on up to eight
-  threads, and a file that is plain UTF-8 (no byte order mark, no
-  carriage returns) is checked as it is built rather than first, so the
-  load is mostly copying. On a 4-core Linux machine in the cloud a 1 GB
-  file went from 2.3 s to 1.2 s; not yet measured on this Mac, where it
-  was 0.6 s. `make bench` now holds it to 600 ms
-  (`drift-buffer --example load-budget`), what it took before. Still
-  owed: opening the window first and loading behind it (the Swift side),
-  and reading without one whole-file copy (mmap, or reading in pieces on
-  each thread). A file with CR LF endings, a byte order mark, or bytes
-  that are not UTF-8 still takes the old way.
+- **Large files:** a load of plain UTF-8 (no byte order mark, no
+  carriage returns) no longer reads the whole file into one piece: up to
+  eight threads each read their own part a megabyte at a time, with
+  positioned reads, and check and build it into the rope as they go. On
+  a 4-core Linux machine in the cloud a 1 GB file went from 2.3 s to
+  about 0.4 s at best, and the file is in memory once, not twice; not
+  yet measured on this Mac, where it was 0.6 s. `make bench` holds it to
+  600 ms (`drift-buffer --example load-budget`). A file with CR LF
+  endings, a byte order mark, or bytes that are not UTF-8 still takes the
+  old way. For the window: `file::Loading` loads on a thread of its own,
+  says how many bytes it has read, can be cancelled, and is asked whether
+  it is done or waited on; `file::peek` gives the file's first lines to
+  show meanwhile. Still owed: using them, so the window is up before the
+  load is done (the kernel's `doc.open` and the Swift side).
 
 Exit: you can edit real files all day in drift: open, type (including
 IME), multi-cursor, undo, save, splits, palette, session restore, and it
@@ -2043,17 +2053,25 @@ Still owed by the editor's use of flow:
   file of many thousand lines.
 
 Still owed by the engine's half:
-- **No language server is asked who calls whom.** Every edge is by
-  name. The plan has call hierarchy first and names second.
-- **Names are matched without reading imports**, so a call is to
-  every function of its name in the family, up to four.
+- **The engine does not ask a language server itself.** A look takes
+  what a server said calls reach (`flow.start` with `calls`), and the
+  shell has to gather it with `lsp.call_hierarchy` first; nothing in
+  the editor does yet, and no bound or timeout is on the asking.
+- **Imports are read for Python and JavaScript only**, for the whole
+  file: a local function of an imported name does not hide the
+  import, a method of an imported class is still matched by name, and
+  TypeScript's `import x = require()` and re-exports are not read.
 - **Calls are found by the catalog's own queries, not from the symbol
   index**, which keeps what files define and not what they call. So
   a folder is parsed once for the index and again for a look.
 - **Files are read one at a time**, and all again for every look:
   nothing is kept from the look before. It has not been timed on a
   large folder.
-- **Only Python, JavaScript, TypeScript, and TSX have catalogs.**
+- **Go, Rust, and Bash have catalogs of calls only.** In Go a gin
+  call with a key that is not a literal is read as SQL; Rust's
+  extractors are sources by type, but `query!` macros are not sinks;
+  in Bash a function's own `$1` is a source too. A Rust path
+  (`db::run`) is matched by its last name.
 - **A fix that checks a value is not seen**: there is no value
   tracking and no catalog of sanitizers, which the plan has as
   "later". The fixed fixture apps take the call away.
