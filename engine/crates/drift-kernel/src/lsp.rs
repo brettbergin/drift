@@ -9,9 +9,10 @@
 //! Nothing here waits on a server. A request answers at once with a
 //! number; the answer is an event, taken in when events are asked for
 //! (`lsp.poll`). What is typed reaches the server then too, and before
-//! anything is asked of it, as the whole text: a server is never asked
-//! about text it has not been shown. Only `lsp.wait` waits, and that is
-//! for tests.
+//! anything is asked of it: only what changed, to a server that says it
+//! can take that, and the whole text to one that does not. A server is
+//! never asked about text it has not been shown. Only `lsp.wait` waits,
+//! and that is for tests.
 //!
 //! What a server finds wrong with an open document is kept on the text
 //! it was found in, so that it moves as the text does until the server
@@ -27,6 +28,7 @@ use std::time::{Duration, Instant};
 use drift_buffer::{Buffer, IndentStyle, file};
 use drift_lsp::client::{Client, Event, RpcError, State, initialize_params};
 use drift_lsp::read::{self, Diagnostic, Location, Severity, Span, TextEdit, WorkspaceEdit};
+use drift_lsp::sync::{Encoding, Kind, Synced};
 use drift_lsp::uri::file_uri;
 use drift_rope::Rope;
 use drift_syntax::Role;
@@ -102,8 +104,11 @@ struct Shown {
     uri: String,
     /// The number of the last version it was told of.
     version: i64,
-    /// The text that was: which reading of the file, and which revision.
-    synced: (u64, u64),
+    /// Which text it was last told of: which reading of the file, and
+    /// which revision.
+    stamp: (u64, u64),
+    /// That text.
+    synced: Synced,
     /// Whether what its names are is to be asked for: it has been
     /// shown text since it was last asked.
     wants_tokens: bool,
@@ -326,7 +331,8 @@ impl Server {
             Shown {
                 uri,
                 version: 1,
-                synced: document.text_stamp(),
+                stamp: document.text_stamp(),
+                synced: Synced::new(document.buffer.text().clone()),
                 wants_tokens: true,
             },
         );
@@ -342,23 +348,33 @@ impl Server {
     }
 
     /// Tells it what `document`'s text is now, if that is not what it
-    /// was last told.
+    /// was last told: only what changed, if it says it can take that,
+    /// and the whole text if not.
     fn tell(&mut self, document: &Document) {
         let Some(shown) = self.open.get_mut(&document.id) else {
             return;
         };
         let now = document.text_stamp();
-        if shown.synced == now {
+        if shown.stamp == now {
             return;
         }
-        shown.synced = now;
-        shown.version += 1;
+        shown.stamp = now;
         shown.wants_tokens = true;
+        let can = self.client.capabilities();
+        let Some(changes) = shown.synced.change(
+            document.buffer.text(),
+            Kind::of(can),
+            Encoding::negotiated(can),
+        ) else {
+            // Edited back to what it was told.
+            return;
+        };
+        shown.version += 1;
         self.client.notify(
             "textDocument/didChange",
             json!({
                 "textDocument": {"uri": shown.uri, "version": shown.version},
-                "contentChanges": [{"text": document.buffer.text().to_string()}],
+                "contentChanges": changes,
             }),
         );
     }

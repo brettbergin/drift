@@ -614,6 +614,234 @@ fn a_file_read_again_from_disk_is_told_to_the_server_whole() {
     );
 }
 
+/// A server that takes what changed, not the whole text.
+const INCREMENTAL: &str = r#"{"textDocumentSync": {"openClose": true, "change": 2}}"#;
+
+/// Where each line of `text` starts, as a server counts lines: after
+/// `\r\n`, `\n`, or a lone `\r`.
+fn server_line_starts(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut starts = vec![0];
+    let mut at = 0;
+    while at < bytes.len() {
+        let width = match bytes[at] {
+            b'\r' if bytes.get(at + 1) == Some(&b'\n') => 2,
+            b'\r' | b'\n' => 1,
+            _ => 0,
+        };
+        if width > 0 {
+            starts.push(at + width);
+            at += width;
+        } else {
+            at += 1;
+        }
+    }
+    starts
+}
+
+/// The byte a position names in `text`, its column in UTF-16 units: on
+/// a line that is there, at the start of a character, and not past the
+/// end of the line's own text.
+fn server_byte(text: &str, position: &Value) -> usize {
+    let line = position["line"].as_u64().unwrap() as usize;
+    let column = position["character"].as_u64().unwrap() as usize;
+    let starts = server_line_starts(text);
+    assert!(line < starts.len(), "no line {line} in {text:?}");
+    let start = starts[line];
+    let end = starts.get(line + 1).map_or(text.len(), |&next| {
+        next - if text[..next].ends_with("\r\n") { 2 } else { 1 }
+    });
+    let mut counted = 0;
+    for (at, character) in text[start..end].char_indices() {
+        if counted == column {
+            return start + at;
+        }
+        counted += character.len_utf16();
+        assert!(
+            counted <= column,
+            "{position} is inside a character of {text:?}"
+        );
+    }
+    assert_eq!(
+        counted, column,
+        "{position} is past the end of its line in {text:?}"
+    );
+    end
+}
+
+/// Whether `text` holds a `\r` that ends a line for a server and not
+/// for the editor.
+fn has_lone_return(text: &str) -> bool {
+    text.match_indices('\r')
+        .any(|(at, _)| text.as_bytes().get(at + 1) != Some(&b'\n'))
+}
+
+/// The text a server that was shown `opened` has after every change
+/// it has been sent, made the way the protocol says. With `only_what_changed`,
+/// it must not have been sent the whole text unless the text it had
+/// held a lone return.
+fn server_text(opened: &str, changes: &[Value], only_what_changed: bool) -> String {
+    let mut text = opened.to_owned();
+    for message in changes {
+        for change in message["params"]["contentChanges"].as_array().unwrap() {
+            let new = change["text"].as_str().unwrap();
+            match change.get("range") {
+                None => {
+                    assert!(
+                        !only_what_changed || has_lone_return(&text),
+                        "the whole text, for a change to {text:?}"
+                    );
+                    text = new.to_owned();
+                }
+                Some(range) => {
+                    let start = server_byte(&text, &range["start"]);
+                    let end = server_byte(&text, &range["end"]);
+                    text.replace_range(start..end, new);
+                }
+            }
+        }
+    }
+    text
+}
+
+#[test]
+fn a_server_that_takes_changes_is_told_only_what_changed() {
+    let project = Project::new(
+        json!({"capabilities": serde_json::from_str::<Value>(INCREMENTAL).unwrap()}),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    // `print(total)` becomes `print(\u{1F600}total)`.
+    run(
+        &mut engine,
+        "cursor.set",
+        json!({"view": view, "line": 1, "column": 6}),
+    );
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "\u{1F600}"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    // Then a key after it: its column counts the face as two.
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "x"}),
+    );
+    run(&mut engine, "lsp.poll", json!({}));
+    let changes = project.sent_of("textDocument/didChange", 2);
+    assert_eq!(
+        changes[0]["params"],
+        json!({
+            "textDocument": {"uri": project.uri("a.demo"), "version": 2},
+            "contentChanges": [{"range": range(1, 6, 1, 6), "text": "\u{1F600}"}],
+        })
+    );
+    assert_eq!(
+        changes[1]["params"]["contentChanges"],
+        json!([{"range": range(1, 8, 1, 8), "text": "x"}])
+    );
+    assert_eq!(changes[1]["params"]["textDocument"]["version"], 3);
+}
+
+#[test]
+fn a_server_told_only_what_changed_always_has_the_editors_text() {
+    // Lines that end both ways are kept as they are, so both reach the
+    // server.
+    let opened = "fn \u{e9}t\u{e9}() {\r\n    \u{1F600} \u{4e2d}\n}\r\nlast";
+    let project = Project::new(
+        json!({"capabilities": serde_json::from_str::<Value>(INCREMENTAL).unwrap()}),
+        &[("a.demo", opened)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    events_until(&mut engine, is_running);
+    assert_eq!(text_of(&mut engine, doc), opened);
+    const PIECES: &[&str] = &[
+        "a",
+        " ",
+        "\u{e9}",
+        "\u{e8}",
+        "\u{4e2d}",
+        "\u{1F600}",
+        "\n",
+        "\r\n",
+        "(",
+    ];
+    let mut seed: u64 = 0x5EED_1234;
+    let mut random = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below.max(1) as u64) as usize
+    };
+    for round in 0..60 {
+        for _ in 0..=random(3) {
+            let text = text_of(&mut engine, doc);
+            let units = text.encode_utf16().count() as u64;
+            let inserted: String = (0..random(4))
+                .map(|_| PIECES[random(PIECES.len())])
+                .collect();
+            match random(6) {
+                // Two cursors, typing at once.
+                0 => {
+                    let lines = text.split('\n').count() as u64;
+                    run(
+                        &mut engine,
+                        "cursor.set",
+                        json!({"view": view, "line": 0, "column": random(4)}),
+                    );
+                    run(
+                        &mut engine,
+                        "cursor.add",
+                        json!({"view": view, "line": lines - 1, "column": 0}),
+                    );
+                    run(
+                        &mut engine,
+                        "edit.insert",
+                        json!({"view": view, "text": inserted}),
+                    );
+                }
+                1 => {
+                    run(&mut engine, "edit.undo", json!({"view": view}));
+                }
+                _ => {
+                    let a = random(units as usize + 1) as u64;
+                    let b = (a + random(4) as u64).min(units);
+                    run(
+                        &mut engine,
+                        "edit.replace",
+                        json!({"view": view, "start": a, "end": b, "text": inserted}),
+                    );
+                }
+            }
+        }
+        run(&mut engine, "lsp.poll", json!({}));
+        let now = text_of(&mut engine, doc);
+        // What has been sent so far, once it has all arrived.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let changes: Vec<Value> = project
+                .log()
+                .into_iter()
+                .filter(|message| message["method"] == "textDocument/didChange")
+                .collect();
+            let server = server_text(opened, &changes, true);
+            if server == now {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "round {round}: the server has {server:?}, the editor {now:?}"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 // MARK: Asking
 
 /// A project whose server can do `capabilities` and answers
