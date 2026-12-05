@@ -22,7 +22,9 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-![drift editing its own source: the file tree, breadcrumbs, Swift colored from a language pack, and the status line with the git branch](docs/images/editor.png)
+![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute, the editor following into each file](docs/images/demo.gif)
+
+<p align="center"><i>Find Flows on a small Flask app, then F9 walks one path from <code>request.args</code> to <code>cursor.execute</code>.</i></p>
 
 <!-- TODO screenshots. Only real captures go here; add each file under
      docs/images/ and a line beside the section it belongs to.
@@ -68,6 +70,8 @@ data through a program.
   whose key you can change.
 - An unsaved document survives quitting: it is there, still unsaved,
   the next time drift starts.
+
+![drift editing its own source: the file tree, breadcrumbs, Swift colored from a language pack, and the status line with the git branch](docs/images/editor.png)
 
 **Projects and workspaces**
 - Open a folder and drift works out what kind of project it is and
@@ -172,8 +176,6 @@ git config --global core.editor "drift --wait"
 
 Open a folder and choose Flow > Find Flows. drift reads the folder on
 background threads and lists what it finds down the side:
-
-![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute, the editor following into each file](docs/images/demo.gif)
 
 - **A path** is a source, some hops, and a sink. A hop is a call, a
   value handed back to a caller, or a function written inside another.
