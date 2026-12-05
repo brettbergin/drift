@@ -445,3 +445,47 @@ fn lines_as_alike_as_each_other_are_paired_in_order() {
         ]
     );
 }
+
+#[test]
+fn a_name_git_quotes_in_a_diff_is_read_as_the_name_it_is() {
+    for name in ["say \"hi\".txt", "back\\slash.txt", "tab\there.txt"] {
+        let fixture = Fixture::new();
+        fixture.write(name, "one\n");
+        fixture.commit("first");
+        fixture.write(name, "two\n");
+        let printed = fixture.git(&["diff"]);
+        assert!(
+            printed.contains("diff --git \"a/"),
+            "git quotes it: {printed}"
+        );
+        let files = FileDiff::parse(printed.as_bytes());
+        assert_eq!(files[0].path, name, "{printed}");
+        let diff = fixture.repo().diff(name, Side::Worktree).unwrap();
+        assert_eq!(diff.path, name);
+        assert_eq!(diff.hunks.len(), 1);
+    }
+}
+
+#[test]
+fn a_renamed_name_git_quotes_is_read_on_both_sides() {
+    let fixture = Fixture::new();
+    fixture.write("plain.txt", "one\ntwo\nthree\n");
+    fixture.commit("first");
+    fixture.git(&["mv", "plain.txt", "with \"quotes\".txt"]);
+    let printed = fixture.git(&["diff", "--cached", "-M"]);
+    let files = FileDiff::parse(printed.as_bytes());
+    assert_eq!(files[0].path, "with \"quotes\".txt", "{printed}");
+    assert_eq!(files[0].from.as_deref(), Some("plain.txt"));
+}
+
+#[test]
+fn escapes_in_a_quoted_name_are_read_as_git_writes_them() {
+    let patch = "diff --git \"a/caf\\303\\251 \\\"x\\\"\\t\\\\.txt\" \"b/caf\\303\\251 \\\"x\\\"\\t\\\\.txt\"\n\
+                 new file mode 100644\n\
+                 --- /dev/null\n\
+                 +++ \"b/caf\\303\\251 \\\"x\\\"\\t\\\\.txt\"\n\
+                 @@ -0,0 +1 @@\n\
+                 +one\n";
+    let files = FileDiff::parse(patch.as_bytes());
+    assert_eq!(files[0].path, "caf\u{e9} \"x\"\t\\.txt");
+}

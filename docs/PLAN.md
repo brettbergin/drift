@@ -2125,10 +2125,11 @@ Still owed by the engine's half:
   (`diff.renames=copies`) was read with no name, now fixed.
   `random_tests.rs` still hands each reader bytes at random. Still
   owed: nothing learns from what it covers, as the fuzzing section 10
-  asks for does; the worktree and stash lists are read inside
-  `Repo`, where these tests do not reach; and a diff's name that git
-  quotes (one with a `"`, a `\`, or a control character) is read
-  as no name.
+  asks for does; and the worktree and stash lists are read inside
+  `Repo`, where these tests do not reach. A diff's name that git
+  quotes (one with a `"`, a `\`, or a control character) is read as
+  the name it is, which tests with git itself show, but these tests
+  do not yet print such names.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is in the engine (`git.stash` takes
