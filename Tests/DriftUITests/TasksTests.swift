@@ -139,7 +139,9 @@ struct TasksTests {
     @Test("A task's tab moved to another window goes on showing what the task prints, there")
     func moved() async throws {
         let (controller, folder) = try window([
-            "Makefile": "slow:\n\t@echo started; sleep 0.5; echo later\n",
+            // Long enough to still be running when the tab is moved,
+            // however slowly a busy machine gets there.
+            "Makefile": "slow:\n\t@echo started; sleep 3; echo later\n",
             "notes.txt": "x\n",
         ])
         controller.openFile("notes.txt")
