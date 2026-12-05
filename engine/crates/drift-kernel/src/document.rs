@@ -88,6 +88,10 @@ pub struct Document {
     /// stands against it, once the engine has been asked to keep that
     /// (`git.track`).
     pub tracked: Option<crate::git::Tracked>,
+    /// The places marked in the text for something to come back to
+    /// (`mark.set`), one for each of the buffer's tracked ranges of
+    /// that layer, which say where each is now.
+    pub places: Vec<crate::jump_marks::Mark>,
     /// The reading of the document's file, while the document holds
     /// only the file's first lines (see `doc.loading`). None for a
     /// document that holds all of its text, as most always do.
@@ -202,6 +206,7 @@ impl Document {
             tracked: None,
             load: None,
             marks: Vec::new(),
+            places: Vec::new(),
             marks_revision: 0,
             marks_lines: Vec::new(),
             marks_seen_at: None,
@@ -332,7 +337,8 @@ impl Document {
     }
 
     /// Colors `viewport`, which holds lines of this document: from its
-    /// tree if it has one, and as any text is colored if it does not.
+    /// tree if it has one, and as any text is colored if it does not;
+    /// and either way, with what a language server says its names are.
     pub fn paint(&self, viewport: &mut Viewport, languages: &mut Languages) {
         let text = self.buffer.text();
         match self.syntax.borrow_mut().as_mut() {
@@ -352,7 +358,18 @@ impl Document {
                 viewport.paint(&spans);
                 viewport.pending = syntax.pending();
             }
-            None => viewport.paint_generic(),
+            None => {
+                // Text no grammar colors is colored as any text is,
+                // and over that goes what a language server says, if
+                // one has said.
+                let tokens = self.token_spans(&viewport.byte_range());
+                if tokens.is_empty() {
+                    viewport.paint_generic();
+                } else {
+                    let spans = overlaid(viewport.generic_spans(), tokens);
+                    viewport.paint(&spans);
+                }
+            }
         }
     }
 

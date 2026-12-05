@@ -74,12 +74,22 @@ extension EditorWindowController {
         var changed: [DocumentID] = []
         var wrote = false
         for event in events {
+            // A list of the servers that is up says how each is now.
+            switch event {
+            case .server, .progress: palette?.refresh()
+            default: break
+            }
             switch event {
             case .diagnostics, .tokens:
                 redraw = true
             case let .edited(documents, written):
                 changed += documents
                 wrote = wrote || !written.isEmpty
+            case let .files(_, renamed, _):
+                documentsWereRenamed(renamed)
+                wrote = true
+            case let .editAsked(asked):
+                answer(asked)
             case let .server(_, name, .failed, message):
                 say("\(name) stopped: \(Self.firstLine(message ?? "it gave no reason"))")
             case let .message(_, level, text) where level == .error || level == .warning:
@@ -206,11 +216,16 @@ extension EditorWindowController {
     }
 
     /// Lists the language servers and how each is doing; choosing one
-    /// starts it again.
+    /// starts it again. The list follows the servers while it is up.
     @objc public func showLanguageServers(_: Any?) {
+        guard palette == nil else { return }
         showList(
             serverItems(), placeholder: "Restart a language server",
             emptyMessage: "No language server has been started, and none is missing"
         )
+        // It follows the servers while it is up: one that starts,
+        // dies, or is started again says so in the list.
+        palette?.freshItems = { [weak self] in self?.serverItems() ?? [] }
+        if servers.hasServers { hearServers() }
     }
 }

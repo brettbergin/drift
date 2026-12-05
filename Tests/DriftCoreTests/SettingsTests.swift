@@ -83,6 +83,32 @@ struct SettingsTests {
         #expect(listed?.standard == "true")
     }
 
+    @Test("A language server's table is not a mistake, and a change to it is a change")
+    func servers() throws {
+        let file = """
+        [servers.pyright]
+        command = ["pyright-langserver", "--stdio"]
+
+        [servers.pyright.settings.python.analysis]
+        typeCheckingMode = "strict"
+
+        """
+        #expect(settings(file).diagnostics.isEmpty)
+        #expect(!settings(file).softWrap)
+        // Saving the file with another setting for a server is noticed,
+        // and saving it with only a comment more is not.
+        #expect(settings(file) != Settings())
+        #expect(settings(file) != settings(file.replacingOccurrences(of: "strict", with: "basic")))
+        #expect(settings(file) == settings("# mine\n" + file))
+        #expect(settings(file).servers["servers.pyright.settings.python.analysis.typeCheckingMode"] == .string("strict"))
+        // A server has a command and settings, and nothing else.
+        let wrong = settings("[servers.pyright]\ncomand = [\"x\"]\n")
+        try #require(wrong.diagnostics.count == 1)
+        #expect(wrong.diagnostics[0].line == 2)
+        #expect(wrong.diagnostics[0].message == "a server has command and settings: there is no servers.pyright.comand")
+        #expect(wrong.servers.isEmpty)
+    }
+
     @Test("Settings that say the same are equal, however the file was written")
     func equality() {
         #expect(settings("[editor]\nsoft_wrap = true") == settings("# mine\neditor.soft_wrap = true"))

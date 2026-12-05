@@ -333,3 +333,72 @@ fn a_replace_can_be_put_back_where_its_files_have_not_changed_since() {
     assert_eq!(read(&tree, "b.txt"), "changed\n");
     assert_eq!(read(&tree, "c.txt"), "new again\n");
 }
+
+#[test]
+fn a_link_to_a_file_is_replaced_through_and_kept_and_the_file_once() {
+    // "b.txt" and the link to it, "link.txt", are both listed: the file
+    // they name is rewritten once, and the link stays a link.
+    let tree = Tree::new(&[("b.txt", "old\n")]);
+    std::os::unix::fs::symlink(tree.path().join("b.txt"), tree.path().join("link.txt")).unwrap();
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let done = workspace
+        .replace(replacing("old", "old old"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(read(&tree, "b.txt"), "old old\n", "rewritten once");
+    assert!(
+        fs::symlink_metadata(tree.path().join("link.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "still a link"
+    );
+    assert_eq!(read(&tree, "link.txt"), "old old\n");
+    assert_eq!(done.replacements, 1);
+    assert_eq!(done.files, ["b.txt"]);
+
+    // Undone through the same file, the link kept.
+    let restored = workspace.restore(&done.undo, &HashSet::new());
+    assert_eq!(restored.files, ["b.txt"]);
+    assert_eq!(read(&tree, "b.txt"), "old\n");
+}
+
+#[test]
+fn a_link_to_a_file_outside_what_is_listed_writes_the_file_it_names() {
+    // Only the link is listed (its file is ignored): the file changes,
+    // and the link is not replaced by a copy.
+    let tree = Tree::new(&[(".gitignore", "real/\n"), ("real/b.txt", "old\n")]);
+    std::os::unix::fs::symlink(tree.path().join("real/b.txt"), tree.path().join("link.txt"))
+        .unwrap();
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let done = workspace
+        .replace(replacing("old", "new"), None, &HashSet::new())
+        .unwrap();
+    assert_eq!(done.files, ["link.txt"]);
+    assert_eq!(read(&tree, "real/b.txt"), "new\n");
+    assert!(
+        fs::symlink_metadata(tree.path().join("link.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "still a link"
+    );
+}
+
+#[test]
+fn a_link_to_a_file_left_alone_is_left_alone_too() {
+    // The editor has unsaved changes in "b.txt": the same file reached
+    // through a link is not written either, and the file is named once.
+    let tree = Tree::new(&[("b.txt", "old\n")]);
+    std::os::unix::fs::symlink(tree.path().join("b.txt"), tree.path().join("link.txt")).unwrap();
+    let workspace = tree.open();
+    workspace.wait_indexed();
+    let leave: HashSet<String> = ["b.txt".to_string()].into();
+    let done = workspace
+        .replace(replacing("old", "new"), None, &leave)
+        .unwrap();
+    assert_eq!(read(&tree, "b.txt"), "old\n");
+    assert!(done.files.is_empty());
+    assert_eq!(done.skipped, ["b.txt"], "named once");
+}

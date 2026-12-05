@@ -167,6 +167,67 @@ struct LanguageServersTests {
         #expect(servers.isServing(document))
     }
 
+    @Test("A server is answered from your settings file, told when it changes, and started as it says")
+    func settingsFile() throws {
+        let asks = #"{"textDocument/didOpen": [{"request": "workspace/configuration", "params": {"items": [{"section": "demo.level"}]}}]}"#
+        let project = try ServedProject(
+            script: "{\"capabilities\": {}, \"after\": \(asks)}", files: ["a.demo": text]
+        )
+        let config = project.top.appendingPathComponent("config.toml")
+        try Data("[servers.fake.settings.demo]\nlevel = 3\n".utf8).write(to: config)
+        let (session, workspace) = try project.session()
+        let servers = session.languageServers
+        try servers.readSettings(at: config.path)
+        let document = try EditorDocument.open(path: project.path("a.demo"), in: session)
+        _ = try servers.open(document)
+        kept.things += [project, session, workspace, document]
+
+        /// What the server has been sent, once `enough` holds of it.
+        func sent(_ enough: ([[String: Any]]) -> Bool) throws -> [[String: Any]] {
+            let deadline = Date().addingTimeInterval(30)
+            while true {
+                _ = try servers.pump()
+                let text = (try? String(contentsOf: project.top.appendingPathComponent("log.jsonl"), encoding: .utf8)) ?? ""
+                let messages = text.split(separator: "\n").compactMap {
+                    try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+                }
+                if enough(messages) || Date() > deadline { return messages }
+                usleep(5000)
+            }
+        }
+        func told(_ messages: [[String: Any]]) -> [[String: Any]] {
+            messages.filter { $0["method"] as? String == "workspace/didChangeConfiguration" }
+        }
+        // Answered, and told at the start.
+        let first = try sent { $0.contains { $0["method"] == nil && $0["result"] != nil } }
+        let answer = try #require(first.first { $0["method"] == nil })
+        #expect(answer["result"] as? [Int] == [3])
+        #expect(told(first).count == 1)
+
+        // Saved with another value: told again, and still serving.
+        try Data("[servers.fake.settings.demo]\nlevel = 4\n".utf8).write(to: config)
+        try servers.readSettings(at: config.path)
+        let second = told(try sent { told($0).count >= 2 })
+        try #require(second.count == 2)
+        let settings = (second[1]["params"] as? [String: Any])?["settings"] as? [String: Any]
+        #expect((settings?["demo"] as? [String: Any])?["level"] as? Int == 4)
+        #expect(servers.isServing(document))
+
+        // Saved with another way to start it: the one that was running
+        // is let go, and the document is the new one's.
+        let before = try #require(try servers.status().servers.first?.id)
+        try project.write(script: "{}")
+        let other = project.top.appendingPathComponent("other.json")
+        try FileManager.default.copyItem(at: project.top.appendingPathComponent("script.json"), to: other)
+        try Data("[servers.fake]\ncommand = [\"\(ServedProject.fake)\", \"\(other.path)\"]\n".utf8).write(to: config)
+        try servers.readSettings(at: config.path)
+        let after = try servers.status().servers
+        #expect(after.count == 1)
+        #expect(after.first?.id != before)
+        #expect(servers.isServing(document))
+        #expect(servers.server(for: document)?.id == after.first?.id)
+    }
+
     @Test("Until a server has said what it can do it is taken to be able to, and then at its word")
     func beforeItHasSaid() throws {
         let (_, servers, document) = try served(capabilities: "{}")
@@ -336,6 +397,62 @@ struct LanguageServersTests {
         #expect(applied.failed.isEmpty)
         #expect(try document.text() == "let sum = 1\nprint(sum)\n")
         #expect(try String(contentsOfFile: project.path("b.demo"), encoding: .utf8) == "sum\n")
+    }
+
+    @Test("An edit may rename and delete files; deleting is asked about first, and asking changes nothing")
+    func fileOperations() throws {
+        let (project, servers, document) = try served(
+            capabilities: "{\"renameProvider\": true}",
+            replies: """
+            {"textDocument/rename": {"result": {"documentChanges": [
+                {"kind": "rename", "oldUri": "$root/a.demo", "newUri": "$root/c.demo", "options": {"ignoreIfExists": true}},
+                {"textDocument": {"uri": "$root/c.demo"}, "edits": [{"range": \(range(0, 4, 0, 9)), "newText": "sum"}]},
+                {"kind": "delete", "uri": "$root/b.demo"}
+            ]}}}
+            """
+        )
+        let got = try answered(servers) {
+            try servers.rename(in: document, at: TextPosition(line: 0, column: 5), to: "sum", then: $0)
+        }
+        let edit = try got.get()
+        typealias Operation = LanguageServers.FileOperation
+        #expect(edit.operations == [
+            Operation(kind: .rename, path: project.path("a.demo"), to: project.path("c.demo"), ignoreIfExists: true),
+            Operation(kind: .delete, path: project.path("b.demo"), before: 1),
+        ])
+        #expect(edit.files.map(\.path) == [project.path("c.demo")])
+        var seen: [LanguageServers.Event] = []
+        let watching = servers.observe { seen.append(contentsOf: $0) }
+        defer { servers.stopObserving(watching) }
+        let asked = try servers.apply(edit)
+        #expect(asked.asked?.message == "Delete b.demo?")
+        #expect(asked.changed.isEmpty && asked.renamed.isEmpty && asked.deleted.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: project.path("b.demo")))
+        #expect(try document.info().path == project.path("a.demo"))
+        #expect(seen.isEmpty, "nothing was done, so nobody is told")
+        let applied = try servers.apply(edit, confirmed: true)
+        #expect(applied.asked == nil)
+        #expect(applied.failed.isEmpty)
+        #expect(applied.renamed == [
+            LanguageServers.RenamedFile(from: project.path("a.demo"), to: project.path("c.demo"), doc: document.id),
+        ])
+        #expect(applied.deleted == [project.path("b.demo")])
+        #expect(applied.changed == [document.id])
+        #expect(try document.info().path == project.path("c.demo"))
+        #expect(try document.text() == "let sum = 1\nprint(total)\n")
+        #expect(!FileManager.default.fileExists(atPath: project.path("b.demo")))
+        #expect(seen.contains(.files(created: [], renamed: applied.renamed, deleted: applied.deleted)))
+        #expect(seen.contains(.edited(changed: [document.id], written: [])))
+    }
+
+    @Test("An edit that only makes, renames, or deletes files is not one that does nothing")
+    func operationsCount() {
+        typealias Edit = LanguageServers.WorkspaceEdit
+        let made = LanguageServers.FileOperation(kind: .create, path: "/p/new")
+        #expect(Edit(files: []).isEmpty)
+        #expect(!Edit(files: [], operations: [made]).isEmpty)
+        let one = LanguageServers.TextEdit(line: 0, column: 0, endLine: 0, endColumn: 1, text: "x")
+        #expect(!Edit(files: [LanguageServers.FileEdit(path: "/a", edits: [one])]).isEmpty)
     }
 
     @Test("How far an edit reaches reads as a person would say it")

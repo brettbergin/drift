@@ -18,12 +18,21 @@
 //! it was found in, so that it moves as the text does until the server
 //! says again.
 //!
+//! A server has settings: what its pack keeps for it, yours over
+//! those, from drift's settings file, and over them a folder's own,
+//! from its `.drift/servers.toml`. It is given them as its options when
+//! it starts. It is told all
+//! of them when it starts and when they change, and answered from them
+//! when it asks. Yours can also say how it is started, instead of how
+//! its pack says; a folder's cannot, so that opening a folder does not
+//! choose what is run.
+//!
 //! A server that goes without being told to is started again, a little
 //! later each time, and shown again what it had been shown; one that
 //! goes too often in a short while is left gone, and said to have
 //! failed. One that drift lets go of stays gone.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -32,9 +41,13 @@ use std::time::{Duration, Instant};
 
 use drift_buffer::{Buffer, IndentStyle, file};
 use drift_lsp::client::{Client, Event, RpcError, State, initialize_params};
-use drift_lsp::read::{self, Diagnostic, Location, Severity, Span, TextEdit, WorkspaceEdit};
+use drift_lsp::columns::{self, Texts};
+use drift_lsp::read::{
+    self, Diagnostic, FileOperation, Location, OperationKind, Severity, Span, TextEdit,
+    WorkspaceEdit,
+};
 use drift_lsp::sync::{Encoding, Kind, Synced};
-use drift_lsp::uri::file_uri;
+use drift_lsp::uri::{file_uri, uri_path};
 use drift_rope::Rope;
 use drift_syntax::Role;
 use serde::{Deserialize, Serialize};
@@ -109,6 +122,98 @@ const PROJECT_BINS: &[&str] = &["node_modules/.bin", ".venv/bin", "venv/bin"];
 
 /// The protocol's number for "no such thing to ask".
 const METHOD_NOT_FOUND: i64 = -32601;
+
+/// Where in a folder its own settings for servers are.
+const FOLDER_SETTINGS: &str = ".drift/servers.toml";
+
+/// What a settings file says of one server.
+#[derive(Clone, Default, PartialEq)]
+struct ServerSettings {
+    /// How to start it, instead of how its pack says.
+    command: Option<Vec<String>>,
+    /// Its own settings, which only it reads. Null for none.
+    settings: Value,
+}
+
+/// What the settings file at `path` says of each server, by name
+/// (`[servers.<name>]`), and what is wrong with the file, if anything.
+/// A file that is not there says nothing and has nothing wrong with it.
+fn read_settings(path: &Path) -> (BTreeMap<String, ServerSettings>, Vec<String>) {
+    let mut servers = BTreeMap::new();
+    let mut wrong = Vec::new();
+    let Ok(text) = fs::read_to_string(path) else {
+        return (servers, wrong);
+    };
+    let file: toml::Table = match toml::from_str(&text) {
+        Ok(file) => file,
+        Err(error) => {
+            wrong.push(format!(
+                "{} could not be read: {}",
+                path.display(),
+                error.message()
+            ));
+            return (servers, wrong);
+        }
+    };
+    let Some(named) = file.get("servers").and_then(toml::Value::as_table) else {
+        return (servers, wrong);
+    };
+    for (name, said) in named {
+        let mut server = ServerSettings::default();
+        if let Some(command) = said.get("command") {
+            let words: Option<Vec<String>> = command.as_array().and_then(|words| {
+                words
+                    .iter()
+                    .map(|word| word.as_str().map(str::to_owned))
+                    .collect()
+            });
+            match words {
+                Some(words) if !words.is_empty() => server.command = Some(words),
+                _ => wrong.push(format!(
+                    "{}: servers.{name}.command is a list of words, the program first",
+                    path.display()
+                )),
+            }
+        }
+        if let Some(settings) = said.get("settings") {
+            server.settings = serde_json::to_value(settings).unwrap_or(Value::Null);
+        }
+        servers.insert(name.clone(), server);
+    }
+    (servers, wrong)
+}
+
+/// `over` laid over `under`, a setting at a time: a table's settings
+/// are laid over the table's, and anything else replaces what was
+/// there.
+fn laid_over(under: &Value, over: &Value) -> Value {
+    match (under, over) {
+        (_, Value::Null) => under.clone(),
+        (Value::Object(under), Value::Object(over)) => {
+            let mut both = under.clone();
+            for (name, setting) in over {
+                let laid = laid_over(both.get(name).unwrap_or(&Value::Null), setting);
+                both.insert(name.clone(), laid);
+            }
+            Value::Object(both)
+        }
+        _ => over.clone(),
+    }
+}
+
+/// The part of `settings` a server asks for as `section`: a name for
+/// each table on the way down, with dots between. All of it for no
+/// section; none where there is no such part.
+fn section_of(settings: &Value, section: Option<&str>) -> Value {
+    let Some(section) = section.filter(|section| !section.is_empty()) else {
+        return settings.clone();
+    };
+    section
+        .split('.')
+        .try_fold(settings, |inside, name| inside.get(name))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
 
 /// One thing a server found wrong, and the server's own words for it:
 /// what it is handed back when it is asked what can be done about it.
@@ -257,6 +362,19 @@ struct Asked {
     /// The text it was asked about, for an answer that is only good
     /// for that text.
     at: Option<(u64, u64)>,
+    /// The file it was asked about, as the server names it: where a
+    /// place in the answer is, unless the answer says otherwise.
+    about: Option<String>,
+}
+
+/// Something asked of a server before it had said how it counts
+/// columns: kept, with its places counted the editor's way, to be sent
+/// counted the server's way once it has said.
+struct Waiting {
+    /// The engine's number for it.
+    request: u64,
+    what: What,
+    params: Value,
 }
 
 /// A server a pack names whose program was looked for and not found.
@@ -287,7 +405,14 @@ struct Server {
     arguments: Vec<String>,
     /// The folder it serves.
     root: PathBuf,
-    /// What its pack keeps as its settings; null for none.
+    /// How your settings said to start it, if it was started that way
+    /// and not as its pack says.
+    overridden: Option<Vec<String>>,
+    /// What its pack keeps as its settings; null for none. Yours and
+    /// the folder's are laid over these.
+    pack: Value,
+    /// Its settings, as it was last told them: its pack's, yours over
+    /// those, and the folder's over yours. Null for none.
     settings: Value,
     client: Client,
     /// The documents it has been shown.
@@ -296,6 +421,9 @@ struct Server {
     problems: BTreeMap<String, Vec<Found>>,
     /// What it is in the middle of, by its own token for it.
     progress: BTreeMap<String, String>,
+    /// What has been asked of it and not sent: it has not yet said how
+    /// it counts columns.
+    waiting: Vec<Waiting>,
     /// When it went without being told to, lately.
     exits: Vec<Instant>,
     /// When it is to be started again, having gone without being told
@@ -334,6 +462,8 @@ impl Server {
             "progress": self.progress.values().next(),
             "can": can,
             "triggers": self.triggers(),
+            // How it counts columns, once it has said.
+            "encoding": (*self.client.state() == State::Running).then(|| self.encoding().name()),
         })
     }
 
@@ -399,6 +529,11 @@ impl Server {
                 wants_tokens: true,
             },
         );
+    }
+
+    /// How it counts columns: what was agreed when it was introduced.
+    fn encoding(&self) -> Encoding {
+        Encoding::negotiated(self.client.capabilities())
     }
 
     /// Whether it gives what every name in a document is, all at once.
@@ -469,6 +604,11 @@ pub(crate) struct Lsp {
     events: VecDeque<Value>,
     /// The last list of completions answered, as its server gave it.
     listed: Option<Listed>,
+    /// What your settings file says of each server, by name.
+    mine: BTreeMap<String, ServerSettings>,
+    /// What has been said to be wrong with a settings file, so that it
+    /// is said once.
+    said_wrong: BTreeSet<String>,
 }
 
 /// A list of completions, kept as its server gave it so that one of
@@ -478,6 +618,8 @@ struct Listed {
     request: u64,
     server: u64,
     items: Vec<Value>,
+    /// The file it was asked about, as the server names it.
+    about: Option<String>,
 }
 
 impl Default for Lsp {
@@ -492,6 +634,8 @@ impl Default for Lsp {
             requests: BTreeMap::new(),
             events: VecDeque::new(),
             listed: None,
+            mine: BTreeMap::new(),
+            said_wrong: BTreeSet::new(),
         }
     }
 }
@@ -555,7 +699,42 @@ impl Lsp {
         folders
     }
 
-    /// Starts a server, and says which of `servers` it is.
+    /// Says, once, each thing in `wrong` that is wrong with a settings
+    /// file.
+    fn say_wrong(&mut self, wrong: Vec<String>) {
+        for text in wrong {
+            if self.said_wrong.insert(text.clone()) {
+                self.events.push_back(json!({
+                    "type": "message", "server": null, "level": "warning", "text": text,
+                }));
+            }
+        }
+    }
+
+    /// The settings of the server called `name` that serves `root`:
+    /// what its pack keeps for it (`pack`), yours laid over that, and
+    /// the folder's own laid over yours. Null for none.
+    fn settings_for(&mut self, name: &str, root: &Path, pack: &Value) -> Value {
+        let file = root.join(FOLDER_SETTINGS);
+        let (mut theirs, mut wrong) = read_settings(&file);
+        let theirs = theirs.remove(name).unwrap_or_default();
+        if theirs.command.is_some() {
+            wrong.push(format!(
+                "{} cannot say how {name} is started: only your own settings can",
+                file.display()
+            ));
+        }
+        self.say_wrong(wrong);
+        let mine = self
+            .mine
+            .get(name)
+            .map_or(&Value::Null, |mine| &mine.settings);
+        laid_over(&laid_over(pack, mine), &theirs.settings)
+    }
+
+    /// Starts a server, and says which of `servers` it is. With it
+    /// come how your settings said to start it, if they did, and what
+    /// its pack keeps as its settings.
     fn start(
         &mut self,
         name: &str,
@@ -563,9 +742,18 @@ impl Lsp {
         arguments: Vec<String>,
         root: PathBuf,
         folders: &[PathBuf],
-        settings: Value,
+        (overridden, pack): (Option<Vec<String>>, Value),
     ) -> std::io::Result<usize> {
-        let client = spawn(&program, &arguments, &root, folders, &settings)?;
+        // Its settings are given as its options when it starts, and
+        // told to it before it is shown anything.
+        let settings = self.settings_for(name, &root, &pack);
+        let mut client = spawn(&program, &arguments, &root, folders, &settings)?;
+        if !settings.is_null() {
+            client.notify(
+                "workspace/didChangeConfiguration",
+                json!({"settings": settings}),
+            );
+        }
         self.last_server += 1;
         self.servers.push(Server {
             id: self.last_server,
@@ -573,11 +761,14 @@ impl Lsp {
             program,
             arguments,
             root,
+            overridden,
+            pack,
             settings,
             client,
             open: BTreeMap::new(),
             problems: BTreeMap::new(),
             progress: BTreeMap::new(),
+            waiting: Vec::new(),
             exits: Vec::new(),
             again_at: None,
         });
@@ -592,6 +783,7 @@ impl Lsp {
         what: What,
         doc: Option<u64>,
         at: Option<(u64, u64)>,
+        about: Option<String>,
     ) -> Value {
         self.last_request += 1;
         self.requests.insert(
@@ -603,6 +795,7 @@ impl Lsp {
                 doc,
                 since: Instant::now(),
                 at,
+                about,
             },
         );
         json!({"request": self.last_request})
@@ -848,17 +1041,155 @@ struct Applied {
     written: Vec<String>,
     /// What could not be done, and why.
     failed: Vec<(String, String)>,
+    /// The files that were made.
+    created: Vec<String>,
+    /// What was renamed: the name it had, the name it has, and the
+    /// open document that went with it, if one did. A folder's
+    /// renaming is here once for itself, with no document, unless
+    /// documents were open in it: then once for each.
+    renamed: Vec<(String, String, Option<u64>)>,
+    /// The files and folders that were deleted.
+    deleted: Vec<String>,
+    /// What to ask before the edit is made, it having not been: it
+    /// would lose something for good.
+    asked: Option<(String, String)>,
 }
 
 impl Applied {
+    /// What an answer or an event says of it. What an edit does to
+    /// files themselves is said only where it did something.
     fn described(&self) -> Value {
         let failed: Vec<Value> = self
             .failed
             .iter()
             .map(|(path, why)| json!({"path": path, "why": why}))
             .collect();
-        json!({"changed": self.changed, "written": self.written, "failed": failed})
+        let mut said = json!({"changed": self.changed, "written": self.written, "failed": failed});
+        if !self.created.is_empty() {
+            said["created"] = json!(self.created);
+        }
+        if !self.renamed.is_empty() {
+            said["renamed"] = self
+                .renamed
+                .iter()
+                .map(|(from, to, doc)| json!({"from": from, "to": to, "doc": doc}))
+                .collect();
+        }
+        if !self.deleted.is_empty() {
+            said["deleted"] = json!(self.deleted);
+        }
+        if let Some((message, detail)) = &self.asked {
+            said["asked"] = json!({"message": message, "detail": detail});
+        }
+        said
     }
+}
+
+/// Why what follows a failure was not done.
+const NOT_REACHED: &str = "what was to be done before it could not be";
+
+/// `path` with every folder above its last name followed to where it
+/// really is, so that it can be set beside a document's path. The last
+/// name is left as it is: a link is renamed or deleted itself, not
+/// what it leads to.
+fn settled(path: &Path) -> PathBuf {
+    let Some(name) = path.file_name() else {
+        return path.to_path_buf();
+    };
+    let mut above = path.parent().unwrap_or(Path::new("/")).to_path_buf();
+    let mut below = Vec::new();
+    // The nearest folder above that exists; what is under it is as
+    // it was written.
+    let real = loop {
+        if let Ok(real) = fs::canonicalize(&above) {
+            break real;
+        }
+        match (above.file_name(), above.parent()) {
+            (Some(part), Some(parent)) => {
+                below.push(part.to_os_string());
+                above = parent.to_path_buf();
+            }
+            _ => break above.clone(),
+        }
+    };
+    let mut whole = real;
+    whole.extend(below.iter().rev());
+    whole.join(name)
+}
+
+/// Whether there is anything at `path`, a link that leads nowhere
+/// included.
+fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+/// A file's name, for a question.
+fn name_of(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// What to ask before `edit` is made, if making it would lose
+/// something for good: a file or folder it deletes, or one it makes
+/// or renames another over.
+fn question_before(edit: &WorkspaceEdit) -> Option<(String, String)> {
+    let mut deleted = Vec::new();
+    let mut overwritten = Vec::new();
+    for operation in &edit.operations {
+        match operation.kind {
+            OperationKind::Delete => {
+                if is_there(&settled(Path::new(&operation.path))) {
+                    deleted.push(operation.path.clone());
+                }
+            }
+            OperationKind::Create => {
+                if operation.overwrite && is_there(&settled(Path::new(&operation.path))) {
+                    overwritten.push(operation.path.clone());
+                }
+            }
+            OperationKind::Rename => {
+                if let Some(to) = &operation.to
+                    && operation.overwrite
+                    && is_there(&settled(Path::new(to)))
+                {
+                    overwritten.push(to.clone());
+                }
+            }
+        }
+    }
+    let files = |count: usize| {
+        if count == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{count} files")
+        }
+    };
+    let message = match (deleted.as_slice(), overwritten.as_slice()) {
+        ([], []) => return None,
+        ([one], []) => format!("Delete {}?", name_of(one)),
+        ([], [one]) => format!("Overwrite {}?", name_of(one)),
+        (deleted, []) => format!("Delete {}?", files(deleted.len())),
+        ([], overwritten) => format!("Overwrite {}?", files(overwritten.len())),
+        (deleted, overwritten) => format!(
+            "Delete {} and overwrite {}?",
+            files(deleted.len()),
+            files(overwritten.len())
+        ),
+    };
+    let mut detail = String::from("A language server's change ");
+    if !deleted.is_empty() {
+        detail += &format!("deletes {}", deleted.join(", "));
+    }
+    if !overwritten.is_empty() {
+        if !deleted.is_empty() {
+            detail += " and ";
+        }
+        detail += &format!("overwrites {}", overwritten.join(", "));
+    }
+    detail += ". This cannot be undone.";
+    Some((message, detail))
 }
 
 impl Engine {
@@ -921,13 +1252,20 @@ impl Engine {
         let root = self.lsp_root(&path);
         let folders = self.lsp.folders(&root);
         for spec in &named.servers {
-            let Some(program) = find_program(&spec.command[0], &root, &folders) else {
+            // As your settings say to start it, if they say.
+            let overridden = self
+                .lsp
+                .mine
+                .get(&spec.name)
+                .and_then(|mine| mine.command.clone());
+            let command = overridden.as_ref().unwrap_or(&spec.command);
+            let Some(program) = find_program(&command[0], &root, &folders) else {
                 continue;
             };
             self.lsp
                 .missing
                 .retain(|missing| missing.language != language);
-            let arguments = spec.command[1..].to_vec();
+            let arguments = command[1..].to_vec();
             let running = self.lsp.servers.iter().position(|server| {
                 server.program == program && server.arguments == arguments && server.root == root
             });
@@ -939,7 +1277,7 @@ impl Engine {
                     arguments,
                     root.clone(),
                     &folders,
-                    spec.settings.clone(),
+                    (overridden, spec.settings.clone()),
                 ) {
                     Ok(index) => index,
                     Err(error) => {
@@ -1040,6 +1378,16 @@ impl Engine {
         let Some(document) = self.documents.get(&id) else {
             return;
         };
+        // A folder's settings for its servers: they are told.
+        if document
+            .path()
+            .is_some_and(|path| path.ends_with(FOLDER_SETTINGS))
+        {
+            self.lsp_settle();
+        }
+        let Some(document) = self.documents.get(&id) else {
+            return;
+        };
         if !self
             .lsp
             .servers
@@ -1067,16 +1415,115 @@ impl Engine {
         }
     }
 
+    /// Works out every running server's settings again, and tells each
+    /// one whose settings are no longer what it was told.
+    fn lsp_settle(&mut self) {
+        for index in 0..self.lsp.servers.len() {
+            if !self.lsp.servers[index].is_there() {
+                continue;
+            }
+            let (name, root, pack) = {
+                let server = &self.lsp.servers[index];
+                (
+                    server.name.clone(),
+                    server.root.clone(),
+                    server.pack.clone(),
+                )
+            };
+            let settings = self.lsp.settings_for(&name, &root, &pack);
+            let server = &mut self.lsp.servers[index];
+            if settings != server.settings {
+                server.settings = settings;
+                server.client.notify(
+                    "workspace/didChangeConfiguration",
+                    json!({"settings": server.settings}),
+                );
+            }
+        }
+    }
+
+    /// Your settings file is at `file`, and may have changed: it is
+    /// read again. A server whose settings changed is told; one that
+    /// is now to be started another way is let go and started that way,
+    /// with what it had been shown.
+    fn lsp_settings_read(&mut self, file: &Path) {
+        let (mine, wrong) = read_settings(file);
+        self.lsp.say_wrong(wrong);
+        self.lsp.mine = mine;
+        let another_way: Vec<u64> = self
+            .lsp
+            .servers
+            .iter()
+            .filter(|server| {
+                let now = self
+                    .lsp
+                    .mine
+                    .get(&server.name)
+                    .and_then(|mine| mine.command.as_ref());
+                now != server.overridden.as_ref()
+            })
+            .map(|server| server.id)
+            .collect();
+        let shown: Vec<u64> = self
+            .lsp
+            .servers
+            .iter()
+            .filter(|server| another_way.contains(&server.id))
+            .flat_map(|server| server.open.keys().copied())
+            .collect();
+        self.lsp
+            .stop_where(|server| another_way.contains(&server.id));
+        for id in shown {
+            let _ = self.lsp_attach(id);
+        }
+        self.lsp_settle();
+    }
+
     /// A folder is closing: the servers started for it are let go.
     pub(crate) fn lsp_folder_closing(&mut self, root: &Path) {
         self.lsp.stop_where(|server| server.root == root);
     }
 
     /// Makes an edit across files: to what is open, in place and as one
-    /// step each; to what is not, on disk.
-    fn lsp_apply(&mut self, edit: &WorkspaceEdit) -> Applied {
+    /// step each; to what is not, on disk; and what it does to files
+    /// themselves, each in its turn.
+    ///
+    /// An edit that would lose something for good, by deleting a file
+    /// or putting one over another, is not made unless `confirmed`
+    /// says it was asked about: none of it, and what comes back is the
+    /// question.
+    ///
+    /// Once something cannot be done to a file itself, nothing after
+    /// it is done: what follows was written for a folder in which it
+    /// had been.
+    fn lsp_apply(&mut self, edit: &WorkspaceEdit, confirmed: bool) -> Applied {
         let mut applied = Applied::default();
-        for file in &edit.files {
+        if !confirmed && let Some(asked) = question_before(edit) {
+            applied.asked = Some(asked);
+            return applied;
+        }
+        let mut operations = edit.operations.iter().peekable();
+        let mut stopped = false;
+        for index in 0..=edit.files.len() {
+            while let Some(operation) = operations.next_if(|next| next.before <= index) {
+                if stopped {
+                    applied
+                        .failed
+                        .push((operation.path.clone(), NOT_REACHED.to_owned()));
+                } else if let Err(why) = self.lsp_operate(operation, &mut applied) {
+                    applied.failed.push((operation.path.clone(), why));
+                    stopped = true;
+                }
+            }
+            let Some(file) = edit.files.get(index) else {
+                break;
+            };
+            if stopped {
+                applied
+                    .failed
+                    .push((file.path.clone(), NOT_REACHED.to_owned()));
+                continue;
+            }
             let path = Path::new(&file.path);
             let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
             if let Some(document) = self
@@ -1085,7 +1532,9 @@ impl Engine {
                 .find(|document| document.path() == Some(real.as_path()))
             {
                 if document.apply_text_edits(&file.edits) {
-                    applied.changed.push(document.id);
+                    if !applied.changed.contains(&document.id) {
+                        applied.changed.push(document.id);
+                    }
                 } else {
                     applied
                         .failed
@@ -1094,18 +1543,140 @@ impl Engine {
                 continue;
             }
             match rewrite(&real, &file.edits) {
-                Ok(()) => applied.written.push(file.path.clone()),
+                Ok(()) => {
+                    if !applied.written.contains(&file.path) {
+                        applied.written.push(file.path.clone());
+                    }
+                }
                 Err(why) => applied.failed.push((file.path.clone(), why)),
             }
         }
         for wanted in &edit.unsupported {
             applied.failed.push((
                 wanted.clone(),
-                "drift does not make, rename, or delete files for a server".to_owned(),
+                "drift changes only files, and this is not one".to_owned(),
             ));
         }
         applied.changed.sort_unstable();
         applied
+    }
+
+    /// Does one thing to a file itself, and says in `applied` what it
+    /// did. An error is why it could not.
+    fn lsp_operate(
+        &mut self,
+        operation: &FileOperation,
+        applied: &mut Applied,
+    ) -> Result<(), String> {
+        let said = |error: std::io::Error| error.to_string();
+        let path = settled(Path::new(&operation.path));
+        match operation.kind {
+            OperationKind::Create => {
+                if is_there(&path) && !operation.overwrite {
+                    return if operation.ignore_if_exists {
+                        Ok(())
+                    } else {
+                        Err("it is already there".to_owned())
+                    };
+                }
+                if let Some(folder) = path.parent() {
+                    fs::create_dir_all(folder).map_err(said)?;
+                }
+                fs::write(&path, "").map_err(said)?;
+                applied.created.push(operation.path.clone());
+            }
+            OperationKind::Rename => {
+                let Some(wanted) = &operation.to else {
+                    return Err("it was not said what to rename it to".to_owned());
+                };
+                let to = settled(Path::new(wanted));
+                if !is_there(&path) {
+                    return Err("it is not there".to_owned());
+                }
+                if is_there(&to) && !operation.overwrite {
+                    return if operation.ignore_if_exists {
+                        Ok(())
+                    } else {
+                        Err(format!("{wanted} is already there"))
+                    };
+                }
+                if let Some(folder) = to.parent() {
+                    fs::create_dir_all(folder).map_err(said)?;
+                }
+                // Where it really was, to find what is open of it.
+                let before = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                fs::rename(&path, &to).map_err(said)?;
+                let after = fs::canonicalize(&to).unwrap_or(to);
+                let moved = self.lsp_follow(&before, &after);
+                if moved.is_empty() {
+                    applied
+                        .renamed
+                        .push((operation.path.clone(), wanted.clone(), None));
+                }
+                for (id, from, to) in moved {
+                    applied.renamed.push((
+                        from.to_string_lossy().into_owned(),
+                        to.to_string_lossy().into_owned(),
+                        Some(id),
+                    ));
+                }
+            }
+            OperationKind::Delete => {
+                let Ok(found) = fs::symlink_metadata(&path) else {
+                    return if operation.ignore_if_not_exists {
+                        Ok(())
+                    } else {
+                        Err("it is not there".to_owned())
+                    };
+                };
+                if !found.is_dir() {
+                    fs::remove_file(&path).map_err(said)?;
+                } else if operation.recursive {
+                    fs::remove_dir_all(&path).map_err(said)?;
+                } else {
+                    fs::remove_dir(&path).map_err(|error| {
+                        format!("it is a folder, and the change does not say to delete what is in it ({error})")
+                    })?;
+                }
+                applied.deleted.push(operation.path.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// The file or folder at `before` is now at `after`: every open
+    /// document that was that file, or a file in that folder, is of
+    /// the file where it is now, with its text and what is unsaved in
+    /// it as they were. Each one's id, the path it had, and the path it
+    /// has, in the order of the ids.
+    fn lsp_follow(&mut self, before: &Path, after: &Path) -> Vec<(u64, PathBuf, PathBuf)> {
+        let mut moved: Vec<(u64, PathBuf, PathBuf)> = self
+            .documents
+            .values()
+            .filter_map(|document| {
+                let had = document.path()?;
+                let under = had.strip_prefix(before).ok()?;
+                let has = if under.as_os_str().is_empty() {
+                    after.to_path_buf()
+                } else {
+                    after.join(under)
+                };
+                Some((document.id, had.to_path_buf(), has))
+            })
+            .collect();
+        moved.sort_by_key(|(id, _, _)| *id);
+        for (id, had, has) in &moved {
+            let _ = self.with_languages(*id, |document, languages| {
+                if let Some(file) = &mut document.file {
+                    file.path.clone_from(has);
+                }
+                // Its name may have changed, and with it what it is.
+                document.detect_language(languages);
+            });
+            // Another name is another document, to a server.
+            self.lsp_saved(*id, Some(had));
+        }
+        moved
     }
 
     /// Takes in what has happened: tells the servers what was typed,
@@ -1172,6 +1743,7 @@ impl Engine {
                     What::Tokens,
                     Some(id),
                     Some(document.text_stamp()),
+                    None,
                 );
             }
         }
@@ -1219,6 +1791,12 @@ impl Engine {
         ) {
             Ok(client) => {
                 server.client = client;
+                if !server.settings.is_null() {
+                    server.client.notify(
+                        "workspace/didChangeConfiguration",
+                        json!({"settings": server.settings}),
+                    );
+                }
                 let shown: Vec<(u64, String)> = std::mem::take(&mut server.open)
                     .into_iter()
                     .map(|(id, shown)| (id, shown.language))
@@ -1246,13 +1824,39 @@ impl Engine {
             (server.id, server.name.clone())
         };
         match event {
-            Event::Ready => self.lsp.events.push_back(json!({
-                "type": "server", "id": server_id, "name": name, "state": "running",
-            })),
+            Event::Ready => {
+                // It has said how it counts: what was waiting for that
+                // is sent, unless it has been called off since.
+                for waiting in std::mem::take(&mut self.lsp.servers[index].waiting) {
+                    if !self.lsp.requests.contains_key(&waiting.request) {
+                        continue;
+                    }
+                    let client_id = self.lsp_send(index, waiting.what, waiting.params);
+                    if let Some(asked) = self.lsp.requests.get_mut(&waiting.request) {
+                        asked.client_id = client_id;
+                    }
+                }
+                self.lsp.events.push_back(json!({
+                    "type": "server", "id": server_id, "name": name, "state": "running",
+                }));
+            }
             Event::Exited { message } => {
                 // Gone without being told to: started again, after a
                 // while that is longer each time, unless it has gone
                 // too often lately.
+                // What was waiting for it to say how it counts will
+                // not be answered.
+                for waiting in std::mem::take(&mut self.lsp.servers[index].waiting) {
+                    if let Some(asked) = self.lsp.requests.remove(&waiting.request) {
+                        self.lsp.events.push_back(json!({
+                            "type": "answer",
+                            "request": waiting.request,
+                            "what": asked.what.name(),
+                            "doc": asked.doc,
+                            "error": message,
+                        }));
+                    }
+                }
                 let server = &mut self.lsp.servers[index];
                 server.progress.clear();
                 let now = Instant::now();
@@ -1303,6 +1907,7 @@ impl Engine {
                                 request,
                                 server: asked.server,
                                 items: read::completion_sources(&value),
+                                about: asked.about.clone(),
                             });
                         }
                         answer["result"] = self.lsp_result(&asked, &value);
@@ -1338,14 +1943,125 @@ impl Engine {
             return;
         }
         let legend = &server.client.capabilities()["semanticTokensProvider"]["legend"];
-        let tokens = read::semantic_tokens(answer, legend);
+        let mut tokens = read::semantic_tokens(answer, legend);
         if tokens.len() > MOST_TOKENS {
             return;
+        }
+        // Where each is and how long, counted the editor's way.
+        let counted = server.encoding();
+        if counted != Encoding::Utf16 {
+            let text = document.buffer.text();
+            for token in &mut tokens {
+                let recounted = |column: u64| {
+                    columns::column(text, token.line, column, counted, Encoding::Utf16)
+                };
+                let (start, end) = (
+                    recounted(token.column),
+                    recounted(token.column.saturating_add(token.length)),
+                );
+                token.column = start;
+                token.length = end.saturating_sub(start);
+            }
         }
         document.set_tokens(&tokens);
         self.lsp
             .events
             .push_back(json!({"type": "tokens", "doc": id}));
+    }
+
+    /// Asks server number `index` for `what` with `params`, whose
+    /// places are counted the editor's way, and answers with the
+    /// request's number. The places are counted the server's way as
+    /// they are sent: now, if it has said how it counts, and when it
+    /// has, if not. `at` and `doc` are as `Lsp::asked` takes them.
+    fn lsp_request(
+        &mut self,
+        index: usize,
+        what: What,
+        params: Value,
+        doc: Option<u64>,
+        at: Option<(u64, u64)>,
+    ) -> Value {
+        // The file a place in the answer is in, unless it says.
+        let about = params["textDocument"]["uri"]
+            .as_str()
+            .or_else(|| params["item"]["uri"].as_str())
+            .map(str::to_owned);
+        let server = &self.lsp.servers[index];
+        let server_id = server.id;
+        if *server.client.state() == State::Starting {
+            let asked = self.lsp.asked(server_id, 0, what, doc, at, about);
+            let request = self.lsp.last_request;
+            self.lsp.servers[index].waiting.push(Waiting {
+                request,
+                what,
+                params,
+            });
+            return asked;
+        }
+        let client_id = self.lsp_send(index, what, params);
+        self.lsp.asked(server_id, client_id, what, doc, at, about)
+    }
+
+    /// Sends server number `index` a request for `what` with `params`,
+    /// each place in them counted its way, and answers with the
+    /// client's number for it.
+    fn lsp_send(&mut self, index: usize, what: What, mut params: Value) -> u64 {
+        // A place asked about, a stretch asked about, and a function
+        // asked about. What else there is (what is wrong, a
+        // completion, a command) is the server's own, as it gave it.
+        if !matches!(what, What::ResolveCompletion | What::Execute) {
+            let about = params["textDocument"]["uri"].as_str().map(str::to_owned);
+            for part in ["position", "range", "item"] {
+                if let Some(places) = params.get(part).cloned() {
+                    params[part] = self.lsp_recounted(index, places, about.as_deref(), false);
+                }
+            }
+        }
+        self.lsp.servers[index]
+            .client
+            .request(what.method(), params)
+    }
+
+    /// `value`, which holds places, with each column counted again:
+    /// the editor's way, if `from_server` (it is something server
+    /// number `index` said), and the server's way if not (it is to be
+    /// sent to it). A place is in the file `value` says it is in, or in
+    /// the one at `about`; an open file's text is as it is in the
+    /// editor, and another's as it is on disk. Nothing is read for a
+    /// server that counts as the editor does.
+    fn lsp_recounted(
+        &self,
+        index: usize,
+        mut value: Value,
+        about: Option<&str>,
+        from_server: bool,
+    ) -> Value {
+        let counted = self.lsp.servers[index].encoding();
+        if counted == Encoding::Utf16 {
+            return value;
+        }
+        let (from, to) = if from_server {
+            (counted, Encoding::Utf16)
+        } else {
+            (Encoding::Utf16, counted)
+        };
+        let mut texts = Texts::new(|uri: &str| {
+            let path = uri_path(uri)?;
+            let open = self
+                .documents
+                .values()
+                .find(|document| document.path() == Some(path.as_path()))
+                .map(|document| document.buffer.text().clone());
+            open.or_else(|| {
+                file::load(&path)
+                    .ok()
+                    .filter(|loaded| !loaded.is_binary)
+                    .map(|loaded| loaded.text)
+            })
+        });
+        columns::recount(&mut value, about, from, to, &mut texts);
+        value
     }
 
     /// `places`, each with the line it is on, to show: as the text is
@@ -1388,6 +2104,25 @@ impl Engine {
     /// What a server answered, in drift's shape for what was asked.
     fn lsp_result(&mut self, asked: &Asked, value: &Value) -> Value {
         let server = asked.server;
+        // Every place in it, counted the editor's way from here on.
+        let recounted;
+        let value = match self
+            .lsp
+            .servers
+            .iter()
+            .position(|running| running.id == server)
+        {
+            // Nothing is copied for a server that counts as the editor
+            // does.
+            Some(index)
+                if asked.what != What::Execute
+                    && self.lsp.servers[index].encoding() != Encoding::Utf16 =>
+            {
+                recounted = self.lsp_recounted(index, value.clone(), asked.about.as_deref(), true);
+                &recounted
+            }
+            _ => value,
+        };
         let whose = |described: Value| {
             let mut described = described;
             described["server"] = json!(server);
@@ -1502,6 +2237,16 @@ impl Engine {
 
     /// Server number `index` has said what is wrong with a file.
     fn lsp_published(&mut self, index: usize, params: &Value) {
+        // Where each thing is, counted the editor's way; what is handed
+        // back to the server is its own words, counted its way.
+        let said = params;
+        let recounted;
+        let params = if self.lsp.servers[index].encoding() == Encoding::Utf16 {
+            params
+        } else {
+            recounted = self.lsp_recounted(index, params.clone(), None, true);
+            &recounted
+        };
         let Some(published) = read::published(params) else {
             return;
         };
@@ -1509,9 +2254,10 @@ impl Engine {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|raw| {
+            .zip(said["diagnostics"].as_array().into_iter().flatten())
+            .filter_map(|(read, raw)| {
                 Some(Found {
-                    diagnostic: read::diagnostic(raw)?,
+                    diagnostic: read::diagnostic(read)?,
                     raw: raw.clone(),
                 })
             })
@@ -1553,25 +2299,18 @@ impl Engine {
     /// not be left waiting.
     fn lsp_asked(&mut self, index: usize, method: &str, params: &Value) -> Result<Value, RpcError> {
         match method {
-            // What the server's pack keeps for it, for each section
-            // asked for: a section is a path of names with dots between,
-            // and no section is all of it. Null for what is not there.
+            // The part of its settings each item names, in order; none
+            // for a part it has no settings for.
             "workspace/configuration" => {
                 let settings = &self.lsp.servers[index].settings;
-                let answers = params["items"].as_array().map_or_else(Vec::new, |items| {
-                    items
-                        .iter()
-                        .map(|item| match item["section"].as_str() {
-                            None | Some("") => settings.clone(),
-                            Some(section) => section
-                                .split('.')
-                                .try_fold(settings, |inside, name| inside.get(name))
-                                .cloned()
-                                .unwrap_or(Value::Null),
-                        })
-                        .collect()
-                });
-                Ok(Value::Array(answers))
+                Ok(Value::Array(
+                    params["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|item| section_of(settings, item["section"].as_str()))
+                        .collect(),
+                ))
             }
             "client/registerCapability"
             | "client/unregisterCapability"
@@ -1588,12 +2327,33 @@ impl Engine {
                 Ok(json!([{"uri": file_uri(root), "name": name}]))
             }
             "workspace/applyEdit" => {
-                let applied = self.lsp_apply(&read::workspace_edit(&params["edit"]));
-                self.lsp.events.push_back(json!({
-                    "type": "edited",
-                    "changed": applied.changed,
-                    "written": applied.written,
-                }));
+                let edit = self.lsp_recounted(index, params["edit"].clone(), None, true);
+                let edit = read::workspace_edit(&edit);
+                // What would lose something is asked about first, and
+                // a server is not kept waiting on a person: it is told
+                // no, and whoever shows the question makes the edit
+                // (`lsp.apply`) if the answer is yes.
+                if let Some((message, detail)) = question_before(&edit) {
+                    self.lsp.events.push_back(json!({
+                        "type": "edit_asked",
+                        "server": self.lsp.servers[index].id,
+                        "label": params["label"],
+                        "edit": edit,
+                        "message": message,
+                        "detail": detail,
+                    }));
+                    return Ok(json!({
+                        "applied": false,
+                        "failureReason": "it deletes or overwrites a file, which drift asks its user about first",
+                    }));
+                }
+                let applied = self.lsp_apply(&edit, false);
+                let mut event = applied.described();
+                event["type"] = json!("edited");
+                if let Some(said) = event.as_object_mut() {
+                    said.remove("failed");
+                }
+                self.lsp.events.push_back(event);
                 Ok(json!({"applied": applied.failed.is_empty()}))
             }
             _ => Err(RpcError {
@@ -1720,10 +2480,8 @@ fn ask(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandErr
         }
         _ => {}
     }
-    let client_id = server.client.request(what.method(), params);
-    let server_id = server.id;
     let at = (what == What::Format).then_some(stamp);
-    Ok(engine.lsp.asked(server_id, client_id, what, Some(id), at))
+    Ok(engine.lsp_request(index, what, params, Some(id), at))
 }
 
 fn lsp_hover(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -1801,8 +2559,15 @@ fn calls(engine: &mut Engine, args: Value, what: What) -> Result<Value, CommandE
             format!("{} cannot do that", asked.name),
         ));
     }
-    let client_id = asked.client.request(what.method(), json!({"item": item}));
-    Ok(engine.lsp.asked(server, client_id, what, None, None))
+    // The function is sent counted the server's way again: as it gave
+    // it.
+    let index = engine
+        .lsp
+        .servers
+        .iter()
+        .position(|running| running.id == server)
+        .unwrap_or_default();
+    Ok(engine.lsp_request(index, what, json!({"item": item}), None, None))
 }
 
 #[derive(Deserialize)]
@@ -1828,6 +2593,7 @@ fn lsp_resolve_completion(engine: &mut Engine, args: Value) -> Result<Value, Com
             format!("{request} is not the last list of completions"),
         ));
     };
+    let about = listed.about.clone();
     let (server, item) = match listed.items.get(index) {
         Some(item) => (listed.server, item.clone()),
         None => {
@@ -1845,9 +2611,14 @@ fn lsp_resolve_completion(engine: &mut Engine, args: Value) -> Result<Value, Com
         ));
     }
     let client_id = asked.client.request(What::ResolveCompletion.method(), item);
-    Ok(engine
-        .lsp
-        .asked(server, client_id, What::ResolveCompletion, None, None))
+    Ok(engine.lsp.asked(
+        server,
+        client_id,
+        What::ResolveCompletion,
+        None,
+        None,
+        about,
+    ))
 }
 
 fn lsp_incoming_calls(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -1881,7 +2652,7 @@ fn lsp_execute(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     let client_id = asked.client.request(What::Execute.method(), params);
     Ok(engine
         .lsp
-        .asked(server, client_id, What::Execute, None, None))
+        .asked(server, client_id, What::Execute, None, None, None))
 }
 
 /// What has happened since the last time: answers, what is wrong,
@@ -1962,15 +2733,25 @@ struct ConfigureArgs {
     path: Option<Vec<PathBuf>>,
     /// How long a server is given to answer.
     timeout_ms: Option<u64>,
+    /// Where your settings file is. Given again whenever the file may
+    /// have changed: it is read each time.
+    settings: Option<PathBuf>,
 }
 
 fn lsp_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let ConfigureArgs { path, timeout_ms } = parse(args)?;
+    let ConfigureArgs {
+        path,
+        timeout_ms,
+        settings,
+    } = parse(args)?;
     if let Some(path) = path {
         engine.lsp.path = Some(path);
     }
     if let Some(timeout) = timeout_ms {
         engine.lsp.timeout = Duration::from_millis(timeout);
+    }
+    if let Some(file) = settings {
+        engine.lsp_settings_read(&file);
     }
     Ok(Value::Null)
 }
@@ -2031,13 +2812,18 @@ fn lsp_problems(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
 #[derive(Deserialize)]
 struct ApplyArgs {
     edit: WorkspaceEdit,
+    /// Whether what the edit would lose for good has been asked about.
+    #[serde(default)]
+    confirmed: bool,
 }
 
 /// Makes an edit across files: what a rename answered with, or a code
-/// action holds.
+/// action holds. One that deletes a file, or puts one over another,
+/// does nothing without `"confirmed": true` and answers with the
+/// question to ask: `{"asked": {"message": ..., "detail": ...}}`.
 fn lsp_apply(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let ApplyArgs { edit } = parse(args)?;
-    Ok(engine.lsp_apply(&edit).described())
+    let ApplyArgs { edit, confirmed } = parse(args)?;
+    Ok(engine.lsp_apply(&edit, confirmed).described())
 }
 
 #[derive(Deserialize)]

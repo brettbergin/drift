@@ -41,7 +41,7 @@ extension EditorWindowController {
     /// caret has not moved; `otherwise` is called if the server has
     /// none, refuses, or (given `patience`) takes too long. False,
     /// with nothing asked, if there is no server that can say.
-    private func askServer(
+    func askServer(
         for kind: LanguageServers.Place, patience: TimeInterval?, then: @escaping ([LanguageServers.Location]) -> Void,
         otherwise: @escaping () -> Void
     ) -> Bool {

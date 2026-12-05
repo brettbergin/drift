@@ -172,6 +172,12 @@ const EDIT: &[Param] = &[
     )
     .items(OBJECT),
     opt(
+        "operations",
+        ARRAY,
+        "The files it makes, renames, or deletes, each with its `kind` and its `path`.",
+    )
+    .items(OBJECT),
+    opt(
         "unsupported",
         ARRAY,
         "What the server asked for that drift does not do, in words.",
@@ -2582,13 +2588,20 @@ const ALL: &[Described] = &[
         about: "Makes an edit across files: what a rename answered with, or a code action holds.",
         access: "files",
         changes: "everything",
-        params: &[req(
-            "edit",
-            OBJECT,
-            "The edit, as the answer to `lsp.rename` or a code action holds it.",
-        )
-        .fields(EDIT)],
-        result: "`{changed, written, failed}`: the open documents changed, the files written, and the files that could not be, each with `why`.",
+        params: &[
+            req(
+                "edit",
+                OBJECT,
+                "The edit, as the answer to `lsp.rename` or a code action holds it.",
+            )
+            .fields(EDIT),
+            opt(
+                "confirmed",
+                BOOLEAN,
+                "True once the person has been asked and has said yes. Without it, a command that would lose work does nothing and answers with the question.",
+            ),
+        ],
+        result: "`{changed, written, failed, created, renamed, deleted}`: the open documents changed, the files written, the files that could not be, each with `why`, and the files made, renamed (`from`, `to`, and the `doc` that followed), and deleted. With `asked` (`message`, `detail`) and nothing done, when it would delete a file or put one over another and was not `confirmed`.",
     },
     Described {
         name: "lsp.call_hierarchy",
@@ -2712,7 +2725,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "lsp.configure",
-        about: "Says where language servers are looked for, and how long one is given to answer.",
+        about: "Says where language servers are looked for, how long one is given to answer, and where your settings for them are.",
         access: "run",
         changes: "everything",
         params: &[
@@ -2726,6 +2739,11 @@ const ALL: &[Described] = &[
                 "timeout_ms",
                 NUMBER,
                 "How long a server is given to answer.",
+            ),
+            opt(
+                "settings",
+                STRING,
+                "Where your settings file is, for what it says of servers (`[servers.<name>]`). Read each time it is given: a server whose settings changed is told, and one to be started another way is started again.",
             ),
         ],
         result: "Nothing: `null`.",
@@ -3123,7 +3141,7 @@ const ALL: &[Described] = &[
         access: "read",
         changes: "nothing",
         params: &[],
-        result: "`{servers, missing}`.",
+        result: "`{servers, missing}`. Each server says how it counts columns, once it has said (`encoding`: `utf-16`, `utf-8`, or `utf-32`).",
     },
     Described {
         name: "lsp.stop",
@@ -3191,6 +3209,67 @@ const ALL: &[Described] = &[
             ),
         ],
         result: "What `lsp.poll` gives.",
+    },
+    Described {
+        name: "mark.drop",
+        about: "Forgets places kept with `mark.set`. One that is not this document's is passed over.",
+        access: "edit",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("marks", ARRAY, "The marks to forget, by their numbers.").items(NUMBER),
+        ],
+        result: "Nothing.",
+    },
+    Described {
+        name: "mark.places",
+        about: "Where places kept with `mark.set` are now, after whatever was edited since.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("marks", ARRAY, "The marks asked about, by their numbers.").items(NUMBER),
+        ],
+        result: "`{places}`: each a `mark`, and the `line` and `column` it is at now. One that is not this document's, or is gone, is left out.",
+    },
+    Described {
+        name: "mark.set",
+        about: "Keeps a place in a document that stays on its text through every edit, to come back to. Nothing shows it; the jump list keeps one for each place Back can go.",
+        access: "edit",
+        changes: "nothing",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+            req("line", NUMBER, "The line, from 0."),
+            req("column", NUMBER, "The column, in UTF-16 units."),
+        ],
+        result: "`{mark}`: the mark's number. No two marks have the same number, whatever documents they are in.",
     },
     Described {
         name: "marks.list",

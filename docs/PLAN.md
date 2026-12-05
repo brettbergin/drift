@@ -471,8 +471,19 @@ As built so far, the half that needs no server:
   finds the name in a comment as readily as in a call. The plan said
   tag queries would give references; they give calls only, which is
   less than the search finds and no more exact.
-- Back and Forward (`JumpList`) work as a browser's do. A place is a
-  line of a file; it does not follow edits made above it.
+- Back and Forward (`JumpList`) work as a browser's do. A place is
+  where the caret was, and stays on its text: while its document is
+  open it is a mark in the engine (`mark.*`), one of the buffer's
+  tracked ranges, carried through typing, undoing, and edits made from
+  outside. A place in a file that is not open is the line and column
+  its text was last at.
+- Peek Definition (`PeekView`) shows where the name at the caret is
+  defined, found as Go to Definition finds it, in up to twelve lines
+  laid over the lines under the caret's line. What it shows is a view
+  of its own on a document the window has open, so what is typed there
+  shows, or a copy of a file it has not, which opens no tab. The
+  keyboard stays in the file: Return goes to what is shown, as a jump,
+  and Escape, or leaving the line, puts it away.
 - The breadcrumbs (`Breadcrumbs`) are a bar between the tabs and the
   panes: the folders down to the file in front, the file, and the
   things in it the caret is inside, from the outline, which says
@@ -516,6 +527,15 @@ As built, the engine's half of the client:
 - **What a server says each name is** (semantic tokens) is kept the
   same way and painted over the grammar's colors. It is asked for
   again after each change, one asking at a time.
+- **An edit may make, rename, and delete files**, and servers are
+  told so (`resourceOperations`). Each is done in its place among the
+  changes to text, as the server ordered them. What would be lost for
+  good, a file deleted or one put over another, is asked about first,
+  in the engine: `lsp.apply` does nothing without `"confirmed": true`
+  and answers with the question. A document open on a file that is
+  renamed, or in a folder that is, goes with it, text and unsaved
+  changes and all, and its server is told one document closed and
+  another opened.
 - **A dead server's pipe cannot kill drift.** Writing to a pipe with no
   reader raises SIGPIPE, which ends a program that has not said
   otherwise; the app is Swift and had not. It is said of each server's
@@ -1081,6 +1101,17 @@ and all of it is searched in about 90 ms, against a second. That is
 with the files in the system's cache, which after the first search of
 a folder they are; a cold disk is not measured.
 
+And the index of what a folder defines to four limits, over a made-up
+checkout of 20,000 source files in six languages, 85 MB and 960,000
+definitions, that the first run writes under `build/bench/symbols`:
+the whole folder is read, from nothing, in 1.1 to 1.4 s, against 6;
+read again with nothing changed in about 240 ms, against 1.5 s; a
+name's definitions are found in 4 to 6 ms, against 100; and a key in
+Go to Symbol in Folder takes 170 to 190 ms at the median, against 750.
+That last is slow: every name is put in order again at each key. With
+the machine busy (a load of 44) the median key took 295 ms and the
+worst 635.
+
 And the space-bar preview to its limit, on the first megabyte of the
 same source file: read, its view made, and its first frame drawn. In
 the app, which is where `make bench` can run it, the first preview in
@@ -1598,7 +1629,9 @@ Done, each with tests written first:
   replacement. Replace All says how many results in how many files,
   asks, writes each file in one step, and says what happened. A file
   open with unsaved changes is left alone and named; one open and
-  unchanged is read again.
+  unchanged is read again. A symbolic link to a file is written
+  through, as a save does: the file it names changes, the link stays a
+  link, and a file listed under several names is written once.
 - Pins (Cmd+Shift+H): what is selected, or from the find bar or the
   search panel what that is looking for, stays picked out in every
   file in a color of its own, eight at once. Each has a chip in the
@@ -1893,6 +1926,96 @@ says otherwise:
   language needs that is missing, with how to get it. Choosing a
   server starts that one again.
 
+Done since, each with tests written first (the marks' tests and
+their code were written together, and a change that breaks them was
+then seen to fail them):
+- **Peek Definition** (Go menu, `go.peek_definition`, no key of its
+  own): section 7.6 says what it is.
+- **A place Back goes to follows edits.** Lines added or taken out
+  above it move it with its text; so do edits made while another tab
+  is in front. The jump list a session keeps holds where each place's
+  text was when it was saved.
+- **An edit that makes, renames, or deletes a file is made.** Rename
+  Symbol and Quick Fix ask before one that deletes a file or puts one
+  over another, in the engine's words, and before nothing else that
+  they did not ask about already. A tab whose file is renamed keeps
+  its document, under the new name, and Back goes there. Of several
+  windows that hear a server ask for such an edit, one asks.
+- **Go to Symbol in Folder and Go to File fill by themselves** while
+  the folder is being read: the list asks again every fifth of a
+  second, for what is typed, and keeps the selection on its row.
+- **`make bench` holds the symbol index to limits** (section 8).
+- **A definition asked for before the folder has been read is waited
+  for.** Go to Definition and Peek Definition say "Reading the
+  folder..." and go, or show, once the names have been gathered,
+  unless the caret has moved by then; only then is a name said to
+  have no definition. Before, the first asking in a new window said
+  "No definition" of a name the folder does define.
+
+Peek was looked at in the running app, on a folder of its own, asked
+for by `drift ctl`: under the line with `Widget(total)`, a bar saying
+`Widget   src/widget.py:4` and "Return goes there   Esc closes", and
+under it `widget.py` from `class Widget:` on, colored, numbered, the
+name selected, between two rules. The first look found four faults,
+each since held by a test: the bar's words were cut short with room
+to spare; a strip of the line before the definition showed at the
+top, and of a line at the bottom; what had been said before ("No
+definition of Widget") stayed in the status line; and that first
+asking found nothing, as above. Return and Escape were pressed only
+in tests, not by hand.
+
+Done since as well, each with tests written first unless it says
+otherwise:
+- **Columns are counted the way a server chose.** drift offers UTF-16,
+  then UTF-8, then UTF-32. A server that takes UTF-16 is spoken to as
+  before, and nothing is counted again. For one that chose bytes or
+  characters, every place sent to it (a caret, a selection, a function
+  handed back to a call hierarchy) is counted its way, and every place
+  it answers with is counted the editor's way before anything reads
+  it: a hover's stretch, definitions and uses and links, what is
+  wrong and what that points to, the changes of a rename, a format, a
+  quick fix and an edit the server asks for, a completion's stretch
+  and its other changes, callers and the places they call from, and
+  the tokens that color names. A place is counted against the text of
+  the file it is in: an open document's, or the file's on disk, read
+  once for an answer. What is the server's own (what is wrong, handed
+  back when a fix is asked for; a completion handed back to be
+  resolved; a command's arguments) goes back as it came. Something
+  asked before the server has said how it counts is kept and sent once
+  it has; a real clangd found that, when it was first sent a place
+  counted the wrong way. A test counts every place on random lines of
+  one-, two-, three-, and four-byte letters all three ways and back,
+  and another does the same through every shape of answer; a third
+  starts clangd counting in bytes and gets the same places as when it
+  counts in UTF-16. `lsp.status` says how each server counts.
+- **A server has settings.** `[servers.<name>]` in config.toml holds
+  how to start it (`command`, in place of its pack's) and its own
+  settings (`settings`), laid over what its pack keeps for it
+  (`settings` under a server in `language.toml`), and a folder's
+  `.drift/servers.toml` lays settings over those, a setting at a time.
+  All of it is the server's options when it starts. A server is told all of
+  them when it starts and when they change, and answered with the part
+  it asks for. Saving config.toml tells the servers at once, and
+  starts one again that is now to be started another way; saving a
+  folder's file in drift tells that folder's. A folder's file cannot
+  say how a server is started: it is ignored there, and said to have
+  been. [config.md](config.md) says how to write them.
+- **Text with no grammar is colored by its server.** What a server
+  says the names are goes over the colors any text gets, as it goes
+  over a grammar's.
+- **A server's Markdown is read a block at a time.** A paragraph
+  written over several lines is one line, which the panel wraps, unless
+  a line ends in two spaces or a backslash; a list's items are a line
+  each behind a bullet or their number, set in under their words where
+  they wrap and further for a list inside a list; a table is set in
+  columns in the editor's font, each to the side its column says, with
+  its heading bold.
+- **Show Language Servers follows the servers** while it is up: one
+  that starts, dies, or is started again says so in the list, with what
+  was typed still narrowing it and what was selected still selected.
+- **sourcekit-lsp is asked for uses and callers**, in a package built
+  first so that its index is there.
+
 Looked at in the running app, with pyright and clangd: a Python file
 opened on its own was served by pyright rooted at its project's
 folder; its hover showed the signature as colored Python, prose in
@@ -1923,55 +2046,74 @@ Still owed by the client:
   check`, the tests say they were skipped and pass; nothing runs them
   on a schedule, so a server's next release is not tried until someone
   does this again.
-- **sourcekit-lsp was asked only for a definition.** Its uses and
-  callers come from an index a build writes, which no test waits for.
-- **Columns are counted in UTF-16 only.** It is all drift offers a
-  server, since the editor counts that way and every position a
-  server gives is read as UTF-16. Offering UTF-8, which some servers
-  prefer, needs every position in every answer read in what was
-  agreed; what is sent on a change already can be.
-- **An edit that makes, renames, or deletes a file is refused**, and
-  says so.
-- **Text with no grammar gets no semantic colors**, only text a pack's
-  grammar already colors.
-- **A server's settings are its pack's** (`settings` under a server
-  in `language.toml`, `docs/packs.md`): given as its options when it
-  starts, also when it is started again after dying, and by section
-  when it asks for its configuration. There is no setting of them per
-  project or in drift's own settings, a server is not told when they
-  change (`workspace/didChangeConfiguration`), and no pack that ships
-  keeps any yet.
+- **sourcekit-lsp's index is only what a build wrote.** Its uses and
+  callers are tested in a package built before the server starts
+  (`swift build`, given five minutes; skipped, saying so, where it
+  cannot be made). Nothing builds a package for you: in one that was
+  never built, sourcekit-lsp answers from whatever it indexes by
+  itself, which is not tried.
+- **A signature's parameter is found by UTF-16 offsets** whatever was
+  agreed, as the protocol words it. The label is one line of code,
+  and a server that counted those offsets in bytes would have the
+  wrong stretch picked out where the label holds wide letters.
+- **A place is counted against the text as it is when the answer
+  comes**, not as it was when the question was sent. For a server that
+  counts as the editor does this changes nothing; for one that does
+  not, an answer about a line edited meanwhile can be a letter or two
+  off until it is asked again.
+- **A server that asks of its own accord for an edit that deletes or
+  overwrites is told no**, since nothing waits on a server and a
+  person has to be asked. The window then asks, and makes the edit if
+  the answer is yes; the server never hears that it was made. A
+  document open on a file an edit deletes stays open, on a file that
+  is gone. Renaming a folder over one that is there fails, whatever
+  the edit says, unless the one there is empty. No real server has
+  been seen to send any of this; the scripted one does.
+- **A server's settings cannot be seen or changed in drift**, only in
+  its pack and the two files; a mistake in a folder's file is said in
+  the status line and not with its line; a server is not told of a
+  folder's file changed outside drift until its own settings file is
+  read again; and no pack that ships keeps any settings yet.
 
 Still owed by the editor's use of servers:
 - **A file a window on a folder opens from outside it gets no
   server**: a system header a definition led to would start one of its
   own over a folder that is no project.
-- **Markdown is read a line at a time.** A paragraph's lines are not
-  joined, a list is as it was written, there are no tables, and HTML
-  is shown as it is but for a few entities.
-- **The list of servers is as it was when it was opened**: it does
-  not change while it is up.
+- **Markdown's HTML is shown as it is** but for a few entities; a
+  quote's `>` is text; a table wider than the panel wraps, row by row;
+  and a number that starts a line is taken to start a list.
 - **Only clangd and pyright have been looked at in the running app**,
   and of what they do only the errors, hover, definition, completion,
   and a completion's documentation.
 
 Still owed by the half that needs no server:
-- **Peek is not built.**
+- **Peek lies over the lines under its line; it does not move them
+  down.** They are out of sight while it is up. Of several definitions
+  it shows the first, and says how many there are, with no way to the
+  others but Go to Definition. A file that is not open is shown as it
+  is on disk, as a copy: what a server found wrong in it, and a
+  server's colors, are not on it. A file over 2 MB that is not open is
+  not shown. It has no key of its own; the plan names none.
 - **The breadcrumbs know only what the outline knows.** A Rust `impl`
   block is in it now, as an `implementation` named for its type (the
   window has no title or picture for that kind yet); a thing's crumb
   goes to it and does not list what is beside it, as a folder's does;
   and the mark that stands for crumbs that gave way cannot be clicked.
   The bar cannot be put away.
-- **A place does not follow edits.** Back goes to the line a jump was
-  made from by its number; lines added above it since move what is
-  there. The jump list is in the session, so the same is true of a
-  file changed between runs. Only places in files are kept: a place in
-  a document that was never saved is not.
-- **The list of symbols does not refill while the folder is still
-  being read.** It asks again when you type, as the file finder does.
-- **The index is never measured.** `make bench` does not hold it to a
-  limit, and nothing says how long a large folder takes.
+- **A place follows edits only while its document is open.** A file
+  changed while it is closed, by another program or between runs, is
+  gone back to by the line and column its text was last at. A file
+  read again from disk under its place leaves the place where it was.
+  Only places in files are kept in the session: a place in a document
+  that was never saved is not.
+- **The lists fill when a pass over the folder ends, not file by
+  file.** The index answers from the last pass that finished, so a
+  list that is up while a large folder is first read stays empty until
+  the folder has been read, and then fills.
+- **A key in Go to Symbol in Folder is slow over a very large
+  folder**: 170 ms at the median over a million definitions (section
+  8), since every name is put in order again at each key. `make bench`
+  holds it to 750 ms, which is no limit to be pleased with.
 - **A file over 16 MB defines nothing**, as far as the index knows.
   One over 2 MB is asked after the rest, so that it does not hold
   them up: what the smaller files define can be found while it is

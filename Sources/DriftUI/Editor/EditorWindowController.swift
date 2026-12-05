@@ -914,6 +914,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             for views in paneViews.values {
                 for view in views.values { view.theme = newValue }
             }
+            peek?.theme = newValue
             tabBar.theme = newValue
             breadcrumbBar.theme = newValue
             fileTree.theme = newValue
@@ -986,6 +987,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What one pane types, the others show. Each asks the engine
         // where its own cursors were carried to.
         let revision = view.document.state?.revision
+        peekFollows(view)
         for other in editors where other !== view && other.document.id == view.document.id
             && other.document.state?.revision != revision {
             other.documentChangedInAnotherView()
@@ -1022,6 +1024,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         attachToServer(tab)
         trackForGit(tab.document)
         control?.documentOpened(tab.id, path: tab.path)
+        followEdits()
         watchLoading()
         return tab
     }
@@ -1151,6 +1154,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
         }
         stop(running.removeValue(forKey: tab.id))
+        settlePlaces(in: tab)
         // A document with no file cannot be come back to once closed.
         jumps.forget { $0.path == nil && $0.document == tab.id }
         // Closing the document closes every view of it.
@@ -1195,6 +1199,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             if let view = paneViews[pane]?.removeValue(forKey: tab.id) { discard(view) }
         }
         tab.holder = nil
+        settlePlaces(in: tab)
         // A document with no file cannot be gone back to from here.
         jumps.forget { $0.path == nil && $0.document == tab.id }
         tabs.remove(at: index)
@@ -1546,7 +1551,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// The places jumps were made from: where Back goes (see
     /// EditorWindowController+Navigate.swift).
+    /// What Peek Definition is showing, while it is: the view, what it
+    /// shows, the pane it is in, and the line it is under, kept on its
+    /// text by a mark (see EditorWindowController+Peek.swift).
+    var peek: PeekView?
+    var peekTarget: PeekTarget?
+    weak var peekHost: EditorView?
+    var peekMark: UInt64?
+    var peekLine = TextPosition(line: 0, column: 0)
+    /// Asks whether the folder's names have been gathered, while a
+    /// definition is waited for (see `afterFolderIsRead`).
+    var readingWait: (timer: Timer, from: JumpPlace, again: @MainActor () -> Void)?
+
     var jumps = JumpList()
+    /// The marks this window has set for the places in `jumps`, by
+    /// document (see `followEdits`).
+    var jumpMarks: [DocumentID: Set<UInt64>] = [:]
 
     /// What a language server has been asked for this window and not
     /// yet answered: where a name is, or who calls it (see
@@ -1620,6 +1640,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refresh()
     }
 
+    /// Takes back what was last said, if it is still being said.
+    func sayNothing() {
+        guard notice != nil else { return }
+        notice = nil
+        refresh()
+    }
+
     var palette: PaletteController?
 
     /// Whether a list is up over the window, waiting for a choice.
@@ -1680,6 +1707,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return PaletteModel(items: [], emptyMessage: "Open a folder to find files in it")
         }
         let model = PaletteModel { [weak self] query in self?.fileResults(query) ?? [] }
+        // While the folder's files are being gathered, the list fills.
+        model.stillFilling = { [weak self] in (try? self?.workspace?.status())?.indexing ?? false }
         model.onGoToLine = { [weak self] line in self?.jump(toLine: line) }
         return model
     }
@@ -2025,6 +2054,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             case .files, .flows, .feature: nil
             }
         }
+        followEdits()
         let kept = Session.Jumps(jumps)
         saved.jumps = kept.places.isEmpty ? nil : kept
         recordSide(in: &saved)
@@ -2126,7 +2156,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         restoreSide(saved.side)
         restoreSearch(saved.search)
-        if let kept = saved.jumps { jumps = kept.list }
+        if let kept = saved.jumps {
+            jumps = kept.list
+            followEdits()
+        }
 
         // The tree as it was: its folders open, and as wide.
         if workspace != nil {
@@ -2339,6 +2372,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         stopHearingServers()
         stopHearingGit()
         stopFlows()
+        readingWait?.timer.invalidate()
+        readingWait = nil
         stopWatchingLoading()
         if let statusRoomObserver { NotificationCenter.default.removeObserver(statusRoomObserver) }
         statusRoomObserver = nil

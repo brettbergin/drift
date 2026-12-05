@@ -37,6 +37,46 @@ numbers, booleans, and arrays.
 | `git.enabled` | Whether drift uses git: says where the checkout is in the status line, marks what has changed in the tree and beside the lines, lists the changes, and does what the Git menu offers. With `false` drift asks git nothing, every window forgets what it was showing of its repository and closes git's views, and the Git menu is off. Saving `true` again brings it all back. | `true` |
 | `editor.soft_wrap` | Whether a window wraps lines too long for its panes. A window you open starts this way; View > Soft Wrap then switches that window alone, and a window that comes back from your last session comes back as it was. | `false` |
 
+## Language servers
+
+A language server has a table of its own, under the name its language's
+pack gives it (`packs/<language>/language.toml`; Project > Show
+Language Servers... lists the ones that are running by that name):
+
+```toml
+[servers.clangd]
+command = ["clangd", "--offset-encoding=utf-8", "--background-index"]
+
+[servers.pyright.settings.python.analysis]
+typeCheckingMode = "strict"
+```
+
+- `command` is how the server is started, instead of how its pack
+  says: the program, then what it is started with. The program is
+  looked for where a pack's is, in the project and then on your search
+  path. A server that is running when you save another `command` for it
+  is let go and started that way, with the files it had been shown.
+- `settings` is the server's own to read, and whatever tables and keys
+  it documents go under it. The server is told all of it when it
+  starts and again whenever you save a change to it
+  (`workspace/didChangeConfiguration`), and when it asks for a part of
+  it by name (`workspace/configuration`, a section such as
+  `python.analysis`) it is answered with that part. A server with no
+  settings is told there are none.
+- A language's pack may keep settings for its server too
+  ([packs.md](packs.md)). Yours are laid over those, a setting at a
+  time, and all of it is also given to the server as its options when
+  it starts.
+- A folder can have settings of its own, in `.drift/servers.toml`,
+  written the same way (`[servers.<name>.settings]`). They are laid
+  over yours a setting at a time for the servers of that folder, and
+  reach a running server when you save the file in drift. A folder's
+  file cannot say how a server is started: a `command` in it is
+  ignored, and said to have been in the status line, so that opening
+  someone else's folder does not choose what is run on your machine.
+- These are not in the table above: they have no value of their own
+  without the file.
+
 ## A feature's settings
 
 A feature that declares settings ([extending.md](extending.md)) has

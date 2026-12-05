@@ -147,8 +147,12 @@ fn a_client_introduces_itself_and_is_ready_once_it_is_answered() {
 fn it_says_what_it_can_take_so_that_servers_send_no_more() {
     let said = initialize_params(Path::new("/p"), "drift", "0.0.1");
     let can = &said["capabilities"];
-    // Columns counted the way the editor counts them.
-    assert_eq!(can["general"]["positionEncodings"], json!(["utf-16"]));
+    // Columns counted the way the editor counts them, for a server
+    // that can; and in bytes or characters for one that cannot.
+    assert_eq!(
+        can["general"]["positionEncodings"],
+        json!(["utf-16", "utf-8", "utf-32"])
+    );
     // No snippets: what a completion inserts is plain text.
     assert_eq!(
         can["textDocument"]["completion"]["completionItem"]["snippetSupport"],
@@ -161,6 +165,11 @@ fn it_says_what_it_can_take_so_that_servers_send_no_more() {
     assert_eq!(can["textDocument"]["definition"]["linkSupport"], true);
     assert_eq!(can["workspace"]["applyEdit"], true);
     assert_eq!(can["workspace"]["workspaceEdit"]["documentChanges"], true);
+    assert_eq!(
+        can["workspace"]["workspaceEdit"]["resourceOperations"],
+        json!(["create", "rename", "delete"]),
+        "an edit may make, rename, and delete files"
+    );
     for asked in [
         "synchronization",
         "publishDiagnostics",
