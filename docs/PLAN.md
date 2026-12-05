@@ -2587,6 +2587,18 @@ Done since, of what the editor's use of flow owed:
   flow panel gives the side up or is put away, what was found is
   forgotten, or the folder closes. Not looked at in the app: the
   tests read the tint back from what a pane draws.
+- **Test files are left out.** A look read every file of a language
+  with a catalog, so a Go folder's `*_test.go` handlers and helpers
+  were sources, hops and sinks. Each pack now says which of its files
+  are tests (`[tests]` in `language.toml`: whole names and folders'
+  names, docs/packs.md), and a look does not read them, so a path
+  through one is gone. A folder's own `.drift/flow.toml` turns them
+  back on with `tests = true`, and `flow.start` takes `tests` for one
+  look; there is no global setting, as there is none for any other
+  flow rule. `flow.poll` says `tests_left_out`, and the panel's
+  summary says "3 test files left out". Rust's inline
+  `#[cfg(test)]` modules are still read with their file. Not looked
+  at in the app.
 
 Still owed by the engine's half:
 - **The engine does not ask a language server itself.** A look takes

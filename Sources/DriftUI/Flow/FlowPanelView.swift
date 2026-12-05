@@ -394,6 +394,9 @@ public final class FlowPanelView: NSView {
         }
         let paths = progress.paths.isEmpty ? "No paths" : counted(progress.paths.count, "path", "paths")
         var said = "\(paths), in \(counted(progress.files, "file", "files"))"
+        if let tests = progress.testsLeftOut, tests > 0 {
+            said += ", \(counted(tests, "test file", "test files")) left out"
+        }
         if progress.truncated { said += ", and there may be more" }
         if !progress.problems.isEmpty {
             said += "; \(counted(progress.problems.count, "problem", "problems")) with the rules"
