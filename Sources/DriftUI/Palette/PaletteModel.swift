@@ -106,7 +106,7 @@ public final class PaletteModel {
         }
     }
 
-    private let items: [PaletteItem]
+    private var items: [PaletteItem]
     /// For a list that is not a fixed one: what to show for what has
     /// been typed.
     private let source: ((String) -> [Result])?
@@ -139,6 +139,16 @@ public final class PaletteModel {
         emptyMessage = nil
         self.source = source
         refilter()
+    }
+
+    /// Lists `items` instead, with what has been typed still narrowing
+    /// them. What was selected stays selected if it is still listed, by
+    /// its title. For a list of things that change while it is up.
+    public func replace(items: [PaletteItem]) {
+        let was = results.indices.contains(selected) && results[selected].runnable ? results[selected].item.title : nil
+        self.items = items
+        refilter()
+        if let was, let still = results.firstIndex(where: { $0.item.title == was }) { selected = still }
     }
 
     private func refilter() {

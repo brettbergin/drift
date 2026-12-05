@@ -31,7 +31,7 @@ struct AssistTests {
 
         \u{2192} int
         Parameters:
-        - int value
+        \u{2022} int value
 
         static int twice(int value)
         """)
@@ -83,7 +83,7 @@ struct AssistTests {
 
     @Test("A star or an underscore that marks nothing is left as it is")
     func notEmphasis() {
-        for text in ["a_name_here and 2 * 3 * 4", "snake_case_name", "* a list item", "x ** y", "an *unclosed one"] {
+        for text in ["a_name_here and 2 * 3 * 4", "snake_case_name", "x ** y", "an *unclosed one"] {
             let styled = HoverText.styled(hover(text))
             #expect(styled.text == text, "\(text)")
             #expect(styled.runs.isEmpty, "\(text): \(styled.runs)")
@@ -133,6 +133,117 @@ struct AssistTests {
         let styled = HoverText.styled(hover("## The *title*\n\\*a\\* &lt;T&gt; &amp;&nbsp;x"))
         #expect(styled.text == "The title\n*a* <T> & x")
         #expect(runs(styled) == [Run(range: 0..<9, style: .heading), Run(range: 4..<9, style: .emphasis)])
+    }
+
+    // MARK: Paragraphs, lists, and tables
+
+    @Test("A paragraph written over several lines is one line, which the panel wraps; an empty line parts two")
+    func paragraphs() {
+        let styled = HoverText.styled(hover("Returns the total\nof **every\nitem** given.\n\nNever fails."))
+        #expect(styled.text == "Returns the total of every item given.\n\nNever fails.")
+        // What is marked across the lines is marked across the join.
+        #expect(runs(styled) == [Run(range: 21..<31, style: .strong)])
+        // Space at the ends of the lines does not pile up in the join.
+        #expect(HoverText.shown(hover("one \n  two\n\tthree")) == "one two three")
+        // Text that is not Markdown keeps its lines.
+        #expect(HoverText.shown(hover("one\ntwo", markdown: false)) == "one\ntwo")
+    }
+
+    @Test("A line that ends in two spaces or a backslash ends there")
+    func hardBreaks() {
+        #expect(HoverText.shown(hover("one  \ntwo\\\nthree\nfour")) == "one\ntwo\nthree four")
+    }
+
+    @Test("A heading, a rule, and a fenced block each end the paragraph before them")
+    func paragraphEnds() {
+        #expect(HoverText.shown(hover("some\ntext\n# Title\nmore\ntext")) == "some text\nTitle\nmore text")
+        #expect(HoverText.shown(hover("some\ntext\n---\nmore")) == "some text\n\nmore")
+        #expect(HoverText.shown(hover("some\ntext\n```\ncode\n  here\n```\nmore\ntext")) == "some text\ncode\n  here\nmore text")
+    }
+
+    @Test("A list's items are a line each behind a bullet or their number, an item's own lines joined, one inside another set in")
+    func lists() {
+        let styled = HoverText.styled(hover("""
+        Options:
+        - `first`, which
+          goes on
+        * second
+          - inner one
+            still inner
+        + third
+
+        1. one
+        2) two
+        """))
+        #expect(styled.text == """
+        Options:
+        \u{2022} first, which goes on
+        \u{2022} second
+          \u{2022} inner one still inner
+        \u{2022} third
+
+        1. one
+        2) two
+        """)
+        // Each item says how much of its line is its mark, so that a
+        // line the panel wraps is set in under its words; and what is
+        // marked in an item is marked.
+        let items = styled.runs.compactMap { run -> Int? in
+            if case let .item(mark) = run.style { mark } else { nil }
+        }
+        #expect(items == [2, 2, 4, 2, 3, 3])
+        #expect(runs(styled).contains(Run(range: 9..<31, style: .item(mark: 2))))
+        #expect(runs(styled).contains(Run(range: 11..<16, style: .code)))
+    }
+
+    @Test("A star or a dash that is not followed by a space, or a number that is a year, starts no list")
+    func notLists() {
+        for text in ["-x and *y", "2024 was the year", "3.14 is near", "**bold** start"] {
+            #expect(HoverText.shown(hover(text)) == text.replacingOccurrences(of: "**", with: ""), "\(text)")
+            #expect(!HoverText.styled(hover(text)).runs.contains { if case .item = $0.style { true } else { false } }, "\(text)")
+        }
+    }
+
+    @Test("A table is drawn in columns as wide as their widest cell, each set to the side its column says, its heading bold")
+    func tables() {
+        let styled = HoverText.styled(hover("""
+        Fields:
+
+        | Name | Type | Notes |
+        |:-----|-----:|:-----:|
+        | `x` | int | a |
+        | long_name | str | **two** words |
+        After it.
+        """))
+        #expect(styled.text == """
+        Fields:
+
+        Name       Type    Notes
+        x           int      a
+        long_name   str  two words
+        After it.
+        """)
+        let all = runs(styled)
+        // Each row is a row of a table: set in the editor's font, so
+        // that its columns line up.
+        #expect(all.contains(Run(range: 9..<33, style: .table)))
+        #expect(all.contains(Run(range: 34..<56, style: .table)))
+        #expect(all.contains(Run(range: 57..<83, style: .table)))
+        // Its heading is bold, and what is marked in a cell is marked.
+        #expect(all.contains(Run(range: 9..<33, style: .strong)))
+        #expect(all.contains(Run(range: 34..<35, style: .code)))
+        #expect(all.contains(Run(range: 74..<77, style: .strong)))
+    }
+
+    @Test("A table need not have bars at its edges, and a bar that is escaped or in code is not the end of a cell")
+    func tableCells() {
+        #expect(HoverText.shown(hover("a | b\n--|--\n`x|y` | 1 \\| 2")) == "a    b\nx|y  1 | 2")
+    }
+
+    @Test("Lines with bars in them and no row of dashes under the first are text")
+    func notTables() {
+        #expect(HoverText.shown(hover("a | b\nc | d")) == "a | b c | d")
+        #expect(HoverText.shown(hover("| a |\n| b |")) == "| a | | b |")
     }
 
     @Test("Text that is not Markdown has no styles, and what is cut keeps its styles within what is left")

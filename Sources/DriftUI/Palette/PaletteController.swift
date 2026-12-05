@@ -134,6 +134,24 @@ public final class PaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         ])
     }
 
+    /// For a list of things that change while it is up: what to list
+    /// now. `refresh()` asks.
+    public var freshItems: (() -> [PaletteItem])?
+
+    /// Lists what there is to list now, if this is a list that can
+    /// ask; what has been typed still narrows it, and what was selected
+    /// stays selected.
+    public func refresh() {
+        guard !closing, let freshItems else { return }
+        model.replace(items: freshItems())
+        rebuild()
+    }
+
+    /// What it lists now, a title and a detail each, in order.
+    public var listed: [(title: String, detail: String)] {
+        model.results.map { ($0.item.title, $0.item.detail) }
+    }
+
     /// Shows the palette over `window`, with `query` already typed.
     public func show(over window: NSWindow, query: String = "") {
         parent = window

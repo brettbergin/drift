@@ -87,7 +87,7 @@ enum TipStyle {
         // Code first, which other styles are made bold or italic in.
         let ordered = styled.runs.sorted { one, _ in
             switch one.style {
-            case .code, .block: true
+            case .code, .block, .table: true
             default: false
             }
         }
@@ -105,6 +105,17 @@ enum TipStyle {
                     guard NSMaxRange(colored) <= NSMaxRange(range) else { continue }
                     whole.addAttribute(.foregroundColor, value: theme.syntax[stretch.role.number], range: colored)
                 }
+            case .table:
+                whole.addAttribute(.font, value: code, range: range)
+            case let .item(mark):
+                // What the panel wraps of an item starts under the
+                // item's words, not under its bullet.
+                let indent = whole.attributedSubstring(
+                    from: NSRange(location: range.location, length: min(mark, range.length))
+                ).size().width
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.headIndent = ceil(indent)
+                whole.addAttribute(.paragraphStyle, value: paragraph, range: range)
             case .strong, .heading:
                 restyle(whole, in: range, adding: .boldFontMask)
             case .emphasis:
