@@ -544,3 +544,111 @@ fn what_is_looked_for_can_be_asked() {
     assert_eq!(languages[6]["family"], "javascript");
     assert_eq!(languages[4]["family"], "rust");
 }
+
+#[test]
+fn rules_a_folder_switches_off_are_listed_with_their_language_and_kind() {
+    let tree = app();
+    tree.write(".drift/flow.toml", "disable = [\"Code evaluation\"]\n");
+    let (mut engine, workspace) = tree.open();
+    let catalog = run(&mut engine, "flow.catalog", json!({"workspace": workspace}));
+    let disabled = catalog["disabled"].as_array().expect("disabled");
+    let python: Vec<&Value> = disabled
+        .iter()
+        .filter(|rule| rule["language"] == "python")
+        .collect();
+    assert_eq!(
+        python,
+        [
+            &json!({"name": "Code evaluation", "language": "python", "kind": "eval",
+                 "framework": null, "as": "sink"})
+        ]
+    );
+    let languages: Vec<&str> = disabled
+        .iter()
+        .filter_map(|rule| rule["language"].as_str())
+        .collect();
+    assert_eq!(
+        languages,
+        ["bash", "javascript", "python", "tsx", "typescript"],
+        "each language that has it, inherited or not"
+    );
+    // And a rule switched off is not one in force.
+    let python = &catalog["languages"][3];
+    assert!(
+        !python["sinks"]
+            .as_array()
+            .expect("sinks")
+            .iter()
+            .any(|rule| rule["name"] == "Code evaluation")
+    );
+    // A folder that switches nothing off has none.
+    tree.write(".drift/flow.toml", "");
+    let catalog = run(&mut engine, "flow.catalog", json!({"workspace": workspace}));
+    assert_eq!(catalog["disabled"], json!([]));
+}
+
+#[test]
+fn a_mark_tied_to_one_definition_is_only_of_calls_to_it() {
+    let tree = app();
+    let text = "def audit(v):\n    pass\n\n\ndef handle(m):\n    audit(read_queue())\n";
+    tree.write("app.py", text);
+    tree.write("other.py", text);
+    let (mut engine, workspace) = tree.open();
+    run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "read_queue", "as": "source"}),
+    );
+    let marked = run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "audit", "as": "sink",
+               "defined": {"file": "other.py", "line": 0}}),
+    );
+    assert_eq!(marked["changed"], true);
+    assert_eq!(marked["defined"], true);
+    let written = tree.read(".drift/flow.toml");
+    assert!(written.contains("kind = \"marked\""), "{written}");
+    assert!(written.contains("other.py"), "{written}");
+    assert_eq!(
+        told(&looked(&mut engine, workspace, json!({}))),
+        [[
+            "other.py:5 read_queue (marked)",
+            "other.py:5 audit (marked at other.py:1)"
+        ]],
+        "the call in app.py is to app.py's audit, which is not marked"
+    );
+    // Marked again, nothing is written; and a mark of the name alone is
+    // another rule, of every call of it.
+    let again = run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "audit", "as": "sink",
+               "defined": {"file": "other.py", "line": 0}}),
+    );
+    assert_eq!(again["changed"], false);
+    let plain = run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "audit", "as": "sink"}),
+    );
+    assert_eq!(plain["defined"], false);
+    let now = told(&looked(&mut engine, workspace, json!({})));
+    assert!(
+        now.contains(&vec![
+            "app.py:5 read_queue (marked)".to_string(),
+            "app.py:5 audit (marked)".to_string()
+        ]),
+        "the name alone is of app.py's call too: {now:?}"
+    );
+    // A definition is a file under the folder and a line.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.mark",
+            json!({"workspace": workspace, "name": "audit", "as": "sink",
+                   "defined": {"file": "../x.py", "line": 0}})
+        ),
+        "bad_arguments"
+    );
+}

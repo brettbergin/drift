@@ -31,8 +31,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Bounds, Catalogs, File, Found, Known, Project, Readers, Rule, Spot, markdown, paths_with,
-    sarif, shown,
+    Bounds, Catalogs, Defined, File, Found, Known, Project, Readers, Rule, Spot, markdown,
+    paths_with, sarif, shown,
 };
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
@@ -410,6 +410,10 @@ struct MarkArgs {
     /// `source` or `sink`.
     #[serde(rename = "as")]
     what: String,
+    /// The one function whose calls are meant, if only one's are: its
+    /// file, from the folder, and the line its name is on, from 0.
+    #[serde(default)]
+    defined: Option<Defined>,
 }
 
 /// Adds a rule to a folder's own that makes calls of a name sources,
@@ -419,6 +423,7 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         workspace,
         name,
         what,
+        defined,
     } = parse(args)?;
     let sink = match what.as_str() {
         "sink" => true,
@@ -441,10 +446,22 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             "what is marked is a name: letters, digits, `_`, `$`, and `.`",
         ));
     }
+    if let Some(at) = &defined {
+        let inside = !at.file.is_empty()
+            && std::path::Path::new(&at.file)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !inside {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "a definition's file is a path inside the folder, from it",
+            ));
+        }
+    }
     let path = engine.workspace(workspace)?.root().join(PROJECT);
     let before = fs::read_to_string(&path).unwrap_or_default();
     let mut text = before.clone();
-    Project::mark(&mut text, name, sink);
+    Project::mark_defined(&mut text, name, sink, defined.as_ref());
     let changed = text != before;
     if changed {
         if let Some(folder) = path.parent() {
@@ -452,7 +469,7 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         }
         fs::write(&path, text).map_err(|error| io_error(&error))?;
     }
-    Ok(json!({"path": path, "changed": changed}))
+    Ok(json!({"path": path, "changed": changed, "defined": defined.is_some()}))
 }
 
 #[derive(Deserialize)]
@@ -467,6 +484,27 @@ fn flow_catalog(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     let WorkspaceArgs { workspace } = parse(args)?;
     let root = engine.workspace(workspace)?.root().to_path_buf();
     let (catalogs, problems) = catalogs_for(&root, engine.languages.borrow().packs());
+    // What the folder switches off, of what the packs and it say.
+    let disabled: Vec<Value> = fs::read_to_string(root.join(PROJECT))
+        .ok()
+        .and_then(|text| Project::parse(&text).ok())
+        .map(|project| {
+            let (whole, _) = Catalogs::load(engine.languages.borrow().packs());
+            whole
+                .disabled(&project)
+                .into_iter()
+                .map(|(pack, sink, rule)| {
+                    json!({
+                        "name": rule.name,
+                        "language": pack,
+                        "kind": rule.kind,
+                        "framework": rule.framework,
+                        "as": if sink { "sink" } else { "source" },
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let rules = |rules: &[Rule]| -> Vec<Value> {
         rules
             .iter()
@@ -486,7 +524,7 @@ fn flow_catalog(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
             }))
         })
         .collect();
-    Ok(json!({"languages": languages, "problems": problems}))
+    Ok(json!({"languages": languages, "disabled": disabled, "problems": problems}))
 }
 
 pub(crate) const COMMANDS: &[CommandSpec] = &[

@@ -194,7 +194,13 @@ query = "(call function: (identifier) @f (#eq? @f \"take\")) @source"
 
 A rule of the same name as a pack's takes its place. `flow.mark` adds
 a rule that makes calls of a name sources or sinks, and leaves the
-rest of the file as it is written.
+rest of the file as it is written. Given `defined`, the rule is tied to
+one definition, `defined = { file = "store/db.py", line = 11 }` (the
+file from the folder, the line of the function's name from 0), and is
+called `run (marked at store/db.py:12)`: a call of the name is its
+place only where the look works out that the call is to that function
+(by a server, by import, or by name). The mark of the name alone, and
+marks at other definitions, are rules of their own.
 
 ## Commands
 
@@ -204,8 +210,8 @@ rest of the file as it is written.
 | `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, paths, truncated, problems}`: `paths` is empty until it is done |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
-| `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`)    | `{path, changed}` |
-| `flow.catalog` | `workspace`                                       | `{languages, problems}`: for each language, its family and the rules in force |
+| `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |
+| `flow.catalog` | `workspace`                                       | `{languages, disabled, problems}`: for each language, its family and the rules in force; and each rule the folder switches off, as `{name, language, kind, framework, as}` |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 
 Nothing waits on a look: it runs on a thread of its own. A folder has

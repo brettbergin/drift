@@ -132,6 +132,19 @@ impl Catalogs {
         self.whole.get(pack).map(|(_, family)| family.as_str())
     }
 
+    /// The rules `project` switches off, of each pack in order of its
+    /// name: the pack, whether it is a sink, and the rule.
+    #[must_use]
+    pub fn disabled(&self, project: &Project) -> Vec<(String, bool, Rule)> {
+        let mut off = Vec::new();
+        for (pack, (catalog, _)) in &self.whole {
+            let (sources, sinks) = project.disabled(catalog.clone(), pack);
+            off.extend(sources.into_iter().map(|rule| (pack.clone(), false, rule)));
+            off.extend(sinks.into_iter().map(|rule| (pack.clone(), true, rule)));
+        }
+        off
+    }
+
     /// These, with `project`'s rules over each.
     #[must_use]
     pub fn over(&self, project: &Project) -> Self {

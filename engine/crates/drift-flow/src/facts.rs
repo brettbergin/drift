@@ -8,7 +8,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::Serialize;
 
-use crate::{Catalog, Rule, names};
+use crate::{Catalog, Defined, Rule, names};
 
 /// Where something is in a file. Lines count from 0, and columns are in
 /// UTF-16 units, as an editor counts them.
@@ -73,6 +73,10 @@ pub struct Site {
     /// The line it starts on, to show: without the space the line
     /// starts with, and cut short if it is long.
     pub text: String,
+    /// The function a call has to be to for this to be one, if the
+    /// rule is tied to one ([`crate::Rule::defined`]). A look keeps the
+    /// place only where the call is worked out to be to it.
+    pub defined: Option<Defined>,
 }
 
 /// What a catalog finds in one file. Everything is in the order of the
@@ -304,6 +308,7 @@ impl Reader {
                     bytes,
                     at,
                     text: line_shown(text, at.line),
+                    defined: finder.rule.defined.clone(),
                 };
                 let mut places: Vec<Site> = Vec::new();
                 if let Some((pattern, capture)) = &finder.query {

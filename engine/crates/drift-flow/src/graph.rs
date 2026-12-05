@@ -736,6 +736,56 @@ pub fn paths(files: &[File], bounds: &Bounds) -> Found {
 /// taken to reach what a language server said they do.
 #[must_use]
 pub fn paths_with(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
+    let tied = files.iter().any(|read| {
+        read.facts
+            .sources
+            .iter()
+            .chain(&read.facts.sinks)
+            .any(|site| site.defined.is_some())
+    });
+    if !tied {
+        return search(files, bounds, known);
+    }
+    // A place a rule tied to one definition found is one only where
+    // its call is worked out to be to that definition.
+    let map = Map::new(files, bounds, known);
+    let to_it = |file: usize, site: &Site| -> bool {
+        let Some(defined) = &site.defined else {
+            return true;
+        };
+        let Some(call) = files[file]
+            .facts
+            .calls
+            .iter()
+            .find(|call| call.bytes == site.bytes)
+        else {
+            return false;
+        };
+        map.targets(file, call, bounds).iter().any(|target| {
+            let read = &files[target.node.file];
+            read.path == defined.file
+                && target
+                    .node
+                    .function
+                    .is_some_and(|function| read.facts.functions[function].at.line == defined.line)
+        })
+    };
+    let kept: Vec<File> = files
+        .iter()
+        .enumerate()
+        .map(|(file, read)| {
+            let mut read = read.clone();
+            read.facts.sources.retain(|site| to_it(file, site));
+            read.facts.sinks.retain(|site| to_it(file, site));
+            read
+        })
+        .collect();
+    search(&kept, bounds, known)
+}
+
+/// The paths through `files`, as [`paths_with`] finds them, every
+/// place in them a source or a sink.
+fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
     let map = Map::new(files, bounds, known);
     let mut found: Vec<Path> = Vec::new();
     let mut truncated = false;
