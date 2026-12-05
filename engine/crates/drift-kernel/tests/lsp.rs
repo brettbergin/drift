@@ -1151,6 +1151,91 @@ fn completion_answers_with_what_could_be_typed() {
 }
 
 #[test]
+fn a_completion_is_resolved_for_its_documentation_from_the_last_list() {
+    let project = Project::new(
+        json!({
+            "capabilities": {"completionProvider": {"resolveProvider": true}},
+            "replies": {
+                "textDocument/completion": {"result": [
+                    {"label": "print", "data": {"id": 7}},
+                    {"label": "total", "documentation": "a plain *note*"},
+                ]},
+                "completionItem/resolve": {"result": {
+                    "label": "print", "detail": "def print(x)",
+                    "documentation": {"kind": "markdown", "value": "Prints **x**."},
+                }},
+            },
+        }),
+        &[("a.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let listed = run(&mut engine, "lsp.completion", json!({"view": view}));
+    let got = answer(&mut engine, &listed);
+    assert_eq!(got["result"]["items"][1]["documentation"], "a plain *note*");
+    assert_eq!(got["result"]["items"][1]["markdown"], false);
+    let asked = run(
+        &mut engine,
+        "lsp.resolve_completion",
+        json!({"request": listed["request"], "index": 0}),
+    );
+    let resolved = answer(&mut engine, &asked);
+    assert_eq!(resolved["what"], "resolve_completion");
+    assert_eq!(resolved["result"]["detail"], "def print(x)");
+    assert_eq!(resolved["result"]["documentation"], "Prints **x**.");
+    assert_eq!(resolved["result"]["markdown"], true);
+    // The server is handed the item as it gave it.
+    let sent = project.sent_of("completionItem/resolve", 1);
+    assert_eq!(
+        sent[0]["params"],
+        json!({"label": "print", "data": {"id": 7}})
+    );
+
+    // An item of a list that is not the last, or that is not there,
+    // is not asked about.
+    let again = run(&mut engine, "lsp.completion", json!({"view": view}));
+    answer(&mut engine, &again);
+    let stale = engine
+        .run(
+            "lsp.resolve_completion",
+            json!({"request": listed["request"], "index": 0}),
+        )
+        .expect_err("an old list");
+    assert_eq!(stale.code, "no_such_list");
+    let past = engine
+        .run(
+            "lsp.resolve_completion",
+            json!({"request": again["request"], "index": 2}),
+        )
+        .expect_err("no third item");
+    assert_eq!(past.code, "bad_arguments");
+}
+
+#[test]
+fn a_server_that_cannot_resolve_completions_is_not_asked_to() {
+    let project = answering(
+        json!({"completionProvider": {}}),
+        "textDocument/completion",
+        json!([{"label": "print"}]),
+    );
+    let (mut engine, _) = project.engine();
+    let (_, view) = project.open(&mut engine, "a.demo");
+    let listed = run(&mut engine, "lsp.completion", json!({"view": view}));
+    answer(&mut engine, &listed);
+    let refused = engine
+        .run(
+            "lsp.resolve_completion",
+            json!({"request": listed["request"], "index": 0}),
+        )
+        .expect_err("it cannot");
+    assert_eq!(refused.code, "unsupported");
+    let status = run(&mut engine, "lsp.status", json!({}));
+    let can = status["servers"][0]["can"].as_array().unwrap();
+    assert!(can.contains(&json!("completion")));
+    assert!(!can.contains(&json!("resolve_completion")));
+}
+
+#[test]
 fn signature_help_answers_with_how_a_function_is_called() {
     let project = answering(
         json!({"signatureHelpProvider": {"triggerCharacters": ["("]}}),

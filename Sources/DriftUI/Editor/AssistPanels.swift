@@ -176,6 +176,20 @@ private final class TipTextView: NSTextView {
     }
 }
 
+/// Where a panel of `size` goes beside `frame` (another panel, in
+/// screen coordinates): to its right, or to its left if there is no
+/// room on the right; level with its top, and not off `screen`.
+@MainActor
+private func place(_ size: NSSize, beside frame: NSRect, on screen: NSRect?) -> NSPoint {
+    let gap: CGFloat = 4
+    var origin = NSPoint(x: frame.maxX + gap, y: frame.maxY - size.height)
+    if let screen {
+        if origin.x + size.width > screen.maxX { origin.x = frame.minX - gap - size.width }
+        origin.y = max(screen.minY + gap, min(origin.y, screen.maxY - size.height - gap))
+    }
+    return origin
+}
+
 /// A panel that says something by the caret.
 @MainActor
 final class TipController {
@@ -233,6 +247,20 @@ final class TipController {
     /// Shows `styled` by `anchor` (in `window`'s coordinates); over it
     /// if `above`.
     func show(_ styled: NSAttributedString, by anchor: NSRect, above: Bool, over window: NSWindow) {
+        let onScreen = window.convertToScreen(anchor)
+        show(styled, over: window) { size, screen in place(size, by: onScreen, above: above, on: screen) }
+    }
+
+    /// Shows `styled` beside `frame`, another panel of `window`'s, in
+    /// screen coordinates.
+    func show(_ styled: NSAttributedString, beside frame: NSRect, over window: NSWindow) {
+        show(styled, over: window) { size, screen in place(size, beside: frame, on: screen) }
+    }
+
+    /// Where its panel is on the screen, while it is up.
+    var frame: NSRect? { isShown ? panel.frame : nil }
+
+    private func show(_ styled: NSAttributedString, over window: NSWindow, at origin: (NSSize, NSRect?) -> NSPoint) {
         let room = Self.widest - 2 * Self.padding
         label.textStorage?.setAttributedString(styled)
         label.textContainer?.size = NSSize(width: room, height: .greatestFiniteMagnitude)
@@ -248,8 +276,7 @@ final class TipController {
         label.frame = NSRect(
             x: Self.padding, y: Self.padding, width: size.width - 2 * Self.padding, height: size.height - 2 * Self.padding
         )
-        let onScreen = window.convertToScreen(anchor)
-        panel.setFrame(NSRect(origin: place(size, by: onScreen, above: above, on: window.screen?.visibleFrame), size: size), display: true)
+        panel.setFrame(NSRect(origin: origin(size, window.screen?.visibleFrame), size: size), display: true)
         var hasLink = false
         styled.enumerateAttribute(.link, in: NSRange(location: 0, length: styled.length)) { value, _, stop in
             if value != nil {
@@ -382,6 +409,9 @@ final class CompletionController {
         panel.orderFront(nil)
         isShown = true
     }
+
+    /// Where its panel is on the screen, while it is up.
+    var frame: NSRect? { isShown ? panel.frame : nil }
 
     func close() {
         guard isShown else { return }

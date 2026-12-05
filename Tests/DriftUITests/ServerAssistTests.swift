@@ -486,6 +486,68 @@ struct ServerAssistTests {
         #expect(controller.completionRows.map(\.label) == ["print", "private", "total"])
     }
 
+    @Test("The selected completion's documentation is shown beside the list, drawn as Markdown")
+    func completionDocumentation() throws {
+        let items = """
+        {"label": "print", "kind": 3, "documentation": {"kind": "markdown", "value": "Prints **x**."}},
+        {"label": "private", "kind": 14},
+        {"label": "printf", "documentation": "Formats *as* it is told."}
+        """
+        let (controller, folder) = try window(capabilities: "{\"completionProvider\": {}}", replies: completing(items))
+        type("p", in: controller)
+        try answered(controller)
+        #expect(controller.completionDocText == "Prints x.")
+        let drawn = try #require(controller.completionDoc.attributedText)
+        let bold = (drawn.attribute(.font, at: 7, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits
+        #expect(bold?.contains(.bold) == true)
+        // Beside the list, not over it.
+        let list = try #require(controller.completionPanel.frame)
+        let beside = try #require(controller.completionDoc.frame)
+        #expect(beside.minX >= list.maxX || beside.maxX <= list.minX, "\(beside) \(list)")
+        // The list is in the server's order to sort by: print, printf,
+        // private. Plain text is not read as Markdown; one with none
+        // says none.
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        #expect(controller.completionDocText == "Formats *as* it is told.")
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        #expect(controller.completionDocText == nil)
+        // A server that cannot say more was not asked to.
+        #expect(asked("completionItem/resolve", of: folder).isEmpty)
+        press(#selector(NSResponder.cancelOperation(_:)), in: controller)
+        #expect(controller.completionDocText == nil, "it goes with the list")
+    }
+
+    @Test("Documentation a list left out is asked for when the completion is selected, once, and shown when it comes")
+    func resolvingDocumentation() throws {
+        let replies = """
+        {"textDocument/completion": {"result": [{"label": "print", "data": 1}, {"label": "private", "data": 2}]},
+         "completionItem/resolve": [
+            {"result": {"label": "print", "documentation": {"kind": "markdown", "value": "Prints `x`."}}},
+            {"result": {"label": "private"}}
+         ]}
+        """
+        let (controller, folder) = try window(
+            capabilities: "{\"completionProvider\": {\"resolveProvider\": true}}", replies: replies
+        )
+        type("p", in: controller)
+        try answered(controller)
+        #expect(controller.isShowingCompletions)
+        #expect(controller.completionDocText == nil, "not until it is said")
+        try answered(controller)
+        #expect(controller.completionDocText == "Prints x.")
+        let first = asked("completionItem/resolve", of: folder)
+        #expect(first.count == 1)
+        #expect((first.first?["params"] as? [String: Any])?["data"] as? Int == 1)
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        try answered(controller)
+        #expect(controller.completionDocText == nil, "it had nothing more to say")
+        press(#selector(NSResponder.moveUp(_:)), in: controller)
+        #expect(controller.completionDocText == "Prints x.", "what was said is kept")
+        press(#selector(NSResponder.moveDown(_:)), in: controller)
+        #expect(controller.pendingAssist == nil, "nor asked again")
+        #expect(asked("completionItem/resolve", of: folder).count == 2)
+    }
+
     @Test("Moving the caret puts the list away, and an answer about where the caret was is not shown")
     func caretMoves() throws {
         let slow = "{\"textDocument/completion\": {\"delay_ms\": 60, \"result\": [{\"label\": \"print\"}]}}"

@@ -314,6 +314,8 @@ public final class LanguageServers {
         public var kind: String?
         public var detail: String?
         public var documentation: String?
+        /// Whether `documentation` is Markdown.
+        public var markdown: Bool
         /// What choosing it inserts.
         public var insert: String
         /// The stretch that what is inserted replaces; where none is
@@ -326,15 +328,25 @@ public final class LanguageServers {
         /// Changes elsewhere that come with it: an import.
         public var extra: [TextEdit]
         public var preselect: Bool
+        /// Where it is in the list the server gave: what it is asked
+        /// about again by.
+        public var index = 0
+
+        private enum CodingKeys: String, CodingKey {
+            case label, kind, detail, documentation, markdown, insert, replace, sort, filter, extra, preselect
+        }
 
         public init(
-            label: String, kind: String?, detail: String?, documentation: String?, insert: String, replace: Span?,
-            sort: String, filter: String, extra: [TextEdit], preselect: Bool
+            label: String, kind: String?, detail: String?, documentation: String?, markdown: Bool = false,
+            insert: String, replace: Span?, sort: String, filter: String, extra: [TextEdit], preselect: Bool,
+            index: Int = 0
         ) {
             self.label = label
             self.kind = kind
             self.detail = detail
             self.documentation = documentation
+            self.markdown = markdown
+            self.index = index
             self.insert = insert
             self.replace = replace
             self.sort = sort
@@ -352,6 +364,20 @@ public final class LanguageServers {
         public init(items: [CompletionItem], incomplete: Bool) {
             self.items = items
             self.incomplete = incomplete
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case items, incomplete
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            items = try container.decode([CompletionItem].self, forKey: .items)
+            incomplete = try container.decode(Bool.self, forKey: .incomplete)
+            // Each knows where it is in the list as the server gave it.
+            for index in items.indices {
+                items[index].index = index
+            }
         }
     }
 
@@ -583,6 +609,7 @@ public final class LanguageServers {
         case implementation
         case references
         case completion
+        case resolveCompletion = "resolve_completion"
         case signatureHelp = "signature_help"
         case rename
         case codeActions = "code_actions"
@@ -851,6 +878,29 @@ public final class LanguageServers {
         var place = Place_(document, position)
         place.trigger = trigger
         return try ask(.lspCompletion, place, read: { try $0.read(as: Completions.self) }, then: then)
+    }
+
+    private struct Resolve: Encodable {
+        var request: RequestID
+        var index: Int
+    }
+
+    /// More about `item` of the list of completions that answered
+    /// `list`: what a server may leave out of a list, its documentation
+    /// above all. Only the last list answered can be asked about.
+    @discardableResult
+    public func resolve(
+        _ item: CompletionItem, of list: RequestID, then: @escaping (Result<CompletionItem?, Failure>) -> Void
+    ) throws(EngineError) -> RequestID {
+        try ask(
+            .lspResolveCompletion, Resolve(request: list, index: item.index),
+            read: { value -> CompletionItem? in
+                guard !value.isNull else { return nil }
+                var said = try value.read(as: CompletionItem.self)
+                said.index = item.index
+                return said
+            }, then: then
+        )
     }
 
     /// How the function being called at `position`, or at the caret, is
