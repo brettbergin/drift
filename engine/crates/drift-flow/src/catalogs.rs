@@ -15,7 +15,7 @@ pub struct Catalogs {
 }
 
 /// `base`, which is whole, with `own` over it: `own`'s word for what a
-/// function and a call are where it has one, and its rules after
+/// function, a call and an import are where it has one, and its rules after
 /// `base`'s, each taking the place of one of the same name.
 fn over(base: &Catalog, own: &Catalog) -> Catalog {
     let rules = |base: &[Rule], own: &[Rule]| {
@@ -30,6 +30,7 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
         inherits: None,
         functions: own.functions.clone().or_else(|| base.functions.clone()),
         calls: own.calls.clone().or_else(|| base.calls.clone()),
+        imports: own.imports.clone().or_else(|| base.imports.clone()),
         sources: rules(&base.sources, &own.sources),
         sinks: rules(&base.sinks, &own.sinks),
     }

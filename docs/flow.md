@@ -45,7 +45,22 @@ file. Data moves from one place to another in three ways:
 A path is a source, some of those hops, and a sink in the place they
 end at. Each hop says how it was worked out and how far to trust it.
 
-- **A call is resolved by name.** `self.db.run(q)` is a call to `run`.
+- **A call to an imported name goes where the import says.** If the
+  calling file imports the name (`from store import run`, `import
+  store as s` then `s.run()`, `const { run } = require('./store')`,
+  `import { run as go } from './store'`), the call is to the function
+  of the imported name in the file the module is, and only there. A
+  Python module is looked for beside the importing file, from the
+  top of the folder, then as the end of any path (`a.b` is `a/b.py`
+  or `a/b/__init__.py`); leading dots are relative to the importing
+  file's package. A JavaScript module is a relative path, with or
+  without `.js`, `.ts`, `.tsx`, `.jsx`, `.mjs`, `.cjs`, or an
+  `index` file of a folder. A name imported from outside the folder
+  (a library) is a call to nothing in it, and is not followed. If
+  the file has no function of the name (it hands on another's), or
+  the module is one a build tool names (`@/x`, `~/x`), the call is
+  resolved by name.
+- **Any other call is resolved by name.** `self.db.run(q)` is a call to `run`.
   A function called `run` in the calling file is taken to be the one
   meant. Failing that, every function of that name in a language of
   the same family is a candidate, and the hop says "one of 3". More
@@ -63,9 +78,9 @@ end at. Each hop says how it was worked out and how far to trust it.
 - **Languages of one family call each other.** JavaScript,
   TypeScript, and TSX are one family; Python is another.
 
-Trust is a number from 0 to 1: 0.8 for a call to a function in the
-calling file, 0.6 for one elsewhere, divided by the number of
-candidates; 0.9 for a function written inside another; and a hop that
+Trust is a number from 0 to 1: 0.9 for a call to a function by
+import, 0.8 for one to a function in the calling file by name, 0.6
+for one elsewhere, divided by the number of candidates; 0.9 for a function written inside another; and a hop that
 hands back is trusted 0.7 as much as the call it goes back up. A
 path's trust is its hops' multiplied.
 
@@ -97,6 +112,14 @@ calls = '''
 (call function: (_) @callee) @call
 '''
 
+# Optional. What an import is: the module as @module, the name taken
+# from it, if one is, as @name, the name it goes by, if another, as
+# @local.
+imports = '''
+(import_statement name: (dotted_name) @module)
+(import_from_statement module_name: (_) @module name: (dotted_name) @name)
+'''
+
 [[source]]
 name = "Flask request data"   # what a report calls it
 kind = "request"              # the sort of thing, in a word
@@ -115,8 +138,10 @@ kind = "sql"
 symbols = ["*.execute", "sqlalchemy.text"]
 ```
 
-- `functions` and `calls` are tree-sitter queries over the pack's
-  grammar. A function several patterns find is one function, with a
+- `functions`, `calls`, and `imports` are tree-sitter queries over
+  the pack's grammar. Imports are understood for Python and the
+  JavaScript family; a catalog without `imports` resolves every call
+  by name. A function several patterns find is one function, with a
   name if any of them gives it one.
 - A rule finds its places by a `query` (each place is what it captures
   as `@source`, or `@sink`), by `symbols`, or by both.
@@ -204,7 +229,8 @@ engine. `function` is the function's name, `""` for one with no name,
 and `null` for the top of a file; `function_at` is where its name is,
 or all of it if it has none, and `null` for the top of a file. That,
 not the name, is what tells one function from another. A hop's `kind` is `calls`,
-`returns`, or `encloses`; its `resolved.how` is `name` or `written`.
+`returns`, or `encloses`; its `resolved.how` is `name`, `import` (with `candidates`), or
+`written`.
 
 ## Written out
 

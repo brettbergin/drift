@@ -205,14 +205,11 @@ fn a_folder_is_looked_through_and_what_is_found_is_handed_over_whole() {
         (&hop["from"], &hop["to"], &hop["to_file"]),
         (&json!("search"), &json!("run_query"), &json!("store/db.py"))
     );
-    assert_eq!(
-        hop["resolved"],
-        json!({"how": "name", "candidates": 1, "same_file": false})
-    );
+    assert_eq!(hop["resolved"], json!({"how": "import", "candidates": 1}));
     assert_eq!(hop["to_at"]["line"], 0);
     assert_eq!(path["sink"]["text"], "cursor.execute(q)");
     let trust = path["confidence"].as_f64().expect("a number");
-    assert!((trust - 0.6).abs() < 0.001, "{trust}");
+    assert!((trust - 0.9).abs() < 0.001, "{trust}");
 }
 
 #[test]
@@ -391,7 +388,7 @@ fn what_was_found_is_written_out_as_a_report_and_as_sarif() {
         text.starts_with("# Flow: 1 path from a source to a sink\n"),
         "{text}"
     );
-    assert!(text.contains("\n2. **Calls** `run_query`, `app.py:8`. By name: the only function of that name.\n\n       return db.run_query(q)\n"), "{text}");
+    assert!(text.contains("\n2. **Calls** `run_query`, `app.py:8`. By import: the function of that name in the file it is imported from.\n\n       return db.run_query(q)\n"), "{text}");
 
     let sarif = run(
         &mut engine,

@@ -32,6 +32,10 @@ pub struct Catalog {
     /// The query that finds calls: all of one as `@call`, and what is
     /// called as `@callee`.
     pub calls: Option<String>,
+    /// The query that finds imports: the module named as `@module`,
+    /// the name taken from it, if one is, as `@name`, and the name it
+    /// is known by in the file, if another, as `@local`.
+    pub imports: Option<String>,
     /// Where a stranger's data comes in.
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
@@ -69,6 +73,7 @@ struct CatalogFile {
     inherits: Option<String>,
     functions: Option<String>,
     calls: Option<String>,
+    imports: Option<String>,
     #[serde(default, rename = "source")]
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
@@ -160,6 +165,7 @@ impl Catalog {
             inherits: file.inherits,
             functions: file.functions,
             calls: file.calls,
+            imports: file.imports,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
         })

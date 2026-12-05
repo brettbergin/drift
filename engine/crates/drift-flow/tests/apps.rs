@@ -75,17 +75,17 @@ fn every_way_from_a_request_to_a_sink_in_the_flask_app_is_found() {
             ],
             vec![
                 "source app.py:18 Flask request data in list_notes",
-                "calls notes_for at app.py:19 (the only one)",
+                "calls notes_for at app.py:19 (imported)",
                 "sink db.py:11 SQL execution in notes_for",
             ],
             vec![
                 "source app.py:31 Flask request data in export",
-                "calls export_report at app.py:32 (the only one)",
+                "calls export_report at app.py:32 (imported)",
                 "sink reports.py:11 File path in export_report",
             ],
             vec![
                 "source app.py:24 Flask request data in search_notes",
-                "calls search at app.py:25 (the only one)",
+                "calls search at app.py:25 (imported)",
                 "calls run at db.py:16 (in this file)",
                 "sink db.py:21 SQL execution in run",
             ],
@@ -136,22 +136,22 @@ fn every_way_from_a_request_to_a_sink_in_the_express_app_is_found() {
             ],
             vec![
                 "source server.js:16 Express request data in a function",
-                "calls notesFor at server.js:17 (the only one)",
+                "calls notesFor at server.js:17 (imported)",
                 "sink db.js:7 SQL execution in notesFor",
             ],
             vec![
                 "source server.js:21 Express request data in a function",
-                "calls renderPage at server.js:22 (the only one)",
+                "calls renderPage at server.js:22 (imported)",
                 "sink views.js:5 Template rendering in renderPage",
             ],
             vec![
                 "source server.js:22 Express request data in a function",
-                "calls renderPage at server.js:22 (the only one)",
+                "calls renderPage at server.js:22 (imported)",
                 "sink views.js:5 Template rendering in renderPage",
             ],
             vec![
                 "source server.js:21 Express request data in a function",
-                "calls search at server.js:21 (the only one)",
+                "calls search at server.js:21 (imported)",
                 "calls run at db.js:11 (in this file)",
                 "encloses a function at db.js:15 (written inside)",
                 "sink db.js:15 SQL execution in a function",
