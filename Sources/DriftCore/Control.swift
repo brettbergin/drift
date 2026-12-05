@@ -820,7 +820,7 @@ public final class ControlServer {
         let asked: JSONValue = .object(["doc": .number(number), "owner": .string(feature), "marks": marks])
         let result: JSONValue
         do {
-            result = try session.run(named: "marks.set", asked)
+            result = try session.run(.marksSet, asked)
         } catch let .command(code, message) {
             return .failure(Control.Failure(code, message))
         } catch {
@@ -846,7 +846,7 @@ public final class ControlServer {
             for doc in marked[feature] ?? [] {
                 let none: JSONValue = .object(["doc": .number(Double(doc)), "owner": .string(feature), "marks": .array([])])
                 do {
-                    let _: JSONValue = try session.run(named: "marks.set", none)
+                    let _: JSONValue = try session.run(.marksSet, none)
                 } catch {
                     // The document has closed, and its marks with it.
                 }

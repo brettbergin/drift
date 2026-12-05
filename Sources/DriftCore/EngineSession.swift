@@ -308,6 +308,8 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case lspStop = "lsp.stop"
     case lspTypeDefinition = "lsp.type_definition"
     case lspWait = "lsp.wait"
+    case marksList = "marks.list"
+    case marksSet = "marks.set"
     case searchCancel = "search.cancel"
     case searchPoll = "search.poll"
     case searchReplace = "search.replace"

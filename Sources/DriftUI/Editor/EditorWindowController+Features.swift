@@ -73,7 +73,7 @@ extension EditorWindowController {
             var marks: [UInt64: FeatureMark] = [:]
             if control?.hasMarks == true {
                 let asked: JSONValue = .object(["doc": .number(Double(view.document.id))])
-                if let listed: JSONValue = try? view.document.session.run(named: "marks.list", asked) {
+                if let listed: JSONValue = try? view.document.session.run(.marksList, asked) {
                     marks = FeatureMark.byLine(listed)
                 }
             }
