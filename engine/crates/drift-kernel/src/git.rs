@@ -12,9 +12,11 @@
 //!
 //! **What cannot be undone is asked about first.** A command that
 //! would lose work that is in no commit (discarding changes, dropping a
-//! stash, deleting a branch whose commits are nowhere else, removing a
-//! worktree with changes in it, overwriting a remote's branch, taking
-//! one side of a conflict whole) does nothing unless it is told
+//! stash, deleting a branch whose commits are nowhere else, deleting a
+//! tag, removing a worktree with changes in it, overwriting a remote's
+//! branch, taking one side of a conflict whole or of one of its blocks,
+//! putting back a submodule that has moved or has changes of its own)
+//! does nothing unless it is told
 //! `"confirmed": true`. Without that its answer is a question,
 //! `{"confirm": {"message", "detail"}}`, that says what would be lost,
 //! for the shell to put to the person.
@@ -22,6 +24,15 @@
 //! After a command that may have changed a repository, whoever listens
 //! is told so (`{"type": "changed", "workspace"}`), and asks again for
 //! what it shows.
+//!
+//! **What goes to a remote says how far it has got, and can be called
+//! off.** While a fetch, a pull, or a push runs, what git says of how
+//! far it has got is an event, `{"type": "progress", "request",
+//! "workspace", "phase", "done", "total", "percent"}` (`total` and
+//! `percent` null where git does not know), at most one for a phase in
+//! a tenth of a second, and always the last of each phase, before the
+//! request's answer. `git.cancel` calls one off, running or waiting its
+//! turn; its answer is then a refusal, `{"code": "cancelled"}`.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -31,8 +42,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use drift_git::{
-    Change, Changed, ChangedKind, Error, Git, NewWorktree, Push, Repo, Resolve, Side, changed,
-    graph_from,
+    Change, Changed, ChangedKind, Error, Git, NewWorktree, Progress, Push, Repo, Resolve, Side,
+    Submodule, SubmoduleState, Take, Watch, changed, graph_from,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -172,11 +183,47 @@ pub(crate) struct GitWork {
     finish: Sender<Done>,
     /// What has happened and has not yet been handed over.
     events: VecDeque<Value>,
+    /// What goes to a remote and has not been answered, by request:
+    /// a way to call each off.
+    remote: HashMap<u64, Watch>,
+    /// How far each request that goes to a remote has got, as git said
+    /// it: its request, its open folder, and what git said.
+    heard: Receiver<(u64, u64, Progress)>,
+    hear: Sender<(u64, u64, Progress)>,
+    /// What has been told of how far each request has got.
+    told: HashMap<u64, Told>,
+}
+
+/// What has been told of how far one request has got, and what has
+/// been heard since and held back.
+struct Told {
+    /// The phase last told of, and when.
+    phase: String,
+    at: Instant,
+    /// The latest heard that has not been told.
+    held: Option<Value>,
+}
+
+/// How often how far a phase has got is told, at most.
+const TELL_EVERY: Duration = Duration::from_millis(100);
+
+/// How far `request` has got, as an event.
+fn progress_event(request: u64, workspace: u64, progress: &Progress) -> Value {
+    json!({
+        "type": "progress",
+        "request": request,
+        "workspace": workspace,
+        "phase": progress.phase,
+        "done": progress.done,
+        "total": progress.total,
+        "percent": progress.percent(),
+    })
 }
 
 impl Default for GitWork {
     fn default() -> Self {
         let (finish, finished) = mpsc::channel();
+        let (hear, heard) = mpsc::channel();
         Self {
             folders: Vec::new(),
             program: None,
@@ -189,6 +236,10 @@ impl Default for GitWork {
             finished,
             finish,
             events: VecDeque::new(),
+            remote: HashMap::new(),
+            heard,
+            hear,
+            told: HashMap::new(),
         }
     }
 }
@@ -203,6 +254,7 @@ fn refusal(error: &Error) -> Value {
         Error::Io(_) => "io",
         Error::Unreadable(_) => "git_unreadable",
         Error::Refused(_) => "refused",
+        Error::Cancelled => "cancelled",
     };
     json!({"code": code, "message": error.to_string()})
 }
@@ -296,6 +348,53 @@ impl GitWork {
             .any(|event| event["type"] == "lines" && event["doc"] == doc)
     }
 
+    /// Takes in what has been heard of how far requests have got: each
+    /// told at once if it is of a phase not yet told of or enough time
+    /// has gone by, else held back, the latest in place of the one
+    /// before. With `answered`, the request is over, and whatever is
+    /// held back of it is told now.
+    fn hear(&mut self, answered: Option<u64>) {
+        while let Ok((request, workspace, progress)) = self.heard.try_recv() {
+            let event = progress_event(request, workspace, &progress);
+            let now = Instant::now();
+            match self.told.get_mut(&request) {
+                Some(told) if told.phase == progress.phase && now - told.at < TELL_EVERY => {
+                    told.held = Some(event);
+                }
+                Some(told) => {
+                    // The last of the phase before, first.
+                    self.events.extend(told.held.take());
+                    self.events.push_back(event);
+                    told.phase = progress.phase;
+                    told.at = now;
+                }
+                None => {
+                    self.events.push_back(event);
+                    self.told.insert(
+                        request,
+                        Told {
+                            phase: progress.phase,
+                            at: now,
+                            held: None,
+                        },
+                    );
+                }
+            }
+        }
+        for (request, told) in &mut self.told {
+            if (Some(*request) == answered || told.at.elapsed() >= TELL_EVERY)
+                && let Some(held) = told.held.take()
+            {
+                self.events.push_back(held);
+                told.at = Instant::now();
+            }
+        }
+        if let Some(answered) = answered {
+            self.told.remove(&answered);
+            self.remote.remove(&answered);
+        }
+    }
+
     /// Lets go of the lines of work for `folder`: it is no longer open.
     pub(crate) fn forget(&mut self, folder: &Path) {
         self.lines.retain(|(root, _), _| root != folder);
@@ -332,6 +431,9 @@ impl Engine {
     /// Takes in one finished piece of work: as the events it is, and
     /// for what is kept with a document, as that.
     fn git_took(&mut self, done: Done) {
+        // How far it got comes before what it came to. Whatever it
+        // heard was sent before it was done, so is here to be taken.
+        self.git.hear(Some(done.request));
         let answer =
             |result: Value| json!({"type": "answer", "request": done.request, "result": result});
         match done.outcome {
@@ -401,6 +503,7 @@ impl Engine {
     /// index compared again: on a thread of its own, with a copy of
     /// the text that is a pointer and not the text.
     fn git_take_in(&mut self) {
+        self.git.hear(None);
         while let Ok(done) = self.git.finished.try_recv() {
             self.git_took(done);
         }
@@ -468,6 +571,34 @@ impl Engine {
         Ok(self
             .git
             .start((workspace, folder), lane, changes, None, Box::new(work)))
+    }
+
+    /// Starts `work`, which goes to a remote, in the repository the
+    /// open folder `workspace` is in: on that repository's line for
+    /// what goes to a remote, with a [`Watch`] that tells how far it
+    /// has got and can call it off.
+    fn git_remote(
+        &mut self,
+        workspace: u64,
+        work: impl FnOnce(&Repo, &Watch) -> Outcome + Send + 'static,
+    ) -> Result<Value, CommandError> {
+        let folder = self.workspace(workspace)?.root().to_path_buf();
+        // The number `start` gives it, next.
+        let request = self.git.last_request + 1;
+        let hear = self.git.hear.clone();
+        let watch = Watch::new().hearing(move |progress| {
+            let _ = hear.send((request, workspace, progress));
+        });
+        self.git.remote.insert(request, watch.clone());
+        let started = self.git.start(
+            (workspace, folder),
+            Lane::Remote,
+            true,
+            None,
+            Box::new(move |repo| work(repo, &watch)),
+        );
+        debug_assert_eq!(started["request"], request);
+        Ok(started)
     }
 
     /// Looks something up in the repository.
@@ -962,6 +1093,78 @@ fn git_branch_rename(engine: &mut Engine, args: Value) -> Result<Value, CommandE
     })
 }
 
+fn git_tags(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_read(workspace, |repo| said(&json!({"tags": repo.tags()?})))
+}
+
+#[derive(Deserialize)]
+struct TagArgs {
+    workspace: u64,
+    name: String,
+    /// The commit or branch to put a new tag on.
+    target: Option<String>,
+    /// What a new tag says, which makes it annotated.
+    message: Option<String>,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+fn git_tag_create(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TagArgs {
+        workspace,
+        name,
+        target,
+        message,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        repo.create_tag(&name, target.as_deref(), message.as_deref())
+            .and_then(done)
+    })
+}
+
+/// Deletes a tag, here only. Asks first, saying which commit it is on:
+/// an annotated tag's message is lost with it, and the name is.
+fn git_tag_delete(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TagArgs {
+        workspace,
+        name,
+        confirmed,
+        ..
+    } = parse(args)?;
+    engine.git_do(workspace, move |repo| {
+        if confirmed {
+            return repo.delete_tag(&name).and_then(done);
+        }
+        let Some(tag) = repo.tags()?.into_iter().find(|tag| tag.name == name) else {
+            return Err(Error::Refused(format!("there is no tag {name}")));
+        };
+        let short: String = tag.commit.chars().take(7).collect();
+        let what = if tag.annotated {
+            "Its message is lost with it; the commit is not."
+        } else {
+            "The commit is not lost."
+        };
+        ask(
+            format!("Delete the tag {name}?"),
+            format!(
+                "It is on commit {short}. {what} A remote that has the tag keeps it. {FOR_GOOD}"
+            ),
+        )
+    })
+}
+
+/// Pushes one tag to the remote the branch follows, or `origin`.
+fn git_tag_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TagArgs {
+        workspace, name, ..
+    } = parse(args)?;
+    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+        repo.push_tag(&name).and_then(done)
+    })
+}
+
 fn git_stashes(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let In { workspace } = parse(args)?;
     engine.git_read(workspace, |repo| said(&json!({"stashes": repo.stashes()?})))
@@ -1037,16 +1240,37 @@ fn git_stash_drop(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
 
 fn git_fetch(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let In { workspace } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, |repo| {
-        repo.fetch().and_then(done)
+    engine.git_remote(workspace, |repo, watch| {
+        repo.fetch_with(watch).and_then(done)
     })
 }
 
 fn git_pull(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let In { workspace } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, |repo| {
-        repo.pull().and_then(done)
+    engine.git_remote(workspace, |repo, watch| {
+        repo.pull_with(watch).and_then(done)
     })
+}
+
+#[derive(Deserialize)]
+struct CancelArgs {
+    request: u64,
+}
+
+/// Calls off a fetch, a pull, or a push, running or waiting its turn.
+/// Answers at once whether there was one to call off; the request's
+/// own answer, when it comes, is a refusal that says it was called
+/// off. Anything else, or anything already over, is not called off.
+fn git_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CancelArgs { request } = parse(args)?;
+    // Over, if its answer is in, even if not yet handed over.
+    engine.git_take_in();
+    let watch = engine.git.remote.get(&request);
+    let cancelled = watch.is_some_and(|watch| !watch.called_off());
+    if let Some(watch) = watch {
+        watch.call_off();
+    }
+    Ok(json!({"cancelled": cancelled}))
 }
 
 #[derive(Deserialize)]
@@ -1072,7 +1296,7 @@ fn git_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         set_upstream,
         confirmed,
     } = parse(args)?;
-    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+    engine.git_remote(workspace, move |repo, watch| {
         if force && !confirmed {
             let head = repo.status()?.head;
             let Some(upstream) = head.upstream else {
@@ -1099,7 +1323,7 @@ fn git_push(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             (false, true) => Push::SetUpstream,
             (false, false) => Push::Plain,
         };
-        repo.push(how).and_then(done)
+        repo.push_with(how, watch).and_then(done)
     })
 }
 
@@ -1107,6 +1331,89 @@ fn git_worktrees(engine: &mut Engine, args: Value) -> Result<Value, CommandError
     let In { workspace } = parse(args)?;
     engine.git_read(workspace, |repo| {
         said(&json!({"worktrees": repo.worktrees()?}))
+    })
+}
+
+/// Every submodule the repository records, with how each stands.
+fn git_submodules(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let In { workspace } = parse(args)?;
+    engine.git_read(workspace, |repo| {
+        said(&json!({"submodules": repo.submodules()?}))
+    })
+}
+
+#[derive(Deserialize)]
+struct SubmoduleUpdateArgs {
+    workspace: u64,
+    /// The submodules to update, by path: every one, if none.
+    #[serde(default)]
+    paths: Vec<String>,
+    /// Clone those not yet checked out.
+    #[serde(default)]
+    init: bool,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// The question to ask before updating `at_risk`, the submodules that
+/// have moved or have changes of their own; none if there are none.
+fn submodules_at_risk(at_risk: &[Submodule]) -> Option<Outcome> {
+    let first = at_risk.first()?;
+    let message = if at_risk.len() == 1 {
+        format!("Update the submodule {}?", first.path)
+    } else {
+        format!("Update {} submodules?", at_risk.len())
+    };
+    let said: Vec<String> = at_risk
+        .iter()
+        .map(|submodule| match submodule.state {
+            SubmoduleState::Moved => format!(
+                "{} has another commit checked out than the one recorded",
+                submodule.path
+            ),
+            _ => format!("{} has changes of its own", submodule.path),
+        })
+        .collect();
+    Some(ask(
+        message,
+        format!(
+            "{}. Each is put back at the commit recorded: commits made in one on no branch \
+             would then be on none, and git refuses to check out over changes it would lose.",
+            said.join("; ")
+        ),
+    ))
+}
+
+/// Checks out in each submodule the commit the repository records for
+/// it, cloning those not yet checked out if told to `init`. It may go
+/// to the network, so it is on the remote line. Asks first if one of
+/// them has moved to another commit or has changes of its own.
+fn git_submodule_update(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let SubmoduleUpdateArgs {
+        workspace,
+        paths,
+        init,
+        confirmed,
+    } = parse(args)?;
+    engine.git_start(workspace, Lane::Remote, true, move |repo| {
+        if !confirmed {
+            let at_risk: Vec<Submodule> = repo
+                .submodules()?
+                .into_iter()
+                .filter(|submodule| paths.is_empty() || paths.contains(&submodule.path))
+                .filter(|submodule| {
+                    matches!(
+                        submodule.state,
+                        SubmoduleState::Moved | SubmoduleState::Changed
+                    )
+                })
+                .collect();
+            if let Some(question) = submodules_at_risk(&at_risk) {
+                return question;
+            }
+        }
+        repo.update_submodules(init, &borrowed(&paths))
+            .and_then(done)
     })
 }
 
@@ -1259,6 +1566,106 @@ fn git_resolve(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     })
 }
 
+#[derive(Deserialize)]
+struct ConflictsArgs {
+    workspace: u64,
+    path: String,
+}
+
+/// The blocks git marked in a file it could not merge:
+/// `{"regions": [{start_line, end_line, ours_label, base_label,
+/// theirs_label, ours, base, theirs}]}`, lines from 0, each side's
+/// lines with their line endings.
+fn git_conflicts(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ConflictsArgs { workspace, path } = parse(args)?;
+    engine.git_read(workspace, move |repo| said(&repo.conflicts(&path)?))
+}
+
+#[derive(Deserialize)]
+struct ResolveRegionArgs {
+    workspace: u64,
+    path: String,
+    /// Which block, from 0, as `git.conflicts` lists them now.
+    region: usize,
+    /// `ours`, `theirs`, `both`, or `base`.
+    take: String,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// "1 line, "ours 2"", "3 lines, the first "a"": enough of what goes
+/// for a person to know it.
+fn lines_said(lines: &[String]) -> String {
+    let first = lines
+        .first()
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+        .unwrap_or_default();
+    match lines.len() {
+        0 => "no lines".to_string(),
+        1 => format!("1 line, \"{first}\""),
+        many => format!("{many} lines, the first \"{first}\""),
+    }
+}
+
+/// Settles one block of a conflict with one side's lines, both, or
+/// the lines both started from. Asks first unless it is both, which
+/// keeps every line of either side. Once no block is left in a file
+/// git has as unmerged, the file is staged.
+fn git_resolve_region(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ResolveRegionArgs {
+        workspace,
+        path,
+        region,
+        take,
+        confirmed,
+    } = parse(args)?;
+    let take = match take.as_str() {
+        "ours" => Take::Ours,
+        "theirs" => Take::Theirs,
+        "both" => Take::Both,
+        "base" => Take::Base,
+        _ => {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "take is \"ours\", \"theirs\", \"both\", or \"base\"",
+            ));
+        }
+    };
+    engine.git_do(workspace, move |repo| {
+        if confirmed || take == Take::Both {
+            return repo.resolve_region(&path, region, take).and_then(done);
+        }
+        let conflicts = repo.conflicts(&path)?;
+        let Some(block) = conflicts.regions.get(region) else {
+            // Refused in drift-git's own words.
+            return repo.resolve_region(&path, region, take).and_then(done);
+        };
+        let number = region + 1;
+        let (message, lost) = match take {
+            Take::Ours => (
+                format!("Take our side of conflict {number} in {path}?"),
+                format!("Their side's {} in it goes", lines_said(&block.theirs)),
+            ),
+            Take::Theirs => (
+                format!("Take their side of conflict {number} in {path}?"),
+                format!("Our side's {} in it goes", lines_said(&block.ours)),
+            ),
+            Take::Base | Take::Both => (
+                format!("Take what both sides started from in conflict {number} in {path}?"),
+                format!(
+                    "Our side's {} and their side's {} in it go",
+                    lines_said(&block.ours),
+                    lines_said(&block.theirs)
+                ),
+            ),
+        };
+        ask(
+            message,
+            format!("{lost}, with anything typed in it since the merge stopped. {FOR_GOOD}"),
+        )
+    })
+}
+
 /// What has happened since events were last asked for: answers, and
 /// repositories that may have changed.
 fn git_poll(engine: &mut Engine, _: Value) -> Result<Value, CommandError> {
@@ -1403,6 +1810,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: git_branches,
     },
     CommandSpec {
+        name: "git.cancel",
+        title: "Call Off a Fetch, Pull, or Push",
+        run: git_cancel,
+    },
+    CommandSpec {
         name: "git.commit",
         title: "Commit",
         run: git_commit,
@@ -1411,6 +1823,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.configure",
         title: "Say Where git Is",
         run: git_configure,
+    },
+    CommandSpec {
+        name: "git.conflicts",
+        title: "List a File's Conflicts",
+        run: git_conflicts,
     },
     CommandSpec {
         name: "git.diff",
@@ -1473,6 +1890,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: git_resolve,
     },
     CommandSpec {
+        name: "git.resolve_region",
+        title: "Settle One Conflict",
+        run: git_resolve_region,
+    },
+    CommandSpec {
         name: "git.show",
         title: "Show a Commit",
         run: git_show,
@@ -1528,9 +1950,39 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: git_status,
     },
     CommandSpec {
+        name: "git.submodule_update",
+        title: "Update Submodules",
+        run: git_submodule_update,
+    },
+    CommandSpec {
+        name: "git.submodules",
+        title: "List Submodules",
+        run: git_submodules,
+    },
+    CommandSpec {
         name: "git.switch",
         title: "Switch Branch",
         run: git_switch,
+    },
+    CommandSpec {
+        name: "git.tag_create",
+        title: "New Tag",
+        run: git_tag_create,
+    },
+    CommandSpec {
+        name: "git.tag_delete",
+        title: "Delete Tag",
+        run: git_tag_delete,
+    },
+    CommandSpec {
+        name: "git.tag_push",
+        title: "Push Tag",
+        run: git_tag_push,
+    },
+    CommandSpec {
+        name: "git.tags",
+        title: "List Tags",
+        run: git_tags,
     },
     CommandSpec {
         name: "git.track",

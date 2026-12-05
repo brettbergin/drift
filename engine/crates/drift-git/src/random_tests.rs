@@ -10,6 +10,7 @@
 //! The randomness is seeded, so a failure is the same failure the next
 //! time. It is not a fuzzer that learns from what it covers.
 
+use crate::conflict::{self, Take};
 use crate::diff::{Direction, FileDiff, Hunk, Line, LineKind};
 use crate::log::{self, Commit, graph};
 use crate::repo::blame_lines;
@@ -92,6 +93,12 @@ const PIECES: &[&[u8]] = &[
     b"0123456789abcdef0123456789abcdef01234567 0 0 1\n",
     b"0123456789abcdef0123456789abcdef01234567 7 7\n",
     b"\ta line\n",
+    b"<<<<<<< ",
+    b"<<<<<<<",
+    b"|||||||",
+    b"=======",
+    b">>>>>>> ",
+    b"\r\n",
     b"M.",
     b".M",
     b"UU",
@@ -190,6 +197,11 @@ diff --git a/picture.png b/picture.png\n\
 index 0123456..89abcde 100644\n\
 Binary files a/picture.png and b/picture.png differ\n";
 
+/// What a file git could not merge holds: two blocks, the second
+/// with the lines both sides started from.
+const CONFLICT: &[u8] = b"top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\nmiddle\r\n\
+<<<<<<< HEAD\r\na\r\n||||||| base\r\nwas\r\n=======\r\nb\r\n>>>>>>> side\r\nend";
+
 /// What `git log` prints when told `log::FORMAT`: a merge, and one of
 /// its parents.
 const LOG: &[u8] = b"0123456789abcdef0123456789abcdef01234567\x1f\
@@ -235,6 +247,27 @@ fn read_as_everything(random: &mut Random, bytes: &[u8]) {
     assert_eq!(graph(&commits).len(), commits.len());
     let _ = blame_lines(bytes);
     let _ = FileDiff::of_new_file("a file", bytes);
+    for size in [0, 1, 7, 9] {
+        let blocks = conflict::blocks(bytes, size);
+        assert_eq!(conflict::parse(bytes, size).regions.len(), blocks.len());
+        for index in 0..=blocks.len() {
+            for take in [Take::Ours, Take::Theirs, Take::Both, Take::Base] {
+                let settled = conflict::settle(bytes, size, index, take);
+                let Some(block) = blocks.get(index) else {
+                    assert_eq!(settled, None);
+                    continue;
+                };
+                if take == Take::Base && block.base.is_none() {
+                    assert_eq!(settled, None);
+                    continue;
+                }
+                // What is around the block is as it was.
+                let settled = settled.expect("there is such a block");
+                assert!(settled.starts_with(&bytes[..block.whole.start]));
+                assert!(settled.ends_with(&bytes[block.whole.end..]));
+            }
+        }
+    }
 }
 
 #[test]
@@ -253,7 +286,7 @@ fn what_git_prints_with_some_of_it_damaged_is_read_without_a_panic() {
     for seed in SEEDS {
         let mut random = Random(seed);
         for _ in 0..1500 {
-            for real in [STATUS, DIFF, LOG, BLAME] {
+            for real in [STATUS, DIFF, LOG, BLAME, CONFLICT] {
                 let bytes = damaged(&mut random, real);
                 read_as_everything(&mut random, &bytes);
             }
@@ -315,6 +348,10 @@ fn what_git_prints_is_read_for_what_it_says() {
         lines[1].summary, "first",
         "said once for the commit, and true of each of its lines"
     );
+
+    let conflicts = conflict::parse(CONFLICT, conflict::MARKER_SIZE);
+    assert_eq!(conflicts.regions.len(), 2);
+    assert_eq!(conflicts.regions[1].base_label.as_deref(), Some("base"));
 }
 
 /// A log made at random, of commits that may name anything as a

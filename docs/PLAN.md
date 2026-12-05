@@ -733,6 +733,33 @@ As built so far, the engine's half:
   to a commit's first parent, another parent takes the line already
   waiting for it or a free column, and lines waiting for the same
   commit meet at it.
+- **A fetch, a pull, or a push says how far it has got and can be
+  called off.** git is run with `--progress` and the lines of its
+  meter (`Receiving objects:  45% (9/20)`) are the one thing it writes
+  for people that is read; everything else it says is passed on.
+  They are `progress` events in `git.poll`, at most one a phase every
+  100 ms and always the last of each, before the answer. `git.cancel`
+  calls off a request that is running or waiting its turn: git runs in
+  a process group of its own, is asked to stop, and after two seconds
+  told, so it leaves no lock behind, and the answer is `cancelled`.
+- **A conflict is settled a block at a time** (`git.conflicts`,
+  `git.resolve_region`): the blocks git marked in the file, with our
+  side, the base when the style shows it, and theirs, read as bytes at
+  the marker size the file's attributes give. Taking ours, theirs,
+  both, or the base rewrites that block and nothing else, and the
+  file is staged when no block is left. Taking one side asks first;
+  taking both does not, since no line is lost. A block that is not
+  closed or is out of order is no block.
+- **Tags** (`git.tags`, `git.tag_create`, `git.tag_delete`,
+  `git.tag_push`): a tag is annotated when it has a message, deleting
+  one asks first and names its commit, and a tag is pushed alone to
+  the remote the branch follows, else `origin`.
+- **Submodules** (`git.submodules`, `git.submodule_update`): each with
+  its URL, the commit recorded, the one checked out, and whether it is
+  not set up, up to date, moved, or changed; status says which entries
+  are submodules and how. Updating one that moved or has changes asks
+  first, and goes on the line to the remote, since it may clone.
+  drift never changes what a person allows git to clone from.
 
 As built so far, in the editor:
 
@@ -1941,8 +1968,6 @@ Still owed by the engine's half:
 - **What the index holds of a file is fetched again for every open
   file** each time a window asks how the repository stands, changed
   or not.
-- **A fetch, a pull, or a push cannot be called off**, and says
-  nothing of how far it has got.
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
@@ -1953,12 +1978,15 @@ Still owed by the engine's half:
   that each reads back as made, with the patches written from it. The
   randomness is seeded and learns nothing from what it covers, which
   is less than the fuzzing section 10 asks for.
-- **The engine settles a conflict only whole**, one side or the
-  other (`git.resolve`). A place at a time is settled by the shell, in
-  the file's text (`ConflictSheet`), and no `git.*` command does it.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
-- **Submodules, tags, and a stash of some files only** are not there.
+- **A stash of some files only** is not there.
+- **The editor does not yet use** progress, `git.cancel`, conflict
+  blocks, tags, or submodules: the engine has them (section 7.8) and
+  the shell has only their command names.
+- **A conflict block is named by its number**, counted afresh in the
+  file as it is now: if the file changes between `git.conflicts` and
+  `git.resolve_region`, a number still in range names another block.
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.
