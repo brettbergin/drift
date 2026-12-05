@@ -231,12 +231,8 @@ extension EditorWindowController {
             say("There is no file here to \(verb) a change of")
             return
         }
-        // git works on the file, which is not yet what is typed here.
-        guard !info.dirty else {
-            say("Save first: git \(verb)s the file as it is on disk")
-            return
-        }
         let inside = String(path.dropFirst(status.root.count + 1))
+        guard savedForGit(inside, to: verb) else { return }
         let line = info.caret.line
         askGit({ git, done in try git.diff(of: inside, staged: false, in: workspace, then: done) }) { [weak self] answer in
             switch answer {
@@ -373,6 +369,30 @@ extension EditorWindowController {
         return String(path.dropFirst(status.root.count + 1))
     }
 
+    /// Whether git may go on to `verb` the file at `path`, from the
+    /// repository's top. git works on the file on disk: if a tab here
+    /// has it open with text not yet saved, the person is asked to
+    /// save it first, and it is saved if they agree. If they do not,
+    /// that is said and nothing is done.
+    func savedForGit(_ path: String, to verb: String) -> Bool {
+        guard let status = gitStatus else { return true }
+        let whole = status.root + "/" + path
+        guard let tab = tabs.first(where: { tab in
+            guard let info = try? tab.document.info() else { return false }
+            return info.path == whole && info.dirty
+        }) else { return true }
+        let name = (path as NSString).lastPathComponent
+        let question = Git.Question(
+            message: "Save \(name) first?",
+            detail: "git \(verb)s the file as it is on disk, and what is typed here is not saved yet."
+        )
+        guard confirmGit(question), save(tab) else {
+            say("Nothing was \(verb.hasSuffix("e") ? verb + "d" : verb + "ed"): \(name) is not saved")
+            return false
+        }
+        return true
+    }
+
     // MARK: Staging
 
     /// Stages the selected file, or the one in front.
@@ -381,6 +401,7 @@ extension EditorWindowController {
             say("There is no file here to stage")
             return
         }
+        guard savedForGit(target.path, to: "stage") else { return }
         tellGit { git, done in try git.stage([target.path], in: workspace, then: done) }
     }
 
@@ -408,7 +429,7 @@ extension EditorWindowController {
         guard let workspace else { return }
         if row.section == .staged {
             tellGit { git, done in try git.unstage([row.path], in: workspace, then: done) }
-        } else {
+        } else if savedForGit(row.path, to: "stage") {
             tellGit { git, done in try git.stage([row.path], in: workspace, then: done) }
         }
     }
@@ -432,6 +453,7 @@ extension EditorWindowController {
             say("Unstage \((path as NSString).lastPathComponent) first: what is staged is not discarded")
             return
         }
+        guard savedForGit(path, to: "discard") else { return }
         discard(path, confirmed: false)
     }
 
