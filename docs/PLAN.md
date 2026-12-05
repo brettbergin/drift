@@ -729,8 +729,8 @@ As built so far, the engine's half:
   the text as it is now. Comparing starts when events are asked for
   (`git.poll`), which also says whether any is still going on.
 - **A changed line says what changed inside it.** In each run of a
-  hunk's changes, the lines gone and the lines come are paired in
-  order, and `within` marks the words of each pair that differ, in
+  hunk's changes, the lines gone and the lines come are paired by how
+  alike they are, and `within` marks the words of each pair that differ, in
   bytes of the line's text (`within` on each line `git.diff` gives).
   A line left over has no partner and nothing marked, nor has a pair
   with nothing in common: the whole line is the change.
@@ -1951,6 +1951,68 @@ having kept the width it had before its window was laid out. It now
 follows its window, and was looked at again, mended. Staging from the
 view was not done there; tests do it.
 
+Done since, each with tests written first (the engine's seen to fail
+first; the shell's were written before what they test, which they
+could not be built without):
+
+- **Some lines of a hunk at a file's last line.** Where a line has no
+  line ending, leaving changes out could put lines after it on one
+  side of the patch. git did not refuse such a patch: it took it and
+  put the wrong text in the index (the line and the one after it run
+  together). A line that ends its file with no ending on one side of
+  the patch and not on the other is now written as a change of its
+  own, gone as it is on one side and come as it is on the other
+  (`FileDiff::patch_of_lines`). Six tests against git itself: staging,
+  unstaging, and discarding. With every change chosen the patch is
+  still the hunk's own, byte for byte.
+- **The lines of a changed run are paired by how alike they are**
+  (`pairs` in `diff.rs`): each pair is the two most alike of those not
+  yet paired, by the share of their bytes that is in words they have
+  in common; of pairs as alike as each other, the nearest in order,
+  then the earliest, so lines that are all alike pair in order as
+  before.
+- **The graph goes on across pages** (`graph_from`): `git.log` answers
+  with the commit each column is `waiting` for under its last commit,
+  and takes that back with the next page. A log drawn a page at a time
+  is the log drawn at once, wherever it is cut.
+- **The diff view is colored** as the file's language, with the
+  editor's highlighter (`EngineSession.syntaxRoles(of:like:)`): the
+  old side's lines are one text and the new side's another
+  (`DiffSheet.text(of:)`, `color`), and a line that did not change is
+  colored as the new side has it.
+- **Some lines of a hunk are staged, unstaged, or discarded from the
+  diff view** (`DiffSheet.lines`, `chosenLines`): chosen by a click, a
+  click with Shift, or a drag; or the right arrow goes into the hunk
+  at its first change, the arrows move a line at a time, Shift takes
+  every line passed, and the left arrow or Escape comes back out. The
+  buttons and Space and Delete then act on those lines ("Stage
+  Lines"). What a commit did, and a file git does not know, have no
+  lines to choose.
+- **The drawn log reads its next page** (200 commits) when its end
+  comes within 40 rows of what is in view, or its last commit is
+  chosen, until a page comes back short.
+- **Blame is read again** 0.4 seconds after the text of its file last
+  changed, and when the repository changes, in the view that is up:
+  the selection stays where it was. An answer about text that has
+  changed again since is dropped.
+- **A file in conflict is shown a place at a time** in the diff view
+  (`ConflictSheet`, from the engine's `git.conflicts`): our lines,
+  what was there before if the file says, and their lines. Each place
+  is settled by itself with Ours, Theirs, or Both (O, T, B), by the
+  engine (`git.resolve_region`), in the file on disk: one side asks
+  first, both does not, and the file is staged with the last place.
+  The key the engine gave a place is sent back with it, so a place
+  that has moved or changed since it was shown is refused, and the
+  file is shown again. A file open with unsaved text is saved first,
+  which is asked.
+- **A fetch, a pull, or a push says how far it has got** in the
+  status line, after what is running ("Fetching... Receiving objects
+  45%"), from the engine's `progress` events (`Git.Event.progress`),
+  and **is called off** by Stop Fetch, Pull, or Push (`git.stop`,
+  `Git.cancel`), which is on only while one runs or waits its turn.
+  One called off says so in a line ("Fetch called off"), with no
+  alert.
+
 Done since, each with tests written first; not yet looked at in the
 running app:
 - A file with unsaved text has a change staged or discarded once it is
@@ -1989,24 +2051,34 @@ running app:
   git each time.
 
 Still owed by the editor's use of git:
-- **The diff view has no syntax color**, and is a window beside the
-  editor's, not a tab. What is staged is unstaged a hunk at a time
-  from it, not a run of lines within a hunk, and nothing there takes
-  some lines of a hunk.
+- **The diff view is a window beside the editor's**, not a tab. Each
+  side of the changes is colored as a text of its own, the lines the
+  view shows and no others, so a line inside something that starts
+  above its hunk (a long string, a comment) may be colored as code.
+- **Our lines and theirs of a place in conflict are not colored** as
+  the file's language, a place cannot be settled with some lines of
+  each side, and nothing in the view takes what both sides started
+  from, though the engine can (`take: base`). The view shows the file
+  as it is on disk, not text typed since.
+- **Tags and submodules have nothing in a window**: no command lists,
+  makes, deletes, or pushes a tag, or lists or updates submodules, and
+  `Git` (DriftCore) has no calls for them. The engine has both.
 - **Staging from text not yet saved saves it**: there is no staging
   of the text in the window while the file on disk is left as it was,
   which would need the engine to stage text git has not got.
-- **The drawn log is its first 200 commits**, and reads no more as it
-  is scrolled; nothing is found in it by typing.
-- **Blame is a window of its own**, not a gutter in the editor, and is
-  of the text as it was when it was asked for: it is not read again
-  as the text changes.
+- **Nothing is found in the drawn log by typing.** A page that does
+  not fill its view is not followed by the next until the last commit
+  is chosen; and a log whose branches move while it is being read a
+  page at a time (`--skip`) may show a commit twice or miss one until
+  it is shown again.
+- **Blame is a window of its own**, not a gutter in the editor, which
+  section 7.8 does not ask for.
 
 Still owed by the engine's half:
-- **The lines of a changed run are paired by order**, the first gone
-  with the first come, not by how alike they are: where lines were
-  moved as well as changed, a pair may have little in common and be
-  marked all over.
+- **Lines of a changed run are paired by likeness only up to 1024
+  pairs compared** (32 lines gone and 32 come): a longer run is paired
+  in order. Any two lines with a word in common may be paired, however
+  little that is.
 - **The log has never been timed.** It asks git for commits before
   their parents (`--topo-order`), which on a very large history with
   no commit graph file is slow for the first page.
@@ -2017,14 +2089,11 @@ Still owed by the engine's half:
   that each reads back as made, with the patches written from it. The
   randomness is seeded and learns nothing from what it covers, which
   is less than the fuzzing section 10 asks for.
-- **Some lines of a hunk at a file's last line**, where that line has
-  no line ending, may make a patch git refuses.
 - **A name that is not UTF-8 is shown as best it can be** and cannot
   be staged by that name.
 - **A stash of some files only** is not there.
-- **The editor does not yet use** progress, `git.cancel`, conflict
-  blocks, tags, or submodules: the engine has them (section 7.8) and
-  the shell has only their command names.
+- **The editor does not yet use** tags or submodules: the engine has
+  them (section 7.8) and the shell has only their command names.
 - **A locked worktree** has to be unlocked before it can be removed.
 
 **M9 - Flow.** Section 7.7.
