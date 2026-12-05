@@ -1441,15 +1441,35 @@ Done, each with tests written first unless its commit says otherwise:
   trashed file's tab closes unless it has changes not saved, in which
   case it stays, with its text; the window stays, on an empty
   document if that was all it had.
+- Several rows in the tree. A Cmd-click adds a row to what is
+  selected or takes it out, and a Shift-click, or Shift and an arrow,
+  selects every row from where the selection started to there
+  (`FileTree`); a plain click, or an arrow alone, is one row again.
+  Move to Trash (the menu, the command, Cmd+Delete) takes all of them
+  after one question, and a drag that starts on one of them carries
+  them all. What is in a folder that is selected too goes with its
+  folder, once. Several dropped where files of their names are is one
+  question for them all (`askToReplaceAll`); one is asked about as it
+  was. Rename and New File stay with one row, the one selected last,
+  and the menu on several rows has no Rename.
+- Duplicate and Reveal in Finder, in the tree's menu and as commands
+  (`tree.duplicate`, `tree.reveal`). Duplicate copies a file, or a
+  folder with everything in it, beside itself as `name copy.ext`,
+  then `name copy 2.ext` (`TreeFiles.duplicate`): a name that is free,
+  so nothing is written over. The copy is of the file on disk, is
+  selected in the tree, and is not opened. Reveal in Finder shows what
+  is selected, or the folder itself with nothing selected, through a
+  closure the window is given (`TreeFileActions.reveal`), so that a
+  test never opens Finder.
 
 Still owed:
 - **Detectors declared by packs.** Each kind of project is a detector
   written in Rust; a pack cannot add one.
-- **One row at a time in the tree.** There is no selecting several
-  rows to move or trash together, no Duplicate, no Reveal in Finder,
-  and no undo of a rename or a move (the Trash's Put Back undoes a
-  trashing). Go > Back passes over a place in a file renamed since,
-  and Open Recent forgets a file that was renamed.
+- **No undo in the tree.** A rename, a move, or a Duplicate is not
+  undone (the Trash's Put Back undoes a trashing). Go > Back passes
+  over a place in a file renamed since, and Open Recent forgets a file
+  that was renamed. Several rows cannot be picked by dragging across
+  them, and a Cmd-click does not start a drag.
 - **The tree's menu and its drags were not tried by hand.** The
   running app could not be sent a right click or a drag (nothing here
   has permission to send it input), so the menu was never seen open,
@@ -1458,6 +1478,9 @@ Still owed:
   hand a drop its paths. Seen in the app, through the commands: the
   name field over its row for Rename File... and for New File in
   Folder, the new file on disk, and the question before the Trash.
+  Selecting several rows, Duplicate, and Reveal in Finder were not
+  looked at in the app at all: only tests have run them, with clicks
+  and keys handed to the tree and Finder stood in for.
 - **A tab cannot be dragged out to a window of its own**, onto the
   desktop; only to a window that is there.
 - **A task is not a terminal.** It is typed to a line at a time, with
