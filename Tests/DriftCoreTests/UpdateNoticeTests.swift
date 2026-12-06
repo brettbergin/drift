@@ -25,10 +25,24 @@ struct UpdateNoticeTests {
     func available() {
         let notice = UpdateNotice(.available(offer(notes: "  Tabs.\nFaster search.\n\n")), installed: installed)
         #expect(notice == UpdateNotice(
-            label: "Update to 0.2.0", title: "drift 0.2.0 is available",
+            label: "New version 0.2.0 available", title: "drift 0.2.0 is available",
             detail: "You have 0.1.0.\n\nTabs.\nFaster search.", action: .install
         ))
         #expect(notice?.action?.title == "Install and Relaunch")
+    }
+
+    @Test("Pressing the status line's notice of a newer release installs it; any other notice is read first")
+    func press() {
+        #expect(UpdateNotice(.available(offer(notes: "Tabs.")), installed: installed)?.press == .install)
+        #expect(UpdateNotice(.failed("why"), installed: installed)?.press == .show)
+        #expect(UpdateNotice(.installing(SemanticVersion("0.2.0")!), installed: installed)?.press == .show)
+    }
+
+    @Test("The button says, when the pointer rests on it, what pressing it does")
+    func help() {
+        #expect(UpdateNotice(.available(offer(notes: "Tabs.")), installed: installed)?.help
+            == "drift 0.2.0 is available. Click to install it and relaunch.")
+        #expect(UpdateNotice(.failed("why"), installed: installed)?.help == nil)
     }
 
     @Test("A release with no notes says only what you have")

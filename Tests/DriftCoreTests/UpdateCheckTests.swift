@@ -274,10 +274,11 @@ struct UpdateScheduleTests {
         #expect(UpdateSchedule.isDue(lastChecked: nil, now: now))
     }
 
-    @Test("Once a day")
-    func daily() {
+    @Test("Once an hour, so a release published today shows today")
+    func hourly() {
         #expect(!UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-60), now: now))
-        #expect(!UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-23 * 3600), now: now))
+        #expect(!UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-59 * 60), now: now))
+        #expect(UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-3600), now: now))
         #expect(UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-24 * 3600), now: now))
         #expect(UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-90 * 24 * 3600), now: now))
     }

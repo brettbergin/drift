@@ -738,6 +738,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         didSet { updateBar.progress = updateProgress }
     }
 
+    /// What the update button says when the pointer rests on it.
+    public var updateHelp: String? {
+        didSet { updateButton.toolTip = updateHelp }
+    }
+
     /// The update button was pressed.
     public var onUpdate: (() -> Void)?
 

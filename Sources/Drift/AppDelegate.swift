@@ -653,6 +653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             let notice = self.updates?.notice
             for editor in editors {
                 editor.updateLabel = notice?.label
+                editor.updateHelp = notice?.help
                 editor.updateProgress = notice?.progress
             }
         }
@@ -1062,6 +1063,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
         reportLanguageProblems()
         controller.updateLabel = updates?.notice?.label
+        controller.updateHelp = updates?.notice?.help
         controller.updateProgress = updates?.notice?.progress
         controller.onUpdate = { [weak self, weak controller] in self?.updates?.present(over: controller?.window) }
         if let front = editors.last?.window {

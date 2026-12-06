@@ -150,8 +150,9 @@ The release also carries `drift-<version>.zip`, the same app zipped;
 it is what installed copies update from, and works as well by hand.
 
 From then on drift keeps itself current. It asks GitHub for a newer
-release when it starts and once a day, and offers it as an Update
-button in the status line; drift > Check for Updates asks at once. An
+release when it starts and once an hour, and says "New version
+<version> available" in the status line; clicking it installs the
+update and relaunches. drift > Check for Updates asks at once. An
 update is installed only if its signature matches the key the running
 app carries, and if the new version fails to start the old one is put
 back. `updates.check = false` in `config.toml` stops it asking by
