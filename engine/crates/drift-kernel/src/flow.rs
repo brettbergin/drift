@@ -17,6 +17,12 @@
 //!   folder's `.drift/flow-reviews.toml`, and is put on each path as
 //!   it is handed over or written out: read each time, so that what
 //!   is said shows on a look that was made before it was said.
+//! - A look can be compared with what the folder was at a commit
+//!   (`since`): each path then says whether a step of it is on a line
+//!   written since, and whether the path was there before. The lines
+//!   are git's (the installed one, run on the look's own thread), and
+//!   what was there before is found by looking through the files as
+//!   the commit has them, by the rules as they are now.
 //! - `flow.wait` is for tests.
 //!
 //! A look can be told what a language server said calls reach
@@ -30,7 +36,7 @@
 //! What is found is `drift-flow`'s to say. It is reachability, not
 //! proof.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +47,7 @@ use drift_flow::{
     Bounds, Catalogs, Defined, File, Found, Kept, Known, Project, Readers, Review, Reviews, Rule,
     Spot, Verdict, markdown, paths_with, sarif, shown,
 };
+use drift_git::{Git, LinesChanged, Repo};
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -98,6 +105,9 @@ struct Progress {
     tests_left_out: usize,
     done: bool,
     cancelled: bool,
+    /// What it was compared with, if it was: the name asked for, and
+    /// the commit that came to.
+    since: Option<(String, String)>,
     found: Found,
     problems: Vec<String>,
 }
@@ -126,6 +136,27 @@ impl Shared {
 /// What a look through a folder found in each of its files, for the
 /// look after it.
 pub(crate) type KeptFiles = Arc<Mutex<Kept>>;
+
+/// What a look found in a folder as a commit has it: what was read of
+/// each file, and the fingerprint of every path, with what they were
+/// found by (the commit, the rules, the bounds). A look compared with
+/// the same commit by the same rules does not look through it again.
+#[derive(Default)]
+pub(crate) struct Before {
+    kept: Kept,
+    by: String,
+    fingerprints: HashSet<String>,
+}
+
+pub(crate) type BeforeKept = Arc<Mutex<Before>>;
+
+/// What a look is compared with, and what with.
+struct Since {
+    /// The name of the commit: `HEAD`, or a branch.
+    name: String,
+    git: Option<Git>,
+    before: BeforeKept,
+}
 
 /// A look through a folder, under way or over.
 pub(crate) struct Look {
@@ -176,6 +207,116 @@ fn tests_wanted(root: &Path) -> bool {
 /// a script with no ending to its name, by what its first line says
 /// runs it. One its language's pack calls a test is not, unless
 /// `tests` says so, or, if it says nothing, the folder's own rules do.
+/// Says of each path of `found` how it stands against what the folder
+/// at `root` was at the commit `since` names: whether a step of it is
+/// on a line written since, and whether it was there before. Gives
+/// back the commit, or why the two could not be compared.
+#[allow(clippy::too_many_arguments)]
+fn compare(
+    root: &Path,
+    since: &Since,
+    tests: bool,
+    bounds: &Bounds,
+    languages: &mut Languages,
+    readers: &mut Readers,
+    found: &mut Found,
+    shared: &Shared,
+) -> Result<String, String> {
+    let said = |why: &dyn std::fmt::Display| format!("since {}: {why}", since.name);
+    let git = since
+        .git
+        .as_ref()
+        .ok_or_else(|| said(&"git was not found"))?;
+    // Git names its folder as it really is, links followed.
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let repo = Repo::discover(git, &root).map_err(|why| said(&why))?;
+    let commit = repo.base_of(&since.name).map_err(|why| said(&why))?;
+    // The folder's place in the repository, which git's paths are from.
+    let prefix = root
+        .strip_prefix(repo.root())
+        .ok()
+        .map(|inside| inside.to_string_lossy().into_owned())
+        .filter(|inside| !inside.is_empty())
+        .map_or_else(String::new, |inside| format!("{inside}/"));
+    let changed: HashMap<String, LinesChanged> = repo
+        .changed_since(&commit)
+        .map_err(|why| said(&why))?
+        .into_iter()
+        .filter_map(|lines| {
+            let path = lines.path.strip_prefix(prefix.as_str())?.to_string();
+            Some((path, lines))
+        })
+        .collect();
+
+    let rules = fs::read_to_string(root.join(PROJECT)).unwrap_or_default();
+    let by = format!("{commit}\n{tests}\n{bounds:?}\n{rules}");
+    let mut before = since.before.lock().unwrap_or_else(PoisonError::into_inner);
+    if before.by != by {
+        // The files the commit has under the folder that a catalog
+        // may read: by their names, and, for what may be a script, by
+        // what their first lines say.
+        let asked: Vec<String> = repo
+            .files_at(&commit)
+            .map_err(|why| said(&why))?
+            .into_iter()
+            .filter(|path| {
+                path.strip_prefix(prefix.as_str()).is_some_and(|inside| {
+                    let name = inside.rsplit('/').next().unwrap_or(inside);
+                    !name.contains('.') || readers.language_of(languages, inside, || None).is_some()
+                })
+            })
+            .collect();
+        let texts: HashMap<String, String> = repo
+            .texts_at(&commit, &asked)
+            .map_err(|why| said(&why))?
+            .into_iter()
+            .filter_map(|(path, bytes)| {
+                let inside = path.strip_prefix(prefix.as_str())?.to_string();
+                Some((inside, String::from_utf8(bytes).ok()?))
+            })
+            .collect();
+        let mut wanted: Vec<(String, String)> = texts
+            .iter()
+            .filter_map(|(path, text)| {
+                let language = readers
+                    .language_of(languages, path, || Some(text.chars().take(256).collect()))?;
+                let is_test = languages
+                    .packs()
+                    .pack(&language)
+                    .is_some_and(|pack| pack.is_test(path));
+                (tests || !is_test).then(|| (path.clone(), language))
+            })
+            .collect();
+        wanted.sort();
+        let read = readers.read_all(
+            languages,
+            &wanted,
+            &|path| texts.get(path).cloned(),
+            &mut before.kept,
+            &|| !shared.cancelled.load(Ordering::Relaxed),
+        );
+        if read.stopped {
+            return Err(said(&"the look was called off"));
+        }
+        let files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
+        before.fingerprints = paths_with(&files, bounds, &[])
+            .paths
+            .into_iter()
+            .map(|path| path.fingerprint)
+            .collect();
+        before.by = by;
+    }
+    found.compared(
+        |file, first, last| {
+            changed
+                .get(file)
+                .is_some_and(|lines| lines.touches(first, last))
+        },
+        &before.fingerprints,
+    );
+    Ok(commit)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn look(
     root: &Path,
@@ -186,6 +327,7 @@ fn look(
     bounds: &Bounds,
     known: &[Known],
     kept: &Mutex<Kept>,
+    since: Option<&Since>,
     shared: &Shared,
 ) {
     let mut languages = Languages::new(packs);
@@ -249,9 +391,27 @@ fn look(
             .or_insert_with(|| text_of(file));
         text.as_deref()?.lines().nth(line as usize).map(shown)
     });
+    // How each path stands against a change, if that was asked.
+    let mut compared = None;
+    if let Some(since) = since {
+        match compare(
+            root,
+            since,
+            tests,
+            bounds,
+            &mut languages,
+            &mut readers,
+            &mut found,
+            shared,
+        ) {
+            Ok(commit) => compared = Some((since.name.clone(), commit)),
+            Err(why) => problems.push(why),
+        }
+    }
     problems.extend(readers.take_problems());
     problems.extend(languages.take_problems());
     shared.finish(|progress| {
+        progress.since = compared;
         progress.found = found;
         progress.problems = problems;
     });
@@ -273,6 +433,9 @@ struct StartArgs {
     /// Whether test files are looked through: if not given, as the
     /// folder's own rules say, and if they say nothing, not.
     tests: Option<bool>,
+    /// The commit to compare the folder with, by a name git knows it
+    /// by: `HEAD`, or a branch.
+    since: Option<String>,
 }
 
 /// A place a server named: a file, by its whole path or its path from
@@ -340,6 +503,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         limit,
         calls,
         tests,
+        since,
     } = parse(args)?;
     let calls = calls.unwrap_or_default();
     if calls.len() > MOST_CALLS {
@@ -381,6 +545,11 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         })
         .collect();
     let kept = engine.flow_kept.entry(workspace).or_default().clone();
+    let since = since.map(|name| Since {
+        name,
+        git: engine.git.git(),
+        before: engine.flow_before.entry(workspace).or_default().clone(),
+    });
     let shared = Arc::new(Shared {
         cancelled: AtomicBool::new(false),
         progress: Mutex::new(Progress::default()),
@@ -391,7 +560,16 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .name("drift-flow".to_owned())
         .spawn(move || {
             look(
-                &from, &files, tests, packs, &unsaved, &bounds, &known, &kept, &running,
+                &from,
+                &files,
+                tests,
+                packs,
+                &unsaved,
+                &bounds,
+                &known,
+                &kept,
+                since.as_ref(),
+                &running,
             );
         });
     if spawned.is_err() {
@@ -435,6 +613,7 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "parsed": progress.parsed,
         "tests_left_out": progress.tests_left_out,
         "paths": paths,
+        "since": progress.since.as_ref().map(|(name, commit)| json!({"name": name, "commit": commit})),
         "truncated": progress.found.truncated,
         "problems": problems,
     }))

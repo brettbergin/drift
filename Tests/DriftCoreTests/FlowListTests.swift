@@ -291,4 +291,26 @@ struct FlowListTests {
         #expect(list.open == 1)
         #expect(list.selected == .step(path: 1, step: 1), "the same step of the same path, now among the reviewed")
     }
+
+    // MARK: Against a change
+
+    private func changed(_ path: Flow.Path, touched: Bool, new: Bool) -> Flow.Path {
+        var path = path
+        path.changed = Flow.Changed(touched: touched, new: new)
+        return path
+    }
+
+    @Test("A path compared with a change says how it stands against it, and only those it touches are the change's")
+    func againstAChange() {
+        #expect(through.changedSaid == nil, "a look that was not compared says nothing")
+        #expect(changed(through, touched: false, new: false).changedSaid == nil)
+        #expect(changed(through, touched: true, new: false).changedSaid == "on changed lines")
+        #expect(changed(through, touched: false, new: true).changedSaid == "new")
+        #expect(changed(through, touched: true, new: true).changedSaid == "new, on changed lines")
+        #expect(changed(through, touched: true, new: true).listedSummary == "2 hops, trust 0.48, new, on changed lines")
+
+        let paths = [changed(through, touched: false, new: false), changed(direct, touched: true, new: false)]
+        #expect(Flow.touchedByChange(paths).map(\.title) == [direct.title])
+        #expect(Flow.touchedByChange([through, direct]).isEmpty, "paths not compared are not known to be touched")
+    }
 }

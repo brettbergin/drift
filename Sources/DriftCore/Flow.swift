@@ -95,6 +95,41 @@ public enum Flow {
         public var fingerprint: String? = nil
         /// What a person has said of it, if anything.
         public var review: Review? = nil
+        /// How it stands against a change, if the look was compared
+        /// with what the folder was before one.
+        public var changed: Changed? = nil
+    }
+
+    /// How a path stands against a change to the folder.
+    public struct Changed: Decodable, Equatable, Sendable {
+        /// Whether a step of it is on a line the change wrote.
+        public var touched: Bool
+        /// Whether no path of its fingerprint was there before.
+        public var new: Bool
+
+        public init(touched: Bool, new: Bool) {
+            self.touched = touched
+            self.new = new
+        }
+    }
+
+    /// What a look was compared with: the name asked for (`HEAD`, or a
+    /// branch) and the commit that came to.
+    public struct Since: Decodable, Equatable, Sendable {
+        public var name: String
+        public var commit: String
+
+        public init(name: String, commit: String) {
+            self.name = name
+            self.commit = commit
+        }
+    }
+
+    /// Those of `paths` a change touches: a step on a line it wrote,
+    /// or a path that was not there before it. None of paths that were
+    /// not compared.
+    public static func touchedByChange(_ paths: [Path]) -> [Path] {
+        paths.filter { $0.changed?.touched == true || $0.changed?.new == true }
     }
 
     /// What was said of a path.
@@ -233,15 +268,24 @@ extension Flow.Path {
     /// What a list says under its title: how long it is, how far to
     /// trust it, and what was said of it.
     public var listedSummary: String {
-        reviewSaid.map { "\(summary), \($0)" } ?? summary
+        ([summary] + [changedSaid, reviewSaid].compactMap(\.self)).joined(separator: ", ")
+    }
+
+    /// How it stands against the change the look was compared with, in
+    /// a few words. Nil if the look was not compared, or the change
+    /// does not touch it.
+    public var changedSaid: String? {
+        guard let changed else { return nil }
+        let said = [changed.new ? "new" : nil, changed.touched ? "on changed lines" : nil].compactMap(\.self)
+        return said.isEmpty ? nil : said.joined(separator: ", ")
     }
 
     /// Whether it is the same path as `other`, whatever was said of
     /// either.
     func isSame(as other: Flow.Path) -> Bool {
         var mine = self, theirs = other
-        mine.review = nil
-        theirs.review = nil
+        (mine.review, mine.changed) = (nil, nil)
+        (theirs.review, theirs.changed) = (nil, nil)
         return mine == theirs
     }
 
@@ -563,11 +607,14 @@ extension Flow {
         /// How many files were left out because their language calls
         /// them tests. Nil from an engine that does not say.
         public var testsLeftOut: Int?
+        /// What the look was compared with, if it was and could be.
+        public var since: Since?
 
         public init(
             done: Bool, cancelled: Bool, files: Int, read: Int, paths: [Path], truncated: Bool, problems: [String],
-            testsLeftOut: Int? = nil
+            testsLeftOut: Int? = nil, since: Since? = nil
         ) {
+            self.since = since
             self.done = done
             self.cancelled = cancelled
             self.files = files
@@ -724,13 +771,19 @@ extension Workspace {
     /// Sets a look through the folder for flows going. Whatever look
     /// the folder had is called off. Text that is open and not saved
     /// is read as it is in the editor.
-    public func lookForFlows(_ bounds: Flow.Bounds = Flow.Bounds()) throws(EngineError) -> FlowLook {
+    ///
+    /// With `since`, the name of a commit (`HEAD`, or a branch), the
+    /// look is compared with what the folder was then: each path says
+    /// whether a step of it is on a line written since, and whether it
+    /// was there before.
+    public func lookForFlows(_ bounds: Flow.Bounds = Flow.Bounds(), since: String? = nil) throws(EngineError) -> FlowLook {
         struct Start: Encodable {
             var workspace: UInt64
             var depth: Int?
             var returns: Int?
             var each: Int?
             var limit: Int?
+            var since: String?
         }
         struct Started: Decodable {
             var flow: UInt64
@@ -738,7 +791,7 @@ extension Workspace {
         }
         let started: Started = try session.run(
             .flowStart,
-            Start(workspace: id, depth: bounds.depth, returns: bounds.returns, each: bounds.each, limit: bounds.limit)
+            Start(workspace: id, depth: bounds.depth, returns: bounds.returns, each: bounds.each, limit: bounds.limit, since: since)
         )
         return FlowLook(session: session, id: started.flow, wasListing: started.listing)
     }

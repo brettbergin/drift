@@ -1353,7 +1353,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The look, by the number `flow.start` gave it.",
         )],
-        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now), whether they were `truncated`, and `problems`.",
+        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), whether they were `truncated`, and `problems`.",
     },
     Described {
         name: "flow.review",
@@ -1414,6 +1414,11 @@ const ALL: &[Described] = &[
                 "tests",
                 BOOLEAN,
                 "Whether the files each language's pack calls tests are looked through. Left out, as the folder's own `.drift/flow.toml` says (`tests = true`), and if it says nothing, they are not.",
+            ),
+            opt(
+                "since",
+                STRING,
+                "A commit to compare the folder with, by a name git knows it by: `HEAD` for what is not committed, or a branch, which is compared from where the checkout left it. Each path then says whether a step of it is on a line written since (`changed.touched`) and whether no path of its fingerprint was there at that commit (`changed.new`).",
             ),
         ],
         result: "`{flow, listing}`: the look's number, and whether the folder was still being listed.",

@@ -45,7 +45,7 @@ extension EditorWindowController {
         flowRefreshTimer = nil
         flowLookIsItsOwn = byItself
         do {
-            flowLook = try workspace.lookForFlows()
+            flowLook = try workspace.lookForFlows(since: flowSince)
         } catch {
             say("The folder could not be looked through: \(error)")
             return false
@@ -98,6 +98,10 @@ extension EditorWindowController {
         default: "\(progress.paths.count) flows found"
         }
         if reviewed > 0 { found += ": \(progress.paths.count - reviewed) new, \(reviewed) reviewed" }
+        if flowSince != nil, progress.since != nil {
+            // Only those the change touches are listed.
+            found = FlowPanelView.summary(of: progress, onlyChanged: true)
+        }
         // A look nobody asked for says what it found only if that is
         // not what was found before.
         let same = before?.paths.count == progress.paths.count && before?.problems == progress.problems
@@ -199,6 +203,8 @@ extension EditorWindowController {
         flowPanel.folderName = nil
         flowFound = nil
         flowShown = false
+        flowSince = nil
+        flowPanel.onlyChanged = false
         flowRefresh.forget()
         flowPanel.list.flows.update([])
         flowPanel.summaryLabel.stringValue = ""

@@ -875,4 +875,35 @@ struct FlowWindowTests {
         controller.review(reviewed, as: nil)
         #expect(list.flows.counts == FlowList.Counts(new: 2, reviewed: 0))
     }
+
+    @Test("Flows Touched by My Change lists only the paths what is not committed touches, and Show All Flows lists the rest again")
+    func touchedByChange() throws {
+        let repo = try RepoFolder()
+        try repo.write("app.py", Self.app)
+        try repo.write("store/db.py", Self.db)
+        try repo.commit("the app")
+        // The sink's line of one path is written again.
+        try repo.write("store/db.py", Self.db.replacingOccurrences(of: "execute(q)", with: "execute(q, [])"))
+        let controller = try repo.window()
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        try controller.editorDocument.session.configureSyntax(
+            packs: root.appendingPathComponent("packs"), grammars: root.appendingPathComponent("build/grammars")
+        )
+        try controller.workspace?.finishIndexing()
+
+        controller.showFlowsTouchedByChange(nil)
+        try controller.finishLookingForFlows()
+        let list = controller.flowPanel.list
+        #expect(controller.flowFound?.paths.count == 2, "both are found")
+        #expect(controller.flowFound?.since?.name == "HEAD")
+        #expect(list.flows.paths.map(\.title) == ["Flask request data to SQL execution"], "one is listed")
+        #expect(list.flows.paths.first?.changed == Flow.Changed(touched: true, new: false))
+        #expect(controller.flowPanel.summaryLabel.stringValue.hasPrefix("1 of 2 paths touched by what is not committed"))
+
+        controller.showAllFlows(nil)
+        #expect(list.flows.paths.count == 2)
+        #expect(controller.flowSince == nil)
+        #expect(controller.flowPanel.summaryLabel.stringValue.hasPrefix("2 paths"))
+    }
 }

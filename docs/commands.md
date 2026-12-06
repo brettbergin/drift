@@ -684,7 +684,7 @@ Flows Found So Far: How a look is getting on; and, once it is done, what it foun
 
 - Access: `read`
 - Changes: nothing
-- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now), whether they were `truncated`, and `problems`.
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), whether they were `truncated`, and `problems`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -730,6 +730,7 @@ Look for Flows in a Folder: Sets a look through a folder going. Whatever look th
 | `calls.to.line` | number | yes | The line, from 0. |
 | `calls.to.column` | number | yes | The column. |
 | `tests` | boolean |  | Whether the files each language's pack calls tests are looked through. Left out, as the folder's own `.drift/flow.toml` says (`tests = true`), and if it says nothing, they are not. |
+| `since` | string |  | A commit to compare the folder with, by a name git knows it by: `HEAD` for what is not committed, or a branch, which is compared from where the checkout left it. Each path then says whether a step of it is on a line written since (`changed.touched`) and whether no path of its fingerprint was there at that commit (`changed.new`). |
 
 ### `flow.wait`
 

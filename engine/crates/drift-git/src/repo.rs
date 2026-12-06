@@ -260,6 +260,32 @@ pub struct Repo {
 
 type Done<T = ()> = Result<T, Error>;
 
+/// The lines of a file that changed: of its new side, from 0.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinesChanged {
+    /// The file, from the repository's top folder.
+    pub path: String,
+    /// Whether all of it is changed: a new file.
+    pub whole: bool,
+    /// Each stretch that changed: its first line, from 0, and how many
+    /// lines it is. Where lines were only taken out, the line before
+    /// and the line after.
+    pub ranges: Vec<(u32, u32)>,
+}
+
+impl LinesChanged {
+    /// Whether any of lines `first` to `last`, from 0 and both counted,
+    /// changed.
+    #[must_use]
+    pub fn touches(&self, first: u32, last: u32) -> bool {
+        self.whole
+            || self
+                .ranges
+                .iter()
+                .any(|(start, count)| *start <= last && first < start.saturating_add(*count))
+    }
+}
+
 fn text(printed: &[u8]) -> String {
     String::from_utf8_lossy(printed).into_owned()
 }
@@ -505,6 +531,132 @@ impl Repo {
     /// `HEAD:path` what the last commit has.
     pub fn blob(&self, spec: &str) -> Done<Vec<u8>> {
         self.run(&["cat-file", "blob", spec])
+    }
+
+    // What has changed since a commit, and what a commit holds.
+
+    /// The commit the checkout is compared with when it is compared
+    /// with `name`: where the two last had a commit in common, so that
+    /// what `name` has done since is not counted as the checkout's.
+    /// `HEAD` is the last commit itself.
+    pub fn base_of(&self, name: &str) -> Done<String> {
+        if name.starts_with('-') || name.trim().is_empty() {
+            return Err(Error::Failed(crate::Failure {
+                command: String::new(),
+                status: None,
+                message: format!("{name:?} is not the name of a commit"),
+            }));
+        }
+        let printed = if name == "HEAD" {
+            self.run(&["rev-parse", "--verify", "-q", "HEAD^{commit}"])?
+        } else {
+            self.run(&["merge-base", name, "HEAD"])?
+        };
+        Ok(text(&printed).trim().to_string())
+    }
+
+    /// The lines of the working tree that are not as `commit` has
+    /// them, file by file: committed since, staged, or neither. A file
+    /// git has never been told of is changed as a whole, as is one
+    /// added since; one that is ignored or gone is not listed.
+    pub fn changed_since(&self, commit: &str) -> Done<Vec<LinesChanged>> {
+        let mut args = vec!["-c", "core.quotePath=false"];
+        args.extend(diff_args("diff"));
+        args.extend(["-U0", "--no-renames", commit, "--"]);
+        let mut changed: Vec<LinesChanged> = FileDiff::parse(&self.run(&args)?)
+            .into_iter()
+            .filter_map(|file| {
+                // No lines on the new side: the file is gone.
+                if file
+                    .hunks
+                    .iter()
+                    .all(|hunk| hunk.new_start == 0 && hunk.new_count == 0)
+                {
+                    return None;
+                }
+                // All of the new side and none of the old: it is new.
+                let whole = file.hunks.len() == 1
+                    && file.hunks[0].old_start == 0
+                    && file.hunks[0].old_count == 0;
+                let ranges = if whole {
+                    Vec::new()
+                } else {
+                    file.hunks
+                        .iter()
+                        .map(|hunk| match hunk.new_count {
+                            // Lines taken out: what is on either
+                            // side of where they were.
+                            0 => (hunk.new_start.saturating_sub(1), 2),
+                            count => (hunk.new_start.saturating_sub(1), count),
+                        })
+                        .collect()
+                };
+                Some(LinesChanged {
+                    path: file.path,
+                    whole,
+                    ranges,
+                })
+            })
+            .collect();
+        let untracked = self.run(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+        changed.extend(
+            untracked
+                .split(|byte| *byte == 0)
+                .filter(|path| !path.is_empty())
+                .map(|path| LinesChanged {
+                    path: text(path),
+                    whole: true,
+                    ranges: Vec::new(),
+                }),
+        );
+        Ok(changed)
+    }
+
+    /// Every file `commit` holds, by its path from the repository's
+    /// top folder.
+    pub fn files_at(&self, commit: &str) -> Done<Vec<String>> {
+        let printed = self.run(&["ls-tree", "-r", "-z", "--name-only", commit])?;
+        Ok(printed
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(text)
+            .collect())
+    }
+
+    /// What `commit` holds of each of `paths`, in the order asked for:
+    /// one git is run for them all. A path the commit has no file at
+    /// is left out, as is one with a line feed in its name.
+    pub fn texts_at(&self, commit: &str, paths: &[String]) -> Done<Vec<(String, Vec<u8>)>> {
+        let asked: Vec<&String> = paths.iter().filter(|path| !path.contains('\n')).collect();
+        let mut input = Vec::new();
+        for path in &asked {
+            input.extend_from_slice(format!("{commit}:{path}\n").as_bytes());
+        }
+        let printed = self.feed(&["cat-file", "--batch"], &input)?;
+        let mut texts = Vec::new();
+        let mut rest = printed.as_slice();
+        for path in asked {
+            // `<id> <kind> <size>`, or `<what was asked> missing`.
+            let Some(end) = rest.iter().position(|byte| *byte == b'\n') else {
+                break;
+            };
+            let header = text(&rest[..end]);
+            rest = &rest[end + 1..];
+            let mut words = header.rsplitn(3, ' ');
+            let (size, kind) = (words.next(), words.next());
+            let Some(size) = size.and_then(|size| size.parse::<usize>().ok()) else {
+                continue;
+            };
+            if rest.len() < size {
+                break;
+            }
+            if kind == Some("blob") {
+                texts.push((path.clone(), rest[..size].to_vec()));
+            }
+            // The object, and the line feed after it.
+            rest = &rest[(size + 1).min(rest.len())..];
+        }
+        Ok(texts)
     }
 
     // Staging.

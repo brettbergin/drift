@@ -26,6 +26,11 @@ The Flow menu (docs/keys.md has every command):
   through the folder of the file in front, by that folder's rules,
   and the panel names the folder; what it found stays that folder's,
   marked only in its files, whichever folder is in front later.
+- **Flows Touched by My Change** looks compared with the last
+  commit and lists only the paths that what is not committed touches;
+  **Flows Changed Since a Branch...** compares with where the
+  checkout left a branch; **Show All Flows** lists everything again
+  (see "Against a change" below).
 - **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
   path. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to
@@ -164,6 +169,38 @@ SARIF gives every result its fingerprint (`partialFingerprints`,
 `external`, `status` `accepted`, the note as its `justification`), so
 that code scanning shows it as dismissed; one that needs fixing is not
 suppressed. Both say what was said in the result's `properties`.
+
+## Against a change
+
+A look can be compared with what the folder was at a commit
+(`flow.start`'s `since`): `HEAD`, for what is not committed, or a
+branch, which is compared from the commit the checkout and the branch
+last had in common, so that what was committed since leaving it counts
+and what the branch has done since does not. Each path then says two
+things (`changed`):
+
+- `touched`: a step of it (its source, a hop, its sink) is on a line
+  written since. The lines are git's: what differs from the commit in
+  the working tree, staged or not, and all of a file git has not been
+  told of. Where lines were only taken out, the line before and the
+  line after count.
+- `new`: no path of its fingerprint was there at the commit. That is
+  found by looking through the files as the commit has them, by the
+  rules as they are now, so a rule added since makes no path new. What
+  was found there is kept for the next look compared with the same
+  commit.
+
+In a window, only the paths that are either are listed, each saying
+which; the panel says how many of how many. The report and SARIF still
+write out every path.
+
+What this does not do: text that is open and not saved is looked
+through as it is, but which lines changed is as the files are on disk;
+what a language server said calls reach (`calls`) is not used for the
+commit, so a hop only a server could work out may make a path look
+new; and staging or committing changes no file, so what is listed is
+as of the last look. A folder in no repository, or a name git does not
+know, is said as a problem of the look, and every path is listed.
 
 ## Tests are left out
 
@@ -320,8 +357,8 @@ with the line that ties it there.
 
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
-| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls`, `tests` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
-| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, tests_left_out, paths, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `tests_left_out` how many test files were not read |
+| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls`, `tests`, `since` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, tests_left_out, paths, since, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `tests_left_out` how many test files were not read |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
 | `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |
@@ -381,7 +418,9 @@ A path, as `flow.poll` gives it:
 }
 ```
 
-`review` is null for a path nothing has been said of.
+`review` is null for a path nothing has been said of. A path of a look
+that was compared has `"changed": {"touched": true, "new": false}`
+too, and the look's `since` is `{"name": "main", "commit": "..."}`.
 
 Lines count from 0 and columns are UTF-16 units, as everywhere in the
 engine. `function` is the function's name, `""` for one with no name,

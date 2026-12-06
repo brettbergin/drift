@@ -402,8 +402,19 @@ public final class FlowPanelView: NSView {
         NSRect(x: bounds.maxX - 1, y: dirty.minY, width: 1, height: dirty.height).fill()
     }
 
-    /// What is to be said of a look that is at `progress`.
-    static func summary(of progress: Flow.Progress) -> String {
+    /// Whether only the paths a change touches are listed, of a look
+    /// that was compared with what the folder was before one.
+    var onlyChanged = false
+
+    /// The paths of `progress` that are listed: all of them, or, of a
+    /// look that was compared, those the change touches.
+    func listed(_ progress: Flow.Progress) -> [Flow.Path] {
+        onlyChanged && progress.since != nil ? Flow.touchedByChange(progress.paths) : progress.paths
+    }
+
+    /// What is to be said of a look that is at `progress`, of whose
+    /// paths only those a change touches are listed if `onlyChanged`.
+    static func summary(of progress: Flow.Progress, onlyChanged: Bool = false) -> String {
         func counted(_ count: Int, _ one: String, _ many: String) -> String {
             count == 1 ? "1 \(one)" : "\(count) \(many)"
         }
@@ -413,7 +424,12 @@ public final class FlowPanelView: NSView {
         guard progress.done else {
             return "Looking: \(progress.read) of \(counted(progress.files, "file", "files"))"
         }
-        let paths = progress.paths.isEmpty ? "No paths" : counted(progress.paths.count, "path", "paths")
+        var paths = progress.paths.isEmpty ? "No paths" : counted(progress.paths.count, "path", "paths")
+        if onlyChanged, let since = progress.since {
+            // Since the last commit is what is not committed.
+            let change = since.name == "HEAD" ? "what is not committed" : "what changed since \(since.name)"
+            paths = "\(Flow.touchedByChange(progress.paths).count) of \(paths) touched by \(change)"
+        }
         let reviewed = progress.paths.count { $0.review != nil }
         let split = reviewed == 0 ? "" : " (\(progress.paths.count - reviewed) new, \(reviewed) reviewed)"
         var said = "\(paths)\(split), in \(counted(progress.files, "file", "files"))"
@@ -430,8 +446,8 @@ public final class FlowPanelView: NSView {
     /// Shows how a look is getting on; and, once it is done, what it
     /// found.
     func show(_ progress: Flow.Progress) {
-        let summary = Self.summary(of: progress)
+        let summary = Self.summary(of: progress, onlyChanged: onlyChanged)
         summaryLabel.stringValue = folderName.map { "In \($0): \(summary)" } ?? summary
-        if progress.done { list.flows.update(progress.paths) }
+        if progress.done { list.flows.update(listed(progress)) }
     }
 }

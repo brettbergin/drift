@@ -244,6 +244,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public internal(set) var flowFound: Flow.Progress?
     /// How many looks this window has started.
     var flowLooks = 0
+    /// The commit looks are compared with, by its name (`HEAD`, or a
+    /// branch), while only the flows a change touches are listed. Nil
+    /// while every flow is.
+    var flowSince: String?
     /// What the open path was last marked from (`updateFlowMarks`).
     var flowMarksState: FlowMarksState?
     /// For each document of the window, what the engine keeps of the
@@ -1622,6 +1626,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return flowFound != nil
         case #selector(showFlowGraph(_:)):
             return flowFound?.paths.isEmpty == false
+        case #selector(showFlowsTouchedByChange(_:)), #selector(showFlowsChangedSinceBranch(_:)):
+            // A change is what git says one is.
+            return workspace != nil && usesGit
+        case #selector(showAllFlows(_:)):
+            return flowSince != nil
         case #selector(reviewFlowAsFine(_:)), #selector(reviewFlowAsNeedingFix(_:)):
             // Something is said of the path the list is on.
             return currentFlowPath?.fingerprint != nil
