@@ -50,7 +50,7 @@ numbers, booleans, and arrays.
 | `updates.interval_minutes` | How many minutes pass between the times drift asks for a newer release by itself: a whole number from 5 to 10080, which is a week. | `60` |
 | `appearance.theme_dark` | The theme drift is shown in when the Mac is in dark mode: one drift comes with, or one of yours ([below](#themes)). A name drift has no theme for is said in the log, and drift is shown in the other mode's theme. | `"Drift Dark"` |
 | `appearance.theme_light` | The theme drift is shown in when the Mac is in light mode. | `"Drift Dark"` |
-| `appearance.font_family` | The font text is drawn in: a name, or a list of names of which the first that is installed is used. With none of them installed, the Mac's own fixed-width font. | `"JetBrainsMono NF"` |
+| `appearance.font_family` | The font drift is drawn in, the editor's text and the side, the tabs, the panels and the status line alike: a name, or a list of names of which the first that is installed is used. With none of them installed, the Mac's own fixed-width font. | `"JetBrainsMono NF"` |
 | `appearance.font_size` | The size of the text, in points, from 6 to 72. | `14` |
 | `appearance.line_height` | How much taller than the font's own a line is, in percent, from -50 to 300. | `10` |
 | `appearance.padding_x` | The space left and right of a pane's text, in points, from 0 to 200. | `12` |

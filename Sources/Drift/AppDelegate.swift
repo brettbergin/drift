@@ -785,6 +785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         lastLook = (look.appearance, look.dark)
         themeOverrides = overrides
         configTheme = look.theme
+        Rice.families = look.theme.fontFamilies
         restyle()
     }
 

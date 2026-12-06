@@ -33,6 +33,10 @@ public struct EditorTheme {
     /// and as much bigger or smaller as View > Increase and Decrease
     /// Font Size make the text.
     public var scale: CGFloat = 1
+    /// The fonts the settings name, the first that is installed being
+    /// the one used: the text's, and the side's, the tabs' and the
+    /// status line's with it (`mono`).
+    public var fontFamilies: [String] = ["JetBrainsMono NF"]
     /// The underline under text an input method is still composing.
     public var marked: NSColor
     /// What the bracket by the caret and its partner are drawn on.
@@ -179,6 +183,7 @@ extension EditorTheme {
     /// colors.
     public init(appearance: Appearance, dark: Bool, overrides: ThemeOverrides = ThemeOverrides()) {
         self = .standard(overrides: overrides)
+        if !appearance.fontFamilies.isEmpty { fontFamilies = appearance.fontFamilies }
         font = Self.font(families: appearance.fontFamilies, size: CGFloat(appearance.fontSize))
         switch appearance.cellHeightAdjustment {
         case let .percent(percent):
@@ -239,10 +244,10 @@ extension EditorTheme {
         return theme
     }
 
-    /// drift's own font at `size` points, as big as this look draws
-    /// the side and the tabs.
+    /// The font of the side, the tabs and the status line, which is
+    /// the text's own, at `size` points as big as this look draws them.
     public func mono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        Rice.mono(size * scale, weight: weight)
+        Rice.mono(size * scale, weight: weight, families: fontFamilies)
     }
 
     /// A length of the side or the tabs, as big as this look draws
