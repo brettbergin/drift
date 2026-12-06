@@ -1063,6 +1063,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         tabBar.onMove = { [weak self] index, gap in self?.moveTab(from: index, to: gap) }
         tabBar.onDropOutside = { [weak self] index, point in self?.dropTab(index, at: point) }
+        tabBar.onMenu = { [weak self] index in self?.tabMenu(for: index) }
         wireFindBar()
         wireSearch()
         wirePins()
@@ -1503,14 +1504,63 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             close(currentTab)
             return
         }
+        close(pane: pane)
+    }
+
+    /// Closes `pane`, one of several; its documents stay open as tabs.
+    /// If it had the keyboard, the pane that takes its room has it.
+    private func close(pane: PaneLayout.Pane) {
+        let hadKeyboard = grid.view(for: pane) === editor
         guard let heir = grid.close(pane), let next = grid.view(for: heir) as? EditorView else { return }
         for view in (paneViews.removeValue(forKey: pane) ?? [:]).values {
             discard(view)
         }
-        editor = next
+        if hadKeyboard { editor = next }
         updateFading()
-        window?.makeFirstResponder(next)
+        if hadKeyboard { window?.makeFirstResponder(next) }
         refresh()
+    }
+
+    // MARK: Split screen
+
+    /// The panes that show `tab`, in reading order.
+    func panes(showing tab: WindowTab) -> [PaneLayout.Pane] {
+        grid.arrangement.panes.filter { (grid.view(for: $0) as? EditorView)?.document.id == tab.id }
+    }
+
+    /// Add to Split Screen: splits the pane with the keyboard side by
+    /// side and shows `tab` on the right, with the keyboard. Nil, with a
+    /// beep, when the window is as split as it gets.
+    @discardableResult
+    public func addToSplitScreen(_ tab: WindowTab) -> EditorView? {
+        guard tabs.contains(where: { $0 === tab }), let pane = grid.pane(of: editor),
+              let view = makeView(of: tab)
+        else { return nil }
+        guard let added = grid.split(pane, toward: .right, adding: view) else {
+            discard(view)
+            NSSound.beep()
+            return nil
+        }
+        // Choosing it was choosing it: it stays.
+        tab.isPreview = false
+        paneViews[added] = [tab.id: view]
+        updateFading()
+        window?.makeFirstResponder(view)
+        refresh()
+        onStateChange?()
+        return view
+    }
+
+    /// Exit Split Screen: closes the panes that show `tab`; it stays
+    /// open as a tab. One pane is always left, on it if every pane
+    /// showed it.
+    public func exitSplitScreen(_ tab: WindowTab) {
+        var showing = panes(showing: tab)
+        if showing.count == editors.count { showing.removeFirst() }
+        for pane in showing where editors.count > 1 {
+            close(pane: pane)
+        }
+        onStateChange?()
     }
 
     /// Moves the keyboard to the pane across the focused pane's edge in
