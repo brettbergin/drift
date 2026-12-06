@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use crate::{End, Found, Hop, HopKind, Path, Place, Resolved};
+use crate::{End, Found, Hop, HopKind, Path, Place, Resolved, Verdict};
 
 /// What every report says of itself.
 const NOT_PROOF: &str = "This is reachability, not proof";
@@ -108,9 +108,18 @@ pub fn markdown(found: &Found) -> String {
             0 => "No hops: the source and the sink are in one function.".to_string(),
             count => format!("{}.", counted(count, "hop", "hops")),
         };
+        let reviewed = path.review.as_ref().map_or_else(String::new, |review| {
+            let note = review.note.trim();
+            let note = if note.is_empty() {
+                String::new()
+            } else {
+                format!(" {note}")
+            };
+            format!("Reviewed: {}.{note}\n\n", review.verdict.said())
+        });
         let _ = write!(
             report,
-            "\n## {}. {} to {}\n\nTrust {:.2}. {hops}\n",
+            "\n## {}. {} to {}\n\n{reviewed}Trust {:.2}. {hops}\n",
             index + 1,
             path.source.rule,
             path.sink.rule,
@@ -249,15 +258,32 @@ pub fn sarif(found: &Found, root: Option<&str>, version: &str) -> Value {
             &path.sink.text,
             format!("Sink: {}, {}", path.sink.rule, placed(&path.sink, "")),
         ));
-        results.push(json!({
+        let mut result = json!({
             "ruleId": id,
             "ruleIndex": index,
             "level": "warning",
             "message": {"text": message(path)},
             "locations": [location(&path.sink.file, path.sink.at, &path.sink.text, rooted)],
             "codeFlows": [{"threadFlows": [{"locations": steps}]}],
+            "partialFingerprints": {"driftFlow/v1": path.fingerprint},
             "properties": {"confidence": path.confidence, "hops": path.hops.len()},
-        }));
+        });
+        // What a person said of it: a path looked at and found fine is
+        // suppressed, as code scanning has it, with why.
+        if let Some(review) = &path.review {
+            result["properties"]["review"] = json!(review.verdict.said());
+            if !review.note.trim().is_empty() {
+                result["properties"]["note"] = json!(review.note.trim());
+            }
+            if review.verdict == Verdict::Fine {
+                let mut suppression = json!({"kind": "external", "status": "accepted"});
+                if !review.note.trim().is_empty() {
+                    suppression["justification"] = json!(review.note.trim());
+                }
+                result["suppressions"] = json!([suppression]);
+            }
+        }
+        results.push(result);
     }
     let rules: Vec<Value> = rules
         .iter()

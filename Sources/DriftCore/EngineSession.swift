@@ -234,6 +234,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case flowCatalog = "flow.catalog"
     case flowExport = "flow.export"
     case flowMark = "flow.mark"
+    case flowReview = "flow.review"
     case flowPoll = "flow.poll"
     case flowStart = "flow.start"
     case flowWait = "flow.wait"

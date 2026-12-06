@@ -850,4 +850,29 @@ struct FlowWindowTests {
             #expect(dot.minX >= 4, "clear of the bar that says how the line stands against git")
         }
     }
+
+    @Test("A path said to be fine goes under Reviewed, keeps the selection, and stays so when looked through again")
+    func reviewing() throws {
+        let (controller, folder) = try window()
+        controller.findFlows(nil)
+        try controller.finishLookingForFlows()
+        let list = controller.flowPanel.list
+        try #require(list.flows.paths.count == 2)
+        #expect(!list.flows.rows.contains(.heading(.reviewed)))
+        let first = try #require(controller.currentFlowPath)
+        controller.review(first, as: .fine, note: "checked first")
+        #expect(folder.read(".drift/flow-reviews.toml").contains("checked first"))
+        #expect(list.flows.counts == FlowList.Counts(new: 1, reviewed: 1))
+        #expect(list.flows.rows.contains(.heading(.reviewed)))
+        #expect(controller.currentFlowPath?.review?.verdict == .fine, "the selection stays on the path just reviewed")
+        #expect(list.flows.paths.last?.review?.note == "checked first")
+        // A look made again finds it reviewed still.
+        controller.findFlows(nil)
+        try controller.finishLookingForFlows()
+        #expect(list.flows.counts == FlowList.Counts(new: 1, reviewed: 1))
+        // Taken back, it is new again.
+        let reviewed = try #require(list.flows.paths.last)
+        controller.review(reviewed, as: nil)
+        #expect(list.flows.counts == FlowList.Counts(new: 2, reviewed: 0))
+    }
 }

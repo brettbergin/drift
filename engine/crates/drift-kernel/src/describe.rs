@@ -1353,7 +1353,38 @@ const ALL: &[Described] = &[
             NUMBER,
             "The look, by the number `flow.start` gave it.",
         )],
-        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, whether they were `truncated`, and `problems`.",
+        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now), whether they were `truncated`, and `problems`.",
+    },
+    Described {
+        name: "flow.review",
+        about: "Says of a path that it was looked at and is fine, or that it needs fixing, with a note; or takes back what was said. Kept in the folder's `.drift/flow-reviews.toml`, by the path's fingerprint, and put on the path wherever a look hands it over or writes it out. A file that cannot be read is not written over (`bad_reviews`).",
+        access: "files",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "fingerprint",
+                STRING,
+                "The path, by the `fingerprint` a look gave it.",
+            ),
+            opt(
+                "verdict",
+                STRING,
+                "`fine`, or `fix` for one that needs fixing. Left out, what was said of the path is taken back.",
+            )
+            .one_of(&["fine", "fix"]),
+            opt("note", STRING, "Why, in a person's words."),
+            opt(
+                "title",
+                STRING,
+                "What the path is called, written beside it for a person reading the file.",
+            ),
+        ],
+        result: "`{path, changed}`: the file, and whether it was changed.",
     },
     Described {
         name: "flow.start",

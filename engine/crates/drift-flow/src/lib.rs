@@ -26,6 +26,7 @@ mod export;
 mod facts;
 mod graph;
 mod readers;
+mod review;
 
 pub use catalog::{Catalog, Defined, Project, Rule, names};
 pub use catalogs::Catalogs;
@@ -35,3 +36,4 @@ pub use graph::{
     Bounds, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
 };
 pub use readers::{Kept, Read, Readers};
+pub use review::{Review, Reviews, Verdict};

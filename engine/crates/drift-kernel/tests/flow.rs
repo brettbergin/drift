@@ -846,3 +846,108 @@ fn a_script_with_no_extension_is_read_by_its_shebang_line() {
         ]]
     );
 }
+
+#[test]
+fn what_is_said_of_a_path_is_kept_in_the_folder_and_handed_over_with_it() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let found = looked(&mut engine, workspace, json!({}));
+    let path = &found["paths"][0];
+    assert_eq!(path["review"], Value::Null, "nothing said yet");
+    let fingerprint = path["fingerprint"]
+        .as_str()
+        .expect("a fingerprint")
+        .to_string();
+
+    let said = run(
+        &mut engine,
+        "flow.review",
+        json!({"workspace": workspace, "fingerprint": fingerprint,
+               "verdict": "fine", "note": "q is checked first",
+               "title": "Flask request data to SQL execution"}),
+    );
+    assert_eq!(said["changed"], true);
+    assert_eq!(said["path"], tree.path(".drift/flow-reviews.toml"));
+    let file = tree.read(".drift/flow-reviews.toml");
+    assert!(file.contains(&fingerprint), "{file}");
+    assert!(file.contains("q is checked first"), "{file}");
+
+    // The look that was made says so when asked again, without looking
+    // again; and so does the next.
+    let flow = found["flow"].as_u64().unwrap();
+    let again = run(&mut engine, "flow.poll", json!({"flow": flow}));
+    assert_eq!(
+        again["paths"][0]["review"],
+        json!({"verdict": "fine", "note": "q is checked first"})
+    );
+    let next = looked(&mut engine, workspace, json!({}));
+    assert_eq!(next["paths"][0]["review"]["verdict"], "fine");
+    let sarif = run(
+        &mut engine,
+        "flow.export",
+        json!({"flow": next["flow"], "format": "sarif"}),
+    );
+    assert!(
+        sarif["text"].as_str().unwrap().contains("\"suppressions\""),
+        "{sarif}"
+    );
+
+    // Said again, nothing changes; taken back, it is gone.
+    let same = run(
+        &mut engine,
+        "flow.review",
+        json!({"workspace": workspace, "fingerprint": fingerprint,
+               "verdict": "fine", "note": "q is checked first",
+               "title": "Flask request data to SQL execution"}),
+    );
+    assert_eq!(same["changed"], false);
+    let taken = run(
+        &mut engine,
+        "flow.review",
+        json!({"workspace": workspace, "fingerprint": fingerprint, "verdict": null}),
+    );
+    assert_eq!(taken["changed"], true);
+    let poll = run(&mut engine, "flow.poll", json!({"flow": next["flow"]}));
+    assert_eq!(poll["paths"][0]["review"], Value::Null);
+
+    // What is not a verdict, or a fingerprint, is refused.
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.review",
+            json!({"workspace": workspace, "fingerprint": fingerprint, "verdict": "maybe"}),
+        ),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.review",
+            json!({"workspace": workspace, "fingerprint": "../x", "verdict": "fine"}),
+        ),
+        "bad_arguments"
+    );
+    // A file that cannot be read is not written over.
+    tree.write(".drift/flow-reviews.toml", "this is not = = toml");
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.review",
+            json!({"workspace": workspace, "fingerprint": fingerprint, "verdict": "fine"}),
+        ),
+        "bad_reviews"
+    );
+    assert_eq!(
+        tree.read(".drift/flow-reviews.toml"),
+        "this is not = = toml"
+    );
+    let unread = run(&mut engine, "flow.poll", json!({"flow": next["flow"]}));
+    assert!(
+        unread["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|problem| problem.as_str().unwrap().contains("flow-reviews.toml")),
+        "{unread}"
+    );
+}

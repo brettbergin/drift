@@ -89,6 +89,47 @@ public enum Flow {
         public var sink: End
         /// How far to trust the whole of it.
         public var confidence: Double
+        /// What it is known by from one look to the next: the rule at
+        /// each end and the functions it goes through, not where any of
+        /// it is. Nil from an engine that does not say.
+        public var fingerprint: String? = nil
+        /// What a person has said of it, if anything.
+        public var review: Review? = nil
+    }
+
+    /// What was said of a path.
+    public enum Verdict: String, Codable, Sendable {
+        /// Looked at, and fine.
+        case fine
+        /// Looked at, and to be fixed.
+        case fix
+
+        /// As a sentence says it.
+        public var said: String {
+            switch self {
+            case .fine: "fine"
+            case .fix: "needs fixing"
+            }
+        }
+    }
+
+    /// A verdict on a path, and why: the note is empty if nothing was
+    /// said.
+    public struct Review: Decodable, Equatable, Sendable {
+        public var verdict: Verdict
+        public var note: String
+
+        public init(verdict: Verdict, note: String = "") {
+            self.verdict = verdict
+            self.note = note
+        }
+    }
+
+    /// What saying something of a path did: the file it is kept in, and
+    /// whether the file changed.
+    public struct Reviewed: Decodable, Equatable, Sendable {
+        public var path: String
+        public var changed: Bool
     }
 
     /// What a step of a path is.
@@ -181,6 +222,29 @@ extension Flow.Path {
         return "\(long), trust \(hundredths / 100).\(cents < 10 ? "0" : "")\(cents)"
     }
 
+    /// What was said of it, in a few words: "fine: checked first". Nil
+    /// if nothing was.
+    public var reviewSaid: String? {
+        guard let review else { return nil }
+        let note = review.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? review.verdict.said : "\(review.verdict.said): \(note)"
+    }
+
+    /// What a list says under its title: how long it is, how far to
+    /// trust it, and what was said of it.
+    public var listedSummary: String {
+        reviewSaid.map { "\(summary), \($0)" } ?? summary
+    }
+
+    /// Whether it is the same path as `other`, whatever was said of
+    /// either.
+    func isSame(as other: Flow.Path) -> Bool {
+        var mine = self, theirs = other
+        mine.review = nil
+        theirs.review = nil
+        return mine == theirs
+    }
+
     /// Its source, each hop, and its sink.
     public var steps: [Flow.Step] {
         let first = Flow.Step(
@@ -199,13 +263,45 @@ extension Flow.Path {
 
 /// What flow found, as a list for a panel: each path a row, and under
 /// the one that is open, its steps. One row is selected.
+///
+/// Once anything has been said of a path, the list is in two: the new
+/// paths first, under a heading, then the reviewed ones under theirs.
+/// A heading is never selected.
 public struct FlowList: Equatable, Sendable {
-    /// A row: a path, or a step of the path that is open.
+    /// A row: a heading, a path, or a step of the path that is open.
     public enum Row: Equatable, Sendable {
+        case heading(Section)
         case path(Int)
         case step(path: Int, step: Int)
+
+        /// Whether it can be selected: anything but a heading.
+        var isSelectable: Bool {
+            if case .heading = self { false } else { true }
+        }
     }
 
+    /// The two parts of a list in which something has been said of a
+    /// path.
+    public enum Section: Equatable, Sendable {
+        /// Paths nothing has been said of.
+        case new
+        /// Paths someone has said something of.
+        case reviewed
+    }
+
+    /// How many paths are in each part.
+    public struct Counts: Equatable, Sendable {
+        public var new: Int
+        public var reviewed: Int
+
+        public init(new: Int, reviewed: Int) {
+            self.new = new
+            self.reviewed = reviewed
+        }
+    }
+
+    /// The paths: the new ones first, then the reviewed, each in the
+    /// order they were found in.
     public private(set) var paths: [Flow.Path] = []
     /// The path whose steps are listed under it.
     public private(set) var open: Int?
@@ -214,12 +310,40 @@ public struct FlowList: Equatable, Sendable {
 
     public init() {}
 
+    /// How many paths are new, and how many reviewed.
+    public var counts: Counts {
+        let reviewed = paths.count { $0.review != nil }
+        return Counts(new: paths.count - reviewed, reviewed: reviewed)
+    }
+
     /// The rows, in order.
     public var rows: [Row] {
-        paths.indices.flatMap { path -> [Row] in
-            guard path == open else { return [.path(path)] }
-            return [.path(path)] + paths[path].steps.indices.map { .step(path: path, step: $0) }
+        let split = paths.contains { $0.review != nil }
+        return paths.indices.flatMap { path -> [Row] in
+            var rows: [Row] = []
+            if split {
+                let reviewed = paths[path].review != nil
+                let first = path == 0 || (paths[path - 1].review != nil) != reviewed
+                if first { rows.append(.heading(reviewed ? .reviewed : .new)) }
+            }
+            rows.append(.path(path))
+            guard path == open else { return rows }
+            return rows + paths[path].steps.indices.map { .step(path: path, step: $0) }
         }
+    }
+
+    /// Puts the selection on the nearest row that can be selected,
+    /// looking first the way of `delta`.
+    private mutating func settle(toward delta: Int = 1) {
+        let rows = rows
+        guard rows.indices.contains(selection), !rows[selection].isSelectable else { return }
+        let ahead = delta >= 0
+            ? rows.indices.dropFirst(selection + 1).first { rows[$0].isSelectable }
+            : rows.indices.prefix(selection).last { rows[$0].isSelectable }
+        let behind = delta >= 0
+            ? rows.indices.prefix(selection).last { rows[$0].isSelectable }
+            : rows.indices.dropFirst(selection + 1).first { rows[$0].isSelectable }
+        if let index = ahead ?? behind { selection = index }
     }
 
     /// The selected row. Nil if there are none.
@@ -242,7 +366,7 @@ public struct FlowList: Equatable, Sendable {
         switch selected {
         case let .path(path): path
         case let .step(path, _): path
-        case nil: nil
+        case .heading, nil: nil
         }
     }
 
@@ -265,35 +389,53 @@ public struct FlowList: Equatable, Sendable {
     /// Takes in what was found. The selection stays on the path and
     /// the step it was on, if that path is still there; otherwise the
     /// first path is open and selected.
+    ///
+    /// A path is the one it was whatever is said of it now, so a path
+    /// just reviewed keeps the selection, among the reviewed.
     public mutating func update(_ paths: [Flow.Path]) {
         // The path the selection was in, and the path that was open.
         let was: (path: Flow.Path, step: Int?)? = switch selected {
         case let .path(path): (self.paths[path], nil)
         case let .step(path, step): (self.paths[path], step)
-        case nil: nil
+        case .heading, nil: nil
         }
         let wasOpen = open.map { self.paths[$0] }
-        self.paths = paths
-        guard let was, let still = paths.firstIndex(of: was.path) else {
-            open = paths.isEmpty ? nil : 0
+        // New first, reviewed after; each as they were found.
+        self.paths = paths.filter { $0.review == nil } + paths.filter { $0.review != nil }
+        let now = self.paths
+        let index = { (wanted: Flow.Path) in now.firstIndex { $0.isSame(as: wanted) } }
+        guard let was, let still = index(was.path) else {
+            open = self.paths.isEmpty ? nil : 0
             selection = 0
+            settle()
             return
         }
-        open = wasOpen.flatMap { paths.firstIndex(of: $0) }
+        open = wasOpen.flatMap(index)
         selection = 0
         go(to: was.step.map { .step(path: still, step: $0) } ?? .path(still))
+        settle()
     }
 
     /// Moves the selection by `delta` rows, stopping at the ends.
     public mutating func move(by delta: Int) {
-        let count = rows.count
-        guard count > 0 else { return }
-        selection = min(max(selection + delta, 0), count - 1)
+        let rows = rows
+        guard !rows.isEmpty else { return }
+        // Each step of the way passes over the headings in it.
+        var at = selection
+        for _ in 0 ..< abs(delta) {
+            let step = delta > 0 ? 1 : -1
+            var next = at + step
+            while rows.indices.contains(next), !rows[next].isSelectable { next += step }
+            guard rows.indices.contains(next) else { break }
+            at = next
+        }
+        selection = at
     }
 
-    /// Selects row `index`, if there is one.
+    /// Selects row `index`, if there is one that can be selected.
     public mutating func select(_ index: Int) {
-        if rows.indices.contains(index) { selection = index }
+        let rows = rows
+        if rows.indices.contains(index), rows[index].isSelectable { selection = index }
     }
 
     /// Opens the selected path, closing whichever was open; or closes
@@ -310,7 +452,7 @@ public struct FlowList: Equatable, Sendable {
     /// not walked off either end.
     public mutating func walk(by delta: Int) -> Bool {
         switch selected {
-        case nil:
+        case .heading, nil:
             return false
         case let .path(path):
             let last = paths[path].steps.count - 1
@@ -626,6 +768,26 @@ extension Workspace {
     /// that has none.
     public func flowRules() -> String {
         (try? String(contentsOfFile: path(of: FlowRules.file), encoding: .utf8)) ?? ""
+    }
+
+    /// Says of `path` that it was looked at and is fine, or that it
+    /// needs fixing, with why; or, given no verdict, takes back what
+    /// was said. Kept in the folder's `.drift/flow-reviews.toml` by the
+    /// path's fingerprint, and put on the path by every look, the one
+    /// already made included.
+    @discardableResult
+    public func reviewFlow(_ path: Flow.Path, as verdict: Flow.Verdict?, note: String = "") throws(EngineError) -> Flow.Reviewed {
+        struct Arguments: Encodable {
+            var workspace: UInt64
+            var fingerprint: String
+            var verdict: Flow.Verdict?
+            var note: String
+            var title: String
+        }
+        return try session.run(
+            .flowReview,
+            Arguments(workspace: id, fingerprint: path.fingerprint ?? "", verdict: verdict, note: note, title: path.title)
+        )
     }
 
     /// The names that are marked in the folder's own rules.

@@ -1622,6 +1622,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return flowFound != nil
         case #selector(showFlowGraph(_:)):
             return flowFound?.paths.isEmpty == false
+        case #selector(reviewFlowAsFine(_:)), #selector(reviewFlowAsNeedingFix(_:)):
+            // Something is said of the path the list is on.
+            return currentFlowPath?.fingerprint != nil
+        case #selector(clearFlowReview(_:)):
+            return currentFlowPath?.review != nil
         case #selector(goToNextProblem(_:)), #selector(goToPreviousProblem(_:)):
             return hasProblemsHere
         case #selector(showCallers(_:)), #selector(showCallees(_:)), #selector(goToImplementation(_:)),

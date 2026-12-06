@@ -13,6 +13,10 @@
 //! - A folder's own rules are in `.drift/flow.toml`, read over the
 //!   packs' each time a look starts. `flow.mark` adds a rule to it,
 //!   and `flow.catalog` says what is being looked for.
+//! - What a person has said of a path (`flow.review`) is in the
+//!   folder's `.drift/flow-reviews.toml`, and is put on each path as
+//!   it is handed over or written out: read each time, so that what
+//!   is said shows on a look that was made before it was said.
 //! - `flow.wait` is for tests.
 //!
 //! A look can be told what a language server said calls reach
@@ -34,8 +38,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Bounds, Catalogs, Defined, File, Found, Kept, Known, Project, Readers, Rule, Spot, markdown,
-    paths_with, sarif, shown,
+    Bounds, Catalogs, Defined, File, Found, Kept, Known, Project, Readers, Review, Reviews, Rule,
+    Spot, Verdict, markdown, paths_with, sarif, shown,
 };
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
@@ -46,6 +50,31 @@ use crate::{CommandError, CommandSpec, Engine};
 
 /// Where a folder keeps its own rules, from its root.
 const PROJECT: &str = ".drift/flow.toml";
+/// Where it keeps what has been said of its paths.
+const REVIEWS: &str = ".drift/flow-reviews.toml";
+
+/// What has been said of the paths of the folder at `root`: nothing,
+/// if it has no such file.
+fn reviews_of(root: &Path) -> Result<Reviews, String> {
+    match fs::read_to_string(root.join(REVIEWS)) {
+        Ok(text) => Reviews::parse(&text).map_err(|why| format!("{REVIEWS}: {why}")),
+        Err(_) => Ok(Reviews::default()),
+    }
+}
+
+/// What a look found, with what has been said of each path as it is
+/// now; and what was wrong with what has been said, if it could not be
+/// read.
+fn reviewed(look: &Look, found: &Found) -> (Found, Option<String>) {
+    let mut found = found.clone();
+    match reviews_of(&look.root) {
+        Ok(reviews) => {
+            found.reviewed(&reviews);
+            (found, None)
+        }
+        Err(why) => (found, Some(why)),
+    }
+}
 
 /// The most that may be asked for of each bound: more is not looking
 /// further, it is not coming back.
@@ -390,6 +419,14 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .progress
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let mut problems = progress.problems.clone();
+    let paths = if progress.found.paths.is_empty() {
+        Vec::new()
+    } else {
+        let (found, wrong) = reviewed(look, &progress.found);
+        problems.extend(wrong);
+        found.paths
+    };
     Ok(json!({
         "done": progress.done,
         "cancelled": progress.cancelled,
@@ -397,9 +434,9 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "read": progress.read,
         "parsed": progress.parsed,
         "tests_left_out": progress.tests_left_out,
-        "paths": progress.found.paths,
+        "paths": paths,
         "truncated": progress.found.truncated,
-        "problems": progress.problems,
+        "problems": problems,
     }))
 }
 
@@ -446,11 +483,12 @@ fn flow_export(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         .progress
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let (found, _) = reviewed(look, &progress.found);
     let text = match format.as_str() {
-        "markdown" => markdown(&progress.found),
+        "markdown" => markdown(&found),
         "sarif" => {
             let log = sarif(
-                &progress.found,
+                &found,
                 Some(&look.root.to_string_lossy()),
                 env!("CARGO_PKG_VERSION"),
             );
@@ -539,6 +577,79 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 }
 
 #[derive(Deserialize)]
+struct ReviewArgs {
+    workspace: u64,
+    /// The path, by the fingerprint a look gave it.
+    fingerprint: String,
+    /// `fine` or `fix`; null takes back what was said.
+    verdict: Option<String>,
+    /// Why, in a person's words.
+    #[serde(default)]
+    note: String,
+    /// What the path is called, for a person reading the file.
+    #[serde(default)]
+    title: String,
+}
+
+/// The most a note may be, in bytes: a note is a sentence or two.
+const MOST_NOTE: usize = 4000;
+
+/// Says of a path that it was looked at and is fine, or that it needs
+/// fixing; or takes back what was said. Kept in the folder's
+/// `.drift/flow-reviews.toml`, which a file that cannot be read is not
+/// written over.
+fn flow_review(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let ReviewArgs {
+        workspace,
+        fingerprint,
+        verdict,
+        note,
+        title,
+    } = parse(args)?;
+    let verdict = match verdict.as_deref() {
+        None => None,
+        Some("fine") => Some(Verdict::Fine),
+        Some("fix") => Some(Verdict::Fix),
+        Some(_) => {
+            return Err(CommandError::new(
+                "bad_arguments",
+                "a path is said to be \"fine\", or to need a \"fix\"; null takes that back",
+            ));
+        }
+    };
+    let is_a_fingerprint = !fingerprint.is_empty()
+        && fingerprint.len() <= 64
+        && fingerprint.chars().all(|c| c.is_ascii_hexdigit());
+    if !is_a_fingerprint {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "a path is named by the fingerprint a look gave it: hex digits",
+        ));
+    }
+    if note.len() > MOST_NOTE || title.len() > MOST_NOTE {
+        return Err(CommandError::new(
+            "bad_arguments",
+            format!("a note is at most {MOST_NOTE} bytes"),
+        ));
+    }
+    let root = engine.workspace(workspace)?.root().to_path_buf();
+    let mut reviews = reviews_of(&root).map_err(|why| CommandError::new("bad_reviews", why))?;
+    let review = verdict.map(|verdict| Review {
+        verdict,
+        note: note.trim().to_string(),
+    });
+    let changed = reviews.set(&fingerprint, title.trim(), review);
+    let path = root.join(REVIEWS);
+    if changed {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|error| io_error(&error))?;
+        }
+        fs::write(&path, reviews.text()).map_err(|error| io_error(&error))?;
+    }
+    Ok(json!({"path": path, "changed": changed}))
+}
+
+#[derive(Deserialize)]
 struct WorkspaceArgs {
     workspace: u64,
 }
@@ -618,6 +729,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "flow.poll",
         title: "Flows Found So Far",
         run: flow_poll,
+    },
+    CommandSpec {
+        name: "flow.review",
+        title: "Say What a Flow Is",
+        run: flow_review,
     },
     CommandSpec {
         name: "flow.start",

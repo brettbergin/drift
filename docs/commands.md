@@ -684,11 +684,27 @@ Flows Found So Far: How a look is getting on; and, once it is done, what it foun
 
 - Access: `read`
 - Changes: nothing
-- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, whether they were `truncated`, and `problems`.
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now), whether they were `truncated`, and `problems`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `flow` | number | yes | The look, by the number `flow.start` gave it. |
+
+### `flow.review`
+
+Say What a Flow Is: Says of a path that it was looked at and is fine, or that it needs fixing, with a note; or takes back what was said. Kept in the folder's `.drift/flow-reviews.toml`, by the path's fingerprint, and put on the path wherever a look hands it over or writes it out. A file that cannot be read is not written over (`bad_reviews`).
+
+- Access: `files`
+- Changes: nothing
+- Gives: `{path, changed}`: the file, and whether it was changed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `fingerprint` | string | yes | The path, by the `fingerprint` a look gave it. |
+| `verdict` | string |  | `fine`, or `fix` for one that needs fixing. Left out, what was said of the path is taken back. One of `fine`, `fix`. |
+| `note` | string |  | Why, in a person's words. |
+| `title` | string |  | What the path is called, written beside it for a person reading the file. |
 
 ### `flow.start`
 
