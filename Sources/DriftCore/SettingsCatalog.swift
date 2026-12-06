@@ -74,7 +74,7 @@ public enum SettingsCatalog {
         SettingsCategory(id: .appearance, title: "Appearance", symbol: "paintbrush", summary: "Theme, font, spacing, and the cursor.", fields: [
             field("appearance.theme_dark", "Theme in dark mode", .theme, "The colors drift has while the Mac is in dark mode."),
             field("appearance.theme_light", "Theme in light mode", .theme, "The colors drift has while the Mac is in light mode."),
-            field("appearance.font_family", "Font", .font, "If it is not installed, the system's monospaced font is used."),
+            field("appearance.font_family", "Font", .font, "For the text, the side, the tabs and the status line. If it is not installed, the system's monospaced font is used."),
             field(
                 "appearance.font_size", "Font size", .number(min: FontSize.smallest, max: FontSize.largest, step: 1, whole: false),
                 "In points. View > Increase and Decrease Font Size change it until drift quits."

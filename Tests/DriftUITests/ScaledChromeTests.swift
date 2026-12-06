@@ -65,6 +65,29 @@ struct ScaledChromeTests {
         #expect(still.mono(12).pointSize == 12)
     }
 
+    @Test("The side, the tabs and the status line are drawn in the font the settings name, as the text is")
+    func oneFont() {
+        let menlo = EditorTheme(appearance: Appearance(fontFamilies: ["No Such Font 123", "Menlo"], fontSize: 14), dark: true)
+        #expect(menlo.font.familyName == "Menlo")
+        #expect(menlo.mono(12).familyName == "Menlo")
+        #expect(menlo.mono(12).pointSize == 12)
+        #expect(menlo.mono(11, weight: .bold).familyName == "Menlo")
+        #expect(NSFontManager.shared.traits(of: menlo.mono(11, weight: .bold)).contains(.boldFontMask))
+        #expect(!NSFontManager.shared.traits(of: menlo.mono(11)).contains(.boldFontMask))
+        // A bigger size keeps the font.
+        #expect(menlo.withFontSize(21).mono(12).familyName == "Menlo")
+        #expect(menlo.withFontSize(21).mono(12).pointSize == 18)
+        // With none of the fonts installed, the Mac's own fixed-width one.
+        let none = EditorTheme(appearance: Appearance(fontFamilies: ["No Such Font 123"], fontSize: 14), dark: true)
+        #expect(none.mono(12).isFixedPitch)
+        #expect(none.mono(12).pointSize == 12)
+        // What has no look of its own to ask (the palette) follows too.
+        let before = Rice.families
+        defer { Rice.families = before }
+        Rice.families = ["Courier New"]
+        #expect(Rice.mono(13).familyName == "Courier New")
+    }
+
     @Test("The tree is wider, its rows taller and its names bigger, and a click finds the row drawn there")
     func tree() throws {
         let folder = try TestFolder([
