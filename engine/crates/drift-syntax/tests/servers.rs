@@ -3,15 +3,15 @@
 //! what servers call the language.
 //!
 //! A pack is data. drift starts a server a pack names if it finds the
-//! program; it does not fetch one, so the pack also says how a person
-//! would.
+//! program. The pack says how a person would get one, and, for the
+//! servers drift ships with, how drift gets it itself (`provide`).
 
 mod common;
 
 use std::fs;
 use std::path::PathBuf;
 
-use drift_syntax::{Packs, Server};
+use drift_syntax::{Packs, Provide, Server};
 
 /// The repository's packs.
 fn packs() -> Packs {
@@ -64,12 +64,14 @@ command = ["pylsp"]
                 name: "pyright".to_string(),
                 command: vec!["pyright-langserver".to_string(), "--stdio".to_string()],
                 install: Some("npm install -g pyright".to_string()),
+                provide: None,
                 settings: serde_json::Value::Null,
             },
             Server {
                 name: "pylsp".to_string(),
                 command: vec!["pylsp".to_string()],
                 install: None,
+                provide: None,
                 settings: serde_json::Value::Null,
             },
         ]
@@ -127,7 +129,196 @@ fn a_server_that_could_not_be_started_or_told_apart_is_a_mistake_in_the_pack() {
     assert_eq!(problems.len(), 1, "{problems:?}");
 }
 
+#[test]
+fn a_pack_says_how_drift_gets_a_server_itself() {
+    let (packs, problems) = one_pack(
+        "x",
+        r#"
+name = "x"
+
+[[lsp.servers]]
+name = "a"
+command = ["a-server", "--stdio"]
+install = "npm install -g a"
+provide = { by = "npm", package = "a" }
+
+[[lsp.servers]]
+name = "b"
+command = ["b-server"]
+install = "go install example.com/b@latest"
+provide = { by = "go", package = "example.com/b", version = "v1.2.3" }
+
+[[lsp.servers]]
+name = "c"
+command = ["c-server"]
+install = "gem install c"
+provide = { by = "gem", package = "c", version = "0.1.0" }
+
+[[lsp.servers]]
+name = "d"
+command = ["d-server"]
+install = "brew install d"
+"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let pack = packs.pack("x").expect("the pack loads");
+    let provided: Vec<Option<Provide>> = pack
+        .lsp
+        .servers
+        .iter()
+        .map(|server| server.provide.clone())
+        .collect();
+    assert_eq!(
+        provided,
+        vec![
+            Some(Provide {
+                by: "npm".to_string(),
+                package: "a".to_string(),
+                version: None,
+            }),
+            Some(Provide {
+                by: "go".to_string(),
+                package: "example.com/b".to_string(),
+                version: Some("v1.2.3".to_string()),
+            }),
+            Some(Provide {
+                by: "gem".to_string(),
+                package: "c".to_string(),
+                version: Some("0.1.0".to_string()),
+            }),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn a_way_to_get_a_server_drift_does_not_know_or_cannot_pin_is_a_mistake_in_the_pack() {
+    let server = |provide: &str| {
+        format!(
+            "name = \"x\"\n\n[[lsp.servers]]\nname = \"s\"\ncommand = [\"s\"]\ninstall = \"get s\"\nprovide = {provide}\n"
+        )
+    };
+    for (bad, why) in [
+        (
+            "{ by = \"brew\", package = \"s\" }",
+            "a way drift has not got",
+        ),
+        ("{ by = \"npm\", package = \"\" }", "no package"),
+        (
+            "{ by = \"npm\", package = \"s\", version = \"1\" }",
+            "an npm version, which drift's own lockfile pins",
+        ),
+        (
+            "{ by = \"go\", package = \"example.com/s\" }",
+            "go with no version",
+        ),
+        (
+            "{ by = \"go\", package = \"example.com/s\", version = \"latest\" }",
+            "go with no pin",
+        ),
+        (
+            "{ by = \"gem\", package = \"s\", version = \"\" }",
+            "gem with no version",
+        ),
+    ] {
+        let (packs, problems) = one_pack("x", &server(bad));
+        assert!(packs.pack("x").is_none(), "{why}: was taken");
+        assert_eq!(problems.len(), 1, "{why}: {problems:?}");
+        assert!(problems[0].contains("provide"), "{why}: {}", problems[0]);
+    }
+}
+
 // MARK: What the repository's packs say
+
+#[test]
+fn drift_gets_the_servers_it_ships_with_itself() {
+    let packs = packs();
+    for (pack, by) in [
+        ("python", "npm"),
+        ("typescript", "npm"),
+        ("tsx", "npm"),
+        ("javascript", "npm"),
+        ("html", "npm"),
+        ("css", "npm"),
+        ("json", "npm"),
+        ("go", "go"),
+        ("ruby", "gem"),
+    ] {
+        let first = packs
+            .pack(pack)
+            .unwrap_or_else(|| panic!("no {pack} pack"))
+            .lsp
+            .servers
+            .first()
+            .unwrap_or_else(|| panic!("the {pack} pack names no server"))
+            .clone();
+        let provide = first
+            .provide
+            .unwrap_or_else(|| panic!("drift does not get {} for {pack}", first.name));
+        assert_eq!(provide.by, by, "{pack}");
+    }
+}
+
+#[test]
+fn every_npm_package_drift_gets_is_pinned_in_its_own_lockfile() {
+    let root = common::root();
+    let manifest: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join("servers/npm/package.json"))
+            .expect("servers/npm/package.json"),
+    )
+    .expect("it is JSON");
+    let lock: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join("servers/npm/package-lock.json"))
+            .expect("servers/npm/package-lock.json"),
+    )
+    .expect("it is JSON");
+    let packs = packs();
+    let mut named = 0;
+    for pack in packs.all() {
+        for server in &pack.lsp.servers {
+            let Some(provide) = server
+                .provide
+                .as_ref()
+                .filter(|provide| provide.by == "npm")
+            else {
+                continue;
+            };
+            named += 1;
+            let pinned = manifest["dependencies"][&provide.package]
+                .as_str()
+                .unwrap_or_else(|| {
+                    panic!("{} is not in servers/npm/package.json", provide.package)
+                });
+            assert!(
+                pinned.chars().all(|c| c.is_ascii_digit() || c == '.'),
+                "{} is not pinned to one version: {pinned}",
+                provide.package
+            );
+            let locked = &lock["packages"][format!("node_modules/{}", provide.package)];
+            assert_eq!(
+                locked["version"], pinned,
+                "{}: the lockfile",
+                provide.package
+            );
+            assert!(
+                locked["integrity"]
+                    .as_str()
+                    .is_some_and(|sum| sum.starts_with("sha512-")),
+                "{}: the lockfile has no checksum for it",
+                provide.package
+            );
+        }
+    }
+    assert!(named >= 7, "only {named} servers are got by npm");
+}
+
+#[test]
+fn ruby_has_a_pack_and_ruby_lsp_serves_it() {
+    let packs = packs();
+    let ruby = packs.pack("ruby").expect("a ruby pack");
+    assert_eq!(ruby.lsp.servers[0].command, vec!["ruby-lsp"]);
+    assert_eq!(ruby.lsp.language_id, "ruby");
+}
 
 #[test]
 fn the_packs_name_the_usual_server_for_each_language() {

@@ -22,6 +22,7 @@ Every one of these repositories is under the MIT License, below.
 | make | https://github.com/tree-sitter-grammars/tree-sitter-make | (c) 2021 Alexandre A. Muller |
 | markdown, markdown_inline | https://github.com/tree-sitter-grammars/tree-sitter-markdown | (c) 2021 Matthias Deiml |
 | python | https://github.com/tree-sitter/tree-sitter-python | (c) 2016 Max Brunsfeld |
+| ruby | https://github.com/tree-sitter/tree-sitter-ruby | (c) 2016 Rob Rix |
 | rust | https://github.com/tree-sitter/tree-sitter-rust | (c) 2017 Maxim Sokolov |
 | swift | https://github.com/alex-pinkus/tree-sitter-swift | (c) 2021 alex-pinkus |
 | toml | https://github.com/tree-sitter-grammars/tree-sitter-toml | (c) Ika |

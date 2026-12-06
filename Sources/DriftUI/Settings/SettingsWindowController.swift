@@ -23,12 +23,22 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         public var version: String
         /// The features drift runs, for what settings each declares.
         public var features: [FeatureProgram]
+        /// Every server the language packs name, for the Languages
+        /// category, and where drift puts what it gets
+        /// (`ServerSupply.bin`).
+        public var servers: [LanguageServers.Known]
+        public var serverBin: String
 
-        public init(location: DriftConfigLocation, folders: [String] = [], version: String = "", features: [FeatureProgram] = []) {
+        public init(
+            location: DriftConfigLocation, folders: [String] = [], version: String = "", features: [FeatureProgram] = [],
+            servers: [LanguageServers.Known] = [], serverBin: String = ""
+        ) {
             self.location = location
             self.folders = folders
             self.version = version
             self.features = features
+            self.servers = servers
+            self.serverBin = serverBin
         }
     }
 

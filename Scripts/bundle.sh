@@ -84,6 +84,10 @@ for pack in packs/*/; do
     cp "$pack/flow.toml" "$APP/Contents/Resources/packs/$name/"
   fi
 done
+# drift's own lockfile of the language servers it gets by npm when one
+# is found nowhere (ServerSupply): data, which nothing runs from here.
+mkdir -p "$APP/Contents/Resources/servers/npm"
+cp servers/npm/package.json servers/npm/package-lock.json "$APP/Contents/Resources/servers/npm/"
 mkdir -p "$APP/Contents/Frameworks/grammars"
 cp build/grammars/*.dylib "$APP/Contents/Frameworks/grammars/"
 

@@ -2073,6 +2073,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The languages whose server was found to be missing and said so:
     /// it is said once.
     var toldMissing: Set<String> = []
+    /// Has the app get a server that is missing, if it can and may
+    /// (`ServerSupply`): true if it is getting it.
+    public var getServer: ((LanguageServers.Missing) -> Bool)?
 
     /// Something to say at the start of the status line until the
     /// caret next moves: that a name has no definition, say.

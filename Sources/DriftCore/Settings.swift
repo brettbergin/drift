@@ -38,6 +38,10 @@ public struct Settings: Equatable, Sendable {
         Setting(name: "editor.soft_wrap", summary: "whether a window wraps lines too long for its panes", standard: "false"),
         Setting(name: "updates.check", summary: "whether drift asks for a newer release by itself", standard: "true"),
         Setting(name: "languages.servers", summary: "whether drift starts the language servers its packs name", standard: "true"),
+        Setting(
+            name: "languages.get_servers", summary: "whether drift gets a server it ships with when the server is not installed",
+            standard: "true"
+        ),
         Setting(name: "control.socket", summary: "whether drift listens on its socket for programs that drive it", standard: "true"),
         Setting(
             name: "control.require_token", summary: "whether a program must give a token before the socket listens to it", standard: "false"
@@ -76,6 +80,11 @@ public struct Settings: Equatable, Sendable {
     /// `languages.servers`: whether drift starts the language servers
     /// its packs name, for the files of a folder a window is on.
     public var languageServers = true
+
+    /// `languages.get_servers`: whether drift gets a server it ships
+    /// with (`ServerSupply`) when one of a file's language is found
+    /// nowhere.
+    public var getsServers = true
 
     /// `control.socket`: whether drift listens on its socket for
     /// programs that drive it and add to it (`drift ctl`, features).
@@ -178,6 +187,14 @@ public struct Settings: Equatable, Sendable {
                 } else {
                     problems.append(Diagnostic(
                         line: entry.line, message: "languages.servers is true or false, without quotes"
+                    ))
+                }
+            case "languages.get_servers":
+                if case let .boolean(value) = entry.value {
+                    getsServers = value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "languages.get_servers is true or false, without quotes"
                     ))
                 }
             case "control.socket":

@@ -1,0 +1,88 @@
+# A greeter says hello.
+^^^^^^^^^^^^^^^^^^^^^^^ comment
+require "json"
+^^^^^^^ function
+        ^^^^^^ string
+
+module Greetings
+^^^^^^ keyword
+       ^^^^^^^^^ type
+  MAX_SIZE = 42
+  ^^^^^^^^ constant
+           ^ operator
+             ^^ number
+
+  class Greeter
+  ^^^^^ keyword
+        ^^^^^^^ type
+    attr_reader :name
+    ^^^^^^^^^^^ function
+                ^^^^^ string
+
+    def initialize(name, times: 1)
+    ^^^ keyword
+        ^^^^^^^^^^ function
+                  ^ punctuation
+                   ^^^^ parameter
+                       ^ punctuation
+                         ^^^^^ parameter
+                                ^ number
+                                 ^ punctuation
+      @name = name
+      ^^^^^ property
+            ^ operator
+              ^^^^ parameter
+      @times = times
+      ^^^^^^ property
+             ^ operator
+               ^^^^^ parameter
+    end
+    ^^^ keyword
+
+    def greet
+    ^^^ keyword
+        ^^^^^ function
+      return nil if @name.empty?
+      ^^^^^^ keyword
+             ^^^ constant
+                 ^^ keyword
+                    ^^^^^ property
+                         ^ punctuation
+                          ^^^^^^ function
+
+      "Hello, #{@name}!\n" * @times
+      ^^^^^^^^ string
+              ^^ operator
+                ^^^^^ property
+                     ^ punctuation
+                      ^ string
+                       ^^ escape
+                         ^ string
+                             ^^^^^^ property
+    end
+    ^^^ keyword
+  end
+  ^^^ keyword
+end
+^^^ keyword
+
+greeter = Greetings::Greeter.new("drift", times: 3.5)
+^^^^^^^ function
+        ^ operator
+          ^^^^^^^^^ type
+                     ^^^^^^^ type
+                            ^ punctuation
+                             ^^^ function
+                                ^ punctuation
+                                 ^^^^^^^ string
+                                        ^ punctuation
+                                          ^^^^^ string
+                                                 ^^^ number
+                                                    ^ punctuation
+puts greeter.greet unless false
+^^^^ function
+     ^^^^^^^ function
+            ^ punctuation
+             ^^^^^ function
+                   ^^^^^^ keyword
+                          ^^^^^ constant

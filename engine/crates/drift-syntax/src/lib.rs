@@ -10,7 +10,7 @@ pub mod types;
 
 pub use generic::Fold;
 pub use pack::{
-    Comment, Detect, Grammar, Indent, Lsp, Pack, Packs, ProjectKind, ProjectTask, Queries,
+    Comment, Detect, Grammar, Indent, Lsp, Pack, Packs, ProjectKind, ProjectTask, Provide, Queries,
     START_BYTES, Server, Tests, TypeDeclaration, Types, read_start,
 };
 pub use role::Role;

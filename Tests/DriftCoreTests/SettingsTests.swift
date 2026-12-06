@@ -43,6 +43,15 @@ struct SettingsTests {
         #expect(wrong.diagnostics.map(\.message) == ["languages.servers is true or false, without quotes"])
     }
 
+    @Test("drift gets a server it ships with unless the languages table says not to")
+    func getsServers() {
+        #expect(Settings().getsServers)
+        #expect(!settings("[languages]\nget_servers = false\n").getsServers)
+        let wrong = settings("[languages]\nget_servers = 1\n")
+        #expect(wrong.getsServers, "a value that is not one changes nothing")
+        #expect(wrong.diagnostics.map(\.message) == ["languages.get_servers is true or false, without quotes"])
+    }
+
     @Test("Whether drift listens on its socket is read from the control table, and it does unless it says not")
     func controlSocket() {
         #expect(Settings().controlSocket)

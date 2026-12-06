@@ -1,0 +1,23 @@
+comment: # A greeter says hello.
+keyword: module
+keyword: class
+keyword: def
+keyword: return
+keyword: if
+keyword: end
+keyword: unless
+string: "json"
+number: 42
+number: 3.5
+type: Greetings
+type: Greeter
+constant: MAX_SIZE
+constant: nil
+constant: false
+string: :name
+function: initialize
+function: def {{greet}}
+function: .{{new}}(
+parameter: def initialize({{name}},
+escape: \n
+property: @name

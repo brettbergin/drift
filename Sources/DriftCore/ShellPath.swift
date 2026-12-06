@@ -7,6 +7,12 @@ import Foundation
 /// language servers among them, are wherever their shell's startup
 /// files say; so the shell is asked.
 public enum ShellPath {
+    /// The folders of this process's own search path: what an app
+    /// started from the Dock has, when the shell has not said.
+    public static var current: [String] {
+        (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init)
+    }
+
     /// What the shell is told to print around its path, so that the
     /// path can be found whatever else its startup files print.
     public static let mark = "__drift_path__"

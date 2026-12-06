@@ -146,10 +146,56 @@ pub struct Server {
     /// The command a person would run to get it. drift does not run
     /// it; it shows it when the program is not found.
     pub install: Option<String>,
+    /// How drift gets it itself, into a folder of its own, when the
+    /// program is found nowhere: for the servers drift ships with.
+    pub provide: Option<Provide>,
     /// The settings drift keeps for it (`settings`): given to it as
     /// its options when it starts, and by section when it asks for its
     /// configuration. Null when the pack keeps none.
     pub settings: serde_json::Value,
+}
+
+/// How drift gets a server itself, at a version it pins: `npm` (a
+/// package of drift's own lockfile, `servers/npm`, which pins its
+/// version and checksum), `go` (`go install package@version`, with the
+/// Go that is installed), or `gem` (`gem install package -v version`,
+/// with the Ruby that is installed).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provide {
+    /// The tool it is got with: `npm`, `go`, or `gem`.
+    pub by: String,
+    /// What that tool calls it.
+    pub package: String,
+    /// The version it is got at; none for npm, whose lockfile pins it.
+    pub version: Option<String>,
+}
+
+impl Provide {
+    /// What is wrong with it, if anything.
+    fn problem(&self, server: &str) -> Option<String> {
+        let wrong = |why: &str| Some(format!("lsp: {server}: provide {why}"));
+        if self.package.trim().is_empty() {
+            return wrong("names no package");
+        }
+        let version = self.version.as_deref().map(str::trim);
+        match (self.by.as_str(), version) {
+            ("npm", None) => None,
+            ("npm", Some(_)) => wrong("gives an npm version, which servers/npm/package.json pins"),
+            ("go" | "gem", None | Some("")) => wrong("gives no version"),
+            ("go" | "gem", Some(version))
+                if !version
+                    .trim_start_matches('v')
+                    .starts_with(|c: char| c.is_ascii_digit()) =>
+            {
+                wrong("gives a version that is not one: it must be pinned")
+            }
+            ("go" | "gem", Some(_)) => None,
+            (by, _) => wrong(&format!(
+                "is by {by}, and drift gets a server by npm, go, or gem"
+            )),
+        }
+    }
 }
 
 /// The files a pack's queries are read from, each list in order. A name
@@ -404,6 +450,7 @@ struct ServerFile {
     name: String,
     command: Vec<String>,
     install: Option<String>,
+    provide: Option<Provide>,
     settings: Option<serde_json::Value>,
 }
 
@@ -630,6 +677,13 @@ impl Pack {
                     server.name
                 ));
             }
+            if let Some(problem) = server
+                .provide
+                .as_ref()
+                .and_then(|provide| provide.problem(&server.name))
+            {
+                return Err(problem);
+            }
             if servers.iter().any(|other| other.name == server.name) {
                 return Err(format!("lsp: {} is named twice", server.name));
             }
@@ -637,6 +691,7 @@ impl Pack {
                 name: server.name,
                 command: server.command,
                 install: server.install,
+                provide: server.provide,
                 settings: server.settings.unwrap_or_default(),
             });
         }

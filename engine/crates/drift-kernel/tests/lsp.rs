@@ -74,12 +74,17 @@ impl Project {
     /// The pack for `.demo` files, with its server started by `command`
     /// (a TOML list).
     fn write_pack(&self, command: &str) {
+        self.write_pack_with(command, "");
+    }
+
+    /// The pack, its server having `more` lines too.
+    fn write_pack_with(&self, command: &str, more: &str) {
         let folder = self.top.join("packs/demo");
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join("language.toml"),
             format!(
-                "name = \"demo\"\ntitle = \"Demo\"\n\n[detect]\nextensions = [\"demo\"]\n\n[lsp]\nlanguage_id = \"demolang\"\n\n[[lsp.servers]]\nname = \"fake\"\ncommand = {command}\ninstall = \"brew install fake-server\"\n"
+                "name = \"demo\"\ntitle = \"Demo\"\n\n[detect]\nextensions = [\"demo\"]\n\n[lsp]\nlanguage_id = \"demolang\"\n\n[[lsp.servers]]\nname = \"fake\"\ncommand = {command}\ninstall = \"brew install fake-server\"\n{more}"
             ),
         )
         .unwrap();
@@ -445,6 +450,111 @@ fn a_server_that_is_not_installed_is_named_with_how_to_get_it() {
         "{}",
         refused.message
     );
+}
+
+#[test]
+fn a_server_drift_gets_itself_says_how_when_it_is_missing() {
+    let project = Project::bare(&[("a.demo", A)]);
+    project.write_pack_with(
+        "[\"drift-no-such-server\", \"--stdio\"]",
+        "provide = { by = \"gem\", package = \"fake-server\", version = \"1.2.3\" }\n",
+    );
+    let (mut engine, _) = project.engine();
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(
+        opened["missing"]["provide"],
+        json!({"by": "gem", "package": "fake-server", "version": "1.2.3"}),
+        "{opened}"
+    );
+    assert_eq!(
+        run(&mut engine, "lsp.status", json!({}))["missing"][0]["provide"],
+        opened["missing"]["provide"]
+    );
+}
+
+#[test]
+fn a_server_your_settings_start_some_other_way_is_not_one_drift_gets() {
+    let project = Project::bare(&[("a.demo", A)]);
+    project.write_pack_with(
+        "[\"drift-no-such-server\"]",
+        "provide = { by = \"npm\", package = \"fake-server\" }\n",
+    );
+    let (mut engine, _) = project.engine();
+    let file = project.top.join("config.toml");
+    fs::write(
+        &file,
+        "[servers.fake]\ncommand = [\"drift-also-not-there\"]\n",
+    )
+    .unwrap();
+    run(&mut engine, "lsp.configure", json!({"settings": file}));
+    let info = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": project.path("a.demo")}),
+    );
+    let opened = run(&mut engine, "lsp.open", json!({"doc": info["id"]}));
+    assert_eq!(
+        opened["missing"]["program"], "drift-also-not-there",
+        "{opened}"
+    );
+    assert!(opened["missing"].get("provide").is_none(), "{opened}");
+}
+
+#[test]
+fn every_server_the_packs_name_is_listed_with_where_it_is() {
+    let project = Project::bare(&[("a.demo", A)]);
+    project.write_script(&json!({}));
+    project.write_pack_with(
+        "[\"demo-server\", \"--stdio\"]",
+        "provide = { by = \"npm\", package = \"fake-server\" }\n",
+    );
+    let (mut engine, _) = project.engine();
+    run(
+        &mut engine,
+        "lsp.configure",
+        json!({"path": [project.top.join("tools/bin")]}),
+    );
+    let listed = run(&mut engine, "lsp.servers", json!({}));
+    assert_eq!(
+        listed,
+        json!({"servers": [{
+            "language": "demo",
+            "title": "Demo",
+            "name": "fake",
+            "command": ["demo-server", "--stdio"],
+            "yours": false,
+            "install": "brew install fake-server",
+            "provide": {"by": "npm", "package": "fake-server"},
+            "found": null,
+        }]})
+    );
+    // Found once it is on the search path.
+    install(&project, &project.top.join("tools/bin"), "demo-server");
+    let listed = run(&mut engine, "lsp.servers", json!({}));
+    assert_eq!(
+        listed["servers"][0]["found"],
+        json!(project.top.join("tools/bin/demo-server"))
+    );
+    // As your settings say to start it, when they say.
+    let file = project.top.join("config.toml");
+    fs::write(
+        &file,
+        "[servers.fake]\ncommand = [\"other-server\", \"-v\"]\n",
+    )
+    .unwrap();
+    run(&mut engine, "lsp.configure", json!({"settings": file}));
+    let listed = run(&mut engine, "lsp.servers", json!({}));
+    assert_eq!(
+        listed["servers"][0]["command"],
+        json!(["other-server", "-v"])
+    );
+    assert_eq!(listed["servers"][0]["yours"], true);
+    assert_eq!(listed["servers"][0]["found"], Value::Null);
 }
 
 /// A program called `name` in `folder` that is the scripted server

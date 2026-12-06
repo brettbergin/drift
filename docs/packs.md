@@ -138,9 +138,10 @@ video).
 
 `[lsp]` names the programs that can serve the language. drift starts
 the first one it finds when a file of the language is opened in a
-window, one server for each folder; it never fetches one. When none is
-found it says which is missing and shows `install`, the command a
-person would run to get it.
+window, one server for each folder. When none is found, drift gets the
+first itself if it says how (`provide`, below) and the
+`languages.get_servers` setting lets it; otherwise it says which is
+missing and shows `install`, the command a person would run to get it.
 
 ```toml
 [lsp]
@@ -160,6 +161,38 @@ install = "pip install python-lsp-server"
 [lsp.servers.settings.pylsp.plugins.pycodestyle]   # optional: settings
 enabled = false                                    # for the server above
 ```
+
+### Servers drift gets itself
+
+```toml
+[[lsp.servers]]
+name = "pyright"
+command = ["pyright-langserver", "--stdio"]
+install = "npm install -g pyright"
+provide = { by = "npm", package = "pyright" }
+```
+
+`provide` says how drift gets the server when its program is found
+nowhere, and it is got only then, once, when a file of the language is
+opened. Everything is got into `~/Library/Application
+Support/drift/servers`, whose `bin` is looked in after the search path:
+a server you installed yourself is always used first, and one your
+settings start some other way (`servers.<name>.command`) is never got.
+
+| `by` | What drift does | Pinned by |
+|---|---|---|
+| `npm` | Gets Node from nodejs.org, checks it against the SHA-256 drift pins (`ServerSupply.pinnedNode`), and installs drift's own lockfile with it (`npm ci --ignore-scripts`). The program runs with that Node, whatever Node is on the search path. | `servers/npm/package.json` and its `package-lock.json`, which hold every package's version and checksum. A pack names the package, and a test holds the two together. |
+| `go` | `go install package@version`, with the Go on the search path. | `version`, which must be a version and not `latest`. |
+| `gem` | `gem install package --version version`, into drift's folder, with the Ruby on the search path, which must be Ruby 3 or later. The program runs with that Ruby. | `version`. |
+
+drift does not get Go or Ruby: without them, it says so and shows
+`install`. Nothing got is part of the app, so the app's signature does
+not cover it, and nothing in the app is needed to run it: Node is
+signed by its makers, and the rest is scripts and what Go builds on
+this Mac. The servers drift gets this way are pyright (MIT),
+typescript-language-server (Apache-2.0) with TypeScript (Apache-2.0),
+vscode-langservers-extracted (MIT, the HTML, CSS, and JSON servers),
+gopls (BSD-3-Clause), and ruby-lsp (MIT), with Node (MIT).
 
 A server's `settings` are given to it as its options when it starts
 (`initializationOptions`), and when it asks for its configuration it is

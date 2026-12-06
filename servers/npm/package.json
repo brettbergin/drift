@@ -1,0 +1,11 @@
+{
+  "name": "drift-servers",
+  "private": true,
+  "description": "The language servers drift gets itself, by npm, when one is found nowhere: each pinned here and, with its checksum, in package-lock.json. drift installs them with npm ci --ignore-scripts into its own folder (docs/packs.md).",
+  "dependencies": {
+    "pyright": "1.1.414",
+    "typescript": "6.0.3",
+    "typescript-language-server": "6.1.0",
+    "vscode-langservers-extracted": "4.10.0"
+  }
+}

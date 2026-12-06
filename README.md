@@ -100,7 +100,11 @@ data through a program.
   at once, with no language server.
 - An LSP client for the rest: diagnostics, hover, completion, rename,
   quick fixes, formatting, callers and callees, implementations. drift
-  starts the servers you already have installed and never fetches one.
+  starts the servers you already have installed. For Python,
+  TypeScript, JavaScript, HTML, CSS, JSON, Go, and Ruby it gets the
+  server itself the first time a file needs one and none is installed
+  (Go and Ruby with the Go and the Ruby 3 you have), at a version it
+  pins, into its own folder.
 - Markdown Preview (Cmd+Shift+V) draws a Markdown file beside its text
   as you type.
 
