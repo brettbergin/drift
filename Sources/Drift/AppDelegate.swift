@@ -1062,6 +1062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             }
         }
         reportLanguageProblems()
+        controller.versionLabel = VersionLabel.text(bundleInfo: Bundle.main.infoDictionary)
         controller.updateLabel = updates?.notice?.label
         controller.updateHelp = updates?.notice?.help
         controller.updateProgress = updates?.notice?.progress

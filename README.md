@@ -149,7 +149,8 @@ drift needs macOS 14 or later on Apple silicon.
 The release also carries `drift-<version>.zip`, the same app zipped;
 it is what installed copies update from, and works as well by hand.
 
-From then on drift keeps itself current. It asks GitHub for a newer
+The version that is running is always at the left of the status line
+(`v0.1.16`). From then on drift keeps itself current. It asks GitHub for a newer
 release when it starts and once an hour, and says "New version
 <version> available" in the status line; clicking it installs the
 update and relaunches. drift > Check for Updates asks at once. An
