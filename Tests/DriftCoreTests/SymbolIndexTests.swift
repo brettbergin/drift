@@ -108,6 +108,19 @@ struct SymbolIndexTests {
         #expect(try document.wordAtCaret() == "ass Ap", "what is selected, whatever it is")
     }
 
+    @Test("The name a pointer is over is the word its character is in, with where it starts and ends, and the caret stays")
+    func wordAtPlace() throws {
+        let document = try EditorDocument.untitled(in: EngineSession(), text: app)
+        try document.setCursor(TextPosition(line: 0, column: 0))
+        #expect(
+            try document.word(at: TextPosition(line: 2, column: 10))
+                == WordAt(word: "helper", start: TextPosition(line: 2, column: 8), end: TextPosition(line: 2, column: 14))
+        )
+        #expect(try document.word(at: TextPosition(line: 2, column: 14)) == nil, "just past it")
+        #expect(try document.word(at: TextPosition(line: 3, column: 0)) == nil, "on an empty line")
+        #expect(try document.refresh().caret == TextPosition(line: 0, column: 0))
+    }
+
     // MARK: How one reads in a list
 
     @Test("A row says what a thing is and where: its file and its line counted from 1")

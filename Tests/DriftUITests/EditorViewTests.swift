@@ -314,6 +314,71 @@ struct EditorViewTests {
         }
     }
 
+    /// The pointer moved to `point`, with `flags` held.
+    private func move(_ view: EditorView, to point: NSPoint, flags: NSEvent.ModifierFlags = []) throws {
+        let window = try #require(view.window)
+        let event = try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: flags, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+        ))
+        view.mouseMoved(with: event)
+    }
+
+    /// The keys held changed to `flags`.
+    private func hold(_ view: EditorView, _ flags: NSEvent.ModifierFlags) throws {
+        let window = try #require(view.window)
+        let event = try #require(NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55
+        ))
+        view.flagsChanged(with: event)
+    }
+
+    @Test("Cmd held over a name underlines it for Go to Definition, and letting go, leaving, scrolling, or typing takes that away")
+    func commandHover() throws {
+        let view = try editor("let total = count + 1\nnext\n" + String(repeating: "line\n", count: 80))
+        view.onCommandClick = { _ in }
+        let total = WordAt(word: "total", start: TextPosition(line: 0, column: 4), end: TextPosition(line: 0, column: 9))
+        // Over the name, with Cmd.
+        try move(view, to: point(view, line: 0, column: 5.5), flags: .command)
+        #expect(view.commandHover == total)
+        // Over its last character, and just past it.
+        try move(view, to: point(view, line: 0, column: 8.9), flags: .command)
+        #expect(view.commandHover == total)
+        try move(view, to: point(view, line: 0, column: 9.2), flags: .command)
+        #expect(view.commandHover == nil, "the space after it")
+        // Without Cmd, nothing; Cmd pressed where the pointer rests, the name.
+        try move(view, to: point(view, line: 0, column: 5.5))
+        #expect(view.commandHover == nil)
+        try hold(view, .command)
+        #expect(view.commandHover == total)
+        try hold(view, [])
+        #expect(view.commandHover == nil, "Cmd let go")
+        // Leaving the view.
+        try hold(view, .command)
+        let window = try #require(view.window)
+        let left = try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+        ))
+        view.mouseExited(with: left)
+        #expect(view.commandHover == nil, "the pointer left")
+        // Scrolling, and typing.
+        try move(view, to: point(view, line: 0, column: 5.5), flags: .command)
+        #expect(view.commandHover == total)
+        view.scroll(by: CGPoint(x: 0, y: 3 * view.lineHeight))
+        #expect(view.commandHover == nil, "scrolled")
+        view.scroll(by: CGPoint(x: 0, y: -3 * view.lineHeight))
+        try move(view, to: point(view, line: 0, column: 5.5), flags: .command)
+        #expect(view.commandHover == total)
+        view.insertText("x", replacementRange: noRange)
+        #expect(view.commandHover == nil, "typed")
+        // Where Cmd+click goes nowhere, nothing is offered.
+        view.onCommandClick = nil
+        try move(view, to: point(view, line: 1, column: 1.5), flags: .command)
+        #expect(view.commandHover == nil)
+    }
+
     @Test("A point maps to the nearest character boundary")
     func hitTesting() throws {
         let view = try editor("one two\nthree\n\nlast")

@@ -466,6 +466,73 @@ fn the_name_under_the_caret_can_be_asked_for() {
     );
 }
 
+#[test]
+fn the_name_at_a_place_is_found_with_where_it_starts_and_ends_and_the_caret_stays() {
+    let tree = sample();
+    let (mut engine, _) = tree.open();
+    let view = run(
+        &mut engine,
+        "doc.open",
+        json!({"path": tree.path("src/app.py")}),
+    )["view"]
+        .as_u64()
+        .unwrap();
+    // The caret is somewhere else, on a selection, which a place
+    // overrides.
+    run(
+        &mut engine,
+        "cursor.set_range",
+        json!({"view": view, "start": 6, "end": 9}),
+    );
+    let at = |engine: &mut Engine, line: u64, column: u64| -> Value {
+        run(
+            engine,
+            "symbols.word",
+            json!({"view": view, "line": line, "column": column}),
+        )
+    };
+    assert_eq!(
+        at(&mut engine, 2, 10),
+        json!({
+            "word": "helper",
+            "start": {"line": 2, "column": 8},
+            "end": {"line": 2, "column": 14},
+        })
+    );
+    assert_eq!(
+        at(&mut engine, 2, 8)["word"],
+        json!("helper"),
+        "on its first character"
+    );
+    assert_eq!(
+        at(&mut engine, 2, 13)["word"],
+        json!("helper"),
+        "on its last character"
+    );
+    // A place is a character, the one after it: just past a name is
+    // not on it, as the pointer just past it is not.
+    assert_eq!(
+        at(&mut engine, 2, 14),
+        json!({"word": null}),
+        "just past it"
+    );
+    assert_eq!(
+        at(&mut engine, 2, 4),
+        json!({"word": null}),
+        "in the indentation"
+    );
+    assert_eq!(
+        at(&mut engine, 99, 0),
+        json!({"word": null}),
+        "past the end"
+    );
+    // The caret and its selection are as they were.
+    assert_eq!(
+        run(&mut engine, "symbols.word", json!({"view": view}))["word"],
+        json!("App")
+    );
+}
+
 // MARK: Refusals
 
 #[test]

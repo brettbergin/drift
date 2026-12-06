@@ -231,6 +231,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             let clamped = CGPoint(x: min(max(0, newValue.x), maxScroll.x), y: min(max(0, newValue.y), maxScroll.y))
             guard clamped != scroll else { return }
             scroll = clamped
+            commandHover = nil
             needsDisplay = true
             onScroll?(self)
         }
@@ -256,6 +257,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     private func scroll(to place: RowAnchor) {
         guard place != anchor else { return }
         anchor = place
+        commandHover = nil
         needsDisplay = true
         onScroll?(self)
     }
@@ -705,6 +707,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// case, the view scrolls to the caret; a fold made with the mouse
     /// leaves the view where the mouse is.
     private func adopt(_ change: DocumentChange, revealing: Bool = true) {
+        commandHover = nil
         caret = change.caret
         selection = change.selection
         lines = change.lines
@@ -1237,6 +1240,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             }
         }
 
+        drawCommandHover(in: context, textArea: textArea)
         drawScrollBar(in: context)
         if let bar = loadBarRect() {
             context.setFillColor(theme.caret.cgColor)
@@ -1964,6 +1968,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     // MARK: Keys
 
     override public func keyDown(with event: NSEvent) {
+        commandHover = nil
         // A task's tab sends keys to the task.
         if let onKey, onKey(self, event) { return }
         // Through the input context: input methods and the system's key
@@ -2343,6 +2348,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
 
     override public func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        pointer = point
+        lookForCommandHover(command: event.modifierFlags.contains(.command))
         isPointerInMargin = point.x < textOrigin.x
         // Over a line a feature marked, the pointer is told its note.
         let note = markNote(at: point)
@@ -2363,6 +2370,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     }
 
     override public func mouseExited(with _: NSEvent) {
+        pointer = nil
+        commandHover = nil
         isPointerInMargin = false
         restTimer?.invalidate()
         restTimer = nil
@@ -2374,9 +2383,84 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     }
 
     override public func resetCursorRects() {
-        // The scroll bar's strip is for pointing, the rest for text.
+        // The scroll bar's strip is for pointing, the rest for text,
+        // and a name Cmd+click would follow for pointing at.
         let parts = bounds.divided(atDistance: Self.scrollBarWidth, from: .maxXEdge)
         addCursorRect(parts.remainder, cursor: .iBeam)
         addCursorRect(parts.slice, cursor: .arrow)
+        if let link = commandHoverRect() {
+            addCursorRect(link, cursor: .pointingHand)
+        }
+    }
+
+    // MARK: Cmd over a name
+
+    // While Cmd is held, the name under the pointer is underlined in
+    // the link color and the pointer is a hand: Cmd+click goes to where
+    // it is defined. It goes when Cmd is let go, the pointer leaves or
+    // moves off it, the view scrolls, or anything is typed or done.
+
+    /// Where the pointer was last seen over the view.
+    private var pointer: NSPoint?
+
+    /// The name Cmd+click would go to the definition of, while Cmd is
+    /// held over it.
+    public private(set) var commandHover: WordAt? {
+        didSet {
+            guard commandHover != oldValue else { return }
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+            if commandHover != nil {
+                NSCursor.pointingHand.set()
+            } else if let pointer, bounds.contains(pointer) {
+                (pointer.x > bounds.maxX - Self.scrollBarWidth ? NSCursor.arrow : NSCursor.iBeam).set()
+            }
+        }
+    }
+
+    override public func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        lookForCommandHover(command: event.modifierFlags.contains(.command))
+    }
+
+    /// Finds the name under the pointer, if Cmd is held and Cmd+click
+    /// goes anywhere.
+    private func lookForCommandHover(command: Bool) {
+        guard command, onCommandClick != nil, marked == nil, let pointer, bounds.contains(pointer),
+              pointer.x >= textOrigin.x, pointer.x < bounds.maxX - Self.scrollBarWidth
+        else {
+            commandHover = nil
+            return
+        }
+        // The character under the pointer: the boundary nearest to a
+        // point half a character to its left is that character's start.
+        let place = position(at: NSPoint(x: pointer.x - characterWidth / 2, y: pointer.y))
+        let row = rect(at: place)
+        guard pointer.y >= row.minY, pointer.y < row.maxY else {
+            commandHover = nil
+            return
+        }
+        commandHover = try? document.word(at: place)
+    }
+
+    /// Where the underline of the name Cmd is held over goes, when it is
+    /// on one row in view.
+    private func commandHoverRect() -> NSRect? {
+        guard let hover = commandHover else { return nil }
+        let start = rect(at: hover.start)
+        let end = rect(at: hover.end)
+        guard start.minY == end.minY, end.minX > start.minX else { return nil }
+        return NSRect(x: start.minX, y: start.minY, width: end.minX - start.minX, height: lineHeight)
+    }
+
+    private func drawCommandHover(in context: CGContext, textArea: CGRect) {
+        guard let word = commandHoverRect() else { return }
+        let link = theme.syntax.indices.contains(SyntaxRole.link.number) ? theme.syntax[SyntaxRole.link.number] : NSColor.linkColor
+        context.saveGState()
+        context.clip(to: textArea)
+        context.setFillColor(link.cgColor)
+        let thickness = max(1, (lineHeight / 16).rounded())
+        context.fill(CGRect(x: word.minX, y: word.minY + ascent + thickness + 1, width: word.width, height: thickness))
+        context.restoreGState()
     }
 }
