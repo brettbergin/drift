@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a release of drift into dist/: the app, notarized by Apple,
-# zipped and signed with your release key, and the manifest that
-# announces it. Only Apple's notary service sees the app; `make publish`
+# zipped and signed with your release key, the manifest that announces
+# it, and a disk image of the same app for a person to download. Only Apple's notary service sees the app; `make publish`
 # is what puts a release on GitHub.
 #
 # Usage: Scripts/release.sh
@@ -19,6 +19,7 @@ REPO="${DRIFT_REPO:-brettbergin/drift}"
 VERSION="$(Scripts/version.sh)"
 OUT=dist
 ZIP="$OUT/drift-$VERSION.zip"
+DMG="$OUT/drift-$VERSION.dmg"
 NOTES="docs/releases/$VERSION.md"
 
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -67,35 +68,46 @@ DRIFT_QUICKLOOK=1 DRIFT_APP="$OUT/drift.app" Scripts/bundle.sh release
 # this, for a release nobody outside this Mac will run. An ad hoc
 # release cannot be notarized and is not.
 PROFILE="${DRIFT_NOTARY_PROFILE:-drift-notary}"
+NOTARIZE=1
 if [[ -z $DRIFT_SIGN_IDENTITY ]]; then
   echo "release: signed ad hoc, so not notarized" >&2
+  NOTARIZE=0
 elif [[ ${DRIFT_NOTARIZE:-1} == 0 ]]; then
   echo "release: DRIFT_NOTARIZE=0, so not notarized" >&2
-else
-  if ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
-    echo "release: Apple's notary service does not take the Keychain profile $PROFILE" >&2
-    echo "         (no such profile, or no network). To make it, run" >&2
-    echo "         xcrun notarytool store-credentials $PROFILE --apple-id <your Apple ID> --team-id <your team>" >&2
-    echo "         or set DRIFT_NOTARIZE=0 for a release that is not notarized" >&2
-    exit 1
-  fi
-  SUBMISSION="$OUT/notarize.zip"
-  ditto -c -k --keepParent "$OUT/drift.app" "$SUBMISSION"
-  echo "Notarizing (Apple usually answers within a few minutes)..."
-  RESULT="$(xcrun notarytool submit "$SUBMISSION" --keychain-profile "$PROFILE" \
+  NOTARIZE=0
+elif ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
+  echo "release: Apple's notary service does not take the Keychain profile $PROFILE" >&2
+  echo "         (no such profile, or no network). To make it, run" >&2
+  echo "         xcrun notarytool store-credentials $PROFILE --apple-id <your Apple ID> --team-id <your team>" >&2
+  echo "         or set DRIFT_NOTARIZE=0 for a release that is not notarized" >&2
+  exit 1
+fi
+
+# Sends one file (a zip of the app, or the disk image) to Apple's notary
+# service and stops the release unless Apple accepts it.
+notarize() {
+  local result id status
+  echo "Notarizing $(basename "$1") (Apple usually answers within a few minutes)..."
+  result="$(xcrun notarytool submit "$1" --keychain-profile "$PROFILE" \
     --wait --timeout 30m --output-format json)"
-  rm -f "$SUBMISSION"
-  ID="$(plutil -extract id raw - <<<"$RESULT" 2>/dev/null || true)"
-  STATUS="$(plutil -extract status raw - <<<"$RESULT" 2>/dev/null || true)"
-  if [[ $STATUS != Accepted ]]; then
-    echo "release: notarization of submission ${ID:-?} ended ${STATUS:-without a status}; Apple's log:" >&2
-    if [[ -n $ID ]]; then
-      xcrun notarytool log "$ID" --keychain-profile "$PROFILE" >&2 || true
+  id="$(plutil -extract id raw - <<<"$result" 2>/dev/null || true)"
+  status="$(plutil -extract status raw - <<<"$result" 2>/dev/null || true)"
+  if [[ $status != Accepted ]]; then
+    echo "release: notarization of submission ${id:-?} ended ${status:-without a status}; Apple's log:" >&2
+    if [[ -n $id ]]; then
+      xcrun notarytool log "$id" --keychain-profile "$PROFILE" >&2 || true
     else
-      echo "$RESULT" >&2
+      echo "$result" >&2
     fi
     exit 1
   fi
+}
+
+if [[ $NOTARIZE == 1 ]]; then
+  SUBMISSION="$OUT/notarize.zip"
+  ditto -c -k --keepParent "$OUT/drift.app" "$SUBMISSION"
+  notarize "$SUBMISSION"
+  rm -f "$SUBMISSION"
   xcrun stapler staple "$OUT/drift.app"
   xcrun stapler validate "$OUT/drift.app"
   spctl --assess --type execute -vv "$OUT/drift.app"
@@ -110,7 +122,30 @@ else
   swift Scripts/sign-update.swift manifest "$VERSION" "$ARCHIVE" "$SIGNATURE" >"$OUT/drift.json"
 fi
 
+# The disk image is for a person: drift.app beside a link to
+# /Applications, to drag one onto the other. Updates never use it; they
+# take the zip the manifest names. It holds the stapled app, and is
+# itself signed, notarized, and stapled, so the first open of a
+# downloaded drift asks nothing, offline too.
+STAGE="$OUT/dmg"
+mkdir -p "$STAGE"
+ditto "$OUT/drift.app" "$STAGE/drift.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -quiet -volname "drift $VERSION" -srcfolder "$STAGE" \
+  -fs HFS+ -format UDZO -ov "$DMG"
+rm -rf "$STAGE"
+if [[ -n $DRIFT_SIGN_IDENTITY ]]; then
+  codesign --force --timestamp --sign "$DRIFT_SIGN_IDENTITY" "$DMG"
+fi
+if [[ $NOTARIZE == 1 ]]; then
+  notarize "$DMG"
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+  spctl --assess --type open --context context:primary-signature -vv "$DMG"
+fi
+
 echo "Built drift $VERSION:"
 echo "  $ZIP"
+echo "  $DMG"
 echo "  $OUT/drift.json"
 echo "Nothing has been published. make publish puts it on GitHub as v$VERSION."

@@ -10,9 +10,10 @@ cd "$(dirname "$0")/.."
 REPO="${DRIFT_REPO:-brettbergin/drift}"
 VERSION="$(Scripts/version.sh)"
 ZIP="dist/drift-$VERSION.zip"
+DMG="dist/drift-$VERSION.dmg"
 NOTES="docs/releases/$VERSION.md"
 
-if [[ ! -f $ZIP || ! -f dist/drift.json ]]; then
+if [[ ! -f $ZIP || ! -f $DMG || ! -f dist/drift.json ]]; then
   echo "publish: there is no release of $VERSION in dist/; run make release first" >&2
   exit 1
 fi
@@ -29,7 +30,7 @@ if [[ $answer != y && $answer != Y ]]; then
 fi
 
 if [[ -f $NOTES ]]; then
-  gh release create "v$VERSION" "$ZIP" dist/drift.json --repo "$REPO" --title "drift $VERSION" --notes-file "$NOTES"
+  gh release create "v$VERSION" "$ZIP" "$DMG" dist/drift.json --repo "$REPO" --title "drift $VERSION" --notes-file "$NOTES"
 else
-  gh release create "v$VERSION" "$ZIP" dist/drift.json --repo "$REPO" --title "drift $VERSION" --notes "drift $VERSION"
+  gh release create "v$VERSION" "$ZIP" "$DMG" dist/drift.json --repo "$REPO" --title "drift $VERSION" --notes "drift $VERSION"
 fi

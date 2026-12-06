@@ -1,7 +1,8 @@
 # Releasing
 
 A release is a signed zip of the app on GitHub Releases, with a small
-manifest beside it. A running drift asks for the newest one when it
+manifest beside it, and a disk image of the same app for a person to
+download. A running drift asks for the newest one when it
 starts and once a day, and offers it as an Update button in the status
 line of every window. Nothing is published until you run `make publish`
 and answer its question.
@@ -64,6 +65,15 @@ If Apple refuses the app, `make release` prints Apple's log and stops.
 After stapling it runs `spctl --assess`, which must say
 `source=Notarized Developer ID`.
 
+## The disk image
+
+`drift-<version>.dmg` holds the stapled app beside a link to
+`/Applications`, to drag one onto the other. It is signed with the same
+Developer ID, notarized on its own, and stapled, so opening a
+downloaded one asks nothing. Updates never use it: the manifest names
+the zip, and an installed drift downloads only that. An ad hoc release
+still gets a disk image, unsigned.
+
 ## Each release
 
 1. Set the version in `engine/Cargo.toml` (`[workspace.package]`). It
@@ -89,10 +99,11 @@ make release
 make publish
 ```
 
-`make release` builds `dist/drift-<version>.zip` and `dist/drift.json`
-from the commit you are on and refuses a working tree with changes.
-Notarizing usually takes a few minutes of it.
-`make publish` creates the GitHub release `v<version>` with both files,
+`make release` builds `dist/drift-<version>.zip`, `dist/drift.json`,
+and `dist/drift-<version>.dmg` from the commit you are on and refuses a working tree with changes.
+Notarizing usually takes a few minutes of it, twice: once for the app,
+once for the disk image.
+`make publish` creates the GitHub release `v<version>` with all three,
 using `gh`. Installed copies see it within a day, or at once with
 drift > Check for Updates.
 
