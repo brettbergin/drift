@@ -93,11 +93,11 @@ public final class UpdateModel {
         }
     }
 
-    /// Checks quietly if a day has passed since `lastChecked`. Returns
+    /// Checks quietly if `interval` seconds have passed since `lastChecked`. Returns
     /// whether a check was made and answered, which is when the caller
     /// should record `now` as the last check.
-    public func checkIfDue(lastChecked: Date?, now: Date) async -> Bool {
-        guard UpdateSchedule.isDue(lastChecked: lastChecked, now: now) else { return false }
+    public func checkIfDue(lastChecked: Date?, now: Date, interval: TimeInterval = UpdateSchedule.interval) async -> Bool {
+        guard UpdateSchedule.isDue(lastChecked: lastChecked, now: now, interval: interval) else { return false }
         return await check(quietly: true)
     }
 

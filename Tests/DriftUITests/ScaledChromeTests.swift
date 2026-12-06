@@ -12,7 +12,7 @@ import Testing
 @Suite("The side, the tabs, and the status line grow with the text")
 struct ScaledChromeTests {
     /// A look at 14 points, and the same look at 21: half again as big.
-    private let plain = EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true)
+    private let plain = EditorTheme(appearance: Appearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true)
     private var big: EditorTheme { plain.withFontSize(21) }
 
     private func middle(_ rect: CGRect) -> CGPoint {

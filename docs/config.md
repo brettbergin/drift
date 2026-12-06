@@ -1,5 +1,14 @@
 # Settings
 
+Everything here can be set in drift's Settings window: drift >
+Settings... (Cmd+,), or File > Settings.... Pick a kind of setting in
+its side, change what is on the right, and press Apply: nothing takes
+effect, and no file is touched, until you do. Revert drops what you
+have not applied, and Restore Defaults puts the kind you are looking
+at back to how drift comes. The window writes the files this page
+describes, and leaves your comments and every other line of them as
+they were, so you can still edit them by hand.
+
 drift's own settings go in `~/.config/drift/config.toml`, beside
 `keys.toml`. There is no need for the file: without it, or without a
 line in it, a setting has the value in the table below.
@@ -16,12 +25,14 @@ soft_wrap = true
 - A mistake is reported with its line, in the system log (`make logs`)
   and on standard error, and changes nothing else: the other lines
   still apply.
-- The look (font, colors, padding, cursor) is not here. It comes from
-  your Ghostty config. View > Increase and Decrease Font Size (Cmd+=,
-  Cmd+-) change the editor's text size, and the side's, the tabs', and
-  the status line's with it, until drift quits, and Reset Font Size
-  (Cmd+0) puts it back to the config's. Keys are in `keys.toml`; see
-  [keys.md](keys.md).
+- The look (theme, font, padding, cursor) is the `appearance` table.
+  View > Increase and Decrease Font Size (Cmd+=, Cmd+-) change the
+  editor's text size, and the side's, the tabs', and the status line's
+  with it, until drift quits, and Reset Font Size (Cmd+0) puts it back
+  to `appearance.font_size`. The color of each kind of source text is
+  in `theme.toml`; see [theme.md](theme.md). Keys are in `keys.toml`;
+  see [keys.md](keys.md).
+- drift does not read your Ghostty config, as it did up to 0.1.18.
 
 The file is TOML, of which drift reads tables, dotted keys, strings,
 numbers, booleans, and arrays.
@@ -30,12 +41,53 @@ numbers, booleans, and arrays.
 
 | Setting | Does | Without it |
 |---|---|---|
-| `updates.check` | Whether drift asks for a newer release by itself, when it starts and once an hour. With `false` it asks only when you choose drift > Check for Updates. A build that was not made as a release never asks. | `true` |
+| `updates.check` | Whether drift asks for a newer release by itself, when it starts and then as often as `updates.interval_minutes` says. With `false` it asks only when you choose drift > Check for Updates. A build that was not made as a release never asks. | `true` |
 | `languages.servers` | Whether drift starts the language servers its packs name, for the files of a folder a window is on. With `false` none is started and those running are let go; going to a definition and finding references still work, from drift's own index of names. drift never fetches a server: one that is not installed is named in the status line with the command to get it. | `true` |
 | `control.socket` | Whether drift listens on its socket, `~/Library/Application Support/drift/ctl.sock`, for programs that drive it and add to it: `drift ctl`, and features ([extending.md](extending.md)). Only you can open the socket. With `false` drift stops listening and lets go of every program that was connected, and what they had added goes. | `true` |
 | `control.require_token` | Whether a program that connects to the socket must give a token before anything else it sends is done. drift gives each feature it starts a token of its own, and leaves yours in `ctl.token` beside the socket, where only you can read it and `drift ctl` finds it. With `false` a program that gives no token can do whatever you can do in drift, as before. What this does and does not keep out is in [extending.md](extending.md#permissions). | `false` |
 | `git.enabled` | Whether drift uses git: says where the checkout is in the status line, marks what has changed in the tree and beside the lines, lists the changes, and does what the Git menu offers. With `false` drift asks git nothing, every window forgets what it was showing of its repository and closes git's views, and the Git menu is off. Saving `true` again brings it all back. | `true` |
 | `editor.soft_wrap` | Whether a window wraps lines too long for its panes. A window you open starts this way; View > Soft Wrap then switches that window alone, and a window that comes back from your last session comes back as it was. | `false` |
+| `updates.interval_minutes` | How many minutes pass between the times drift asks for a newer release by itself: a whole number from 5 to 10080, which is a week. | `60` |
+| `appearance.theme_dark` | The theme drift is shown in when the Mac is in dark mode: one drift comes with, or one of yours ([below](#themes)). A name drift has no theme for is said in the log, and drift is shown in the other mode's theme. | `"Drift Dark"` |
+| `appearance.theme_light` | The theme drift is shown in when the Mac is in light mode. | `"Drift Dark"` |
+| `appearance.font_family` | The font text is drawn in: a name, or a list of names of which the first that is installed is used. With none of them installed, the Mac's own fixed-width font. | `"JetBrainsMono NF"` |
+| `appearance.font_size` | The size of the text, in points, from 6 to 72. | `14` |
+| `appearance.line_height` | How much taller than the font's own a line is, in percent, from -50 to 300. | `10` |
+| `appearance.padding_x` | The space left and right of a pane's text, in points, from 0 to 200. | `12` |
+| `appearance.padding_y` | The space above and below a pane's text, in points, from 0 to 200. | `10` |
+| `appearance.background_opacity` | How opaque a window's background is, from 0, which is clear, to 1. | `0.92` |
+| `appearance.cursor` | The cursor's shape: `"bar"`, `"block"`, `"underline"`, or `"block_hollow"`. | `"bar"` |
+| `appearance.unfocused_pane_opacity` | How opaque a pane without the keyboard is, from 0.15 to 1. | `0.7` |
+| `appearance.divider_color` | The color of the line between panes, as `"#rrggbb"`. Empty, drift picks one from the theme. | `""` |
+
+## Themes
+
+drift comes with Drift Dark, Drift Light, Catppuccin Mocha, Catppuccin
+Latte, Dracula, Gruvbox Dark, Gruvbox Light, Nord, One Dark, Tokyo
+Night, and GitHub Light. A theme of your own is a file in
+`~/.config/drift/themes`, named for the theme:
+
+```toml
+# ~/.config/drift/themes/Mine.toml
+background = "#101418"
+foreground = "#d0d6de"
+cursor = "#7aa2f7"
+selection_background = "#2a3340"
+selection_foreground = "#d0d6de"
+palette = [
+  "#1b2026", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#abb2bf",
+  "#5c6370", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#ffffff",
+]
+```
+
+- `palette` is the sixteen colors source text is painted from
+  ([theme.md](theme.md)): black, red, green, yellow, blue, magenta,
+  cyan, white, and then the bright eight.
+- What a file leaves out is as it is in a plain theme of its kind, and
+  a mistake is reported with its line.
+- A file with the name of a theme drift comes with is used instead of
+  it.
+- drift reads the folder again the moment a file in it is saved.
 
 ## Language servers
 

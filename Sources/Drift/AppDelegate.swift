@@ -38,21 +38,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// What has been looked for, in every window's find bar and search
     /// panel; kept with the session.
     private let searchHistories = SearchHistories()
-    /// The look every window uses: the Ghostty config's, at the font
+    /// The look every window uses: the settings', at the font
     /// size chosen with View > Increase and Decrease Font Size.
     private var theme = EditorTheme.standard
-    /// The look as the Ghostty config gives it.
+    /// The look as the settings give it.
     private var configTheme = EditorTheme.standard
     /// The size chosen with the keys, if one is.
     private var fontSize = FontSize()
     /// What the config last resolved to, so a change that changes
     /// nothing restyles nothing.
-    private var lastLook: (appearance: GhosttyAppearance?, dark: Bool)?
+    private var lastLook: (appearance: Appearance, dark: Bool)?
+    /// The themes the settings named that there are none of: each is
+    /// said once.
+    private var missingThemesSaid: Set<String> = []
     /// What theme.toml last said, for the same reason.
     private var themeOverrides = ThemeOverrides()
-    /// Watches the config's folders, so saving it restyles drift at once.
-    private var configWatcher: DirectoryWatcher?
-    private var watchedDirectories: [URL] = []
     /// Which key each command has: drift's defaults with the keys file
     /// on top. The menus are built from it.
     private var keymap: Keymap?
@@ -65,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// run that is only a check (the smoke check, a benchmark).
     private var updates: UpdateController?
     private var watchedKeysDirectory: URL?
+    /// The Settings window, once it has been asked for.
+    private var settingsWindow: SettingsWindowController?
     private var appearanceObserver: NSKeyValueObservation?
     /// The socket that programs outside drift drive it and add to it
     /// by (`drift ctl`, features). Nil when the settings say not to
@@ -368,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             for editor in editors { editor.wrapsLines = settings.softWrap }
         }
         updates?.asksByItself = settings.checksForUpdates
+        updates?.interval = TimeInterval(settings.updateIntervalMinutes * 60)
         if settings.servers != before.servers {
             // The engine reads what the file says of servers itself.
             try? session?.languageServers.readSettings(at: location.config.path)
@@ -648,6 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private func startUpdates(_ options: [String]) {
         let updates = UpdateController(sessionFile: sessionStore?.file)
         updates.asksByItself = settings.checksForUpdates
+        updates.interval = TimeInterval(settings.updateIntervalMinutes * 60)
         updates.onChange = { [weak self] in
             guard let self else { return }
             let notice = self.updates?.notice
@@ -662,6 +666,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // Once the windows are up: what the helper said of the update
         // that started this drift, if one did and it did not take.
         DispatchQueue.main.async { updates.report(launchOptions: options) }
+    }
+
+    /// drift > Settings, and File > Settings: the one Settings window,
+    /// for the folders of the window that was in front.
+    @objc func showSettings(_: Any?) {
+        let location = DriftConfigLocation.locate()
+        let context = SettingsWindowController.Context(
+            location: location,
+            folders: frontEditor()?.folders.map(\.root) ?? [],
+            version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+            features: FeatureFolder.locate().programs().programs
+        )
+        if let settingsWindow, settingsWindow.context.location == location {
+            settingsWindow.update(context: context)
+        } else {
+            let controller = SettingsWindowController(context: context)
+            controller.onApply = { [weak self] written in self?.settingsApplied(written) }
+            controller.onOpenFile = { [weak self] file in self?.openSettingsFile(file) }
+            controller.onCheckForUpdates = { [weak self] in self?.checkForUpdates(nil) }
+            settingsWindow = controller
+        }
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The Settings window wrote these files: what they say is taken
+    /// in now, without waiting to be told the folder changed.
+    private func settingsApplied(_ written: [SettingsFile]) {
+        reloadKeys()
+        reloadSettings()
+        reloadTheme()
+        // A folder's own settings for its servers are the engine's to
+        // read; it reads them when it reads yours.
+        let forServers = written.contains { if case .projectServers = $0 { true } else { false } }
+        if forServers {
+            try? session?.languageServers.readSettings(at: DriftConfigLocation.locate().config.path)
+        }
+    }
+
+    /// Opens one of the files the Settings window writes, in an editor
+    /// window: made empty first if it is not there, so that there is
+    /// something to open.
+    private func openSettingsFile(_ file: URL) {
+        if !FileManager.default.fileExists(atPath: file.path) {
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: file)
+            } catch {
+                report(error, doing: "make the file")
+                return
+            }
+        }
+        _ = open(path: file.path)
     }
 
     /// drift > Check for Updates.
@@ -689,7 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         restyle()
     }
 
-    /// The size the Ghostty config gives the editor's text.
+    /// The size the settings give the editor's text.
     private var configFontSize: Double {
         Double(configTheme.font.pointSize)
     }
@@ -701,12 +758,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         for editor in editors { editor.theme = theme }
     }
 
-    /// Reads the Ghostty config again and restyles every window if what
-    /// it says has changed. Called at launch, when the config's folders
-    /// change, when drift becomes active, and when the Mac goes between
-    /// light and dark.
+    /// Reads the look again (the settings' `[appearance]`, the themes
+    /// folder, theme.toml) and restyles every window if what they say
+    /// has changed. Called at launch, when the config folder changes,
+    /// when drift becomes active, and when the Mac goes between light
+    /// and dark.
     private func reloadTheme() {
-        // drift's own theme.toml goes on top of the Ghostty theme.
+        // theme.toml goes on top of the theme's colors.
         let location = DriftConfigLocation.locate()
         let overrides = ThemeOverrides(file: location.readTheme())
         if overrides != themeOverrides {
@@ -714,12 +772,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
                 DriftLog.problem("\(location.theme.path):\(diagnostic.line): \(diagnostic.message)", category: "theme")
             }
         }
-        let look = EditorTheme.loadGhosttyConfig(overrides: overrides)
-        if look.watch != watchedDirectories {
-            // Includes and themes can move the config's files around.
-            watchedDirectories = look.watch
-            configWatcher = DirectoryWatcher(directories: look.watch) { [weak self] in
-                MainActor.assumeIsolated { self?.reloadTheme() }
+        let asked = Settings(file: location.readConfig())
+        let look = EditorTheme.look(settings: asked, location: location, overrides: overrides)
+        for name in Set([asked.themeDark, asked.themeLight]).sorted() where Themes.named(name, in: location) == nil {
+            if missingThemesSaid.insert(name).inserted {
+                DriftLog.problem("there is no theme of the name the settings give", detail: name, category: "theme")
             }
         }
         if let lastLook, lastLook.appearance == look.appearance, lastLook.dark == look.dark, overrides == themeOverrides {

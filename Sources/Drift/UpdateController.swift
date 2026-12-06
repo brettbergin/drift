@@ -63,6 +63,10 @@ final class UpdateController {
     /// Whether drift asks by itself (`updates.check`).
     var asksByItself = true
 
+    /// How long drift waits between the times it asks by itself, in
+    /// seconds (`updates.interval_minutes`).
+    var interval: TimeInterval = UpdateSchedule.interval
+
     /// The words for the button in every window changed.
     var onChange: (() -> Void)?
 
@@ -122,9 +126,10 @@ final class UpdateController {
         guard let build, model != nil else { return }
         UpdateLeftovers.clean(beside: build.app, now: Date())
         checkIfDue()
-        // Looked at every ten minutes, so that a drift left running asks
-        // about once an hour, and one that slept asks soon after it wakes.
-        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+        // Looked at every minute, so that a drift left running asks as
+        // often as the settings say, and one that slept asks soon after
+        // it wakes. Looking is only a comparison of two times.
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkIfDue() }
         }
     }
@@ -133,7 +138,7 @@ final class UpdateController {
         guard asksByItself, let model else { return }
         Task { @MainActor in
             let now = Date()
-            if await model.checkIfDue(lastChecked: record?.lastChecked, now: now) {
+            if await model.checkIfDue(lastChecked: record?.lastChecked, now: now, interval: interval) {
                 record?.lastChecked = now
             }
         }

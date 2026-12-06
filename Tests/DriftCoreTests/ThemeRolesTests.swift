@@ -2,7 +2,7 @@ import Testing
 @testable import DriftCore
 
 @Suite("Theme roles")
-struct ThemeRolesTests: GhosttyTesting {
+struct ThemeRolesTests: ColorTesting {
     // Every one of Mocha's 16 palette colors is distinct, so a role's color
     // also says which palette entry it was taken from.
     @Test("Syntax roles on Catppuccin Mocha", arguments: [
@@ -117,9 +117,9 @@ struct ThemeRolesTests: GhosttyTesting {
         #expect(!SyntaxRole.parameter.isBold)
     }
 
-    @Test("Roles resolve on any scheme, including Ghostty's default colors")
+    @Test("Roles resolve on any scheme, including the plain one")
     func rolesOnDefaults() {
-        let scheme = ThemeColors.ghosttyDefault
+        let scheme = ThemeColors.plain
         #expect(scheme.color(for: SyntaxRole.plain) == rgb(0xFFFFFF))
         #expect(scheme.color(for: SyntaxRole.comment) == rgb(0x666666))
         #expect(scheme.color(for: AccentRole.focus) == rgb(0x81A2BE))
@@ -128,13 +128,13 @@ struct ThemeRolesTests: GhosttyTesting {
 }
 
 @Suite("ThemeColors")
-struct ThemeColorsTests: GhosttyTesting {
-    @Test("Ghostty's default colors are the ones it reports")
-    func ghosttyDefault() {
-        let scheme = ThemeColors.ghosttyDefault
-        #expect(scheme.background == GhosttyDefaults.background)
-        #expect(scheme.foreground == GhosttyDefaults.foreground)
-        #expect(scheme.palette == GhosttyDefaults.palette)
+struct ThemeColorsTests: ColorTesting {
+    @Test("The plain scheme is a terminal's usual colors")
+    func plainColors() {
+        let scheme = ThemeColors.plain
+        #expect(scheme.background == PlainColors.background)
+        #expect(scheme.foreground == PlainColors.foreground)
+        #expect(scheme.palette == PlainColors.palette)
     }
 
     @Test("An unset cursor is the foreground, and an unset selection the two inverted")
@@ -142,7 +142,7 @@ struct ThemeColorsTests: GhosttyTesting {
         let scheme = ThemeColors(
             background: rgb(0x101010),
             foreground: rgb(0xF0F0F0),
-            palette: GhosttyDefaults.palette
+            palette: PlainColors.palette
         )
         #expect(scheme.cursor == rgb(0xF0F0F0))
         #expect(scheme.selectionBackground == rgb(0xF0F0F0))
@@ -154,7 +154,7 @@ struct ThemeColorsTests: GhosttyTesting {
         let scheme = ThemeColors(
             background: rgb(0x101010),
             foreground: rgb(0xF0F0F0),
-            palette: GhosttyDefaults.palette,
+            palette: PlainColors.palette,
             cursor: rgb(0x111111),
             selectionBackground: rgb(0x222222),
             selectionForeground: rgb(0x333333)

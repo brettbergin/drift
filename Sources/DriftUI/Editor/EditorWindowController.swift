@@ -1134,7 +1134,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     /// The look of the panes, the dividers, and the status line. Set it
-    /// to restyle the window, for instance after the Ghostty config
+    /// to restyle the window, for instance after the settings
     /// changed.
     public var theme: EditorTheme {
         get { editor.theme }

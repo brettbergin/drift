@@ -104,7 +104,7 @@ Settled with you:
 | Name      | drift. Repo brettbergin/drift, bundle id com.brettbergin.drift, launcher `drift` |
 | Platform  | macOS only                                                     |
 | Stack     | Rust engine + Swift/AppKit shell                               |
-| Rice      | Ghostty config as the theme source; glass and spring motion    |
+| Rice      | drift's own themes and look, set in its Settings window (the Ghostty config was the source up to 0.1.18); glass and spring motion |
 | Left out  | ghostgrid's auto-balanced pane grid; a built-in terminal       |
 
 Assumed (you did not object when I listed them; say so to change any):
@@ -341,12 +341,24 @@ panel kinds, list and text.
 
 ### 7.2 Rice (M1)
 
-- **Theme source:** your Ghostty config, read the way ghostgrid does:
-  `~/.config/ghostty/config.ghostty`, `config-file` includes (including
-  optional `?local.ghostty`), custom themes in `themes/`, and Ghostty's
-  bundled themes. Today that resolves to JetBrainsMono NF 14, Catppuccin
-  Latte (light) / Catppuccin Mocha Black (dark), padding 12/10, opacity
-  0.92, blur 20, bar cursor. Saving the config restyles drift at once.
+- **Theme source:** drift's own settings, the `appearance` table of
+  config.toml: a theme for dark mode and one for light, the font, its
+  size and line height, padding, opacity, and the cursor. drift comes
+  with eleven themes and reads more from `~/.config/drift/themes`.
+  Without a line of it: JetBrainsMono NF 14, Drift Dark, padding 12/10,
+  opacity 0.92, bar cursor. Saving restyles drift at once. (Up to
+  0.1.18 all of this was read from the Ghostty config; drift no longer
+  reads it.)
+- **Settings window:** drift > Settings... (Cmd+,) and File >
+  Settings.... A side of kinds (General, Editor, Appearance, Syntax
+  Colors, Keys, Git, Languages, Extensions, Updates, Project) and the
+  settings of the chosen one beside it. Changes are a draft
+  (`SettingsDraft`) until Apply, which writes them into the TOML files
+  in place (`TOMLEdit`), keeping comments and every other line; the
+  folder watcher then applies them as it does a hand edit. What the
+  window shows is `SettingsCatalog`, and a test holds it to
+  `Settings.all`. Project writes the open folder's
+  `.drift/servers.toml` and `.drift/flow.toml`.
 - **Syntax colors:** tree-sitter capture names map onto the theme's 16
   colors plus foreground/background through one role table. Overrides go
   in `~/.config/drift/theme.toml`.
@@ -356,9 +368,10 @@ panel kinds, list and text.
 - **Motion:** ghostgrid's curves and durations (Springy 0.46 s, Smooth
   0.3 s, Off) for panels, palettes, and splits; flash on land; a slow
   motion env var for tuning. A native cursor trail comes later.
-- **Splits:** a pane without the keyboard fades as far as Ghostty's
-  `unfocused-split-opacity` says, and the line between panes is
-  `split-divider-color` (a faint line in the text color when unset).
+- **Splits:** a pane without the keyboard fades as far as
+  `appearance.unfocused_pane_opacity` says, and the line between panes
+  is `appearance.divider_color` (a faint line in the text color when
+  unset).
 - **Config:** `~/.config/drift/` (config.toml, keys.toml, theme.toml).
   keys.toml and config.toml exist; see [keys.md](keys.md) and
   [config.md](config.md).
@@ -1010,7 +1023,8 @@ How to cut a release is in [releasing.md](releasing.md).
   manifest that announces it, all into `dist/`. `make publish` puts it
   on GitHub Releases, and asks first. `make release-key` makes the key,
   once.
-- The app asks for the latest release on launch and hourly
+- The app asks for the latest release on launch and then as often as
+  `updates.interval_minutes` says (hourly without it)
   (`updates.check` in config.toml turns that off). When there is a
   newer version the status line of every window says **New version
   <version> available**; pressing it installs it and relaunches.

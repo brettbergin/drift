@@ -123,8 +123,8 @@ data through a program.
 **At home on a Mac**
 - Press Space on a source file in Finder for a preview in its language,
   with an Edit button that opens a small Quick Edit window.
-- Colors and font come from your Ghostty config, so the editor matches
-  your terminal in light and dark.
+- A Settings window (Cmd+,) for everything: themes, font, keys, syntax
+  colors, language servers, and a folder's own settings.
 - `drift --wait` makes drift your git editor.
 - Releases are signed, notarized by Apple, and update themselves from
   an Update button in the status line.
@@ -214,14 +214,16 @@ the rules it follows, its bounds, and what it does not do.
 
 drift's files live in `~/.config/drift/` (`$XDG_CONFIG_HOME/drift` if
 that is set; `DRIFT_CONFIG_DIR` names the folder outright). None of
-them is needed. Each is read again the moment you save it, and a
+them is needed, and the Settings window (Cmd+,) writes them for you
+when you press Apply. Each is read again the moment you save it, and a
 mistake is reported with its line and changes nothing else.
 
 | File | Holds | Reference |
 |---|---|---|
-| `config.toml` | Settings: updates, language servers, git, soft wrap, the control socket | [docs/config.md](docs/config.md) |
+| `config.toml` | Settings: the look, updates, language servers, git, soft wrap, the control socket | [docs/config.md](docs/config.md) |
 | `keys.toml` | A key for any command | [docs/keys.md](docs/keys.md) |
 | `theme.toml` | A color or a slant for any syntax role | [docs/theme.md](docs/theme.md) |
+| `themes/` | Themes of your own, a file each | [docs/config.md](docs/config.md#themes) |
 | `features/` | Features drift starts by itself | [docs/extending.md](docs/extending.md) |
 
 A folder can carry rules of its own:
@@ -283,9 +285,10 @@ query = "(call function: (identifier) @f (#eq? @f \"take\")) @source"
 
 ### The look
 
-Font, colors, padding, and cursor come from your Ghostty config
-(`~/.config/ghostty/config`), and `theme.toml` changes the color of any
-syntax role. Without a Ghostty config drift uses Ghostty's defaults. Cmd+= and Cmd+- change the text
+Theme, font, padding, and cursor are in Settings > Appearance (the
+`appearance` table of `config.toml`). drift comes with eleven themes
+and reads your own from `~/.config/drift/themes`, and `theme.toml`
+changes the color of any syntax role. Cmd+= and Cmd+- change the text
 size until drift quits, and Cmd+0 puts it back.
 
 ### Languages and language servers

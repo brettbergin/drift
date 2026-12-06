@@ -1,5 +1,5 @@
-/// The size the editor's text is drawn at: what the Ghostty config
-/// says (`font-size`), until View > Increase or Decrease Font Size
+/// The size the editor's text is drawn at: what the settings
+/// say (`appearance.font_size`), until View > Increase or Decrease Font Size
 /// chooses one, which then stays, whatever the config says later, until
 /// Reset Font Size. It is for every window, and lasts as long as drift
 /// runs: the size that lasts is the config's.

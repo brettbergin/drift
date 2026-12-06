@@ -48,6 +48,7 @@ terminal split an editor.
 |---|---|---|
 | `app.about` | About drift | |
 | `app.check_for_updates` | Check for Updates... | |
+| `app.settings` | Settings...: the window that sets everything in [config.md](config.md), the keys here, and the colors in [theme.md](theme.md); a change waits for its Apply | `cmd+,` |
 | `app.hide` | Hide drift | `cmd+h` |
 | `app.hide_others` | Hide Others | `cmd+opt+h` |
 | `app.quit` | Quit drift | `cmd+q` |
@@ -70,6 +71,7 @@ terminal split an editor.
 | `file.close` | Close: the pane with the keyboard when the window is split, otherwise the tab that is showing; the last tab goes with the window | `cmd+w` |
 | `file.close_tab` | Close Tab: the tab that is showing, whatever the panes | |
 | `file.remove_folder` | Remove Folder from Window: take one of this window's folders out of it (also on a folder's top row in the tree); with several it asks which. Its files' tabs stay open; a task running in it is asked about first. The last folder goes as Close Folder | |
+| `file.settings` | Settings...: the same window, from the File menu | |
 | `file.close_folder` | Close Folder: the window lets go of its folder (every one, with several) and stays open with its tabs, unsaved text and all; the tree and the panels in its place go, and the folder's search, git, flows, and tasks with them (it asks before stopping a task) | |
 | `file.close_window` | Close Window | `cmd+shift+w` |
 | `edit.undo` | Undo | `cmd+z` |
@@ -113,7 +115,7 @@ terminal split an editor.
 | `view.markdown_preview` | Markdown Preview: draw a Markdown file as what it says, beside its text, as it is typed, at the editor's font size; under a tab of its own whose close mark turns it off; drag its left edge to make it wider or narrower. On for the window until turned off, and shown whenever a Markdown file is | `cmd+shift+v` |
 | `view.increase_font_size` | Increase Font Size: draw the editor's text a point bigger, in every window, up to 72 points, and the side (the tree and the panels in its place), the tabs, the breadcrumbs, and the status line bigger by as much. The size lasts until Reset Font Size or until drift quits; the size that lasts is `font-size` in your Ghostty config | `cmd+=` |
 | `view.decrease_font_size` | Decrease Font Size: a point smaller, down to 6 points | `cmd+-` |
-| `view.reset_font_size` | Reset Font Size: back to the size your Ghostty config gives, which the text then follows again | `cmd+0` |
+| `view.reset_font_size` | Reset Font Size: back to the size your settings give, which the text then follows again | `cmd+0` |
 | `view.fold` | Fold: put away, under the line it starts on, whatever the caret is in: what is indented under a line, a Markdown section, a TOML table; on what is folded already, what is around it. A click on a line's mark in the margin does the same for what that line starts | `cmd+opt+[` |
 | `view.unfold` | Unfold: show what is folded under the caret's line; so does a click on its mark or on the dots after it | `cmd+opt+]` |
 | `view.fold_all` | Fold All: fold everything that can be, at every depth | |

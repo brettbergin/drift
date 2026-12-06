@@ -28,6 +28,8 @@ public struct ShellCommand {
 /// see: only the names matter here.
 @MainActor @objc public protocol AppActions {
     func checkForUpdates(_ sender: Any?)
+    /// The Settings window.
+    func showSettings(_ sender: Any?)
     /// The size of the editor's text, in every window.
     func increaseFontSize(_ sender: Any?)
     func decreaseFontSize(_ sender: Any?)
@@ -50,6 +52,9 @@ public enum MainMenu {
             ShellCommand("app.about", "About drift", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             // The app delegate's.
             ShellCommand("app.check_for_updates", "Check for Updates...", #selector(AppActions.checkForUpdates(_:))),
+            nil,
+            // Where a Mac app keeps it, on the key a Mac app has for it.
+            ShellCommand("app.settings", "Settings...", #selector(AppActions.showSettings(_:)), "cmd+,"),
             nil,
             ShellCommand("app.hide", "Hide drift", #selector(NSApplication.hide(_:)), "cmd+h"),
             ShellCommand("app.hide_others", "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "cmd+opt+h"),
@@ -79,6 +84,10 @@ public enum MainMenu {
             ShellCommand("file.save", "Save", #selector(EditorWindowController.saveDocument(_:)), "cmd+s"),
             ShellCommand("file.save_as", "Save As...", #selector(EditorWindowController.saveDocumentAs(_:)), "cmd+shift+s"),
             ShellCommand("file.revert", "Revert to Saved", #selector(EditorWindowController.revertDocumentToSaved(_:))),
+            nil,
+            // The same window as drift > Settings, where it is also
+            // looked for.
+            ShellCommand("file.settings", "Settings...", #selector(AppActions.showSettings(_:))),
             nil,
             // The pane with the keyboard, or the window when it is the last.
             ShellCommand("file.close", "Close", #selector(EditorWindowController.closePane(_:)), "cmd+w"),

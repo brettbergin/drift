@@ -12,7 +12,7 @@ struct UpdateProgressBarTests {
         _ = NSApplication.shared
         let session = try EngineSession()
         return EditorWindowController(
-            document: try EditorDocument.untitled(in: session), theme: EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true), contentSize: NSSize(width: 900, height: 500)
+            document: try EditorDocument.untitled(in: session), theme: EditorTheme(appearance: Appearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true), contentSize: NSSize(width: 900, height: 500)
         )
     }
 
