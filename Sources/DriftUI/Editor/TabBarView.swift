@@ -63,6 +63,9 @@ public final class TabBarView: NSView {
     /// Called with the number of a tab dragged off the bar and where on
     /// the screen it was let go.
     public var onDropOutside: ((Int, CGPoint) -> Void)?
+    /// The menu for the tab with this number, which a right click is
+    /// on.
+    public var onMenu: ((Int) -> NSMenu?)?
 
     /// A tab being pressed or dragged: which, where the press was, and
     /// once it has moved far enough to be a drag, the gap it would go
@@ -212,6 +215,17 @@ public final class TabBarView: NSView {
         if let index = tab(at: convert(event.locationInWindow, from: nil)) {
             onClose?(index)
         }
+    }
+
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        menu(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// The menu a right click at `point` shows: the tab's there, and
+    /// none between tabs.
+    func menu(at point: CGPoint) -> NSMenu? {
+        guard let index = tab(at: point) else { return nil }
+        return onMenu?(index)
     }
 
     override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }

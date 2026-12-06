@@ -222,6 +222,13 @@ terminal split an editor.
 | `tab.previous` | Show Previous Tab | `cmd+shift+[` |
 | `tab.to_new_window` | Move Tab to New Window: the tab that is showing becomes a window of its own, on the same folder, with what was typed in it, its undo, and a task still running in it. Off while the window has one tab. Dragging a tab off the bar and letting go anywhere but on a tab bar does the same, where it was let go | |
 
+A right click on a tab offers Add to Split Screen, which splits the
+window side by side and shows the tab on the right, with the keyboard;
+on a tab that a pane shows while there is another pane, it offers Exit
+Split Screen instead, which closes the panes showing it and keeps the
+tab open. Below them are Move Tab to New Window and Close Tab, for the
+tab clicked.
+
 ## In the tree
 
 With the keyboard in the folder's tree, these keys are the tree's own,
