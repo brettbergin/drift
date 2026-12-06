@@ -308,7 +308,15 @@ extension SettingsWindowController {
         )
         entryViews["servers"] = servers
         return [
-            heading("Servers"),
+            heading("Servers by language"),
+            note(
+                "The servers each language's pack names, the first tried first. drift starts the first it finds in the "
+                    + "project or on your shell's search path. When none is found and drift ships with the first, drift gets "
+                    + "it, once, into ~/Library/Application Support/drift/servers. A command typed here is how drift starts "
+                    + "that server instead; emptied, the pack's own is used."
+            ),
+            serverGrid(),
+            heading("Servers' settings"),
             note(
                 "A server is named as its language's pack names it (Project > Show Language Servers lists the ones "
                     + "running). name.command is how it is started, as a list: [\"clangd\", \"--background-index\"]. "
@@ -317,6 +325,52 @@ extension SettingsWindowController {
             ),
             servers,
         ]
+    }
+
+    /// A row for each server the packs name: its language, its name,
+    /// the command it is started with, which can be typed over, and how
+    /// it stands.
+    private func serverGrid() -> NSView {
+        let grid = NSGridView(numberOfColumns: 4, rows: 0)
+        grid.rowSpacing = 6
+        grid.columnSpacing = 10
+        grid.rowAlignment = .firstBaseline
+        let gets = value(of: "languages.get_servers") != .boolean(false)
+        guard !context.servers.isEmpty else {
+            return note("drift could not list the servers: its engine has not started.")
+        }
+        var language = ""
+        for server in context.servers {
+            let title = NSTextField(labelWithString: server.language == language ? "" : server.title)
+            title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+            language = server.language
+            let name = NSTextField(labelWithString: server.name)
+            let setting = "servers.\(server.name).command"
+            let written: String = switch value(of: setting) {
+            case let .array(words): LanguageServers.Known.written(words.compactMap { if case let .string(word) = $0 { word } else { nil } })
+            default: LanguageServers.Known.written(server.command)
+            }
+            let command = NSTextField(string: written)
+            command.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+            command.placeholderString = LanguageServers.Known.written(server.command)
+            command.widthAnchor.constraint(equalToConstant: 230).isActive = true
+            let typed = keep(SettingsAction { [weak self, weak command] _ in
+                guard let self, let command else { return }
+                let words = LanguageServers.Known.words(command.stringValue)
+                change(setting, to: words.isEmpty ? nil : .array(words.map { .string($0) }), in: .config)
+            })
+            command.target = typed
+            command.action = #selector(SettingsAction.fire(_:))
+            command.cell?.sendsActionOnEndEditing = true
+            register(command, as: setting)
+            let standing = NSTextField(wrappingLabelWithString: server.standing(bin: context.serverBin, gets: gets))
+            standing.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            standing.textColor = .secondaryLabelColor
+            standing.preferredMaxLayoutWidth = 230
+            standing.isSelectable = true
+            grid.addRow(with: [title, name, command, standing])
+        }
+        return grid
     }
 
     func extensionsViews() -> [NSView] {

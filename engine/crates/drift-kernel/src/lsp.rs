@@ -383,16 +383,32 @@ struct Missing {
     language: String,
     program: String,
     install: Option<String>,
+    /// How drift gets it itself, if it can: not when your settings
+    /// start it some other way.
+    provide: Option<drift_syntax::Provide>,
+}
+
+/// How drift gets a server itself, as the shell is told it.
+fn provide_described(provide: &drift_syntax::Provide) -> Value {
+    let mut described = json!({"by": provide.by, "package": provide.package});
+    if let Some(version) = &provide.version {
+        described["version"] = json!(version);
+    }
+    described
 }
 
 impl Missing {
     fn described(&self) -> Value {
-        json!({
+        let mut described = json!({
             "name": self.name,
             "language": self.language,
             "program": self.program,
             "install": self.install,
-        })
+        });
+        if let Some(provide) = &self.provide {
+            described["provide"] = provide_described(provide);
+        }
+        described
     }
 }
 
@@ -1308,11 +1324,17 @@ impl Engine {
         }
         // None of them is here. The first is the one to get.
         let first = &named.servers[0];
+        let yours = self
+            .lsp
+            .mine
+            .get(&first.name)
+            .and_then(|mine| mine.command.clone());
         let missing = Missing {
             name: first.name.clone(),
             language: language.clone(),
-            program: first.command[0].clone(),
+            program: yours.as_ref().unwrap_or(&first.command)[0].clone(),
             install: first.install.clone(),
+            provide: first.provide.clone().filter(|_| yours.is_none()),
         };
         let described = missing.described();
         self.lsp
@@ -2765,6 +2787,46 @@ fn lsp_status(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     Ok(json!({"servers": servers, "missing": missing}))
 }
 
+/// Every server the packs name, each with how it is started (as your
+/// settings say, if they say), how to get it, and where its program
+/// is on the search path, if it is there.
+fn lsp_servers(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let _: Value = parse(args)?;
+    let folders: Vec<PathBuf> = match &engine.lsp.path {
+        Some(path) => path.clone(),
+        None => std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect(),
+    };
+    let languages = engine.languages.borrow();
+    let mut listed = Vec::new();
+    for pack in languages.packs().all() {
+        for server in &pack.lsp.servers {
+            let yours = engine
+                .lsp
+                .mine
+                .get(&server.name)
+                .and_then(|mine| mine.command.clone());
+            let command = yours.clone().unwrap_or_else(|| server.command.clone());
+            let found = if command[0].starts_with('/') {
+                let given = PathBuf::from(&command[0]);
+                is_program(&given).then_some(given)
+            } else {
+                find_program(&command[0], Path::new("/"), &folders)
+            };
+            listed.push(json!({
+                "language": pack.name,
+                "title": pack.title,
+                "name": server.name,
+                "command": command,
+                "yours": yours.is_some(),
+                "install": server.install,
+                "provide": server.provide.as_ref().map(provide_described),
+                "found": found,
+            }));
+        }
+    }
+    Ok(json!({"servers": listed}))
+}
+
 /// What is wrong with a document, where its text is now.
 fn lsp_diagnostics(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let DocArgs { target } = parse(args)?;
@@ -2965,6 +3027,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "lsp.restart",
         title: "Restart a Language Server",
         run: lsp_restart,
+    },
+    CommandSpec {
+        name: "lsp.servers",
+        title: "The Servers the Packs Name",
+        run: lsp_servers,
     },
     CommandSpec {
         name: "lsp.signature_help",

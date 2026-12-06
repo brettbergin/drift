@@ -1832,7 +1832,7 @@ Show a Document to Its Server: Shows a document to the server for its language, 
 
 - Access: `run`
 - Changes: everything
-- Gives: The server shown the document, with its number, name, and state; or the one that is missing, with how to get it; or `null` where the language has none.
+- Gives: The server shown the document, with its number, name, and state; or the one that is missing, with how to get it (`install`, and, where drift gets it itself, `provide`); or `null` where the language has none.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -1930,6 +1930,15 @@ Restart a Language Server: Lets a server go and starts it again, with what it ha
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `server` | number |  | The server, by its number in `lsp.status`. |
+
+### `lsp.servers`
+
+The Servers the Packs Name: Every server the language packs name, and where each is on the search path.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{servers}`: each its pack's `language` and `title`, its `name`, the `command` it is started with (as your settings say when `yours`), `install` (what a person would run to get it), `provide` (how drift gets it itself, or null), and `found` (its program's path, or null).
+- Takes: nothing
 
 ### `lsp.signature_help`
 

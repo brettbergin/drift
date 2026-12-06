@@ -532,7 +532,10 @@ As built, the engine's half of the client:
 - **A server is named by its pack** (`[lsp]`, `docs/packs.md`), looked
   for in the project and then on the search path the shell gives, and
   started once for a folder however many documents it serves. One that
-  is missing is named with its install command and never fetched.
+  is missing is named with its install command, or got by drift if
+  its pack says how (`provide`), at a pinned version, into drift's own
+  folder (`ServerSupply`, decided 2026-12-06 so that drift serves the
+  usual languages as it comes).
 - **What a server finds wrong stays on its text.** It is kept as
   ranges the buffer carries through every edit, as folds are, so a
   mark does not sit on the wrong word while the server thinks. What a

@@ -86,9 +86,12 @@ staged last and does not notice Rust changes. Rust comes from rustup
   ready.
 - **A language's server is the one its pack names.** `[lsp]` in a
   pack's `language.toml` says which programs serve the language and
-  how a person gets each (`docs/packs.md`). drift starts one it finds
-  and never fetches one; do not install a server from code or from a
-  test. Tests run against the scripted server (`drift_lsp::fake`), and
+  how a person gets each (`docs/packs.md`). drift starts one it finds.
+  It gets one itself only as a pack's `provide` says, at the version
+  pinned there or in `servers/npm`, into its own folder
+  (`ServerSupply`), and only when it is found nowhere: install nothing
+  any other way from code, and nothing from a test, whose feed and
+  tools are its own scripts (`ServerSupplyTests`). Tests run against the scripted server (`drift_lsp::fake`), and
   against a real one only if it is already there
   (`engine/crates/drift-kernel/tests/lsp_real.rs`).
 - **Nothing waits on a language server.** An `lsp.*` request answers

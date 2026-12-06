@@ -3033,7 +3033,7 @@ const ALL: &[Described] = &[
                 "A view of a document, by its number: the cursors acted on are that view's.",
             ),
         ],
-        result: "The server shown the document, with its number, name, and state; or the one that is missing, with how to get it; or `null` where the language has none.",
+        result: "The server shown the document, with its number, name, and state; or the one that is missing, with how to get it (`install`, and, where drift gets it itself, `provide`); or `null` where the language has none.",
     },
     Described {
         name: "lsp.outgoing_calls",
@@ -3168,6 +3168,14 @@ const ALL: &[Described] = &[
             "The server, by its number in `lsp.status`.",
         )],
         result: "Nothing: `null`.",
+    },
+    Described {
+        name: "lsp.servers",
+        about: "Every server the language packs name, and where each is on the search path.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "`{servers}`: each its pack's `language` and `title`, its `name`, the `command` it is started with (as your settings say when `yours`), `install` (what a person would run to get it), `provide` (how drift gets it itself, or null), and `found` (its program's path, or null).",
     },
     Described {
         name: "lsp.signature_help",

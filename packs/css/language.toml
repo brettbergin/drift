@@ -12,12 +12,15 @@ block = ["/*", "*/"]
 known = ["public.css"]
 
 # The language servers that can serve it, the one to try first first.
-# drift starts one it finds, in the project or on the search path; it
-# does not fetch one, and shows `install` when none is found.
+# drift starts one it finds, in the project or on the search path.
+# When none is found it gets the first itself if that one says how
+# (`provide`), and otherwise shows `install`.
 [[lsp.servers]]
 name = "vscode-css-language-server"
 command = ["vscode-css-language-server", "--stdio"]
 install = "npm install -g vscode-langservers-extracted"
+# drift gets it itself when it is found nowhere (docs/packs.md).
+provide = { by = "npm", package = "vscode-langservers-extracted" }
 
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-css"

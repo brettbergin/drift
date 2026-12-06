@@ -102,18 +102,67 @@ public final class LanguageServers {
         public var program: String
         /// The command a person would run to get it.
         public var install: String?
+        /// How drift gets it itself, if it can (`ServerSupply`).
+        public var provide: Provide?
 
-        public init(name: String, language: String, program: String, install: String?) {
+        public init(name: String, language: String, program: String, install: String?, provide: Provide? = nil) {
             self.name = name
             self.language = language
             self.program = program
             self.install = install
+            self.provide = provide
         }
 
         /// What to tell a person about it, in a line.
         public static func notice(for missing: Missing) -> String {
             guard let install = missing.install else { return "\(missing.name) is not installed" }
             return "\(missing.name) is not installed. To get it: \(install)"
+        }
+    }
+
+    /// How drift gets a server itself, at a version it pins, as its
+    /// pack says (`provide`, docs/packs.md).
+    public struct Provide: Codable, Equatable, Hashable, Sendable {
+        /// `npm`, `go`, or `gem`.
+        public var by: String
+        /// What that tool calls it.
+        public var package: String
+        /// The version; none for npm, whose lockfile pins it.
+        public var version: String?
+
+        public init(by: String, package: String, version: String? = nil) {
+            self.by = by
+            self.package = package
+            self.version = version
+        }
+    }
+
+    /// A server a pack names, as `known()` lists it.
+    public struct Known: Decodable, Equatable, Sendable {
+        /// The pack's name and title.
+        public var language: String
+        public var title: String
+        public var name: String
+        /// How it is started: as your settings say, when `yours`.
+        public var command: [String]
+        public var yours: Bool
+        public var install: String?
+        public var provide: Provide?
+        /// Its program, where it was found on the search path.
+        public var found: String?
+
+        public init(
+            language: String, title: String, name: String, command: [String], yours: Bool = false,
+            install: String? = nil, provide: Provide? = nil, found: String? = nil
+        ) {
+            self.language = language
+            self.title = title
+            self.name = name
+            self.command = command
+            self.yours = yours
+            self.install = install
+            self.provide = provide
+            self.found = found
         }
     }
 
@@ -752,6 +801,15 @@ public final class LanguageServers {
         return status
     }
 
+    /// Every server the packs name, and where each one's program is.
+    public func known() throws(EngineError) -> [Known] {
+        struct Listed: Decodable {
+            var servers: [Known]
+        }
+        let listed: Listed = try session.run(.lspServers, NoArguments())
+        return listed.servers
+    }
+
     /// Says where servers' programs are looked for after a project's
     /// own folders, and how long a server is given to answer.
     public func configure(path: [String]? = nil, timeout: TimeInterval? = nil) throws(EngineError) {
@@ -1373,5 +1431,31 @@ public struct ServerLine: Equatable, Sendable {
             return ServerLine(title: missing.name, detail: "missing, for \(missing.language)\(how)", choice: .install(missing))
         }
         return started + missing
+    }
+}
+
+extension LanguageServers.Known {
+    /// How it stands, in a line: where its program is, or who gets it
+    /// and when. `bin` is where drift puts what it gets
+    /// (`ServerSupply.bin`), and `gets` whether it may get one.
+    public func standing(bin: String, gets: Bool) -> String {
+        if let found {
+            return URL(fileURLWithPath: found).deletingLastPathComponent().path == bin ? "Got by drift" : "Installed: \(found)"
+        }
+        if provide != nil, gets, !yours {
+            return "drift gets it when a \(title) file is opened"
+        }
+        return install.map { "Not installed. To get it: \($0)" } ?? "Not installed"
+    }
+
+    /// A command as the Settings window shows it: its words, with a
+    /// space between each.
+    public static func written(_ command: [String]) -> String {
+        command.joined(separator: " ")
+    }
+
+    /// A command as it is typed: its words, by the spaces between.
+    public static func words(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isWhitespace).map(String.init)
     }
 }

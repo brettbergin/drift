@@ -115,7 +115,11 @@ public enum SettingsCatalog {
         SettingsCategory(id: .languages, title: "Languages", symbol: "chevron.left.forwardslash.chevron.right", summary: "Language servers, and what each is told.", fields: [
             field(
                 "languages.servers", "Start language servers", .toggle,
-                "The servers the language packs name. drift starts one it finds and never fetches one."
+                "The servers the language packs name, for the files of a folder a window is on."
+            ),
+            field(
+                "languages.get_servers", "Get missing servers", .toggle,
+                "When a file's server is not installed and drift ships with it, drift gets it, once, into its own folder."
             ),
         ]),
         SettingsCategory(id: .extensions, title: "Extensions", symbol: "puzzlepiece.extension", summary: "Programs that drive drift and add to it.", fields: [

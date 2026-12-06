@@ -320,6 +320,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case lspRename = "lsp.rename"
     case lspResolveCompletion = "lsp.resolve_completion"
     case lspRestart = "lsp.restart"
+    case lspServers = "lsp.servers"
     case lspSignatureHelp = "lsp.signature_help"
     case lspStatus = "lsp.status"
     case lspStop = "lsp.stop"

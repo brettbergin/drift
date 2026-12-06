@@ -578,6 +578,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// missing.
     private var knowsWhereToolsAre = false
 
+    /// The language servers drift gets itself, when one a file needs
+    /// is found nowhere and the settings let it.
+    private lazy var serverSupply = ServerSupply.standard(
+        resources: Bundle.main.resourceURL ?? URL(fileURLWithPath: "/nonexistent")
+    )
+
+    /// Gets `missing`'s server, if drift ships with it and may get it,
+    /// and has every window show its files to it once it is got. True
+    /// if it is being got.
+    private func getServer(_ missing: LanguageServers.Missing) -> Bool {
+        guard settings.getsServers, let provide = missing.provide else { return false }
+        DriftLog.note("getting \(missing.name) by \(provide.by)", category: "lsp")
+        serverSupply.get(provide, program: missing.program, path: toolFolders ?? ShellPath.current) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                DriftLog.note("got \(missing.name)", category: "lsp")
+                frontEditor()?.say("\(missing.name) is ready.")
+                useLanguageServers()
+            case let .failure(failure):
+                DriftLog.problem("could not get \(missing.name)", detail: "\(failure)", category: "lsp")
+                frontEditor()?.say(ServerSupply.notice(for: missing, failure: failure))
+            }
+        }
+        return true
+    }
+
     /// Whether windows ask git anything: not while the app is only
     /// being started to be measured or checked.
     private var usesGit = true
@@ -592,8 +619,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    // What drift got itself is looked for after
+                    // anything installed (ServerSupply).
+                    let path = (folders ?? ShellPath.current) + [self.serverSupply.bin.path]
+                    try? self.session?.languageServers.configure(path: path)
                     if let folders {
-                        try? self.session?.languageServers.configure(path: folders)
                         // git is looked for in the same places: the
                         // one a person installed, before the system's.
                         try? self.session?.git.configure(path: folders)
@@ -676,7 +706,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             location: location,
             folders: frontEditor()?.folders.map(\.root) ?? [],
             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
-            features: FeatureFolder.locate().programs().programs
+            features: FeatureFolder.locate().programs().programs,
+            servers: (try? session?.languageServers.known()) ?? [],
+            serverBin: serverSupply.bin.path
         )
         if let settingsWindow, settingsWindow.context.location == location {
             settingsWindow.update(context: context)
@@ -1066,6 +1098,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // A window from a saved session is then put back as it was.
         controller.wrapsLines = settings.softWrap
         controller.usesLanguageServers = settings.languageServers && knowsWhereToolsAre
+        controller.getServer = { [weak self] missing in self?.getServer(missing) ?? false }
         controller.usesGit = usesGit && settings.usesGit
         controller.control = control
         controller.onClose = { [weak self] closed in

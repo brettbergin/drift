@@ -20,8 +20,9 @@ locals = ["javascript/locals.scm", "typescript/locals.scm"]
 known = ["com.microsoft.typescript"]
 
 # The language servers that can serve it, the one to try first first.
-# drift starts one it finds, in the project or on the search path; it
-# does not fetch one, and shows `install` when none is found.
+# drift starts one it finds, in the project or on the search path.
+# When none is found it gets the first itself if that one says how
+# (`provide`), and otherwise shows `install`.
 [lsp]
 # What servers call the language.
 language_id = "typescriptreact"
@@ -32,6 +33,8 @@ command = ["typescript-language-server", "--stdio"]
 # typescript-language-server drives TypeScript's tsserver.js, which
 # TypeScript 7 no longer has, so the TypeScript it is given is 6.
 install = "npm install -g typescript-language-server typescript@6"
+# drift gets it itself when it is found nowhere (docs/packs.md).
+provide = { by = "npm", package = "typescript-language-server" }
 
 [grammar]
 source = "https://github.com/tree-sitter/tree-sitter-typescript"

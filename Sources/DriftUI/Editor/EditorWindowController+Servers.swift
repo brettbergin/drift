@@ -23,15 +23,19 @@ extension EditorWindowController {
 
     /// Shows `tab`'s document to the server for its language, if it is
     /// a file of this window's folder, or a file at all in a window on
-    /// no folder. A server that is not installed is said so once, with
-    /// how to get it.
+    /// no folder. A server that is not installed is got, if the app
+    /// can get it, and otherwise said so once, with how to get it.
     func attachToServer(_ tab: WindowTab) {
         guard usesLanguageServers, let path = (try? tab.document.info())?.path,
               workspace.map({ $0.relativePath(of: path) != nil }) ?? true,
               let shown = try? servers.open(tab.document)
         else { return }
         if let missing = shown.missing, toldMissing.insert(missing.language).inserted {
-            say(LanguageServers.Missing.notice(for: missing))
+            if getServer?(missing) == true {
+                say("Getting \(missing.name), which drift does once. Its files are served when it is ready.")
+            } else {
+                say(LanguageServers.Missing.notice(for: missing))
+            }
         } else if let problem = shown.problem {
             say(problem)
         }
