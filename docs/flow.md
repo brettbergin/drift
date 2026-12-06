@@ -54,6 +54,12 @@ The Flow menu (docs/keys.md has every command):
   the rules that are switched off. Choosing a rule switches it off,
   or on, by its name: in every language that has a rule of that
   name.
+- **Mark Path Reviewed, Fine...**, **Mark Path Needs Fixing...**
+  say what the path the list is on is, with a note if one is typed,
+  and **Clear Path Review** takes that back (see "Reviewed paths"
+  below). Once anything is said of a path the list is in two: the
+  new paths first, under New, then the reviewed under Reviewed, each
+  saying what was said of it.
 - **Write Out as a Report**, **Write Out as SARIF** open what was
   found as a document, to be saved wherever it is wanted.
 
@@ -121,6 +127,43 @@ call a server worked out, divided by the number of functions it
 named; 0.9 for a function written inside another; and a hop that
 hands back is trusted 0.7 as much as the call it goes back up. A
 path's trust is its hops' multiplied.
+
+## Reviewed paths
+
+Flow follows calls and has no catalog of checks, so many paths it
+finds are fine once a person has looked. What is said of a path is kept
+in the folder's `.drift/flow-reviews.toml`, meant to be kept with the
+code, so that a path looked at once is not listed as new again:
+
+```toml
+[[path]]
+fingerprint = "3f0c2a9b81d4e677"
+title = "Flask request data to SQL execution"
+verdict = "fine"              # or "fix"
+note = "q is checked against a list first"
+```
+
+A path is known by its fingerprint: 16 hex digits made from the rule
+at each end and each function it goes through (its file and its name,
+in order, with how each hop got there), and not from where any of it
+is. Lines written above a path or between its steps leave it the same
+path; renaming or moving a function it goes through makes it another.
+Two paths that differ only in where they are in the same functions
+are one path to this, and what is said of one is said of both.
+
+drift writes the file, in the order of the fingerprints so that two
+people's changes merge; `title` is for a person reading it. A file
+that cannot be read is said as a problem of the look and is not
+written over. Every look puts on each path what the file says now, and
+so does the look already made when it is asked again: saying
+something does not look again.
+
+The report says of a reviewed path "Reviewed: fine." and its note.
+SARIF gives every result its fingerprint (`partialFingerprints`,
+`driftFlow/v1`), and a path said to be fine a suppression (`kind`
+`external`, `status` `accepted`, the note as its `justification`), so
+that code scanning shows it as dismissed; one that needs fixing is not
+suppressed. Both say what was said in the result's `properties`.
 
 ## Tests are left out
 
@@ -282,6 +325,7 @@ with the line that ties it there.
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
 | `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |
+| `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, problems}`: for each language, its family and the rules in force; and each rule the folder switches off, as `{name, language, kind, framework, as}` |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 
@@ -331,9 +375,13 @@ A path, as `flow.poll` gives it:
            "function_at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13},
            "at": {"line": 1, "column": 4, "end_line": 1, "end_column": 18},
            "text": "cursor.execute(q)"},
-  "confidence": 0.6
+  "confidence": 0.6,
+  "fingerprint": "3f0c2a9b81d4e677",
+  "review": {"verdict": "fine", "note": "q is checked first"}
 }
 ```
+
+`review` is null for a path nothing has been said of.
 
 Lines count from 0 and columns are UTF-16 units, as everywhere in the
 engine. `function` is the function's name, `""` for one with no name,

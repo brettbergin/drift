@@ -87,15 +87,17 @@ extension EditorWindowController {
         guard !progress.cancelled else { return }
         let before = flowFound
         flowFound = progress
-        flowCanvas?.graph = FlowGraph(progress.paths)
+        flowCanvas?.graph = FlowGraph(flowPanel.list.flows.paths)
         updateFlowMarks()
         // What is wrong with the rules matters more than a count that
         // was made without them.
-        let found = switch progress.paths.count {
+        let reviewed = progress.paths.count { $0.review != nil }
+        var found = switch progress.paths.count {
         case 0: "No flows found"
         case 1: "1 flow found"
         default: "\(progress.paths.count) flows found"
         }
+        if reviewed > 0 { found += ": \(progress.paths.count - reviewed) new, \(reviewed) reviewed" }
         // A look nobody asked for says what it found only if that is
         // not what was found before.
         let same = before?.paths.count == progress.paths.count && before?.problems == progress.problems
@@ -433,7 +435,7 @@ extension EditorWindowController {
             go(toFile: node.file, at: node.at?.start ?? TextPosition(line: 0, column: 0), takingTheKeyboard: true)
             window?.makeKeyAndOrderFront(nil)
         }
-        canvas.graph = FlowGraph(found.paths)
+        canvas.graph = FlowGraph(flowPanel.list.flows.paths)
         let scroll = NSScrollView()
         scroll.documentView = canvas
         scroll.hasVerticalScroller = true

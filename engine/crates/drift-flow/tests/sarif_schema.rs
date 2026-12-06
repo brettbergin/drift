@@ -376,3 +376,32 @@ def search():
     let log = sarif(&Found::default(), Some("/work"), "0.0.1");
     assert_eq!(problems(&log), Vec::<String>::new());
 }
+
+#[test]
+fn what_was_said_of_paths_is_still_sarif() {
+    use drift_flow::{Review, Reviews, Verdict};
+    let mut found = found(&[("app.py", APP)]);
+    assert!(!found.paths.is_empty());
+    let mut reviews = Reviews::default();
+    for (path, (verdict, note)) in found.paths.iter().zip([
+        (Verdict::Fine, "checked against a list"),
+        (Verdict::Fix, ""),
+        (Verdict::Fine, ""),
+    ]) {
+        reviews.set(
+            &path.fingerprint,
+            "",
+            Some(Review {
+                verdict,
+                note: note.into(),
+            }),
+        );
+    }
+    found.reviewed(&reviews);
+    let log = sarif(&found, Some("/work/app"), "1.2.3");
+    assert!(
+        log["runs"][0]["results"][0].get("suppressions").is_some(),
+        "{log}"
+    );
+    assert_eq!(problems(&log), Vec::<String>::new());
+}

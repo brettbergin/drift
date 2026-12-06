@@ -22,6 +22,8 @@ public final class FlowListView: NSView {
     /// How tall a path's row is, and a step's.
     static let pathHeight: CGFloat = 40
     static let stepHeight: CGFloat = 54
+    /// How tall a heading is: New, or Reviewed.
+    static let headingHeight: CGFloat = 22
     /// How far apart the lines of a row are.
     private static let lineStep: CGFloat = 16
     /// Space above the first row.
@@ -75,7 +77,11 @@ public final class FlowListView: NSView {
     private var top: CGFloat { theme.scaled(Self.top) }
 
     private func height(of row: FlowList.Row) -> CGFloat {
-        if case .path = row { pathRowHeight } else { stepRowHeight }
+        switch row {
+        case .heading: theme.scaled(Self.headingHeight)
+        case .path: pathRowHeight
+        case .step: stepRowHeight
+        }
     }
 
     /// Makes the view as tall as its rows, and at least as tall as the
@@ -242,6 +248,17 @@ public final class FlowListView: NSView {
             }
             let right = frame.maxX - 12 * scale
             switch row {
+            case let .heading(section):
+                let counts = flows.counts
+                let said = switch section {
+                case .new: "New (\(counts.new))"
+                case .reviewed: "Reviewed (\(counts.reviewed))"
+                }
+                let heading = text(said.uppercased(), 10, theme.statusText)
+                let start = 12 * scale
+                heading.draw(in: CGRect(
+                    x: start, y: frame.maxY - heading.size().height - 3 * scale, width: right - start, height: heading.size().height
+                ))
             case let .path(number):
                 let path = flows.paths[number]
                 // An arrow: down for the path that is open, across for
@@ -261,7 +278,7 @@ public final class FlowListView: NSView {
                 theme.statusText.setFill()
                 arrow.fill()
                 let title = text(path.title, 12, theme.text.withAlphaComponent(0.92))
-                let summary = text(path.summary, 11, theme.statusText)
+                let summary = text(path.listedSummary, 11, theme.statusText)
                 let height = title.size().height
                 let start = 26 * scale
                 title.draw(in: CGRect(x: start, y: frame.minY + 4 * scale, width: right - start, height: height))
@@ -397,7 +414,9 @@ public final class FlowPanelView: NSView {
             return "Looking: \(progress.read) of \(counted(progress.files, "file", "files"))"
         }
         let paths = progress.paths.isEmpty ? "No paths" : counted(progress.paths.count, "path", "paths")
-        var said = "\(paths), in \(counted(progress.files, "file", "files"))"
+        let reviewed = progress.paths.count { $0.review != nil }
+        let split = reviewed == 0 ? "" : " (\(progress.paths.count - reviewed) new, \(reviewed) reviewed)"
+        var said = "\(paths)\(split), in \(counted(progress.files, "file", "files"))"
         if let tests = progress.testsLeftOut, tests > 0 {
             said += ", \(counted(tests, "test file", "test files")) left out"
         }

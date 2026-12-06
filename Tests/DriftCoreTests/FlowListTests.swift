@@ -229,4 +229,66 @@ struct FlowListTests {
         #expect(list.selected == .path(0))
         #expect(list.open == 1)
     }
+
+    // MARK: What was said of paths
+
+    private func reviewed(_ path: Flow.Path, _ verdict: Flow.Verdict, _ note: String = "") -> Flow.Path {
+        var path = path
+        path.review = Flow.Review(verdict: verdict, note: note)
+        return path
+    }
+
+    @Test("A path that was reviewed says what was said of it")
+    func reviewSaid() {
+        #expect(through.reviewSaid == nil)
+        #expect(reviewed(through, .fine, "checked first").reviewSaid == "fine: checked first")
+        #expect(reviewed(through, .fix).reviewSaid == "needs fixing")
+        #expect(reviewed(through, .fine).listedSummary == "2 hops, trust 0.48, fine")
+        #expect(through.listedSummary == through.summary)
+    }
+
+    @Test("Once a path is reviewed the list splits in two: the new paths first, under a heading, then the reviewed")
+    func sections() {
+        var list = FlowList()
+        let fine = reviewed(through, .fine)
+        list.update([fine, direct])
+        #expect(list.paths == [direct, fine], "new first, reviewed after")
+        #expect(list.counts == FlowList.Counts(new: 1, reviewed: 1))
+        #expect(list.rows == [
+            .heading(.new), .path(0), .step(path: 0, step: 0), .step(path: 0, step: 1),
+            .heading(.reviewed), .path(1),
+        ])
+        #expect(list.selected == .path(0), "a heading is never selected")
+        list.move(by: 2)
+        #expect(list.selected == .step(path: 0, step: 1))
+        list.move(by: 1)
+        #expect(list.selected == .path(1), "moving passes over a heading")
+        list.move(by: -1)
+        #expect(list.selected == .step(path: 0, step: 1))
+        list.move(by: -100)
+        #expect(list.selected == .path(0))
+        list.select(4)
+        #expect(list.selected == .path(0), "a heading cannot be chosen")
+
+        // Nothing new: only the reviewed heading.
+        list.update([fine])
+        #expect(list.rows.first == .heading(.reviewed))
+        #expect(list.selected == .path(0))
+        // Nothing reviewed: no headings at all.
+        list.update([through, direct])
+        #expect(!list.rows.contains(.heading(.new)))
+        #expect(list.counts == FlowList.Counts(new: 2, reviewed: 0))
+    }
+
+    @Test("Reviewing the path the selection is on keeps the selection on it, wherever it now is")
+    func reviewingKeepsTheSelection() {
+        var list = FlowList()
+        list.update([through, direct])
+        list.move(by: 2)
+        #expect(list.selected == .step(path: 0, step: 1))
+        list.update([reviewed(through, .fix, "soon"), direct])
+        #expect(list.paths[1].review?.verdict == .fix)
+        #expect(list.open == 1)
+        #expect(list.selected == .step(path: 1, step: 1), "the same step of the same path, now among the reviewed")
+    }
 }

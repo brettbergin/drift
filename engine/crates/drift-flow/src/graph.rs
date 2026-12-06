@@ -17,7 +17,8 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::Serialize;
 
-use crate::{Call, Facts, Function, Place, Site};
+use crate::review::fingerprint;
+use crate::{Call, Facts, Function, Place, Review, Site};
 
 /// A file, read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -190,6 +191,12 @@ pub struct Path {
     pub sink: End,
     /// How far to trust the whole of it: every hop's trust, multiplied.
     pub confidence: f32,
+    /// What it is known by from one look to the next: the rule at each
+    /// end and the functions it goes through, and not where any of it
+    /// is, so that it stays the same while lines move about it.
+    pub fingerprint: String,
+    /// What a person has said of it, if anything ([`Found::reviewed`]).
+    pub review: Option<Review>,
 }
 
 /// What was found.
@@ -861,12 +868,16 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
                         back = steps[step].before;
                     }
                     hops.reverse();
-                    found.push(Path {
+                    let mut path = Path {
                         source: map.end(start, source),
                         confidence: hops.iter().map(|hop| hop.confidence).product(),
                         hops,
                         sink: map.end(node, site),
-                    });
+                        fingerprint: String::new(),
+                        review: None,
+                    };
+                    path.fingerprint = fingerprint(&path);
+                    found.push(path);
                     if found.len() > bounds.limit {
                         truncated = true;
                         break 'sources;

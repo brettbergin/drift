@@ -253,4 +253,26 @@ struct FlowTests {
         #expect(workspace.flowMarks() == [FlowRules.Mark(rule: "audit (marked)", what: .sink)])
         #expect(try workspace.flowCatalog().problems == [])
     }
+
+    @Test("What is said of a path is kept in the folder, and the look that was made says so when asked again")
+    func reviewing() throws {
+        let folder = try sample()
+        let workspace = try open(folder)
+        let look = try workspace.lookForFlows()
+        try look.wait()
+        let found = try look.poll()
+        try #require(found.paths.count == 1)
+        let path = found.paths[0]
+        #expect(path.review == nil)
+        #expect(path.fingerprint?.count == 16)
+
+        let said = try workspace.reviewFlow(path, as: .fine, note: "q is checked first")
+        #expect(said.changed)
+        #expect(said.path.hasSuffix(".drift/flow-reviews.toml"))
+        let again = try look.poll()
+        #expect(again.paths.first?.review == Flow.Review(verdict: .fine, note: "q is checked first"))
+
+        #expect(try workspace.reviewFlow(path, as: nil).changed, "taken back")
+        #expect(try look.poll().paths.first?.review == nil)
+    }
 }
