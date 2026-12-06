@@ -164,6 +164,41 @@ extension EditorDocument {
         }
         return try session.run(.symbolsWord, Asked(doc: id, view: view), as: Answer.self).word
     }
+
+    /// The name the character at `position` is in, and where it starts
+    /// and ends: what a pointer there is over. Nil where there is none.
+    /// The caret is not moved.
+    public func word(at position: TextPosition) throws(EngineError) -> WordAt? {
+        struct Asked: Encodable {
+            var doc: DocumentID
+            var view: ViewID
+            var line: UInt64
+            var column: UInt64
+        }
+        struct Answer: Decodable {
+            var word: String?
+            var start: TextPosition?
+            var end: TextPosition?
+        }
+        let answer = try session.run(
+            .symbolsWord, Asked(doc: id, view: view, line: position.line, column: position.column), as: Answer.self
+        )
+        guard let word = answer.word, let start = answer.start, let end = answer.end else { return nil }
+        return WordAt(word: word, start: start, end: end)
+    }
+}
+
+/// A name in a document, and where it starts and ends.
+public struct WordAt: Equatable, Sendable {
+    public var word: String
+    public var start: TextPosition
+    public var end: TextPosition
+
+    public init(word: String, start: TextPosition, end: TextPosition) {
+        self.word = word
+        self.start = start
+        self.end = end
+    }
 }
 
 /// How something a folder defines reads in a list.

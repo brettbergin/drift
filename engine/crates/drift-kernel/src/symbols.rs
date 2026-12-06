@@ -439,12 +439,6 @@ fn default_limit() -> usize {
     50
 }
 
-#[derive(Deserialize)]
-struct DocArgs {
-    #[serde(flatten)]
-    target: Target,
-}
-
 fn listed(path: &str, symbol: &Defined) -> Value {
     json!({
         "name": symbol.name,
@@ -594,19 +588,59 @@ fn symbols_find(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
 /// in or at the end of; or, if something is selected on one line, that.
 /// Null where there is no word.
 fn symbols_word(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let DocArgs { target } = parse(args)?;
+    let WordArgs {
+        target,
+        line,
+        column,
+    } = parse(args)?;
     let (document, view) = engine.target(&target)?;
-    let primary = document.selections(view).primary();
     let text = document.buffer.text();
-    let range = if primary.is_empty() {
-        document.buffer.word_at(primary.head)
-    } else {
-        Some(primary.range())
+    let range = match (line, column) {
+        // At a place: the word the character there is in, whatever
+        // the caret is on. Just past a word is not in it, as a pointer
+        // just past it is not on it.
+        (Some(line), Some(column)) => {
+            let within = usize::try_from(line).is_ok_and(|line| line < text.len_lines());
+            let offset = document.offset_at(line, column);
+            if within {
+                document
+                    .buffer
+                    .word_at(offset)
+                    .filter(|range| range.end > offset)
+            } else {
+                None
+            }
+        }
+        _ => {
+            let primary = document.selections(view).primary();
+            if primary.is_empty() {
+                document.buffer.word_at(primary.head)
+            } else {
+                Some(primary.range())
+            }
+        }
     };
-    let word = range
-        .map(|range| text.slice_to_string(range))
-        .filter(|word| !word.is_empty() && !word.contains('\n'));
-    Ok(json!({"word": word}))
+    let found = range
+        .map(|range| (text.slice_to_string(range.clone()), range))
+        .filter(|(word, _)| !word.is_empty() && !word.contains('\n'));
+    Ok(match found {
+        Some((word, range)) => json!({
+            "word": word,
+            "start": document.position(range.start),
+            "end": document.position(range.end),
+        }),
+        None => json!({"word": null}),
+    })
+}
+
+/// A view, and a place in its document to ask about instead of the
+/// caret.
+#[derive(Deserialize)]
+struct WordArgs {
+    #[serde(flatten)]
+    target: Target,
+    line: Option<u64>,
+    column: Option<u64>,
 }
 
 /// The commands for the symbol index.

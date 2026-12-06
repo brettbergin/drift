@@ -3659,7 +3659,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "symbols.word",
-        about: "The name under the main caret of a view: the word the caret is in or at the end of; or, if something is selected on one line, that.",
+        about: "The name under the main caret of a view: the word the caret is in or at the end of; or, if something is selected on one line, that. Given a place, the word the character at that place is in, whatever the caret is on: what a pointer there is over.",
         access: "read",
         changes: "nothing",
         params: &[
@@ -3673,8 +3673,18 @@ const ALL: &[Described] = &[
                 NUMBER,
                 "A view of a document, by its number: the cursors acted on are that view's.",
             ),
+            opt(
+                "line",
+                NUMBER,
+                "With `column`: the place to ask about, its line counted from 0.",
+            ),
+            opt(
+                "column",
+                NUMBER,
+                "With `line`: the place's column, in UTF-16 units.",
+            ),
         ],
-        result: "`{word}`: the name, or `null` where there is none.",
+        result: "`{word, start, end}`: the name, and where it starts and ends (each `{line, column}`); or `{word: null}` where there is none.",
     },
     Described {
         name: "syntax.configure",

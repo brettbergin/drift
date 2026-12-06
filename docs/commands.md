@@ -2280,16 +2280,18 @@ Finish Indexing Symbols: Does not answer until every file has been asked what it
 
 ### `symbols.word`
 
-The Name Under the Caret: The name under the main caret of a view: the word the caret is in or at the end of; or, if something is selected on one line, that.
+The Name Under the Caret: The name under the main caret of a view: the word the caret is in or at the end of; or, if something is selected on one line, that. Given a place, the word the character at that place is in, whatever the caret is on: what a pointer there is over.
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{word}`: the name, or `null` where there is none.
+- Gives: `{word, start, end}`: the name, and where it starts and ends (each `{line, column}`); or `{word: null}` where there is none.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
 | `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+| `line` | number |  | With `column`: the place to ask about, its line counted from 0. |
+| `column` | number |  | With `line`: the place's column, in UTF-16 units. |
 
 ## syntax
 
