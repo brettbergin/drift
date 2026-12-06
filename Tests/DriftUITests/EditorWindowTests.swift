@@ -53,6 +53,37 @@ struct EditorWindowTests {
         #expect(controller.updateButton.isHidden)
     }
 
+    @Test("A window says which version of drift is running, at the left of its status line, before any update")
+    func versionLabel() throws {
+        _ = NSApplication.shared
+        let controller = EditorWindowController(document: try EditorDocument.untitled(in: EngineSession()))
+        let window = try #require(controller.window)
+        #expect(controller.versionField.isHidden, "no version given, none shown")
+
+        controller.versionLabel = "v0.1.15"
+        controller.updateLabel = "New version 0.1.16 available"
+        window.layoutIfNeeded()
+        #expect(!controller.versionField.isHidden)
+        #expect(controller.versionField.stringValue == "v0.1.15")
+        // A text field keeps two points clear at each end of its text,
+        // outside where it is laid out.
+        let clear: CGFloat = 2
+        #expect(controller.versionField.frame.minX == 12 - clear, "at the left edge")
+        #expect(controller.versionField.frame.width > 0)
+        #expect(controller.updateButton.frame.minX - controller.versionField.frame.maxX == 12 - clear, "the update right after it")
+        #expect(controller.versionField.frame.maxY < controller.grid.frame.minY + 1, "below the panes")
+
+        controller.updateLabel = nil
+        window.layoutIfNeeded()
+        #expect(!controller.versionField.isHidden, "shown whether or not there is an update")
+
+        controller.versionLabel = nil
+        controller.updateLabel = "New version 0.1.16 available"
+        window.layoutIfNeeded()
+        #expect(controller.versionField.isHidden)
+        #expect(controller.updateButton.frame.minX == 12, "the update back at the edge")
+    }
+
     @Test("The status text gives way to the update button rather than run under it")
     func statusBesideTheButton() throws {
         _ = NSApplication.shared

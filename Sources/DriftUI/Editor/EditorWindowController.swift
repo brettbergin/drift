@@ -724,6 +724,28 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
+    /// Which version of drift is running, at the left of the status
+    /// line. Hidden while none is given.
+    let versionField = NSTextField(labelWithString: "")
+
+    /// What the version field says, such as "v0.1.15". Nil hides it,
+    /// and the update button takes its place at the edge.
+    public var versionLabel: String? {
+        didSet {
+            versionField.stringValue = versionLabel ?? ""
+            versionField.isHidden = versionLabel == nil
+            // The one that goes first, so that the two never hold at once.
+            let (on, off) = versionLabel == nil ? (updateAfterEdge, updateAfterVersion) : (updateAfterVersion, updateAfterEdge)
+            off?.isActive = false
+            on?.isActive = true
+        }
+    }
+
+    /// Where the update button starts: at the edge, or after the
+    /// version when there is one.
+    private var updateAfterEdge: NSLayoutConstraint?
+    private var updateAfterVersion: NSLayoutConstraint?
+
     /// Offers an update, at the left of the status line, while there is
     /// one. Hidden otherwise.
     let updateButton = NSButton(title: "", target: nil, action: nil)
@@ -778,6 +800,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// size the look draws them.
     private func layOutStatus() {
         status.font = theme.mono(11)
+        versionField.font = theme.mono(11)
         for (constraint, length) in statusRoom {
             constraint.constant = theme.scaled(length)
         }
@@ -832,6 +855,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         status.alignment = .right
         status.lineBreakMode = .byTruncatingHead
 
+        versionField.font = theme.mono(11)
+        versionField.textColor = Rice.subtext
+        versionField.isHidden = true
+        versionField.toolTip = "The version of drift that is running"
+        versionField.setContentHuggingPriority(.required, for: .horizontal)
+        versionField.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         updateButton.isBordered = false
         updateButton.isHidden = true
         updateButton.font = theme.mono(11, weight: .medium)
@@ -866,7 +896,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         pinBar.theme = theme
         markdownPreview.theme = theme
         markdownPreview.isHidden = true
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, breadcrumbBar, grid, markdownPreview, findBar, status, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, breadcrumbBar, grid, markdownPreview, findBar, status, versionField, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -886,16 +916,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         self.tabBarHeight = tabBarHeight
         let findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
         self.findBarHeight = findBarHeight
+        let updateAfterEdge = updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12)
+        let updateAfterVersion = updateButton.leadingAnchor.constraint(equalTo: versionField.trailingAnchor, constant: 12)
+        self.updateAfterEdge = updateAfterEdge
+        self.updateAfterVersion = updateAfterVersion
         // The status line's room, at the config's font size.
         let statusRoom: [(constraint: NSLayoutConstraint, length: CGFloat)] = [
             // What is above it ends a little above it.
             (sidebar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4), -4),
             (findBar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4), -4),
             (status.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -6), -6),
-            // The update button, then the pins, then the status text;
-            // the button takes no room while it is hidden, nor do the
-            // pins while there are none.
-            (updateButton.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12), 12),
+            // The version, then the update button, then the pins, then
+            // the status text; the button takes no room while it is
+            // hidden, nor do the pins while there are none. Without a
+            // version the button starts at the edge.
+            (versionField.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12), 12),
+            (updateAfterEdge, 12),
+            (updateAfterVersion, 12),
             (pinBar.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12), 12),
             (pinBar.heightAnchor.constraint(equalToConstant: 16), 16),
             (status.leadingAnchor.constraint(equalTo: pinBar.trailingAnchor, constant: 12), 12),
@@ -903,6 +940,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         ]
         self.statusRoom = statusRoom
         NSLayoutConstraint.activate(statusRoom.map(\.constraint))
+        // No version until one is given.
+        updateAfterVersion.isActive = false
         NSLayoutConstraint.activate([
             // Below the transparent title bar: the tabs, when there are
             // any to show, and then the panes.
@@ -951,6 +990,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             findBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             findBarHeight,
             updateButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            versionField.firstBaselineAnchor.constraint(equalTo: status.firstBaselineAnchor),
             pinBar.centerYAnchor.constraint(equalTo: status.centerYAnchor),
         ])
         // Under the button, in the room below the status line: it
@@ -1001,6 +1041,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             onStateChange?()
         }
         status.textColor = theme.statusText
+        versionField.textColor = theme.statusText
         // A window opened while the text is bigger starts that big.
         layOutStatus()
         // Its room changes with the window and with the pins beside it.
@@ -1088,6 +1129,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             markdownPreview.theme = newValue
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
+            versionField.textColor = newValue.statusText
             // The side, the tab bar, the breadcrumbs, and the status
             // line are as big as the look makes them.
             layOutSidebar()
