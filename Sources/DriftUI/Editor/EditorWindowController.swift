@@ -165,6 +165,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The side's edge, which drags to make whatever is down the side
     /// wider or narrower. There only while the side is.
     public let sidebarHandle = SidebarHandleView()
+    /// The row of symbols at the foot of the side, one for each thing
+    /// that can be down it. There only while the side is.
+    public let sideSwitcher = SideSwitcherView()
     /// How wide each thing down the side is, at the usual size of the
     /// side, where it was dragged or the session had it; one not here
     /// is at its usual width (`usualWidth`).
@@ -486,6 +489,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // As much wider as the look draws what is in it bigger.
         sidebarWidthNow?.constant = shows ? theme.scaled(width(of: sideMode)) : 0
         sidebarHandle.isHidden = !shows
+        sideSwitcher.isHidden = !shows
+        updateSideSwitcher()
         // The open path is marked only while its panel is shown.
         updateFlowMarks()
     }
@@ -514,6 +519,32 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let kept = CGFloat(min(max(Double(width), bounds.lowerBound), bounds.upperBound))
         sideWidths[mode] = kept == Self.usualWidth(mode) ? nil : kept
         layOutSidebar()
+    }
+
+    /// Gives the row at the foot of the side what there is to show,
+    /// and which of it is shown.
+    func updateSideSwitcher() {
+        let panels = (control?.features.panels ?? []).map { SideView.Panel(id: $0.id, title: $0.title) }
+        let chosen: SideView.Kind = switch sideMode {
+        case .files: .files
+        case .search: .search
+        case .changes: .changes
+        case .flows: .flows
+        case .feature: .feature(featurePanelShown ?? "")
+        }
+        sideSwitcher.show(SideViews.all(hasFolder: workspace != nil, panels: panels), chosen: chosen)
+    }
+
+    /// A symbol in the row at the foot of the side was pressed: what
+    /// it stands for goes down the side, as its command would put it.
+    private func pickSide(_ kind: SideView.Kind) {
+        switch kind {
+        case .files: showFiles(nil)
+        case .search: showFindInFiles(nil)
+        case .changes: showChanges(nil)
+        case .flows: showFlows(nil)
+        case let .feature(id): showFeaturePanel(id: id)
+        }
     }
 
     /// Whether there is anything to put down the side: a folder's
@@ -898,10 +929,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         flowPanel.isHidden = true
         featurePanel.theme = theme
         featurePanel.isHidden = true
+        sideSwitcher.theme = theme
+        sideSwitcher.isHidden = true
         pinBar.theme = theme
         markdownPreview.theme = theme
         markdownPreview.isHidden = true
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, tabBar, breadcrumbBar, grid, markdownPreview, findBar, status, versionField, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, sideSwitcher, tabBar, breadcrumbBar, grid, markdownPreview, findBar, status, versionField, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -928,7 +961,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // The status line's room, at the config's font size.
         let statusRoom: [(constraint: NSLayoutConstraint, length: CGFloat)] = [
             // What is above it ends a little above it.
-            (sidebar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4), -4),
+            (sideSwitcher.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4), -4),
+            (sideSwitcher.heightAnchor.constraint(equalToConstant: SideSwitcherView.height), SideSwitcherView.height),
             (findBar.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4), -4),
             (status.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -6), -6),
             // The version, then the update button, then the pins, then
@@ -956,6 +990,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             sidebar.topAnchor.constraint(equalTo: glass.safeAreaLayoutGuide.topAnchor),
             sidebar.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             sidebarWidthNow,
+            // The row of symbols under whatever is down the side.
+            sidebar.bottomAnchor.constraint(equalTo: sideSwitcher.topAnchor),
+            sideSwitcher.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            sideSwitcher.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             // The search panel, when it is wanted, exactly where the
             // tree is.
             searchPanel.topAnchor.constraint(equalTo: sidebar.topAnchor),
@@ -1058,6 +1096,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         updateButton.target = self
         updateButton.action = #selector(updatePressed(_:))
+        sideSwitcher.onPick = { [weak self] kind in self?.pickSide(kind) }
         tabBar.onSelect = { [weak self] index in
             guard let self, tabs.indices.contains(index) else { return }
             select(tabs[index])
@@ -1154,6 +1193,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             changesPanel.theme = newValue
             flowPanel.theme = newValue
             featurePanel.theme = newValue
+            sideSwitcher.theme = newValue
             flowCanvas?.theme = newValue
             pinBar.theme = newValue
             markdownPreview.theme = newValue

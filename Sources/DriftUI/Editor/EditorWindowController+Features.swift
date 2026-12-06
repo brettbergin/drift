@@ -110,6 +110,9 @@ extension EditorWindowController {
     /// else, or has gone with its program; a status item says
     /// something else.
     public func featuresChanged() {
+        // A panel came or went: the row at the foot of the side has a
+        // symbol for each.
+        updateSideSwitcher()
         if featureStatuses != featureStatusesShown {
             featureStatusesShown = featureStatuses
             refresh()
