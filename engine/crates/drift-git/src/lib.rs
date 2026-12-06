@@ -44,8 +44,8 @@ pub use diff::{Direction, FileDiff, Hunk, Line, LineKind};
 pub use lines::{Changed, ChangedKind, changed, within};
 pub use log::{Commit, GraphRow, graph, graph_from};
 pub use repo::{
-    BlameLine, Branch, ChangedFile, NewWorktree, Push, ReflogEntry, Repo, Resolve, Shown, Side,
-    Stash, Submodule, SubmoduleState, Tag, Worktree,
+    BlameLine, Branch, ChangedFile, LinesChanged, NewWorktree, Push, ReflogEntry, Repo, Resolve,
+    Shown, Side, Stash, Submodule, SubmoduleState, Tag, Worktree,
 };
 pub use run::{Error, Failure, Git, Progress, Watch};
 pub use status::{Change, Entry, Head, Status, SubmoduleChanges};

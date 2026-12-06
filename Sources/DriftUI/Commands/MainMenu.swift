@@ -256,6 +256,10 @@ public enum MainMenu {
             ShellCommand("flow.show", "Show Flows", #selector(EditorWindowController.showFlows(_:))),
             ShellCommand("flow.stop", "Stop Looking", #selector(EditorWindowController.stopLookingForFlows(_:))),
             nil,
+            ShellCommand("flow.changed", "Flows Touched by My Change", #selector(EditorWindowController.showFlowsTouchedByChange(_:))),
+            ShellCommand("flow.changed_since", "Flows Changed Since a Branch...", #selector(EditorWindowController.showFlowsChangedSinceBranch(_:))),
+            ShellCommand("flow.all", "Show All Flows", #selector(EditorWindowController.showAllFlows(_:))),
+            nil,
             // Beside F7 and F8, which go through changes and problems.
             ShellCommand("flow.next_step", "Next Step", #selector(EditorWindowController.nextFlowStep(_:)), "f9"),
             ShellCommand("flow.previous_step", "Previous Step", #selector(EditorWindowController.previousFlowStep(_:)), "shift+f9"),

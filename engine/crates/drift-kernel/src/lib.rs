@@ -175,6 +175,9 @@ pub struct Engine {
     /// files, by the folder's id: a file that has not changed is not
     /// read through again.
     flow_kept: BTreeMap<u64, flow::KeptFiles>,
+    /// What a look found in a folder as a commit has it, for the look
+    /// after it that is compared with the same commit.
+    flow_before: BTreeMap<u64, flow::BeforeKept>,
 }
 
 impl Default for Engine {
@@ -205,6 +208,7 @@ impl Engine {
             flows: BTreeMap::new(),
             last_mark: 0,
             flow_kept: BTreeMap::new(),
+            flow_before: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()

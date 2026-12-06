@@ -347,7 +347,7 @@ fn refusal(error: &Error) -> Value {
 
 impl GitWork {
     /// The git to run, looked for the first time it is wanted.
-    fn git(&mut self) -> Option<Git> {
+    pub(crate) fn git(&mut self) -> Option<Git> {
         if self.found.is_none() {
             let found = match &self.program {
                 Some(program) => Some(Git::at(program)),

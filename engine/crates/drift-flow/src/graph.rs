@@ -197,6 +197,19 @@ pub struct Path {
     pub fingerprint: String,
     /// What a person has said of it, if anything ([`Found::reviewed`]).
     pub review: Option<Review>,
+    /// How it stands against a change, if the look was compared with
+    /// what the folder was before one ([`Found::compared`]).
+    pub changed: Option<Changed>,
+}
+
+/// How a path stands against a change to the folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Changed {
+    /// Whether a step of it is on a line the change wrote.
+    pub touched: bool,
+    /// Whether it was not there before the change: no path of its
+    /// fingerprint was.
+    pub new: bool,
 }
 
 /// What was found.
@@ -209,6 +222,31 @@ pub struct Found {
 }
 
 impl Found {
+    /// Says of each path how it stands against a change: `touched`
+    /// answers whether any of lines `1` to `2` of file `0` (from 0,
+    /// both counted) changed, and `before` is the fingerprint of every
+    /// path there was before the change.
+    pub fn compared(
+        &mut self,
+        touched: impl Fn(&str, u32, u32) -> bool,
+        before: &std::collections::HashSet<String>,
+    ) {
+        for path in &mut self.paths {
+            let ends = [&path.source, &path.sink];
+            let on_a_line = ends
+                .iter()
+                .any(|end| touched(&end.file, end.at.line, end.at.end_line))
+                || path
+                    .hops
+                    .iter()
+                    .any(|hop| touched(&hop.file, hop.at.line, hop.at.end_line));
+            path.changed = Some(Changed {
+                touched: on_a_line,
+                new: !before.contains(&path.fingerprint),
+            });
+        }
+    }
+
     /// Fills in the line of every hop, asking `line` for line `1` of
     /// file `0` (counted from 0), already made fit to show.
     pub fn show(&mut self, mut line: impl FnMut(&str, u32) -> Option<String>) {
@@ -875,6 +913,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
                         sink: map.end(node, site),
                         fingerprint: String::new(),
                         review: None,
+                        changed: None,
                     };
                     path.fingerprint = fingerprint(&path);
                     found.push(path);
