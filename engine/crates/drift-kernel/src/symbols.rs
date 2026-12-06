@@ -439,12 +439,6 @@ fn default_limit() -> usize {
     50
 }
 
-#[derive(Deserialize)]
-struct DocArgs {
-    #[serde(flatten)]
-    target: Target,
-}
-
 fn listed(path: &str, symbol: &Defined) -> Value {
     json!({
         "name": symbol.name,
