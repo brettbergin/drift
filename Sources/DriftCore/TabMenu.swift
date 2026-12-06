@@ -7,10 +7,11 @@ import Foundation
 public enum TabMenu {
     /// What choosing an item does.
     public enum Action: Equatable, Sendable {
-        /// Splits the window side by side, the tab in a pane of its own
-        /// on the right.
+        /// Moves the tab, and what it shows, out of the first pane into
+        /// the split screen on its right, made for it if there is none.
         case addToSplitScreen
-        /// Closes the panes that show the tab; it stays open as a tab.
+        /// Moves the tab back into the first pane. A pane left with no
+        /// tab closes.
         case exitSplitScreen
         case moveToNewWindow
         case close
@@ -30,18 +31,18 @@ public enum TabMenu {
         }
     }
 
-    /// The menu for a tab, nil between groups. `panes` is how many
-    /// panes the window has, `showing` how many of them show the tab,
-    /// and `tabs` how many tabs the window has. A tab is in a split
-    /// screen while a pane shows it and there is another pane: it can
-    /// leave it. Otherwise it can be added, while the window can be
-    /// split further. `canMove` is whether the window lets a tab go to
-    /// a window of its own at all.
-    public static func items(panes: Int, showing: Int, tabs: Int, canMove: Bool = true) -> [Item?] {
-        let split: Item = if panes > 1, showing > 0 {
-            Item("Exit Split Screen", .exitSplitScreen)
+    /// The menu for a tab, nil between groups, on the bar of the pane
+    /// it is in. The first pane is the window's own; the others are its
+    /// split screen. A tab in the first pane can be added to the split
+    /// screen while that pane would still have a tab; one in another
+    /// pane can exit it, back to the first. `here` is how many tabs the
+    /// pane holds, and `tabs` how many the window has. `canMove` is
+    /// whether the window lets a tab go to a window of its own at all.
+    public static func items(inFirstPane: Bool, here: Int, tabs: Int, canMove: Bool = true) -> [Item?] {
+        let split = if inFirstPane {
+            Item("Add to Split Screen", .addToSplitScreen, enabled: here > 1)
         } else {
-            Item("Add to Split Screen", .addToSplitScreen, enabled: panes < PaneLayout.maximumPanes)
+            Item("Exit Split Screen", .exitSplitScreen)
         }
         return [
             split,

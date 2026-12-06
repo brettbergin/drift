@@ -27,6 +27,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// For each pane, the view it has on each document it has shown.
     /// One of them is the one it shows now.
     var paneViews: [PaneLayout.Pane: [DocumentID: EditorView]] = [:]
+    /// Which tabs each pane holds: what its own bar shows while the
+    /// window is split. Kept whole by `settlePaneTabs`.
+    var paneTabs = PaneTabs(pane: 0, tabs: [])
+    /// Each pane's own tab bar, while the window is split.
+    var paneBars: [PaneLayout.Pane: TabBarView] = [:]
     /// Called once, when the window has closed and its documents with it.
     public var onClose: ((EditorWindowController) -> Void)?
     /// Called when anything a saved session records has changed: a
@@ -1074,21 +1079,44 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refresh()
     }
 
-    /// Brings the tab bar up to date with the tabs: what each is
-    /// called, which have unsaved changes, and which one is shown. The
-    /// bar is there while there is a tab to close (see `TabBarRule`).
+    /// Brings the tab bars up to date with the tabs: what each is
+    /// called, which have unsaved changes, and which one is shown. One
+    /// pane has the window's bar, there while there is a tab to close
+    /// (see `TabBarRule`); split, each pane has a bar of its own, with
+    /// the tabs it holds, and the window's goes.
     private func reloadTabBar() {
-        let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) })
+        settlePaneTabs()
+        let split = editors.count > 1
         let current = currentTab
-        tabBar.items = zip(tabs, titles).map { tab, title in
-            TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab === current, isPreview: tab.isPreview)
-        }
-        let shows = TabBarRule.shows(
+        tabBar.items = Self.barItems(tabs, current: current.id)
+        let shows = !split && TabBarRule.shows(
             tabCount: tabs.count, onlyTabHasFile: tabs.first?.path != nil, isTransient: isTransient || isQuickEdit
         )
         if tabBar.isHidden == shows {
             tabBar.isHidden = !shows
             tabBarHeight?.constant = shows ? tabBar.barHeight : 0
+        }
+        grid.headerHeight = split ? tabBar.barHeight : 0
+        for pane in grid.arrangement.panes {
+            guard split else {
+                grid.setHeader(nil, for: pane)
+                continue
+            }
+            let bar = paneBars[pane] ?? makePaneBar(for: pane)
+            paneBars[pane] = bar
+            grid.setHeader(bar, for: pane)
+            let shown = (grid.view(for: pane) as? EditorView)?.document.id
+            bar.items = Self.barItems(tabs(in: pane), current: shown)
+        }
+        paneBars = split ? paneBars.filter { grid.arrangement.contains($0.key) } : [:]
+    }
+
+    /// What a bar shows of `tabs`, `current` being the one its pane
+    /// shows.
+    private static func barItems(_ tabs: [WindowTab], current: DocumentID?) -> [TabBarView.Item] {
+        let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) })
+        return zip(tabs, titles).map { tab, title in
+            TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab.id == current, isPreview: tab.isPreview)
         }
     }
 
@@ -1117,6 +1145,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             }
             peek?.theme = newValue
             tabBar.theme = newValue
+            for bar in paneBars.values { bar.theme = newValue }
             breadcrumbBar.theme = newValue
             fileTree.theme = newValue
             // The find bar is under the panes, and keeps its size.
@@ -1135,6 +1164,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // line are as big as the look makes them.
             layOutSidebar()
             if !tabBar.isHidden { tabBarHeight?.constant = tabBar.barHeight }
+            if !paneBars.isEmpty { grid.headerHeight = tabBar.barHeight }
             layOutBreadcrumbs()
             layOutStatus()
             // Drawn again in the new look.
@@ -1235,6 +1265,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func select(_ tab: WindowTab) {
         guard tabs.contains(where: { $0 === tab }), let pane = grid.pane(of: editor) else { return }
         closeAssist()
+        paneTabs.add(tab.id, to: pane)
         show(tab, in: pane)
         notice = nil
         refresh()
@@ -1264,9 +1295,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         step(by: -1)
     }
 
+    /// Steps round the tabs of the pane with the keyboard.
     private func step(by count: Int) {
-        guard tabs.count > 1, let current = tabs.firstIndex(where: { $0 === currentTab }) else { return }
-        select(tabs[(current + count + tabs.count) % tabs.count])
+        let here = grid.pane(of: editor).map { tabs(in: $0) } ?? tabs
+        guard here.count > 1, let current = here.firstIndex(where: { $0 === currentTab }) else { return }
+        select(here[(current + count + here.count) % here.count])
     }
 
     /// Shows `tab` in `pane`, through the view that pane had on it
@@ -1355,9 +1388,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         guard asked || mayClose(tab) else { return false }
         let heir = index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
-        for pane in grid.arrangement.panes where (grid.view(for: pane) as? EditorView)?.document.id == tab.id {
-            show(heir, in: pane)
-        }
+        letGo(of: tab, heir: heir)
         for pane in Array(paneViews.keys) {
             if let view = paneViews[pane]?.removeValue(forKey: tab.id) {
                 view.onChange = nil
@@ -1403,9 +1434,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         let task = running.removeValue(forKey: tab.id)
         let index = tabs.firstIndex { $0 === tab } ?? 0
         let heir = index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
-        for pane in grid.arrangement.panes where (grid.view(for: pane) as? EditorView)?.document.id == tab.id {
-            show(heir, in: pane)
-        }
+        letGo(of: tab, heir: heir)
         for pane in Array(paneViews.keys) {
             if let view = paneViews[pane]?.removeValue(forKey: tab.id) { discard(view) }
         }
@@ -1481,6 +1510,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return nil
         }
         paneViews[added] = [document.id: new]
+        paneTabs.add(document.id, to: added)
         adopt(new)
         updateFading()
         window?.makeFirstResponder(new)
@@ -1515,6 +1545,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         for view in (paneViews.removeValue(forKey: pane) ?? [:]).values {
             discard(view)
         }
+        paneTabs.close(pane, into: heir)
+        paneBars[pane] = nil
         if hadKeyboard { editor = next }
         updateFading()
         if hadKeyboard { window?.makeFirstResponder(next) }
@@ -1523,27 +1555,108 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     // MARK: Split screen
 
-    /// The panes that show `tab`, in reading order.
-    func panes(showing tab: WindowTab) -> [PaneLayout.Pane] {
-        grid.arrangement.panes.filter { (grid.view(for: $0) as? EditorView)?.document.id == tab.id }
+    /// The tabs `pane` holds, in the window's order.
+    func tabs(in pane: PaneLayout.Pane) -> [WindowTab] {
+        let held = Set(paneTabs.tabs(in: pane, order: tabs.map(\.id)))
+        return tabs.filter { held.contains($0.id) }
     }
 
-    /// Add to Split Screen: splits the pane with the keyboard side by
-    /// side and shows `tab` on the right, with the keyboard. Nil, with a
-    /// beep, when the window is as split as it gets.
+    /// The pane that is the window's own: the first. The others are its
+    /// split screen.
+    var firstPane: PaneLayout.Pane {
+        grid.arrangement.panes[0]
+    }
+
+    /// Makes every tab held by a pane, and each pane hold what it shows;
+    /// a tab no pane holds goes to the first.
+    private func settlePaneTabs() {
+        let panes = grid.arrangement.panes
+        for pane in panes {
+            if let shown = (grid.view(for: pane) as? EditorView)?.document.id { paneTabs.add(shown, to: pane) }
+        }
+        paneTabs.settle(order: tabs.map(\.id), panes: panes, into: panes[0])
+    }
+
+    /// `tab` goes from every pane: one that shows it shows the tab
+    /// beside it among its own instead, and one left with none closes,
+    /// while there is another; the last shows `heir`.
+    private func letGo(of tab: WindowTab, heir: WindowTab) {
+        for pane in grid.arrangement.panes {
+            guard grid.arrangement.contains(pane) else { continue }
+            let mine = paneTabs.tabs(in: pane, order: tabs.map(\.id))
+            paneTabs.remove(tab.id, from: pane)
+            guard (grid.view(for: pane) as? EditorView)?.document.id == tab.id else { continue }
+            if let next = PaneTabs.neighbor(of: tab.id, in: mine).flatMap({ id in tabs.first { $0.id == id } }) {
+                show(next, in: pane)
+            } else if editors.count > 1 {
+                close(pane: pane)
+            } else {
+                paneTabs.add(heir.id, to: pane)
+                show(heir, in: pane)
+            }
+        }
+        paneTabs.remove(tab.id)
+    }
+
+    /// Moves `tab` out of `source` into `target`, or into a new pane on
+    /// the right of `source` if `target` is nil, with the view it was
+    /// shown through there: where its caret and scroll were come with
+    /// it. `source` shows the tab beside it among its own, and closes if
+    /// it held nothing else. The tab is shown in its new pane, with the
+    /// keyboard. Nil, with a beep, if it cannot go: `source` does not
+    /// hold it, or would be left with nothing and no pane to give way to.
     @discardableResult
-    public func addToSplitScreen(_ tab: WindowTab) -> EditorView? {
-        guard tabs.contains(where: { $0 === tab }), let pane = grid.pane(of: editor),
-              let view = makeView(of: tab)
-        else { return nil }
-        guard let added = grid.split(pane, toward: .right, adding: view) else {
-            discard(view)
+    public func move(_ tab: WindowTab, from source: PaneLayout.Pane, to target: PaneLayout.Pane?) -> EditorView? {
+        settlePaneTabs()
+        guard tabs.contains(where: { $0 === tab }), paneTabs.holds(source, tab.id), target != source,
+              target.map(grid.arrangement.contains) ?? true,
+              target != nil || (paneTabs.count(in: source) > 1 && grid.arrangement.panes.count < PaneLayout.maximumPanes)
+        else {
             NSSound.beep()
             return nil
         }
+        let mine = paneTabs.tabs(in: source, order: tabs.map(\.id))
+        let shownThere = (grid.view(for: source) as? EditorView)?.document.id == tab.id
+        let moving = paneViews[source]?.removeValue(forKey: tab.id)
+        paneTabs.remove(tab.id, from: source)
+        // Held where it goes before anything settles the panes' tabs.
+        if let target { paneTabs.add(tab.id, to: target) }
+        if shownThere {
+            if let next = PaneTabs.neighbor(of: tab.id, in: mine).flatMap({ id in tabs.first { $0.id == id } }) {
+                show(next, in: source)
+            } else {
+                close(pane: source)
+            }
+        }
+        let view: EditorView
+        if let target {
+            if let moving {
+                if let kept = paneViews[target]?[tab.id], kept !== moving, kept !== grid.view(for: target) { discard(kept) }
+                paneViews[target, default: [:]][tab.id] = moving
+                if let showing = grid.view(for: target) as? EditorView, showing.document.id == tab.id, showing !== moving {
+                    grid.replace(target, with: moving)
+                    if showing === editor { editor = moving }
+                    discard(showing)
+                }
+            }
+            show(tab, in: target)
+            guard let shown = grid.view(for: target) as? EditorView else { return nil }
+            view = shown
+        } else {
+            guard let made = moving ?? makeView(of: tab),
+                  let added = grid.split(source, toward: .right, adding: made)
+            else { return nil }
+            paneViews[added] = [tab.id: made]
+            paneTabs.add(tab.id, to: added)
+            view = made
+        }
         // Choosing it was choosing it: it stays.
         tab.isPreview = false
-        paneViews[added] = [tab.id: view]
+        if view !== editor {
+            let previous = editor
+            editor = view
+            previous.needsDisplay = true
+        }
         updateFading()
         window?.makeFirstResponder(view)
         refresh()
@@ -1551,16 +1664,26 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         return view
     }
 
-    /// Exit Split Screen: closes the panes that show `tab`; it stays
-    /// open as a tab. One pane is always left, on it if every pane
-    /// showed it.
-    public func exitSplitScreen(_ tab: WindowTab) {
-        var showing = panes(showing: tab)
-        if showing.count == editors.count { showing.removeFirst() }
-        for pane in showing where editors.count > 1 {
-            close(pane: pane)
-        }
-        onStateChange?()
+    /// Add to Split Screen: `tab`, and what it shows, out of `source`
+    /// (the first pane, if not said) into the split screen: the pane on
+    /// its right, or a new one made there.
+    @discardableResult
+    public func addToSplitScreen(_ tab: WindowTab, from source: PaneLayout.Pane? = nil) -> EditorView? {
+        let source = source ?? firstPane
+        let others = grid.arrangement.panes.filter { $0 != source }
+        let target = grid.arrangement.neighbor(of: source, toward: .right) ?? others.first
+        return move(tab, from: source, to: target)
+    }
+
+    /// Exit Split Screen: `tab`, and what it shows, out of `source` (the
+    /// pane that shows it, if not said) back into the first pane. A pane
+    /// left with no tab closes.
+    @discardableResult
+    public func exitSplitScreen(_ tab: WindowTab, from source: PaneLayout.Pane? = nil) -> EditorView? {
+        settlePaneTabs()
+        let first = firstPane
+        guard let source = source ?? paneTabs.panes(holding: tab.id).first(where: { $0 != first }) else { return nil }
+        return move(tab, from: source, to: first)
     }
 
     /// Moves the keyboard to the pane across the focused pane's edge in
@@ -2334,7 +2457,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                     Session.Pane(
                         caret: pane.caret, scroll: Self.point(pane.scrollOffset),
                         tab: several ? savable.firstIndex { $0.tab.id == pane.document.id } : nil,
-                        folds: Self.folds(of: pane.document)
+                        folds: Self.folds(of: pane.document),
+                        tabs: several ? heldTabs(of: pane, among: savable.map(\.tab)) : nil
                     )
                 },
                 focus: focus
@@ -2513,6 +2637,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         layOutSidebar()
     }
 
+    /// Which of `savable` the bar over `pane` holds, by their numbers
+    /// there.
+    private func heldTabs(of pane: EditorView, among savable: [WindowTab]) -> [Int]? {
+        guard let place = grid.pane(of: pane) else { return nil }
+        return savable.indices.filter { paneTabs.holds(place, savable[$0].id) }
+    }
+
     private func place(_ pane: EditorView, caret: TextPosition, scroll: Session.Point, folds: [UInt64]? = nil) {
         // Folds first: they say which rows the scroll position counts.
         if let folds { try? pane.document.refold(folds) }
@@ -2541,6 +2672,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         for pane in panes.dropFirst() { adopt(pane) }
         paneViews = [:]
+        // The panes are numbered as the saved layout numbers them.
+        paneTabs = PaneTabs(pane: grid.arrangement.panes[0], tabs: [])
         for pane in panes {
             if let place = grid.pane(of: pane) { paneViews[place] = [pane.document.id: pane] }
         }
@@ -2548,7 +2681,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // Each pane on its own tab. A pane whose tab did not come back
         // stays on the window's own document.
         for (pane, saved) in zip(panes, split.panes) {
-            guard let tab = saved.tab.flatMap({ restored[$0] }), let place = grid.pane(of: pane) else { continue }
+            guard let place = grid.pane(of: pane) else { continue }
+            // The tabs its own bar held.
+            for tab in (saved.tabs ?? []).compactMap({ restored[$0] }) {
+                paneTabs.add(tab.id, to: place)
+            }
+            guard let tab = saved.tab.flatMap({ restored[$0] }) else { continue }
             show(tab, in: place)
         }
         // Sizes first: a scroll position only means something in a pane

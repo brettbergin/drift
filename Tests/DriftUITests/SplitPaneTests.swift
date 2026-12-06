@@ -79,8 +79,12 @@ struct SplitPaneTests {
         #expect(controller.window?.firstResponder === second)
         #expect(second.caret == TextPosition(line: 1, column: 2))
         #expect(first.caret == TextPosition(line: 1, column: 2))
-        #expect(first.frame == NSRect(x: 0, y: 0, width: 400, height: controller.grid.bounds.height))
-        #expect(second.frame == NSRect(x: 401, y: 0, width: 400, height: controller.grid.bounds.height))
+        // Each pane has its own tab bar across its top, and its text
+        // under that.
+        let bar = controller.grid.headerHeight
+        #expect(bar > 0)
+        #expect(first.frame == NSRect(x: 0, y: bar, width: 400, height: controller.grid.bounds.height - bar))
+        #expect(second.frame == NSRect(x: 401, y: bar, width: 400, height: controller.grid.bounds.height - bar))
     }
 
     @Test("Split Down puts the new pane underneath")
@@ -92,8 +96,10 @@ struct SplitPaneTests {
         try #require(controller.editors.count == 2)
         let (first, second) = (controller.editors[0], controller.editors[1])
         #expect(controller.editor === second)
-        #expect(first.frame.minY == 0)
-        #expect(second.frame.minY == first.frame.maxY + 1)
+        // Each under its own tab bar.
+        let bar = controller.grid.headerHeight
+        #expect(first.frame.minY == bar)
+        #expect(second.frame.minY == first.frame.maxY + 1 + bar)
         #expect(first.frame.width == controller.grid.bounds.width)
         #expect(second.frame.width == controller.grid.bounds.width)
     }
@@ -278,7 +284,9 @@ struct SplitPaneTests {
         let panes = controller.editors
         controller.zoomPane(nil)
         controller.window?.layoutIfNeeded()
-        #expect(panes[2].frame == controller.grid.bounds)
+        // All of it but its own tab bar.
+        let bar = controller.grid.headerHeight
+        #expect(panes[2].frame == controller.grid.bounds.divided(atDistance: bar, from: .minYEdge).remainder)
         #expect(!panes[2].isHidden)
         #expect(panes[0].isHidden && panes[1].isHidden)
         controller.zoomPane(nil)

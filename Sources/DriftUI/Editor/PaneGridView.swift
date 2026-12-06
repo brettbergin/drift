@@ -15,6 +15,14 @@ public final class PaneGridView: NSView {
     public private(set) var arrangement = PaneLayout()
     private var views: [PaneLayout.Pane: NSView]
     private var handles: [DividerHandle] = []
+    /// What sits across the top of a pane, above its view: its tab bar
+    /// while the window is split.
+    private var headers: [PaneLayout.Pane: NSView] = [:]
+
+    /// How tall a pane's header is. The view under it has the rest.
+    public var headerHeight: CGFloat = 0 {
+        didSet { if headerHeight != oldValue { needsLayout = true } }
+    }
 
     /// How rearrangements move. `.off` jumps.
     public var animation = AnimationStyle.springy
@@ -54,6 +62,22 @@ public final class PaneGridView: NSView {
         views.first { $0.value === view }?.key
     }
 
+    public func header(for pane: PaneLayout.Pane) -> NSView? {
+        headers[pane]
+    }
+
+    /// Puts `header` across the top of `pane`, in place of the one that
+    /// was there; nil takes it away.
+    public func setHeader(_ header: NSView?, for pane: PaneLayout.Pane) {
+        guard headers[pane] !== header else { return }
+        headers.removeValue(forKey: pane)?.removeFromSuperview()
+        if let header {
+            headers[pane] = header
+            addSubview(header)
+        }
+        needsLayout = true
+    }
+
     // MARK: Changing the panes
 
     /// Splits `pane` and shows `view` in the new half, which grows out of
@@ -84,6 +108,7 @@ public final class PaneGridView: NSView {
         let start = shownFrames()
         guard let heir = arrangement.close(pane) else { return nil }
         views.removeValue(forKey: pane)?.removeFromSuperview()
+        headers.removeValue(forKey: pane)?.removeFromSuperview()
         rearrange(from: start)
         return heir
     }
@@ -146,6 +171,8 @@ public final class PaneGridView: NSView {
         for (_, view) in views where !newViews.contains(where: { $0 === view }) {
             view.removeFromSuperview()
         }
+        for header in headers.values { header.removeFromSuperview() }
+        headers = [:]
         arrangement = saved
         views = Dictionary(uniqueKeysWithValues: zip(panes, newViews))
         for view in newViews where view.superview !== self {
@@ -159,7 +186,11 @@ public final class PaneGridView: NSView {
 
     /// Where each pane that is showing is now.
     private func shownFrames() -> [PaneLayout.Pane: CGRect] {
-        views.filter { !$0.value.isHidden }.mapValues(\.frame)
+        // A pane is its header and its view together.
+        views.filter { !$0.value.isHidden }.reduce(into: [:]) { frames, entry in
+            let header = headers[entry.key].map { $0.isHidden ? CGRect.null : $0.frame } ?? .null
+            frames[entry.key] = entry.value.frame.union(header)
+        }
     }
 
     /// A move in progress: where each pane started, and when.
@@ -221,17 +252,27 @@ public final class PaneGridView: NSView {
             }
         }
         for (pane, view) in views {
+            let header = headers[pane]
             guard let end = target[pane] else {
                 // Another pane is zoomed over this one.
                 view.isHidden = true
+                header?.isHidden = true
                 continue
             }
             view.isHidden = false
-            if let flight, let from = flight.from[pane] {
-                view.frame = Self.between(from, end, progress)
+            var frame = if let flight, let from = flight.from[pane] {
+                Self.between(from, end, progress)
             } else {
-                view.frame = end
+                end
             }
+            if let header {
+                // The header across the top; the pane's view under it.
+                let height = min(headerHeight, frame.height)
+                header.isHidden = false
+                header.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: height)
+                frame = CGRect(x: frame.minX, y: frame.minY + height, width: frame.width, height: frame.height - height)
+            }
+            view.frame = frame
         }
         // Dividers sit still; they are out of the way while panes move.
         placeHandles(flight == nil ? arrangement.dividers(in: bounds, gap: Self.gap) : [])
