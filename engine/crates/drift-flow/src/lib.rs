@@ -20,6 +20,7 @@
 //! data to one that does something dangerous with what it is handed,
 //! and how each step of it was worked out.
 
+mod ask;
 mod catalog;
 mod catalogs;
 mod export;
@@ -28,6 +29,7 @@ mod graph;
 mod readers;
 mod review;
 
+pub use ask::{Asked, AskedOf, ask, function_at, function_named};
 pub use catalog::{Catalog, Defined, Project, Rule, names};
 pub use catalogs::Catalogs;
 pub use export::{markdown, sarif};

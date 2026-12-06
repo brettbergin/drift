@@ -23,6 +23,11 @@
 //!   are git's (the installed one, run on the look's own thread), and
 //!   what was there before is found by looking through the files as
 //!   the commit has them, by the rules as they are now.
+//! - A look can be asked about one function instead of the rules'
+//!   ends (`ask`): what reaches it, with it as the one sink, or where
+//!   what it has goes, with it as the one source. The function is the
+//!   one a place is in, or, asked again after the file was written
+//!   in, the one of that name nearest it.
 //! - `flow.wait` is for tests.
 //!
 //! A look can be told what a language server said calls reach
@@ -44,8 +49,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use drift_flow::{
-    Bounds, Catalogs, Defined, File, Found, Kept, Known, Project, Readers, Review, Reviews, Rule,
-    Spot, Verdict, markdown, paths_with, sarif, shown,
+    Asked, Bounds, Catalogs, Defined, File, Found, Kept, Known, Project, Readers, Review, Reviews,
+    Rule, Spot, Verdict, ask, function_at, function_named, markdown, paths_with, sarif, shown,
 };
 use drift_git::{Git, LinesChanged, Repo};
 use drift_syntax::{Languages, Packs};
@@ -108,6 +113,9 @@ struct Progress {
     /// What it was compared with, if it was: the name asked for, and
     /// the commit that came to.
     since: Option<(String, String)>,
+    /// The one function it was asked about, if it was, as it is
+    /// handed over.
+    asked: Option<Value>,
     found: Found,
     problems: Vec<String>,
 }
@@ -317,6 +325,77 @@ fn compare(
     Ok(commit)
 }
 
+/// The byte of `text` that column `column` of its line `line` is at,
+/// the column counted as an editor counts it, in UTF-16. Past the
+/// line's end is its end; None past the text's.
+fn byte_at(text: &str, line: u32, column: u32) -> Option<usize> {
+    let mut start = 0;
+    for _ in 0..line {
+        start += text[start..].find('\n')? + 1;
+    }
+    let rest = &text[start..];
+    let rest = &rest[..rest.find('\n').unwrap_or(rest.len())];
+    let mut units = 0;
+    for (byte, char) in rest.char_indices() {
+        if units >= column as usize {
+            return Some(start + byte);
+        }
+        units += char.len_utf16();
+    }
+    Some(start + rest.len())
+}
+
+/// Makes the function `asked` names the one end of `files` it asks
+/// for, and says which function that is, as it is handed over; or
+/// says why not.
+fn asked_of(
+    files: &mut [File],
+    asked: &AskArgs,
+    root: &Path,
+    text_of: &dyn Fn(&str) -> Option<String>,
+) -> Result<Value, String> {
+    let path = Path::new(&asked.file)
+        .strip_prefix(root)
+        .map_or(asked.file.clone(), |from| {
+            from.to_string_lossy().into_owned()
+        });
+    let file = files
+        .iter()
+        .position(|file| file.path == path)
+        .ok_or_else(|| format!("{path} is not a file flow reads here"))?;
+    let text = text_of(&path).unwrap_or_default();
+    let named = asked
+        .name
+        .as_deref()
+        .and_then(|name| function_named(&files[file], name, asked.line));
+    let function = named
+        .or_else(|| function_at(&files[file], byte_at(&text, asked.line, asked.column)?))
+        .ok_or_else(|| {
+            format!(
+                "{path}:{}: this is in no function to ask about",
+                asked.line + 1
+            )
+        })?;
+    let line = files[file].facts.functions[function].at.line;
+    let shown = text
+        .lines()
+        .nth(line as usize)
+        .map(shown)
+        .unwrap_or_default();
+    let what = if asked.what == "goes" {
+        Asked::Goes
+    } else {
+        Asked::Reaches
+    };
+    let of = ask(files, file, function, what, &shown);
+    Ok(json!({
+        "what": asked.what,
+        "file": path,
+        "function": of.name,
+        "at": of.at,
+    }))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn look(
     root: &Path,
@@ -328,6 +407,7 @@ fn look(
     known: &[Known],
     kept: &Mutex<Kept>,
     since: Option<&Since>,
+    asked: Option<&AskArgs>,
     shared: &Shared,
 ) {
     let mut languages = Languages::new(packs);
@@ -381,8 +461,18 @@ fn look(
     }
     shared.change(|progress| progress.parsed = read.parsed);
     // What is kept stays as it is: the search has its own of each.
-    let files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
-    let mut found = paths_with(&files, bounds, known);
+    let mut files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
+    // One function for an end, if that was asked: or nothing found,
+    // if there is no such function.
+    let of = asked.map(|asked| asked_of(&mut files, asked, root, &text_of));
+    let (of, mut found) = match of {
+        Some(Err(why)) => {
+            problems.push(why);
+            (None, Found::default())
+        }
+        Some(Ok(of)) => (Some(of), paths_with(&files, bounds, known)),
+        None => (None, paths_with(&files, bounds, known)),
+    };
     // The line of each hop, from the few files the paths go through.
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     found.show(|file, line| {
@@ -412,6 +502,7 @@ fn look(
     problems.extend(languages.take_problems());
     shared.finish(|progress| {
         progress.since = compared;
+        progress.asked = of;
         progress.found = found;
         progress.problems = problems;
     });
@@ -436,6 +527,25 @@ struct StartArgs {
     /// The commit to compare the folder with, by a name git knows it
     /// by: `HEAD`, or a branch.
     since: Option<String>,
+    /// The one function to ask about, in place of the rules' sinks or
+    /// their sources.
+    ask: Option<AskArgs>,
+}
+
+/// What to ask of one function, and which.
+#[derive(Deserialize)]
+struct AskArgs {
+    /// `reaches` or `goes`.
+    what: String,
+    /// Its file, by its whole path or its path from the folder's root.
+    file: String,
+    /// A place in it, as an editor counts.
+    line: u32,
+    column: u32,
+    /// Its name, if it is known: then it is the function of that name
+    /// nearest the line, wherever the place now is.
+    #[serde(default)]
+    name: Option<String>,
 }
 
 /// A place a server named: a file, by its whole path or its path from
@@ -504,7 +614,22 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         calls,
         tests,
         since,
+        ask,
     } = parse(args)?;
+    if let Some(ask) = &ask
+        && !matches!(ask.what.as_str(), "reaches" | "goes")
+    {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "what is asked of a function is what \"reaches\" it or where it \"goes\"",
+        ));
+    }
+    if ask.is_some() && since.is_some() {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "a look that asks about one function is not compared with a commit",
+        ));
+    }
     let calls = calls.unwrap_or_default();
     if calls.len() > MOST_CALLS {
         return Err(CommandError::new(
@@ -569,6 +694,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 &known,
                 &kept,
                 since.as_ref(),
+                ask.as_ref(),
                 &running,
             );
         });
@@ -614,6 +740,7 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "tests_left_out": progress.tests_left_out,
         "paths": paths,
         "since": progress.since.as_ref().map(|(name, commit)| json!({"name": name, "commit": commit})),
+        "asked": progress.asked,
         "truncated": progress.found.truncated,
         "problems": problems,
     }))

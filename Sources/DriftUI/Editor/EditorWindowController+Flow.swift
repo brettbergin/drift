@@ -45,7 +45,7 @@ extension EditorWindowController {
         flowRefreshTimer = nil
         flowLookIsItsOwn = byItself
         do {
-            flowLook = try workspace.lookForFlows(since: flowSince)
+            flowLook = try workspace.lookForFlows(since: flowSince, ask: flowAsk)
         } catch {
             say("The folder could not be looked through: \(error)")
             return false
@@ -83,9 +83,24 @@ extension EditorWindowController {
         flowTimer = nil
         guard !flowShown else { return }
         flowShown = true
+        let before = flowFound
+        if flowAsk != nil, !progress.cancelled {
+            if let asked = progress.asked {
+                // Asked again, it is that function wherever it then is.
+                flowAsk = asked.again
+            } else {
+                // No function there to ask about: said, and what was
+                // listed stays, looked for again if anything was.
+                flowAsk = nil
+                say(progress.problems.first ?? "No function here to ask about")
+                if before != nil {
+                    lookForFlows(byItself: true, in: flowFolder)
+                    return
+                }
+            }
+        }
         flowPanel.show(progress)
         guard !progress.cancelled else { return }
-        let before = flowFound
         flowFound = progress
         flowCanvas?.graph = FlowGraph(flowPanel.list.flows.paths)
         updateFlowMarks()
@@ -102,6 +117,7 @@ extension EditorWindowController {
             // Only those the change touches are listed.
             found = FlowPanelView.summary(of: progress, onlyChanged: true)
         }
+        if let asked = progress.asked { found = asked.said(progress.paths.count) }
         // A look nobody asked for says what it found only if that is
         // not what was found before.
         let same = before?.paths.count == progress.paths.count && before?.problems == progress.problems
@@ -163,6 +179,14 @@ extension EditorWindowController {
     /// Looks through the folder for flows, and lists what is found
     /// down the side, with the keyboard in the list.
     @objc public func findFlows(_: Any?) {
+        // The rules' ends again, if one function was asked about.
+        flowAsk = nil
+        findFlowsAsAsked()
+    }
+
+    /// Looks through the folder as `findFlows` does, about whatever is
+    /// asked.
+    func findFlowsAsAsked() {
         guard workspace != nil else { return }
         showSide(.flows)
         window?.makeFirstResponder(flowPanel.list)
@@ -204,6 +228,7 @@ extension EditorWindowController {
         flowFound = nil
         flowShown = false
         flowSince = nil
+        flowAsk = nil
         flowPanel.onlyChanged = false
         flowRefresh.forget()
         flowPanel.list.flows.update([])

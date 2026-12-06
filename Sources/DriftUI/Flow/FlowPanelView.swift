@@ -425,6 +425,7 @@ public final class FlowPanelView: NSView {
             return "Looking: \(progress.read) of \(counted(progress.files, "file", "files"))"
         }
         var paths = progress.paths.isEmpty ? "No paths" : counted(progress.paths.count, "path", "paths")
+        if let asked = progress.asked { paths = asked.said(progress.paths.count) }
         if onlyChanged, let since = progress.since {
             // Since the last commit is what is not committed.
             let change = since.name == "HEAD" ? "what is not committed" : "what changed since \(since.name)"

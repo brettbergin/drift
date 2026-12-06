@@ -258,6 +258,8 @@ public enum MainMenu {
             nil,
             ShellCommand("flow.changed", "Flows Touched by My Change", #selector(EditorWindowController.showFlowsTouchedByChange(_:))),
             ShellCommand("flow.changed_since", "Flows Changed Since a Branch...", #selector(EditorWindowController.showFlowsChangedSinceBranch(_:))),
+            ShellCommand("flow.reaches_here", "What Reaches Here", #selector(EditorWindowController.showWhatReachesHere(_:))),
+            ShellCommand("flow.goes_from_here", "Where Does This Go", #selector(EditorWindowController.showWhereThisGoes(_:))),
             ShellCommand("flow.all", "Show All Flows", #selector(EditorWindowController.showAllFlows(_:))),
             nil,
             // Beside F7 and F8, which go through changes and problems.

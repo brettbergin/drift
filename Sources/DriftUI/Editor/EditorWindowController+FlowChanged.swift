@@ -50,8 +50,17 @@ extension EditorWindowController {
     }
 
     /// Lists every flow again: of what was found already, without
-    /// looking again. Looks after this are not compared.
+    /// looking again. Looks after this are not compared. After one
+    /// function was asked about, the folder is looked through again.
     @objc public func showAllFlows(_: Any?) {
+        if flowAsk != nil {
+            // What was found was about one function: every flow is
+            // looked for.
+            flowSince = nil
+            flowPanel.onlyChanged = false
+            findFlows(nil)
+            return
+        }
         guard flowSince != nil else { return }
         flowSince = nil
         flowPanel.onlyChanged = false
