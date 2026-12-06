@@ -568,7 +568,7 @@ struct UpdateModelTests {
     func whenDue() async {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let (model, transport) = model()
-        #expect(await model.checkIfDue(lastChecked: now.addingTimeInterval(-3600), now: now) == false)
+        #expect(await model.checkIfDue(lastChecked: now.addingTimeInterval(-30 * 60), now: now) == false)
         #expect(transport.requests.isEmpty)
         #expect(await model.checkIfDue(lastChecked: nil, now: now) == true)
         #expect(transport.requests.count == 1)
