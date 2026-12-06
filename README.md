@@ -139,11 +139,15 @@ data through a program.
 
 drift needs macOS 14 or later on Apple silicon.
 
-1. Download `drift-<version>.zip` from the
+1. Download `drift-<version>.dmg` from the
    [latest release](https://github.com/brettbergin/drift/releases/latest).
-2. Unzip it and move `drift.app` into `/Applications`.
-3. Open it. Releases are signed with a Developer ID and notarized, so
-   Gatekeeper opens it without a warning.
+   There is nothing to build.
+2. Open it and drag `drift.app` onto the `Applications` folder beside it.
+3. Open drift from `/Applications`. Releases are signed with a
+   Developer ID and notarized, so Gatekeeper opens it without a warning.
+
+The release also carries `drift-<version>.zip`, the same app zipped;
+it is what installed copies update from, and works as well by hand.
 
 From then on drift keeps itself current. It asks GitHub for a newer
 release when it starts and once a day, and offers it as an Update
