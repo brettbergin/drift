@@ -1,9 +1,9 @@
 import AppKit
 import DriftCore
 
-/// What flow found, drawn: a row for each path, and under the path
+/// What flow found, drawn: a row for each path, and under each path
 /// that is open a row for each of its steps. Source at the top, sink
-/// at the bottom.
+/// at the bottom. Any number of paths may be open.
 ///
 /// A path's row is two lines: what it is called, and under that how
 /// long it is and how far to trust it. A step's is three: what it is
@@ -11,7 +11,9 @@ import DriftCore
 /// has the row's whole width, since a panel is narrow and what these
 /// say is long.
 ///
-/// Clicking a row selects it. With the keyboard, the arrows move,
+/// Clicking a row selects it; clicking a path's arrow opens or closes
+/// it. A right click offers everything that can be done to the path or
+/// the step (`FlowMenu`). With the keyboard, the arrows move,
 /// Return opens or closes a path and on a step goes to it, and Escape
 /// gives the editor the keyboard. A step that is come to is shown: the
 /// editor follows.
@@ -50,6 +52,8 @@ public final class FlowListView: NSView {
     var onLeave: (() -> Void)?
     /// Something about the list changed: which path is open, say.
     var onChange: (() -> Void)?
+    /// The menu for row `index`, which a right click has selected.
+    var onMenu: ((Int) -> NSMenu?)?
 
     public init(theme: EditorTheme) {
         self.theme = theme
@@ -137,10 +141,12 @@ public final class FlowListView: NSView {
     }
 
     /// What a click at `point` does: selects the row there, and shows
-    /// its step if it is one.
+    /// its step if it is one. On a path's arrow, it opens the path or
+    /// closes it as well.
     func click(at point: CGPoint) {
         guard let row = row(at: point) else { return }
         select(row)
+        if case .path = flows.rows[row], point.x < theme.scaled(26) { toggleSelected() }
     }
 
     /// Selects row `index`, and shows its step if it is one.
@@ -179,6 +185,24 @@ public final class FlowListView: NSView {
         scrollToVisible(lineFrame(flows.selection))
     }
 
+    /// Opens path `path`, or closes it, and selects its row.
+    func toggle(path: Int) {
+        flows.toggle(path: path)
+        scrollToVisible(lineFrame(flows.selection))
+    }
+
+    /// Opens every path.
+    func openAll() {
+        flows.openAll()
+        scrollToVisible(lineFrame(flows.selection))
+    }
+
+    /// Closes every path.
+    func closeAll() {
+        flows.closeAll()
+        scrollToVisible(lineFrame(flows.selection))
+    }
+
     /// What Return does: on a path, opens or closes it; on a step,
     /// goes to it.
     func activateSelected() {
@@ -196,6 +220,22 @@ public final class FlowListView: NSView {
     }
 
     override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    /// A right click selects the row under it, and offers what can be
+    /// done to it.
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        menu(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// The menu a right click at `point` shows, having selected the row
+    /// there. Nil over no row, or a heading.
+    func menu(at point: CGPoint) -> NSMenu? {
+        guard let row = row(at: point) else { return nil }
+        if case .heading = flows.rows[row] { return nil }
+        window?.makeFirstResponder(self)
+        select(row)
+        return onMenu?(flows.selection)
+    }
 
     override public func keyDown(with event: NSEvent) {
         switch event.specialKey {
@@ -261,11 +301,11 @@ public final class FlowListView: NSView {
                 ))
             case let .path(number):
                 let path = flows.paths[number]
-                // An arrow: down for the path that is open, across for
+                // An arrow: down for a path that is open, across for
                 // one that is closed.
                 let arrow = NSBezierPath()
                 let center = CGPoint(x: 15 * scale, y: frame.minY + 12 * scale)
-                if flows.open == number {
+                if flows.opened.contains(number) {
                     arrow.move(to: CGPoint(x: center.x - 3.5 * scale, y: center.y - 2 * scale))
                     arrow.line(to: CGPoint(x: center.x + 3.5 * scale, y: center.y - 2 * scale))
                     arrow.line(to: CGPoint(x: center.x, y: center.y + 3 * scale))

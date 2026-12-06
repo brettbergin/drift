@@ -96,7 +96,8 @@ struct FlowFoldersWindowTests {
         try find(controller)
         #expect(controller.flowFound?.paths.count == 2, "the first folder's, in front with no file")
         let list = controller.flowPanel.list
-        list.select(3)
+        list.closeAll()
+        list.select(1)
         list.toggleSelected()
         try open(b.top.path + "/app.py", in: controller)
         list.select(2)

@@ -30,7 +30,8 @@ struct FlowMarksWindowTests {
         controller.findFlows(nil)
         try controller.finishLookingForFlows()
         let list = controller.flowPanel.list
-        list.select(3)
+        list.closeAll()
+        list.select(1)
         list.toggleSelected()
         #expect(list.flows.open == 1)
         #expect(list.flows.selected == .path(1))

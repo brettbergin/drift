@@ -3,8 +3,8 @@ import Testing
 @testable import DriftCore
 
 /// What flow found, as a person reads and walks it: how a path and each
-/// of its steps is said, and the list a panel shows, in which one path
-/// at a time is open with its steps under it.
+/// of its steps is said, and the list a panel shows, in which any of the
+/// paths may be open with its steps under it.
 @Suite("Flow, as a list")
 struct FlowListTests {
     private func place(_ line: UInt64, _ column: UInt64 = 4) -> Flow.Place {
@@ -121,27 +121,56 @@ struct FlowListTests {
         #expect(list.selected == .step(path: 0, step: 2), "a row that is not there selects nothing")
     }
 
-    @Test("Opening a path closes the one that was open, and the selection stays on the path")
+    @Test("Opening a path leaves the others as they were, and the selection stays on the path")
     func toggling() {
         var list = FlowList()
         list.update([through, direct])
         list.select(5)
         #expect(list.selected == .path(1))
         list.toggle()
-        #expect(list.open == 1)
-        #expect(list.rows == [.path(0), .path(1), .step(path: 1, step: 0), .step(path: 1, step: 1)])
+        #expect(list.opened == [0, 1], "the first is still open")
+        #expect(list.open == 1, "the open path the selection is in")
+        #expect(list.rows == [
+            .path(0), .step(path: 0, step: 0), .step(path: 0, step: 1), .step(path: 0, step: 2), .step(path: 0, step: 3),
+            .path(1), .step(path: 1, step: 0), .step(path: 1, step: 1),
+        ])
         #expect(list.selected == .path(1), "it is still the path that was chosen")
         list.toggle()
-        #expect(list.open == nil)
-        #expect(list.rows == [.path(0), .path(1)])
+        #expect(list.opened == [0])
+        #expect(list.open == nil, "the path the selection is in is closed")
+        #expect(list.rows == [.path(0), .step(path: 0, step: 0), .step(path: 0, step: 1), .step(path: 0, step: 2), .step(path: 0, step: 3), .path(1)])
         #expect(list.selected == .path(1))
         // A step's row has nothing to open.
         list.select(0)
-        list.toggle()
         list.move(by: 1)
         let before = list
         list.toggle()
         #expect(list == before)
+    }
+
+    @Test("A path can be opened or closed from any of its rows, and every path at once")
+    func openingEvery() {
+        var list = FlowList()
+        list.update([through, direct])
+        list.move(by: 2)
+        #expect(list.selected == .step(path: 0, step: 1))
+        // Closing the path a step is of puts the selection on its row.
+        list.toggle(path: 0)
+        #expect(list.opened.isEmpty)
+        #expect(list.selected == .path(0))
+        list.toggle(path: 1)
+        #expect(list.opened == [1])
+        #expect(list.selected == .path(1))
+        list.toggle(path: 7)
+        #expect(list.opened == [1], "there is no such path")
+        list.openAll()
+        #expect(list.opened == [0, 1])
+        #expect(list.rows.count == 2 + 4 + 2)
+        list.select(path: 1, step: 1)
+        list.closeAll()
+        #expect(list.opened.isEmpty)
+        #expect(list.rows == [.path(0), .path(1)])
+        #expect(list.selected == .path(1), "on the row of the path its step was of")
     }
 
     @Test("Walking a path goes step by step from its source to its sink, and no further")
@@ -167,6 +196,7 @@ struct FlowListTests {
         list.select(5)
         #expect(walked(-1) == [true])
         #expect(list.open == 1)
+        #expect(list.opened == [0, 1], "walking into a path leaves the others open")
         #expect(list.selected == .step(path: 1, step: 1))
         #expect(list.selectedStep?.title == "Sink: Command execution")
         // With nothing found there is nowhere to walk.
@@ -183,9 +213,11 @@ struct FlowListTests {
         list.toggle()
         list.move(by: 2)
         #expect(list.selected == .step(path: 1, step: 1))
+        #expect(list.opened == [0, 1])
         // Looked again, and the same two were found, the other way round.
         list.update([direct, through])
         #expect(list.open == 0)
+        #expect(list.opened == [0, 1], "each path open before is open still")
         #expect(list.selected == .step(path: 0, step: 1), "the same step of the same path")
         // Looked again, and that path is gone.
         list.update([through])
@@ -228,7 +260,7 @@ struct FlowListTests {
         let went5 = list.select(path: 0, step: -1)
         #expect(!went5)
         #expect(list.selected == .path(0))
-        #expect(list.open == 1)
+        #expect(list.opened == [0, 1], "going to a step opened its path, and closed none")
     }
 
     // MARK: What was said of paths
