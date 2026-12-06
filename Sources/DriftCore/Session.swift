@@ -57,12 +57,17 @@ public struct Session: Codable, Equatable, Sendable {
         /// The lines that had something folded under them in this
         /// pane; nil for none.
         public var folds: [UInt64]?
+        /// Which of the window's tabs its own tab bar held, counted
+        /// from 0. Nil from before panes had bars of their own: a pane
+        /// then holds what it shows, and the first pane the rest.
+        public var tabs: [Int]?
 
-        public init(caret: TextPosition, scroll: Point, tab: Int? = nil, folds: [UInt64]? = nil) {
+        public init(caret: TextPosition, scroll: Point, tab: Int? = nil, folds: [UInt64]? = nil, tabs: [Int]? = nil) {
             self.caret = caret
             self.scroll = scroll
             self.tab = tab
             self.folds = folds
+            self.tabs = tabs
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -70,6 +75,7 @@ public struct Session: Codable, Equatable, Sendable {
             case scroll
             case tab
             case folds
+            case tabs
         }
 
         public init(from decoder: any Decoder) throws {
@@ -79,6 +85,7 @@ public struct Session: Codable, Equatable, Sendable {
             tab = try container.decodeIfPresent(Int.self, forKey: .tab)
             // Folds that cannot be read cost the folds, not the pane.
             folds = (try? container.decodeIfPresent([UInt64].self, forKey: .folds)) ?? nil
+            tabs = (try? container.decodeIfPresent([Int].self, forKey: .tabs)) ?? nil
         }
     }
 

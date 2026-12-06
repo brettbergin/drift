@@ -159,7 +159,7 @@ struct WindowTabsTests {
         #expect(try text(controller.editor) == "Xone\n")
     }
 
-    @Test("Closing a tab shows its neighbor in every pane that showed it")
+    @Test("Closing a tab shows its neighbor among each pane's own tabs where it showed, and closes a pane left with none")
     func closingATab() throws {
         let (controller, session) = try window("one\n")
         let first = controller.editorDocument.id
@@ -169,14 +169,19 @@ struct WindowTabsTests {
         controller.open(third)
         controller.select(controller.tabs[1])
         _ = try #require(controller.split(toward: .right))
+        // The new pane holds only what it shows; then the first tab too.
+        controller.select(controller.tabs[0])
+        controller.select(controller.tabs[1])
         #expect(controller.editors.map(\.document.id) == [second.id, second.id])
         #expect(controller.close(controller.tabs[1]))
         #expect(controller.tabs.map(\.id) == [first, third.id])
-        #expect(controller.editors.map(\.document.id) == [third.id, third.id], "the tab that took its place")
-        // The last tab's neighbor is the one before it.
-        #expect(controller.close(controller.tabs[1]))
-        #expect(controller.editors.map(\.document.id) == [first, first])
-        #expect(controller.tabs.map(\.id) == [first])
+        #expect(controller.editors.map(\.document.id) == [third.id, first], "the tab beside it in each pane")
+        // A pane left with nothing closes. The first has text never
+        // saved.
+        controller.askToSave = { _ in .discard }
+        #expect(controller.close(controller.tabs[0]))
+        #expect(controller.editors.map(\.document.id) == [third.id])
+        #expect(controller.tabs.map(\.id) == [third.id])
     }
 
     @Test("A closed tab's document is closed in the engine")

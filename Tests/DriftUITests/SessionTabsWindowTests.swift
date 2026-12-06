@@ -194,6 +194,43 @@ struct SessionTabsWindowTests {
         #expect(window.editor === panes[1], "the keyboard is where it was")
     }
 
+    @Test("Each pane comes back holding the tabs its bar held; with none said, the first holds the rest")
+    func restoringHeldTabs() throws {
+        let files = try Files(["a.txt", "b.txt", "c.txt"])
+        var layout = PaneLayout()
+        layout.split(0, toward: .right)
+        func saved(held: [[Int]?]) -> Session.Window {
+            var saved = Session.Window(
+                path: files.path("a.txt"), frame: Session.Frame(x: 0, y: 0, width: 0, height: 0),
+                caret: TextPosition(line: 0, column: 0), scroll: Session.Point(x: 0, y: 0),
+                split: Session.Split(
+                    layout: layout,
+                    panes: [
+                        Session.Pane(caret: TextPosition(line: 0, column: 0), scroll: Session.Point(x: 0, y: 0), tab: 0, tabs: held[0]),
+                        Session.Pane(caret: TextPosition(line: 0, column: 0), scroll: Session.Point(x: 0, y: 0), tab: 1, tabs: held[1]),
+                    ],
+                    focus: 0
+                )
+            )
+            saved.tabs = ["a.txt", "b.txt", "c.txt"].map { Session.Tab(path: files.path($0)) }
+            return saved
+        }
+        func held(_ window: EditorWindowController) -> [[String?]] {
+            window.grid.arrangement.panes.map { window.tabs(in: $0).map(\.path) }
+        }
+
+        let session = try EngineSession()
+        let window = controller(on: try EditorDocument.open(path: files.path("a.txt"), in: session))
+        window.restore(saved(held: [[0], [1, 2]]), opening: opener(in: session))
+        window.refresh()
+        #expect(held(window) == [[files.path("a.txt")], [files.path("b.txt"), files.path("c.txt")]])
+
+        let older = controller(on: try EditorDocument.open(path: files.path("a.txt"), in: session))
+        older.restore(saved(held: [nil, nil]), opening: opener(in: session))
+        older.refresh()
+        #expect(held(older) == [[files.path("a.txt"), files.path("c.txt")], [files.path("b.txt")]])
+    }
+
     @Test("A tab that cannot be opened is left out, and a pane that showed it shows the window's own document")
     func restoringWhatIsLeft() throws {
         let files = try Files(["a.txt"])
