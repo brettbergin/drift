@@ -31,6 +31,17 @@ extension EditorWindowController {
         findFlowsAsAsked()
     }
 
+    /// Looks through the folder the flows were found in about the
+    /// function `asked` names: from the flow list's menu, whose paths
+    /// are that folder's.
+    func askAboutFlows(_ asked: Flow.Ask) {
+        guard let folder = flowFolder ?? workspace else { return }
+        flowAsk = asked
+        flowSince = nil
+        flowPanel.onlyChanged = false
+        findFlowsAsAsked(in: folder)
+    }
+
     /// Lists the paths, by calls, from the rules' sources to the
     /// function the caret is in.
     @objc public func showWhatReachesHere(_: Any?) {

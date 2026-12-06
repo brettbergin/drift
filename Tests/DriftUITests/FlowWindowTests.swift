@@ -225,9 +225,10 @@ struct FlowWindowTests {
         #expect(list.flows.selected == .path(1))
         list.activateSelected()
         #expect(list.flows.open == nil)
-        // A click on a row selects it; on a step, shows it.
+        // A click on a row selects it; on a step, shows it. The first
+        // path is still open above it.
         list.activateSelected()
-        list.click(at: CGPoint(x: 40, y: list.lineFrame(4).midY))
+        list.click(at: CGPoint(x: 40, y: list.lineFrame(6).midY))
         #expect(list.flows.selected == .step(path: 1, step: 2))
         #expect(front(controller) == "db.py")
     }
@@ -955,5 +956,71 @@ struct FlowWindowTests {
         try controller.finishLookingForFlows()
         #expect(controller.flowFound?.asked == nil)
         #expect(list.flows.paths.count == 2)
+    }
+
+    // MARK: Several open, and a row's menu
+
+    @Test("Several paths can be open at once, and a click on a path's arrow opens or closes it")
+    func severalOpen() throws {
+        let (controller, _) = try window()
+        try find(controller)
+        let list = controller.flowPanel.list
+        // The first open, its two steps, and the second.
+        list.click(at: CGPoint(x: 10, y: list.lineFrame(3).midY))
+        #expect(list.flows.opened == [0, 1], "the first stays open")
+        #expect(list.flows.rows.count == 2 + 2 + 3)
+        #expect(list.flows.selected == .path(1))
+        list.click(at: CGPoint(x: 10, y: list.lineFrame(0).midY))
+        #expect(list.flows.opened == [1])
+        #expect(list.flows.selected == .path(0))
+        list.click(at: CGPoint(x: 80, y: list.lineFrame(0).midY))
+        #expect(list.flows.opened == [1], "a click beside the arrow only selects")
+    }
+
+    @Test("A right click on a row selects it and offers what can be done to it, and each thing offered is done")
+    func rowMenu() throws {
+        let (controller, _) = try window()
+        let list = controller.flowPanel.list
+        #expect(list.menu(at: CGPoint(x: 40, y: 10)) == nil, "nothing is listed")
+        try find(controller)
+        func menu(_ row: Int) throws -> NSMenu {
+            try #require(list.menu(at: CGPoint(x: 40, y: list.lineFrame(row).midY)))
+        }
+        func choose(_ title: String, on row: Int) throws {
+            let menu = try menu(row)
+            let item = try #require(menu.item(withTitle: title), "no \(title)")
+            #expect(item.isEnabled, "\(title) can be chosen")
+            menu.performActionForItem(at: menu.index(of: item))
+        }
+        // The second path's row.
+        let second = try menu(3)
+        #expect(list.flows.selected == .path(1), "the right click selected it")
+        #expect(second.item(withTitle: "What Reaches run_query") != nil)
+        #expect(second.item(withTitle: "Where search Goes") != nil)
+        #expect(second.item(withTitle: "Clear Review")?.isEnabled == false, "nothing has been said of it")
+        #expect(second.item(withTitle: "Show Flow Graph")?.isEnabled == true)
+
+        try choose("Expand", on: 3)
+        #expect(list.flows.opened == [0, 1])
+        try choose("Go to Sink", on: 3)
+        #expect(list.flows.selected == .step(path: 1, step: 2))
+        #expect(front(controller) == "db.py")
+        #expect(caret(controller) == TextPosition(line: 1, column: 4))
+        #expect(controller.window?.firstResponder === controller.editor, "the editor has the keyboard")
+        // A step's row: the call in search.
+        try choose("Go to Step", on: 5)
+        #expect(front(controller) == "app.py")
+        #expect(caret(controller) == TextPosition(line: 7, column: 11))
+        try choose("Collapse All", on: 5)
+        #expect(list.flows.opened.isEmpty)
+        #expect(list.flows.selected == .path(1))
+        try choose("Expand All", on: 0)
+        #expect(list.flows.opened == [0, 1])
+
+        // Asking about the function the sink is in, from its path.
+        try choose("What Reaches run_query", on: 3)
+        try controller.finishLookingForFlows()
+        #expect(controller.flowFound?.asked?.function == "run_query")
+        #expect(list.flows.paths.map(\.title) == ["Flask request data to run_query"])
     }
 }

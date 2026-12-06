@@ -16,13 +16,14 @@ so far.
 The Flow menu (docs/keys.md has every command):
 
 - **Find Flows** looks through the folder and lists what it finds
-  down the side. One path is open at a time, its steps under it:
-  source at the top, sink at the bottom, each with how it was worked
-  out and its line of code. Once a folder has been looked through,
+  down the side. Any number of paths can be open at once, each with
+  its steps under it: source at the top, sink at the bottom, each
+  with how it was worked out and its line of code. Click a path's
+  arrow, or press Return or Space on it, to open or close it. Once a folder has been looked through,
   it is looked through again by itself when a file under it changes
   or is saved: a second after the last change, once for however much
-  changes together, so what is listed is as the folder is. The path
-  that is open stays open. In a window of several folders it looks
+  changes together, so what is listed is as the folder is. The paths
+  that are open stay open. In a window of several folders it looks
   through the folder of the file in front, by that folder's rules,
   and the panel names the folder; what it found stays that folder's,
   marked only in its files, whichever folder is in front later.
@@ -35,10 +36,10 @@ The Flow menu (docs/keys.md has every command):
   function the caret is in, with no rule written: the paths from the
   rules' sources to it, or from it to the rules' sinks (see "Asking
   about one function" below).
-- **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
-  path. The editor shows each step; the keyboard stays where it is.
+- **Next Step** and **Previous Step** (F9, Shift+F9) walk the path
+  the list is on, opening it if it is closed. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to
-  it. Every line of the open path is marked in every file it passes
+  it. Every line of the open path the list is on is marked in every file it passes
   through: the line is tinted across in the color of what the step
   is, with a dot in the margin, and the step the list is on is tinted
   more strongly. A file of the path opened later is marked as it
@@ -71,6 +72,15 @@ The Flow menu (docs/keys.md has every command):
   saying what was said of it.
 - **Write Out as a Report**, **Write Out as SARIF** open what was
   found as a document, to be saved wherever it is wanted.
+
+Right-click a path or a step in the list for everything that can be
+done to it: expand or collapse it, or every path; go to its source,
+its sink, or the step; show the graph; mark it reviewed, fine or
+needing a fix, or clear that; ask what reaches the function its sink
+is in, or where what the function its source is in has goes (on a
+step, the function the step is in); mark the name at a step as a
+source or a sink; copy the path as text, or a step's place; and
+write out everything found.
 
 ## What a path is
 

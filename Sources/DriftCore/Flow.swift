@@ -366,7 +366,8 @@ extension Flow.Path {
 }
 
 /// What flow found, as a list for a panel: each path a row, and under
-/// the one that is open, its steps. One row is selected.
+/// each that is open, its steps. Any number of paths may be open. One
+/// row is selected.
 ///
 /// Once anything has been said of a path, the list is in two: the new
 /// paths first, under a heading, then the reviewed ones under theirs.
@@ -407,8 +408,13 @@ public struct FlowList: Equatable, Sendable {
     /// The paths: the new ones first, then the reviewed, each in the
     /// order they were found in.
     public private(set) var paths: [Flow.Path] = []
-    /// The path whose steps are listed under it.
-    public private(set) var open: Int?
+    /// The paths whose steps are listed under them.
+    public private(set) var opened: Set<Int> = []
+    /// The path the selection is in, if it is open: the one whose
+    /// steps are marked in the editor.
+    public var open: Int? {
+        current.flatMap { opened.contains($0) ? $0 : nil }
+    }
     /// Which row is selected.
     public private(set) var selection = 0
 
@@ -431,7 +437,7 @@ public struct FlowList: Equatable, Sendable {
                 if first { rows.append(.heading(reviewed ? .reviewed : .new)) }
             }
             rows.append(.path(path))
-            guard path == open else { return rows }
+            guard opened.contains(path) else { return rows }
             return rows + paths[path].steps.indices.map { .step(path: path, step: $0) }
         }
     }
@@ -480,7 +486,7 @@ public struct FlowList: Equatable, Sendable {
     @discardableResult
     public mutating func select(path: Int, step: Int) -> Bool {
         guard paths.indices.contains(path), paths[path].steps.indices.contains(step) else { return false }
-        open = path
+        opened.insert(path)
         go(to: .step(path: path, step: step))
         return true
     }
@@ -491,7 +497,8 @@ public struct FlowList: Equatable, Sendable {
     }
 
     /// Takes in what was found. The selection stays on the path and
-    /// the step it was on, if that path is still there; otherwise the
+    /// the step it was on, if that path is still there, and each path
+    /// that was open and is still there stays open; otherwise the
     /// first path is open and selected.
     ///
     /// A path is the one it was whatever is said of it now, so a path
@@ -503,18 +510,19 @@ public struct FlowList: Equatable, Sendable {
         case let .step(path, step): (self.paths[path], step)
         case .heading, nil: nil
         }
-        let wasOpen = open.map { self.paths[$0] }
+        let wasOpen = opened.sorted().map { self.paths[$0] }
         // New first, reviewed after; each as they were found.
         self.paths = paths.filter { $0.review == nil } + paths.filter { $0.review != nil }
         let now = self.paths
         let index = { (wanted: Flow.Path) in now.firstIndex { $0.isSame(as: wanted) } }
+        let stillOpen = Set(wasOpen.compactMap(index))
         guard let was, let still = index(was.path) else {
-            open = self.paths.isEmpty ? nil : 0
+            opened = self.paths.isEmpty ? [] : stillOpen.union([0])
             selection = 0
             settle()
             return
         }
-        open = wasOpen.flatMap(index)
+        opened = stillOpen
         selection = 0
         go(to: was.step.map { .step(path: still, step: $0) } ?? .path(still))
         settle()
@@ -542,12 +550,37 @@ public struct FlowList: Equatable, Sendable {
         if rows.indices.contains(index), rows[index].isSelectable { selection = index }
     }
 
-    /// Opens the selected path, closing whichever was open; or closes
-    /// it if it is the one open. Nothing on a step's row.
+    /// Opens the selected path, or closes it if it is open; the
+    /// others stay as they are. Nothing on a step's row.
     public mutating func toggle() {
         guard case let .path(path) = selected else { return }
-        open = open == path ? nil : path
+        toggle(path: path)
+    }
+
+    /// Opens path `path`, or closes it if it is open, and selects its
+    /// row. The others stay as they are.
+    public mutating func toggle(path: Int) {
+        guard paths.indices.contains(path) else { return }
+        if opened.remove(path) == nil { opened.insert(path) }
         go(to: .path(path))
+    }
+
+    /// Opens every path. The selection stays on its row.
+    public mutating func openAll() {
+        let was = selected
+        opened = Set(paths.indices)
+        if let was { go(to: was) }
+    }
+
+    /// Closes every path. A selection on a step moves to its path's
+    /// row.
+    public mutating func closeAll() {
+        let was: Row? = switch selected {
+        case let .step(path, _): .path(path)
+        case let row: row
+        }
+        opened = []
+        if let was { go(to: was) }
     }
 
     /// Walks the path the selection is in by `delta` steps, opening it
@@ -561,7 +594,7 @@ public struct FlowList: Equatable, Sendable {
         case let .path(path):
             let last = paths[path].steps.count - 1
             guard delta != 0, last >= 0 else { return false }
-            open = path
+            opened.insert(path)
             go(to: .step(path: path, step: delta > 0 ? 0 : last))
             return true
         case let .step(path, step):

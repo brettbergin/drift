@@ -25,6 +25,7 @@ extension EditorWindowController {
             self?.updateFlowMarks()
             self?.updateFlowGraphPick()
         }
+        list.onMenu = { [weak self] row in self?.flowMenu(for: row) }
     }
 
     // MARK: Looking
@@ -185,12 +186,12 @@ extension EditorWindowController {
     }
 
     /// Looks through the folder as `findFlows` does, about whatever is
-    /// asked.
-    func findFlowsAsAsked() {
+    /// asked: `folder`, or the folder in front if none is said.
+    func findFlowsAsAsked(in folder: Workspace? = nil) {
         guard workspace != nil else { return }
         showSide(.flows)
         window?.makeFirstResponder(flowPanel.list)
-        lookForFlows()
+        lookForFlows(in: folder)
     }
 
     /// Puts what was found down the side, with the keyboard in the
@@ -258,7 +259,7 @@ extension EditorWindowController {
 
     /// Shows a step: its file, with the caret where the step is. The
     /// keyboard stays where it is unless it is to be taken.
-    private func show(_ step: Flow.Step, takingTheKeyboard: Bool) {
+    func show(_ step: Flow.Step, takingTheKeyboard: Bool) {
         go(toFile: step.file, at: step.at.start, takingTheKeyboard: takingTheKeyboard)
     }
 
