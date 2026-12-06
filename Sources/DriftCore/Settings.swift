@@ -6,8 +6,8 @@ import Foundation
 ///     [editor]
 ///     soft_wrap = true
 ///
-/// The look is not here (it comes from the Ghostty config) and neither
-/// are keys (`keys.toml`). A table for a language server
+/// The look is here too, under `[appearance]`; keys are not
+/// (`keys.toml`), nor the colors of syntax roles (`theme.toml`). A table for a language server
 /// (`[servers.<name>]`) is not one of the settings listed in `all`: it
 /// holds how to start the server and the server's own settings, which
 /// the engine reads. A mistake in the file is reported with its
@@ -43,7 +43,26 @@ public struct Settings: Equatable, Sendable {
             name: "control.require_token", summary: "whether a program must give a token before the socket listens to it", standard: "false"
         ),
         Setting(name: "git.enabled", summary: "whether drift asks git how a folder's repository stands", standard: "true"),
+        Setting(name: "updates.interval_minutes", summary: "how many minutes pass between the times drift asks for a newer release", standard: "60"),
+        Setting(name: "appearance.theme_dark", summary: "the theme drift is shown in when the Mac is in dark mode", standard: "\"Drift Dark\""),
+        Setting(name: "appearance.theme_light", summary: "the theme drift is shown in when the Mac is in light mode", standard: "\"Drift Dark\""),
+        Setting(name: "appearance.font_family", summary: "the font text is drawn in", standard: "\"JetBrainsMono NF\""),
+        Setting(name: "appearance.font_size", summary: "the size of the text, in points", standard: "14"),
+        Setting(name: "appearance.line_height", summary: "how much taller than the font's own a line is, in percent", standard: "10"),
+        Setting(name: "appearance.padding_x", summary: "the space left and right of a pane's text, in points", standard: "12"),
+        Setting(name: "appearance.padding_y", summary: "the space above and below a pane's text, in points", standard: "10"),
+        Setting(name: "appearance.background_opacity", summary: "how opaque a window's background is, from 0 to 1", standard: "0.92"),
+        Setting(name: "appearance.cursor", summary: "the cursor's shape", standard: "\"bar\""),
+        Setting(
+            name: "appearance.unfocused_pane_opacity", summary: "how opaque a pane without the keyboard is, from 0.15 to 1",
+            standard: "0.7"
+        ),
+        Setting(name: "appearance.divider_color", summary: "the color of the line between panes", standard: "\"\""),
     ]
+
+    /// How often drift may be told to ask for a release, in minutes:
+    /// from every five minutes to once a week.
+    public static let updateIntervals: ClosedRange<Int> = 5...10080
 
     /// `editor.soft_wrap`: whether a window you open wraps lines too
     /// long for its panes.
@@ -77,6 +96,53 @@ public struct Settings: Equatable, Sendable {
     /// folder's repository stands, marks what has changed, and offers
     /// what the Git menu does.
     public var usesGit = true
+
+    /// `updates.interval_minutes`: how long drift waits between the
+    /// times it asks for a newer release by itself.
+    public var updateIntervalMinutes = 60
+
+    /// `appearance.theme_dark` and `appearance.theme_light`: the theme
+    /// for each mode of the Mac, by name (Themes.swift).
+    public var themeDark = Themes.standard
+    public var themeLight = Themes.standard
+    /// `appearance.font_family`: the font, most preferred first. The
+    /// file gives one name, or a list of them.
+    public var fontFamilies = ["JetBrainsMono NF"]
+    /// `appearance.font_size`, in points.
+    public var fontSize: Double = 14
+    /// `appearance.line_height`: percent on top of the font's own.
+    public var lineHeight: Double = 10
+    /// `appearance.padding_x` and `appearance.padding_y`, in points.
+    public var paddingX = 12
+    public var paddingY = 10
+    /// `appearance.background_opacity`, from 0 to 1.
+    public var backgroundOpacity = 0.92
+    /// `appearance.cursor`.
+    public var cursor = Appearance.CursorStyle.bar
+    /// `appearance.unfocused_pane_opacity`, from 0.15 to 1.
+    public var unfocusedPaneOpacity = 0.7
+    /// `appearance.divider_color`; nil (`""`) is a line that suits the
+    /// theme.
+    public var dividerColor: RGBColor?
+
+    /// The look these settings ask for, with each theme's colors as
+    /// `themes` gives them for its name. A theme there is none of is
+    /// left out, and the look then has drift's own colors.
+    public func appearance(themes: (String) -> ThemeColors?) -> Appearance {
+        var appearance = Appearance(
+            fontFamilies: fontFamilies,
+            fontSize: fontSize,
+            cellHeightAdjustment: .percent(lineHeight),
+            backgroundOpacity: backgroundOpacity,
+            windowPadding: .init(left: paddingX, right: paddingX, top: paddingY, bottom: paddingY),
+            cursorStyle: cursor,
+            light: themes(themeLight),
+            dark: themes(themeDark)
+        )
+        appearance.unfocusedSplitOpacity = unfocusedPaneOpacity
+        appearance.splitDividerColor = dividerColor
+        return appearance
+    }
 
     /// What is wrong with the file, in the order of its lines.
     public private(set) var diagnostics: [Diagnostic] = []
@@ -138,6 +204,85 @@ public struct Settings: Equatable, Sendable {
                         line: entry.line, message: "git.enabled is true or false, without quotes"
                     ))
                 }
+            case "updates.interval_minutes":
+                if let value = Self.number(entry.value), value == value.rounded(),
+                   Self.updateIntervals.contains(Int(value)) {
+                    updateIntervalMinutes = Int(value)
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line,
+                        message: "updates.interval_minutes is a whole number from \(Self.updateIntervals.lowerBound) to \(Self.updateIntervals.upperBound)"
+                    ))
+                }
+            case "appearance.theme_dark", "appearance.theme_light":
+                if case let .string(name) = entry.value, !name.isEmpty {
+                    if entry.path == "appearance.theme_dark" { themeDark = name } else { themeLight = name }
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "\(entry.path) is a theme's name, in quotes"))
+                }
+            case "appearance.font_family":
+                switch entry.value {
+                case let .string(name):
+                    fontFamilies = name.isEmpty ? [] : [name]
+                case let .array(values) where values.allSatisfy({ if case .string = $0 { true } else { false } }):
+                    fontFamilies = values.compactMap { if case let .string(name) = $0, !name.isEmpty { name } else { nil } }
+                default:
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "appearance.font_family is a font's name in quotes, or a list of them"
+                    ))
+                }
+            case "appearance.font_size":
+                if let value = Self.number(entry.value), (FontSize.smallest...FontSize.largest).contains(value) {
+                    fontSize = value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line,
+                        message: "appearance.font_size is a number from \(Int(FontSize.smallest)) to \(Int(FontSize.largest))"
+                    ))
+                }
+            case "appearance.line_height":
+                if let value = Self.number(entry.value), (-50...300).contains(value) {
+                    lineHeight = value
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "appearance.line_height is a number from -50 to 300"))
+                }
+            case "appearance.padding_x", "appearance.padding_y":
+                if case let .integer(value) = entry.value, (0...200).contains(value) {
+                    if entry.path == "appearance.padding_x" { paddingX = Int(value) } else { paddingY = Int(value) }
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "\(entry.path) is a whole number from 0 to 200"))
+                }
+            case "appearance.background_opacity":
+                if let value = Self.number(entry.value), (0...1).contains(value) {
+                    backgroundOpacity = value
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "appearance.background_opacity is a number from 0 to 1"))
+                }
+            case "appearance.cursor":
+                if case let .string(name) = entry.value, let style = Appearance.CursorStyle(rawValue: name) {
+                    cursor = style
+                } else {
+                    let names = Appearance.CursorStyle.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+                    problems.append(Diagnostic(line: entry.line, message: "appearance.cursor is one of \(names)"))
+                }
+            case "appearance.unfocused_pane_opacity":
+                if let value = Self.number(entry.value), (0.15...1).contains(value) {
+                    unfocusedPaneOpacity = value
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "appearance.unfocused_pane_opacity is a number from 0.15 to 1"
+                    ))
+                }
+            case "appearance.divider_color":
+                if case .string("") = entry.value {
+                    dividerColor = nil
+                } else if case let .string(text) = entry.value, let color = RGBColor(hex: text) {
+                    dividerColor = color
+                } else {
+                    problems.append(Diagnostic(
+                        line: entry.line, message: "appearance.divider_color is a color in quotes, as in \"#585b70\", or \"\""
+                    ))
+                }
             case let path where path.hasPrefix("servers."):
                 // `servers.<name>.command`, or anything under
                 // `servers.<name>.settings`, which is the server's own.
@@ -158,6 +303,24 @@ public struct Settings: Equatable, Sendable {
             }
         }
         diagnostics = problems.sorted { $0.line < $1.line }
+    }
+}
+
+extension Settings {
+    /// A number of the file, whole or not.
+    fileprivate static func number(_ value: TOMLValue) -> Double? {
+        switch value {
+        case let .integer(number): Double(number)
+        case let .float(number) where number.isFinite: number
+        default: nil
+        }
+    }
+}
+
+extension Settings.Setting {
+    /// Its standard value, as a value.
+    public var standardValue: TOMLValue {
+        TOMLValue.read(standard) ?? .string(standard)
     }
 }
 

@@ -130,6 +130,7 @@ struct MainMenuTests {
             NSStringFromSelector(#selector(AppActions.increaseFontSize(_:))),
             NSStringFromSelector(#selector(AppActions.decreaseFontSize(_:))),
             NSStringFromSelector(#selector(AppActions.resetFontSize(_:))),
+            NSStringFromSelector(#selector(AppActions.showSettings(_:))),
         ]
         let answerers: [AnyClass] = [EditorWindowController.self, EditorView.self, NSApplication.self, NSWindow.self]
         for command in MainMenu.commands {

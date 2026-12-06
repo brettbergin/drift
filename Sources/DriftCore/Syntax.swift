@@ -2,7 +2,7 @@ import Foundation
 
 // Languages and colors: telling the engine where the language packs
 // are, putting a document in a language, and `theme.toml`, which gives
-// a role a color other than the one the Ghostty theme gives it.
+// a role a color other than the one the theme gives it.
 
 /// What the engine found when it was told where the packs are.
 public struct SyntaxSetup: Decodable, Equatable, Sendable {
@@ -132,7 +132,7 @@ extension EditorDocument {
 }
 
 /// What `~/.config/drift/theme.toml` says: colors for roles, over the
-/// ones the Ghostty theme gives them, and which roles are slanted.
+/// ones the theme gives them, and which roles are slanted.
 ///
 ///     [syntax]
 ///     keyword = "#ff79c6"     # a color
@@ -234,7 +234,7 @@ extension ThemeColors {
 }
 
 extension DriftConfigLocation {
-    /// The theme file: colors for roles, over the Ghostty theme's.
+    /// The theme file: colors for roles, over the theme's.
     public var theme: URL { directory.appendingPathComponent("theme.toml") }
 
     /// The theme file, read. Nil if there is none or it cannot be read

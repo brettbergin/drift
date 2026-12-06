@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite("Slanted code in a hover and in a completion's notes")
 struct TipSlantTests {
-    private let theme = EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true)
+    private let theme = EditorTheme(appearance: Appearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true)
 
     /// `def f(x): pass` in a Python fence, then a line of prose.
     private let styled = StyledText(

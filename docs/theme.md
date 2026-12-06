@@ -1,13 +1,16 @@
 # Theme
 
-drift takes its colors from your Ghostty theme: the foreground, the
-background, and the sixteen colors of the palette. Source text is
-painted by role (a keyword, a string, a comment), and each role takes
-one of those colors, so drift follows the theme through light and dark
-with nothing to set.
+drift takes its colors from the theme you pick (Settings > Appearance,
+or `appearance.theme_dark` and `appearance.theme_light` in
+[config.md](config.md), which also says how to write a theme of your
+own): the foreground, the background, and the sixteen colors of the
+palette. Source text is painted by role (a keyword, a string, a
+comment), and each role takes one of those colors, so drift follows the
+theme through light and dark with nothing to set.
 
-To give a role another color, put it in `~/.config/drift/theme.toml`,
-beside `config.toml` and `keys.toml`:
+To give a role another color, pick it in Settings > Syntax Colors, or
+put it in `~/.config/drift/theme.toml`, beside `config.toml` and
+`keys.toml`:
 
 ```toml
 [syntax]

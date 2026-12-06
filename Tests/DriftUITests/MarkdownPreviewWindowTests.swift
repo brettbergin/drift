@@ -14,7 +14,7 @@ struct MarkdownPreviewWindowTests {
     private static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    private let plain = EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true)
+    private let plain = EditorTheme(appearance: Appearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true)
 
     private func controller(_ text: String, like: String) throws -> EditorWindowController {
         _ = NSApplication.shared

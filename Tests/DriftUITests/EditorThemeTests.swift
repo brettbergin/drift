@@ -3,12 +3,12 @@ import DriftCore
 import Testing
 @testable import DriftUI
 
-/// The editor's look, built from what the Ghostty config resolved to.
+/// The editor's look, built from what the settings resolved to.
 @MainActor
-@Suite("EditorTheme from Ghostty")
+@Suite("EditorTheme from an appearance")
 struct EditorThemeTests {
     private func scheme(background: String, foreground: String) throws -> ThemeColors {
-        var colors = ThemeColors.ghosttyDefault
+        var colors = ThemeColors.plain
         colors.background = try #require(RGBColor(hex: background))
         colors.foreground = try #require(RGBColor(hex: foreground))
         colors.cursor = try #require(RGBColor(hex: "#f5e0dc"))
@@ -67,7 +67,7 @@ struct EditorThemeTests {
 
     @Test("A parameter is slanted unless theme.toml says not, and is a variable's color")
     func slantedRoles() throws {
-        var appearance = GhosttyAppearance()
+        var appearance = Appearance()
         appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         #expect(EditorTheme.standard.slanted == [.emphasis, .parameter])
         #expect(EditorTheme(appearance: appearance, dark: true).slanted == [.emphasis, .parameter])
@@ -82,7 +82,7 @@ struct EditorThemeTests {
 
     @Test("Every syntax role has its color from the scheme, with theme.toml's on top")
     func syntaxColors() throws {
-        var appearance = GhosttyAppearance()
+        var appearance = Appearance()
         let colors = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         appearance.dark = colors
         let theme = EditorTheme(appearance: appearance, dark: true)
@@ -99,7 +99,7 @@ struct EditorThemeTests {
         #expect(hex(overridden.syntax[SyntaxRole.string.number]) == hex(NSColor(colors.color(for: .string))))
     }
 
-    @Test("With no Ghostty config there is still a color for every role")
+    @Test("With no theme there is still a color for every role")
     func standardSyntaxColors() {
         let standard = EditorTheme.standard
         #expect(standard.syntax.count == SyntaxRole.allCases.count)
@@ -109,7 +109,7 @@ struct EditorThemeTests {
 
     @Test("Colors come from the scheme for the current mode")
     func colorsFollowTheMode() throws {
-        var appearance = GhosttyAppearance()
+        var appearance = Appearance()
         appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         appearance.light = try scheme(background: "#eff1f5", foreground: "#4c4f69")
 
@@ -127,7 +127,7 @@ struct EditorThemeTests {
 
     @Test("One scheme serves both modes when the other is missing")
     func oneSchemeForBoth() throws {
-        var appearance = GhosttyAppearance()
+        var appearance = Appearance()
         appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         #expect(hex(EditorTheme(appearance: appearance, dark: false).background) == "#0a0a0a")
         appearance.dark = nil
@@ -137,7 +137,7 @@ struct EditorThemeTests {
 
     @Test("With no scheme at all, drift keeps its own colors")
     func noScheme() {
-        let theme = EditorTheme(appearance: GhosttyAppearance(), dark: true)
+        let theme = EditorTheme(appearance: Appearance(), dark: true)
         #expect(hex(theme.background) == hex(EditorTheme.standard.background))
         #expect(hex(theme.text) == hex(EditorTheme.standard.text))
         #expect(hex(theme.caret) == hex(EditorTheme.standard.caret))
@@ -145,7 +145,7 @@ struct EditorThemeTests {
 
     @Test("Opacity applies to the background only")
     func opacity() throws {
-        var appearance = GhosttyAppearance(backgroundOpacity: 0.92)
+        var appearance = Appearance(backgroundOpacity: 0.92)
         appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         let theme = EditorTheme(appearance: appearance, dark: true)
         #expect(abs(theme.background.alphaComponent - 0.92) < 0.001)
@@ -159,7 +159,7 @@ struct EditorThemeTests {
 
     @Test("Font size, line height, and padding come from the config")
     func metrics() {
-        let appearance = GhosttyAppearance(
+        let appearance = Appearance(
             fontFamilies: ["Menlo"], fontSize: 17, cellHeightAdjustment: .percent(10),
             windowPadding: .init(left: 12, right: 12, top: 10, bottom: 10)
         )
@@ -170,19 +170,19 @@ struct EditorThemeTests {
         #expect(theme.lineExtra == 0)
         #expect(theme.padding == CGPoint(x: 12, y: 10))
 
-        let pixels = EditorTheme(appearance: GhosttyAppearance(cellHeightAdjustment: .pixels(4)), dark: true)
+        let pixels = EditorTheme(appearance: Appearance(cellHeightAdjustment: .pixels(4)), dark: true)
         #expect(pixels.lineSpacing == 0)
         #expect(pixels.lineExtra == 2, "Ghostty counts device pixels; at 2x that is half as many points")
     }
 
     @Test("The first installed font family wins; none installed falls back to a monospaced font")
     func fontFallback() {
-        let second = EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["No Such Font 123", "Menlo"], fontSize: 12), dark: true)
+        let second = EditorTheme(appearance: Appearance(fontFamilies: ["No Such Font 123", "Menlo"], fontSize: 12), dark: true)
         #expect(second.font.familyName == "Menlo")
-        let none = EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["No Such Font 123"], fontSize: 12), dark: true)
+        let none = EditorTheme(appearance: Appearance(fontFamilies: ["No Such Font 123"], fontSize: 12), dark: true)
         #expect(none.font.pointSize == 12)
         #expect(none.font.isFixedPitch)
-        let unset = EditorTheme(appearance: GhosttyAppearance(fontSize: 15), dark: true)
+        let unset = EditorTheme(appearance: Appearance(fontSize: 15), dark: true)
         #expect(unset.font.pointSize == 15)
         #expect(unset.font.isFixedPitch)
     }
@@ -195,7 +195,7 @@ struct EditorThemeTests {
         var colors = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         colors.selectionBackground = try #require(RGBColor(hex: "#f5e0dc"))
         colors.selectionForeground = try #require(RGBColor(hex: "#1e1e2e"))
-        var appearance = GhosttyAppearance()
+        var appearance = Appearance()
         appearance.dark = colors
         let theme = EditorTheme(appearance: appearance, dark: true)
         #expect(hex(theme.selection) == "#f5e0dc")
@@ -239,7 +239,7 @@ struct EditorThemeTests {
 
     @Test("How splits look comes from the config: the fade and the divider")
     func splitSettings() throws {
-        var appearance = GhosttyAppearance()
+        var appearance = Appearance()
         appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         appearance.unfocusedSplitOpacity = 0.85
         appearance.splitDividerColor = try #require(RGBColor(hex: "#5c5c5c"))
@@ -251,24 +251,24 @@ struct EditorThemeTests {
 
     @Test("With no divider color set, the divider is a faint line in the text color")
     func defaultDivider() throws {
-        var appearance = GhosttyAppearance()
+        var appearance = Appearance()
         appearance.dark = try scheme(background: "#0a0a0a", foreground: "#cdd6f4")
         appearance.light = try scheme(background: "#eff1f5", foreground: "#4c4f69")
         let dark = EditorTheme(appearance: appearance, dark: true)
-        #expect(dark.unfocusedOpacity == 0.7, "Ghostty's default")
+        #expect(dark.unfocusedOpacity == 0.7, "the standard")
         #expect(hex(dark.divider) == "#cdd6f4")
         #expect(dark.divider.alphaComponent < 0.5)
         #expect(hex(EditorTheme(appearance: appearance, dark: false).divider) == "#4c4f69")
         // No scheme at all: drift's own grey.
-        #expect(hex(EditorTheme(appearance: GhosttyAppearance(), dark: true).divider) == hex(EditorTheme.standard.divider))
+        #expect(hex(EditorTheme(appearance: Appearance(), dark: true).divider) == hex(EditorTheme.standard.divider))
     }
 
     @Test("The line height the view uses follows the theme")
     func viewMetrics() throws {
         let document = try EditorDocument.untitled(in: EngineSession())
-        let plain = EditorView(document: document, theme: EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true))
-        let spaced = EditorView(document: document, theme: EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14, cellHeightAdjustment: .percent(50)), dark: true))
-        let padded = EditorView(document: document, theme: EditorTheme(appearance: GhosttyAppearance(fontFamilies: ["Menlo"], fontSize: 14, cellHeightAdjustment: .pixels(8)), dark: true))
+        let plain = EditorView(document: document, theme: EditorTheme(appearance: Appearance(fontFamilies: ["Menlo"], fontSize: 14), dark: true))
+        let spaced = EditorView(document: document, theme: EditorTheme(appearance: Appearance(fontFamilies: ["Menlo"], fontSize: 14, cellHeightAdjustment: .percent(50)), dark: true))
+        let padded = EditorView(document: document, theme: EditorTheme(appearance: Appearance(fontFamilies: ["Menlo"], fontSize: 14, cellHeightAdjustment: .pixels(8)), dark: true))
         #expect(spaced.lineHeight > plain.lineHeight * 1.4)
         #expect(padded.lineHeight == plain.lineHeight + 4)
         plain.theme = spaced.theme
@@ -277,7 +277,7 @@ struct EditorThemeTests {
 
     @Test("A look at another font size is the same face at that size, and the same otherwise")
     func resized() throws {
-        let appearance = GhosttyAppearance(
+        let appearance = Appearance(
             fontFamilies: ["Menlo"], fontSize: 13, cellHeightAdjustment: .percent(10),
             windowPadding: .init(left: 12, right: 12, top: 10, bottom: 10)
         )

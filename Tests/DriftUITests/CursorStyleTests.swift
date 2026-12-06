@@ -3,13 +3,13 @@ import DriftCore
 import Testing
 @testable import DriftUI
 
-/// The shapes a cursor can have, which are Ghostty's `cursor-style`: a
+/// The shapes a cursor can have, which are `appearance.cursor`'s: a
 /// bar, a block, an underline, and a hollow block. Each test draws white
 /// text on black with a pure red cursor and counts red pixels.
 @MainActor
 @Suite("Cursor styles")
 struct CursorStyleTests {
-    private func theme(_ style: GhosttyAppearance.CursorStyle) -> EditorTheme {
+    private func theme(_ style: Appearance.CursorStyle) -> EditorTheme {
         var theme = EditorTheme.standard
         theme.background = .black
         theme.text = .white
@@ -21,7 +21,7 @@ struct CursorStyleTests {
 
     /// A view on `text` with the caret at the start. `focused` puts it in
     /// a window as the first responder.
-    private func editor(_ text: String, style: GhosttyAppearance.CursorStyle, focused: Bool = true) throws -> EditorView {
+    private func editor(_ text: String, style: Appearance.CursorStyle, focused: Bool = true) throws -> EditorView {
         let document = try EditorDocument.untitled(in: EngineSession())
         if !text.isEmpty {
             try document.insert(text)
@@ -124,17 +124,17 @@ struct CursorStyleTests {
         #expect(try coverage(view, in: NSRect(x: cell.minX, y: cell.minY, width: 1, height: cell.height)).red > 0.5)
     }
 
-    @Test("The style comes from the Ghostty config", arguments: [
-        GhosttyAppearance.CursorStyle.bar, .block, .underline, .blockHollow,
+    @Test("The style comes from the settings", arguments: [
+        Appearance.CursorStyle.bar, .block, .underline, .blockHollow,
     ])
-    func fromTheConfig(style: GhosttyAppearance.CursorStyle) {
-        let theme = EditorTheme(appearance: GhosttyAppearance(cursorStyle: style), dark: true)
+    func fromTheConfig(style: Appearance.CursorStyle) {
+        let theme = EditorTheme(appearance: Appearance(cursorStyle: style), dark: true)
         #expect(theme.cursorStyle == style)
     }
 
-    @Test("Ghostty's default is a block; drift's own look is a bar")
+    @Test("A bare appearance has a block; drift's own look is a bar")
     func defaults() {
-        #expect(EditorTheme(appearance: GhosttyAppearance(), dark: true).cursorStyle == .block)
+        #expect(EditorTheme(appearance: Appearance(), dark: true).cursorStyle == .block)
         #expect(EditorTheme.standard.cursorStyle == .bar)
     }
 

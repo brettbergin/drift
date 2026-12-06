@@ -1,38 +1,6 @@
 import CoreServices
 import Foundation
 
-/// Which folders to watch so that a change to the Ghostty configuration
-/// is noticed when it is saved.
-public enum GhosttyConfigWatch {
-    /// The folders of the entry files (whether or not they exist yet, so
-    /// that making one is noticed) and of every file that was read,
-    /// leaving out any folder inside another one listed, and the themes
-    /// Ghostty ships, which only change when Ghostty is updated.
-    ///
-    /// `files` is `GhosttyAppearance.Resolution.files`. Watching is of a
-    /// folder and everything under it, which is why a folder inside
-    /// another is left out.
-    public static func directories(for location: GhosttyConfigLocation, files: [String]) -> [URL] {
-        let candidates = location.entryFiles.map { $0.deletingLastPathComponent() }
-            + files.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
-        let bundled = location.bundledThemesDirectory?.standardizedFileURL.path
-        var kept: [URL] = []
-        for candidate in candidates.map(\.standardizedFileURL) {
-            let path = candidate.path
-            if let bundled, isInside(path, bundled) { continue }
-            if kept.contains(where: { isInside(path, $0.path) }) { continue }
-            kept.removeAll { isInside($0.path, path) }
-            kept.append(candidate)
-        }
-        return kept
-    }
-
-    /// Whether `path` is `directory` or something under it.
-    private static func isInside(_ path: String, _ directory: String) -> Bool {
-        path == directory || path.hasPrefix(directory.hasSuffix("/") ? directory : directory + "/")
-    }
-}
-
 /// Watches folders, and everything under them, and says when anything in
 /// them changed: a file written in place, replaced by a rename (how most
 /// editors save), made, or removed.

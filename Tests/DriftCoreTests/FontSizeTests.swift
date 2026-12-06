@@ -2,8 +2,8 @@ import DriftCore
 import Testing
 
 /// The size the editor's text is drawn at: Cmd+= and Cmd+- make it a
-/// point bigger and smaller, and Cmd+0 puts it back to the Ghostty
-/// config's.
+/// point bigger and smaller, and Cmd+0 puts it back to the
+/// settings'.
 @Suite("Font size")
 struct FontSizeTests {
     @Test("Until the keys are used, the size is the config's, and follows it")

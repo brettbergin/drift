@@ -3,19 +3,19 @@ import DriftCore
 
 /// The font and colors of an editor.
 ///
-/// `standard` is ghostgrid's look (JetBrainsMono, Catppuccin Mocha on
-/// near-black at Ghostty's opacity), hard-coded. The Ghostty config reader
-/// replaces it with whatever your terminal is set to.
+/// `standard` is the look with nothing said (JetBrainsMono, Catppuccin
+/// Mocha on near-black), hard-coded. The settings' own look
+/// (`look(settings:)`) takes its place.
 @MainActor
 public struct EditorTheme {
     public var font: NSFont
-    /// Extra line height as a fraction of the font's own (Ghostty's
-    /// adjust-cell-height).
+    /// Extra line height as a fraction of the font's own (the settings'
+    /// `appearance.line_height`).
     public var lineSpacing: CGFloat
     /// Extra line height in points, on top of `lineSpacing`.
     public var lineExtra: CGFloat = 0
-    /// Space between the view's edge and its content (Ghostty's
-    /// window-padding-x and -y).
+    /// Space between the view's edge and its content (`appearance.padding_x`
+    /// and `padding_y`).
     public var padding: CGPoint
     public var background: NSColor
     public var text: NSColor
@@ -26,10 +26,10 @@ public struct EditorTheme {
     /// The color selected text is redrawn in; nil leaves it as it is.
     public var selectionText: NSColor?
     public var caret: NSColor
-    /// The cursor's shape (Ghostty's cursor-style).
-    public var cursorStyle = GhosttyAppearance.CursorStyle.bar
+    /// The cursor's shape (`appearance.cursor`).
+    public var cursorStyle = Appearance.CursorStyle.bar
     /// How much bigger than their usual size the side of a window and
-    /// its tabs are drawn: 1 at the font size the Ghostty config gives,
+    /// its tabs are drawn: 1 at the font size the settings give,
     /// and as much bigger or smaller as View > Increase and Decrease
     /// Font Size make the text.
     public var scale: CGFloat = 1
@@ -76,7 +76,7 @@ public struct EditorTheme {
         NSColor(srgbRed: 0.40, green: 0.65, blue: 0.96, alpha: 1),
         NSColor(white: 0.62, alpha: 1),
     ]
-    /// The pin colors when the Ghostty theme gives none.
+    /// The pin colors when the theme gives none.
     public static let standardPins: [NSColor] = [
         NSColor(srgbRed: 0.35, green: 0.78, blue: 0.98, alpha: 0.38),
         NSColor(srgbRed: 0.96, green: 0.45, blue: 0.80, alpha: 0.38),
@@ -95,19 +95,18 @@ public struct EditorTheme {
     public var slanted: Set<SyntaxRole> = Set(SyntaxRole.allCases.filter(\.isItalic))
     /// The sixteen colors a program printing in color asks for by
     /// number (the theme's palette): what a task's output is drawn in.
-    public var ansi: [DriftCore.RGBColor] = ThemeColors.ghosttyDefault.palette
+    public var ansi: [DriftCore.RGBColor] = ThemeColors.plain.palette
     /// The status line under the editor.
     public var statusText: NSColor = Rice.subtext
-    /// The line between the panes of a split window (Ghostty's
-    /// split-divider-color).
+    /// The line between the panes of a split window (`appearance.divider_color`).
     public var divider: NSColor = NSColor(white: 0.36, alpha: 1)
     /// How opaque a pane without the keyboard is in a split window, from
-    /// 0.15 to 1 for not faded at all (Ghostty's unfocused-split-opacity).
+    /// 0.15 to 1 for not faded at all (`appearance.unfocused_pane_opacity`).
     public var unfocusedOpacity: CGFloat = 0.7
 
     public static let standard = EditorTheme.standard(overrides: ThemeOverrides())
 
-    /// The look with no Ghostty config, with what theme.toml says on
+    /// The look with nothing said, with what theme.toml says on
     /// top of its syntax colors.
     public static func standard(overrides: ThemeOverrides) -> EditorTheme {
         var theme = EditorTheme(
@@ -123,9 +122,9 @@ public struct EditorTheme {
             caret: Rice.focus,
             marked: Rice.subtext
         )
-        // Ghostty's own sixteen colors, around this look's text and
+        // A plain scheme's sixteen colors, around this look's text and
         // background.
-        var colors = ThemeColors.ghosttyDefault
+        var colors = ThemeColors.plain
         colors.foreground = RGBColor(red: 0xCD, green: 0xD6, blue: 0xF4)
         colors.background = RGBColor(red: 0x0A, green: 0x0A, blue: 0x0A)
         theme.syntax = syntaxColors(colors, overrides: overrides, text: theme.text)
@@ -170,7 +169,7 @@ extension NSColor {
 }
 
 extension EditorTheme {
-    /// The editor's look for what the Ghostty config resolved to, in dark
+    /// The editor's look for what the settings ask for, in dark
     /// or light mode.
     ///
     /// Font, line height, padding, and the cursor's shape always come
@@ -178,7 +177,7 @@ extension EditorTheme {
     /// come from the scheme for the mode, or from the other mode's scheme
     /// if that is the only one; with no scheme at all drift keeps its own
     /// colors.
-    public init(appearance: GhosttyAppearance, dark: Bool, overrides: ThemeOverrides = ThemeOverrides()) {
+    public init(appearance: Appearance, dark: Bool, overrides: ThemeOverrides = ThemeOverrides()) {
         self = .standard(overrides: overrides)
         font = Self.font(families: appearance.fontFamilies, size: CGFloat(appearance.fontSize))
         switch appearance.cellHeightAdjustment {
@@ -186,7 +185,7 @@ extension EditorTheme {
             lineSpacing = CGFloat(percent) / 100
             lineExtra = 0
         case let .pixels(pixels):
-            // Ghostty counts device pixels; a Retina point is two.
+            // Device pixels; a Retina point is two.
             lineSpacing = 0
             lineExtra = CGFloat(pixels) / 2
         }
@@ -203,8 +202,8 @@ extension EditorTheme {
         lineNumber = NSColor(scheme.color(for: .overlay))
         currentLineNumber = NSColor(scheme.color(for: .text))
         currentLine = text.withAlphaComponent(0.05)
-        // Ghostty draws selected text in selection-foreground on
-        // selection-background, and themes rely on the pair.
+        // Selected text is drawn in the theme's selection foreground
+        // on its selection background: themes rely on the pair.
         selection = NSColor(scheme.selectionBackground)
         selectionText = NSColor(scheme.selectionForeground)
         caret = NSColor(scheme.cursor)
@@ -226,8 +225,8 @@ extension EditorTheme {
         }
         statusText = NSColor(scheme.color(for: .subtext))
         syntax = Self.syntaxColors(scheme, overrides: overrides, text: text)
-        // Ghostty picks a divider to suit the background when none is
-        // set; a faint line in the text color suits any background.
+        // With no divider color set, a faint line in the text color
+        // suits any background.
         if appearance.splitDividerColor == nil { divider = text.withAlphaComponent(0.2) }
     }
 
@@ -273,56 +272,21 @@ extension EditorTheme {
     }
 }
 
-/// What reading the Ghostty config came to.
-@MainActor
-public struct GhosttyLook {
-    public let theme: EditorTheme
-    /// What the config resolved to, to tell one reading from the next;
-    /// nil when there is no Ghostty config.
-    public let appearance: GhosttyAppearance?
-    /// Whether the theme is for dark mode.
-    public let dark: Bool
-    /// The folders to watch for the config changing.
-    public let watch: [URL]
-}
-
 extension EditorTheme {
-    /// The look your Ghostty config asks for, read now, for the mode the
-    /// app is showing, and the folders to watch for it changing. Without
-    /// a Ghostty config the look is `standard`.
+    /// The look `settings` ask for (the `[appearance]` table of
+    /// config.toml), read now, for the mode the app is showing: the
+    /// theme named for that mode, from drift's own and the ones in
+    /// `location`'s themes folder.
     ///
-    /// Anything in the config drift could not use is reported
-    /// (`DriftLog`), once per load, and otherwise ignored.
-    ///
-    /// `overrides` is what drift's own theme.toml says, which goes on
-    /// top of the Ghostty theme's colors, or of the standard look's.
-    public static func loadGhosttyConfig(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        overrides: ThemeOverrides = ThemeOverrides()
-    ) -> GhosttyLook {
+    /// `overrides` is what theme.toml says, which goes on top of the
+    /// theme's colors. A theme there is none of is said (`DriftLog`),
+    /// and the look then has drift's own colors.
+    public static func look(
+        settings: Settings, location: DriftConfigLocation?, overrides: ThemeOverrides = ThemeOverrides()
+    ) -> (theme: EditorTheme, appearance: Appearance, dark: Bool) {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let location = GhosttyConfigLocation.locate(environment: environment, homeDirectory: homeDirectory)
-        guard !location.entryFiles.isEmpty else {
-            return GhosttyLook(theme: .standard(overrides: overrides), appearance: nil, dark: dark, watch: [])
-        }
-        let resolution = GhosttyAppearance.load(from: location)
-        for diagnostic in resolution.diagnostics {
-            DriftLog.problem("Ghostty config: \(diagnostic.description)", category: "ghostty")
-        }
-        return GhosttyLook(
-            theme: EditorTheme(appearance: resolution.appearance, dark: dark, overrides: overrides),
-            appearance: resolution.appearance,
-            dark: dark,
-            watch: GhosttyConfigWatch.directories(for: location, files: resolution.files)
-        )
-    }
-
-    /// The look your Ghostty config asks for; see `loadGhosttyConfig`.
-    public static func fromGhosttyConfig(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
-    ) -> EditorTheme {
-        loadGhosttyConfig(environment: environment, homeDirectory: homeDirectory).theme
+        let themes = Themes.all(in: location)
+        let appearance = settings.appearance { name in themes.first { $0.name == name }?.colors }
+        return (EditorTheme(appearance: appearance, dark: dark, overrides: overrides), appearance, dark)
     }
 }
