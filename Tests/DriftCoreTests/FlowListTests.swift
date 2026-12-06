@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import DriftCore
 
@@ -312,5 +313,28 @@ struct FlowListTests {
         let paths = [changed(through, touched: false, new: false), changed(direct, touched: true, new: false)]
         #expect(Flow.touchedByChange(paths).map(\.title) == [direct.title])
         #expect(Flow.touchedByChange([through, direct]).isEmpty, "paths not compared are not known to be touched")
+    }
+
+    // MARK: Asked of one function
+
+    @Test("A look asked about one function says what was asked, and can be asked again by the function's name")
+    func askedOfOneFunction() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let asked = try decoder.decode(
+            Flow.Asked.self,
+            from: Data(#"{"what":"reaches","file":"store/db.py","function":"run_query","at":{"line":3,"column":4,"end_line":3,"end_column":13}}"#.utf8)
+        )
+        #expect(asked.said(2) == "What reaches run_query: 2 paths")
+        #expect(asked.said(1) == "What reaches run_query: 1 path")
+        #expect(asked.said(0) == "What reaches run_query: no paths")
+        var goes = asked
+        goes.what = .goes
+        #expect(goes.said(3) == "Where run_query goes: 3 paths")
+        goes.function = ""
+        #expect(goes.said(0) == "Where this function goes: no paths")
+        // Asked again, it is the function of that name nearest where it was.
+        #expect(asked.again == Flow.Ask(what: .reaches, file: "store/db.py", line: 3, column: 4, name: "run_query"))
+        #expect(goes.again == Flow.Ask(what: .goes, file: "store/db.py", line: 3, column: 4, name: nil), "one with no name is asked by its place")
     }
 }

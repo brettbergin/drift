@@ -248,6 +248,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// branch), while only the flows a change touches are listed. Nil
     /// while every flow is.
     var flowSince: String?
+    /// The one function looks are asked about (What Reaches Here,
+    /// Where Does This Go). Nil while they are about the rules' ends.
+    var flowAsk: Flow.Ask?
     /// What the open path was last marked from (`updateFlowMarks`).
     var flowMarksState: FlowMarksState?
     /// For each document of the window, what the engine keeps of the
@@ -1630,7 +1633,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             // A change is what git says one is.
             return workspace != nil && usesGit
         case #selector(showAllFlows(_:)):
-            return flowSince != nil
+            return flowSince != nil || flowAsk != nil
+        case #selector(showWhatReachesHere(_:)), #selector(showWhereThisGoes(_:)):
+            // A function of a file of the folder is asked about.
+            return workspace != nil && flowAskFile != nil
         case #selector(reviewFlowAsFine(_:)), #selector(reviewFlowAsNeedingFix(_:)):
             // Something is said of the path the list is on.
             return currentFlowPath?.fingerprint != nil

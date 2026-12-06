@@ -684,7 +684,7 @@ Flows Found So Far: How a look is getting on; and, once it is done, what it foun
 
 - Access: `read`
 - Changes: nothing
-- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), whether they were `truncated`, and `problems`.
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), the one function it was asked about (`asked`, `{what, file, function, at}` or null), whether they were `truncated`, and `problems`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -731,6 +731,12 @@ Look for Flows in a Folder: Sets a look through a folder going. Whatever look th
 | `calls.to.column` | number | yes | The column. |
 | `tests` | boolean |  | Whether the files each language's pack calls tests are looked through. Left out, as the folder's own `.drift/flow.toml` says (`tests = true`), and if it says nothing, they are not. |
 | `since` | string |  | A commit to compare the folder with, by a name git knows it by: `HEAD` for what is not committed, or a branch, which is compared from where the checkout left it. Each path then says whether a step of it is on a line written since (`changed.touched`) and whether no path of its fingerprint was there at that commit (`changed.new`). |
+| `ask` | object |  | One function to ask about in place of the rules' ends. What reaches it: it is the one sink, and every source is as the rules have it. Where what it has goes: it is the one source. Not with `since`. |
+| `ask.what` | string | yes | `reaches` for what reaches the function, `goes` for where what it has goes. |
+| `ask.file` | string | yes | Its file, by its whole path or its path from the folder's root. |
+| `ask.line` | number | yes | A line in it, from 0. |
+| `ask.column` | number | yes | A column of that line, as an editor counts, from 0. The function is the innermost one the place is in. |
+| `ask.name` | string |  | Its name, if it is known: then it is the function of that name nearest the line, wherever the place now is. For asking again after the file was written in. |
 
 ### `flow.wait`
 

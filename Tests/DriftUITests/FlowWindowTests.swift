@@ -906,4 +906,54 @@ struct FlowWindowTests {
         #expect(controller.flowSince == nil)
         #expect(controller.flowPanel.summaryLabel.stringValue.hasPrefix("2 paths"))
     }
+
+    @Test("What Reaches Here and Where Does This Go ask about the function the caret is in, and Show All Flows lists every flow again")
+    func askedAtTheCaret() throws {
+        let (controller, folder) = try window()
+        let list = controller.flowPanel.list
+        // The caret in search: where what it has goes.
+        controller.openFile("app.py")
+        _ = try controller.editorDocument.setCursor(TextPosition(line: 6, column: 4))
+        controller.showWhereThisGoes(nil)
+        try controller.finishLookingForFlows()
+        #expect(controller.flowFound?.asked?.function == "search")
+        #expect(list.flows.paths.map(\.title) == ["search to SQL execution"], "not ping's eval")
+        #expect(controller.flowPanel.summaryLabel.stringValue.hasPrefix("Where search goes: 1 path"))
+
+        // The caret in run_query: what reaches it.
+        controller.openFile("store/db.py")
+        _ = try controller.editorDocument.setCursor(TextPosition(line: 1, column: 6))
+        controller.showWhatReachesHere(nil)
+        try controller.finishLookingForFlows()
+        #expect(list.flows.paths.map(\.title) == ["Flask request data to run_query"])
+        #expect(controller.flowPanel.summaryLabel.stringValue.hasPrefix("What reaches run_query: 1 path"))
+
+        // Lines written above it: looked through again, the same
+        // function is asked about, where it now is.
+        try folder.write("store/db.py", "import os\n\n\n" + Self.db)
+        controller.lookAgainForFlows()
+        try controller.finishLookingForFlows()
+        #expect(controller.flowFound?.asked?.function == "run_query")
+        #expect(controller.flowFound?.asked?.at.line == 3)
+        #expect(list.flows.paths.count == 1)
+
+        // Every flow again.
+        controller.showAllFlows(nil)
+        try controller.finishLookingForFlows()
+        #expect(controller.flowAsk == nil)
+        #expect(controller.flowFound?.asked == nil)
+        #expect(list.flows.paths.count == 2)
+
+        // Where there is no function, nothing is asked and what is listed stays.
+        controller.openFile("app.py")
+        _ = try controller.editorDocument.setCursor(TextPosition(line: 0, column: 0))
+        controller.showWhatReachesHere(nil)
+        try controller.finishLookingForFlows()
+        #expect(controller.flowAsk == nil)
+        #expect(list.flows.paths.count == 2, "what was listed stays")
+        // And is looked for again, by the rules.
+        try controller.finishLookingForFlows()
+        #expect(controller.flowFound?.asked == nil)
+        #expect(list.flows.paths.count == 2)
+    }
 }

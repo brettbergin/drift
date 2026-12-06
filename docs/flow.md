@@ -31,6 +31,10 @@ The Flow menu (docs/keys.md has every command):
   **Flows Changed Since a Branch...** compares with where the
   checkout left a branch; **Show All Flows** lists everything again
   (see "Against a change" below).
+- **What Reaches Here** and **Where Does This Go** ask about the
+  function the caret is in, with no rule written: the paths from the
+  rules' sources to it, or from it to the rules' sinks (see "Asking
+  about one function" below).
 - **Next Step** and **Previous Step** (F9, Shift+F9) walk the open
   path. The editor shows each step; the keyboard stays where it is.
   In the list the arrows do the same, and Return on a step goes to
@@ -202,6 +206,38 @@ new; and staging or committing changes no file, so what is listed is
 as of the last look. A folder in no repository, or a name git does not
 know, is said as a problem of the look, and every path is listed.
 
+## Asking about one function
+
+A look can be about one function in place of the rules' ends
+(`flow.start`'s `ask`), with nothing written in any `flow.toml`:
+
+- `"what": "reaches"`: the function is the one sink, and the sources
+  are the rules'. All of the function is the place, so a source
+  written in it counts, and so does a path that comes back up to it
+  from a function it calls.
+- `"what": "goes"`: the function is the one source, from its first
+  byte, and the sinks are the rules'. What it has goes down its calls,
+  into the functions written inside it, and back to its callers, as
+  from any source.
+
+The function is the innermost one the `file`, `line`, and `column`
+given are in. Given a `name` as well, it is the function of that name
+nearest the line: a window asks that way when it looks again by
+itself, so that lines written above the function do not lose it. What
+was asked comes back with the paths (`asked`: `{what, file, function,
+at}`), and the function's end of each path has its name for a rule and
+`here` for a kind.
+
+The paths are paths like any others: listed, walked, drawn, and
+written out the same way, and by calls and not by values like any
+others. "Reaches" says a chain of calls joins the two, not that
+anything arrives. A place in no function, or a file flow does not
+read, is said as a problem of the look, and no path is found. A look
+that asks is not compared with a commit: `ask` with `since` is
+refused. What is said of such a path (**Mark Path Reviewed**) is kept
+by its fingerprint like any other, and a look by the rules will not
+find a path of that fingerprint.
+
 ## Tests are left out
 
 A look reads a folder's program, not its tests. A file its language's
@@ -357,8 +393,8 @@ with the line that ties it there.
 
 | Command        | Arguments                                         | Answer |
 |----------------|---------------------------------------------------|--------|
-| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls`, `tests`, `since` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
-| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, tests_left_out, paths, since, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `tests_left_out` how many test files were not read |
+| `flow.start`   | `workspace`, and any of `depth`, `returns`, `each`, `limit`, `calls`, `tests`, `since`, `ask` | `{flow, listing}`: a number for the look, and whether the folder was still being listed |
+| `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, tests_left_out, paths, since, asked, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `tests_left_out` how many test files were not read |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
 | `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |

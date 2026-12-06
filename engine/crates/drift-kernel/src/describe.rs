@@ -145,6 +145,29 @@ const MARK: &[Param] = &[
 ];
 
 /// What a language server said a call reaches, as `flow.start` takes it.
+const ASK: &[Param] = &[
+    req(
+        "what",
+        STRING,
+        "`reaches` for what reaches the function, `goes` for where what it has goes.",
+    ),
+    req(
+        "file",
+        STRING,
+        "Its file, by its whole path or its path from the folder's root.",
+    ),
+    req("line", NUMBER, "A line in it, from 0."),
+    req(
+        "column",
+        NUMBER,
+        "A column of that line, as an editor counts, from 0. The function is the innermost one the place is in.",
+    ),
+    opt(
+        "name",
+        STRING,
+        "Its name, if it is known: then it is the function of that name nearest the line, wherever the place now is. For asking again after the file was written in.",
+    ),
+];
 const CALL: &[Param] = &[
     req("path", STRING, "The file the call is in, by its whole path or its path from the folder's root."),
     req("line", NUMBER, "The line of the call, from 0."),
@@ -1353,7 +1376,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The look, by the number `flow.start` gave it.",
         )],
-        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), whether they were `truncated`, and `problems`.",
+        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), the one function it was asked about (`asked`, `{what, file, function, at}` or null), whether they were `truncated`, and `problems`.",
     },
     Described {
         name: "flow.review",
@@ -1420,6 +1443,12 @@ const ALL: &[Described] = &[
                 STRING,
                 "A commit to compare the folder with, by a name git knows it by: `HEAD` for what is not committed, or a branch, which is compared from where the checkout left it. Each path then says whether a step of it is on a line written since (`changed.touched`) and whether no path of its fingerprint was there at that commit (`changed.new`).",
             ),
+            opt(
+                "ask",
+                OBJECT,
+                "One function to ask about in place of the rules' ends. What reaches it: it is the one sink, and every source is as the rules have it. Where what it has goes: it is the one source. Not with `since`.",
+            )
+            .fields(ASK),
         ],
         result: "`{flow, listing}`: the look's number, and whether the folder was still being listed.",
     },

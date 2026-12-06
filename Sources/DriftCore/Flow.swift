@@ -125,6 +125,66 @@ public enum Flow {
         }
     }
 
+    /// What to ask of one function in place of the rules' ends: what
+    /// reaches it, or where what it has goes.
+    public struct Ask: Encodable, Equatable, Sendable {
+        public enum What: String, Codable, Sendable {
+            /// What reaches it: it is the one sink.
+            case reaches
+            /// Where what it has goes: it is the one source.
+            case goes
+        }
+
+        public var what: What
+        /// Its file, from the folder's root.
+        public var file: String
+        /// A place in it: the function is the innermost one this is in.
+        public var line: UInt64
+        public var column: UInt64
+        /// Its name, if it is known: then it is the function of that
+        /// name nearest the line, wherever the place now is.
+        public var name: String?
+
+        public init(what: What, file: String, line: UInt64, column: UInt64, name: String? = nil) {
+            self.what = what
+            self.file = file
+            self.line = line
+            self.column = column
+            self.name = name
+        }
+    }
+
+    /// The one function a look was asked about.
+    public struct Asked: Decodable, Equatable, Sendable {
+        public var what: Ask.What
+        public var file: String
+        /// Its name. Empty if it has none.
+        public var function: String
+        /// Where its name is.
+        public var at: Place
+
+        /// What was asked, and how many paths answer it: "What reaches
+        /// run_query: 2 paths". By calls, as every path is.
+        public func said(_ paths: Int) -> String {
+            let name = function.isEmpty ? "this function" : function
+            let count = switch paths {
+            case 0: "no paths"
+            case 1: "1 path"
+            default: "\(paths) paths"
+            }
+            return switch what {
+            case .reaches: "What reaches \(name): \(count)"
+            case .goes: "Where \(name) goes: \(count)"
+            }
+        }
+
+        /// The same asked again: of the function of its name nearest
+        /// where it was, so that lines written above it do not lose it.
+        public var again: Ask {
+            Ask(what: what, file: file, line: at.line, column: at.column, name: function.isEmpty ? nil : function)
+        }
+    }
+
     /// Those of `paths` a change touches: a step on a line it wrote,
     /// or a path that was not there before it. None of paths that were
     /// not compared.
@@ -609,12 +669,16 @@ extension Flow {
         public var testsLeftOut: Int?
         /// What the look was compared with, if it was and could be.
         public var since: Since?
+        /// The one function the look was asked about, if it was and
+        /// there is one.
+        public var asked: Asked?
 
         public init(
             done: Bool, cancelled: Bool, files: Int, read: Int, paths: [Path], truncated: Bool, problems: [String],
-            testsLeftOut: Int? = nil, since: Since? = nil
+            testsLeftOut: Int? = nil, since: Since? = nil, asked: Asked? = nil
         ) {
             self.since = since
+            self.asked = asked
             self.done = done
             self.cancelled = cancelled
             self.files = files
@@ -776,7 +840,12 @@ extension Workspace {
     /// look is compared with what the folder was then: each path says
     /// whether a step of it is on a line written since, and whether it
     /// was there before.
-    public func lookForFlows(_ bounds: Flow.Bounds = Flow.Bounds(), since: String? = nil) throws(EngineError) -> FlowLook {
+    ///
+    /// With `ask`, the look is about one function in place of the
+    /// rules' sinks, or of their sources, and is not compared.
+    public func lookForFlows(
+        _ bounds: Flow.Bounds = Flow.Bounds(), since: String? = nil, ask: Flow.Ask? = nil
+    ) throws(EngineError) -> FlowLook {
         struct Start: Encodable {
             var workspace: UInt64
             var depth: Int?
@@ -784,6 +853,7 @@ extension Workspace {
             var each: Int?
             var limit: Int?
             var since: String?
+            var ask: Flow.Ask?
         }
         struct Started: Decodable {
             var flow: UInt64
@@ -791,7 +861,7 @@ extension Workspace {
         }
         let started: Started = try session.run(
             .flowStart,
-            Start(workspace: id, depth: bounds.depth, returns: bounds.returns, each: bounds.each, limit: bounds.limit, since: since)
+            Start(workspace: id, depth: bounds.depth, returns: bounds.returns, each: bounds.each, limit: bounds.limit, since: ask == nil ? since : nil, ask: ask)
         )
         return FlowLook(session: session, id: started.flow, wasListing: started.listing)
     }

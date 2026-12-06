@@ -951,3 +951,100 @@ fn what_is_said_of_a_path_is_kept_in_the_folder_and_handed_over_with_it() {
         "{unread}"
     );
 }
+
+#[test]
+fn one_function_can_be_asked_about_without_a_rule_what_reaches_it_and_where_it_goes() {
+    let tree = app();
+    tree.write(
+        "app.py",
+        &format!("{APP}\n\ndef other():\n    return db.run_query(input())\n"),
+    );
+    let (mut engine, workspace) = tree.open();
+    // What reaches run_query: the caret is in its body.
+    let reaches = looked(
+        &mut engine,
+        workspace,
+        json!({"ask": {"what": "reaches", "file": "store/db.py", "line": 1, "column": 6}}),
+    );
+    assert_eq!(reaches["problems"], json!([]));
+    assert_eq!(
+        reaches["asked"],
+        json!({"what": "reaches", "file": "store/db.py", "function": "run_query",
+               "at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13}})
+    );
+    let mut told_of = told(&reaches);
+    told_of.sort();
+    assert_eq!(
+        told_of,
+        vec![
+            vec![
+                "app.py:11 What is typed",
+                "calls run_query at app.py:11",
+                "store/db.py:0 run_query"
+            ],
+            vec![
+                "app.py:6 Flask request data",
+                "calls run_query at app.py:7",
+                "store/db.py:0 run_query"
+            ],
+        ]
+    );
+    assert_eq!(reaches["paths"][0]["sink"]["text"], "def run_query(q):");
+    assert_eq!(reaches["paths"][0]["sink"]["kind"], "here");
+
+    // Where search goes: only from it, not from other.
+    let goes = looked(
+        &mut engine,
+        workspace,
+        json!({"ask": {"what": "goes", "file": "app.py", "line": 6, "column": 0}}),
+    );
+    assert_eq!(goes["asked"]["function"], "search");
+    assert_eq!(
+        told(&goes),
+        vec![vec![
+            "app.py:5 search",
+            "calls run_query at app.py:7",
+            "store/db.py:1 SQL execution"
+        ]]
+    );
+
+    // Asked again by name after lines were written above it: the same
+    // function, wherever it now is.
+    tree.write("app.py", &format!("# a line\n# another\n{APP}"));
+    let again = looked(
+        &mut engine,
+        workspace,
+        json!({"ask": {"what": "goes", "file": "app.py", "line": 5, "column": 4, "name": "search"}}),
+    );
+    assert_eq!(again["asked"]["function"], "search");
+    assert_eq!(again["asked"]["at"]["line"], 7);
+    assert_eq!(again["paths"].as_array().unwrap().len(), 1);
+
+    // No function there, or no such file: said, and nothing is found.
+    let top = looked(
+        &mut engine,
+        workspace,
+        json!({"ask": {"what": "reaches", "file": "app.py", "line": 0, "column": 0}}),
+    );
+    assert_eq!(top["paths"], json!([]));
+    assert_eq!(top["asked"], Value::Null);
+    assert_eq!(top["problems"].as_array().unwrap().len(), 1, "{top}");
+    let nowhere = looked(
+        &mut engine,
+        workspace,
+        json!({"ask": {"what": "reaches", "file": "nowhere.py", "line": 0, "column": 0}}),
+    );
+    assert_eq!(nowhere["paths"], json!([]));
+    assert_eq!(nowhere["problems"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.start",
+            json!({"workspace": workspace, "ask": {"what": "why", "file": "app.py", "line": 0, "column": 0}}),
+        ),
+        "bad_arguments"
+    );
+    // A look that asks nothing says so.
+    let all = looked(&mut engine, workspace, json!({}));
+    assert_eq!(all["asked"], Value::Null);
+}
