@@ -50,7 +50,7 @@ public struct Settings: Equatable, Sendable {
     public var softWrap = false
 
     /// `updates.check`: whether drift asks its feed for a newer release
-    /// by itself, at launch and once a day. Check for Updates still asks
+    /// by itself, at launch and once an hour. Check for Updates still asks
     /// when this is off.
     public var checksForUpdates = true
 

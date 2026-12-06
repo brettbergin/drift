@@ -3,8 +3,9 @@
 A release is a signed zip of the app on GitHub Releases, with a small
 manifest beside it, and a disk image of the same app for a person to
 download. A running drift asks for the newest one when it
-starts and once a day, and offers it as an Update button in the status
-line of every window. Nothing is published until you run `make publish`
+starts and once an hour, and offers it in the status line of every
+window as "New version <version> available"; clicking it installs the
+release and relaunches. Nothing is published until you run `make publish`
 and answer its question.
 
 A release carries the Quick Look extension and says which files drift
@@ -104,7 +105,7 @@ and `dist/drift-<version>.dmg` from the commit you are on and refuses a working 
 Notarizing usually takes a few minutes of it, twice: once for the app,
 once for the disk image.
 `make publish` creates the GitHub release `v<version>` with all three,
-using `gh`. Installed copies see it within a day, or at once with
+using `gh`. Installed copies see it within an hour, or at once with
 drift > Check for Updates.
 
 ## What an installed drift does
@@ -113,8 +114,9 @@ drift > Check for Updates.
    latest release) for `drift.json`: the version, the archive, the
    archive's signature, the notes.
 2. Stops unless the version is newer than its own.
-3. On Install and Relaunch: downloads the archive and checks its
-   signature against the key it carries. Nothing is unpacked before
+3. When the notice in the status line is clicked, or Install and
+   Relaunch is chosen after Check for Updates: downloads the archive
+   and checks its signature against the key it carries. Nothing is unpacked before
    that passes.
 4. Unpacks beside the installed app and checks the result: one app, its
    code signature intact, drift, at the version the feed said.

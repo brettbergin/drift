@@ -274,10 +274,11 @@ struct UpdateScheduleTests {
         #expect(UpdateSchedule.isDue(lastChecked: nil, now: now))
     }
 
-    @Test("Once a day")
-    func daily() {
+    @Test("Once an hour, so a release published today shows today")
+    func hourly() {
         #expect(!UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-60), now: now))
-        #expect(!UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-23 * 3600), now: now))
+        #expect(!UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-59 * 60), now: now))
+        #expect(UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-3600), now: now))
         #expect(UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-24 * 3600), now: now))
         #expect(UpdateSchedule.isDue(lastChecked: now.addingTimeInterval(-90 * 24 * 3600), now: now))
     }
@@ -567,7 +568,7 @@ struct UpdateModelTests {
     func whenDue() async {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let (model, transport) = model()
-        #expect(await model.checkIfDue(lastChecked: now.addingTimeInterval(-3600), now: now) == false)
+        #expect(await model.checkIfDue(lastChecked: now.addingTimeInterval(-30 * 60), now: now) == false)
         #expect(transport.requests.isEmpty)
         #expect(await model.checkIfDue(lastChecked: nil, now: now) == true)
         #expect(transport.requests.count == 1)

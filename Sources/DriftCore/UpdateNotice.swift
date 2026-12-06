@@ -25,6 +25,25 @@ public struct UpdateNotice: Equatable, Sendable {
     /// nothing is.
     public var progress: Progress?
 
+    /// What pressing the button in the status line does.
+    public enum Press: Equatable, Sendable {
+        /// Starts the install at once: the button said a newer release
+        /// is there, and pressing it is the answer.
+        case install
+        /// Puts the sheet up, to be read first.
+        case show
+    }
+
+    public var press: Press {
+        action == .install ? .install : .show
+    }
+
+    /// What the button says when the pointer rests on it. Nil when
+    /// pressing it only shows the sheet.
+    public var help: String? {
+        press == .install ? "\(title). Click to install it and relaunch." : nil
+    }
+
     /// What a progress bar shows.
     public enum Progress: Equatable, Sendable {
         /// This much of it has come, from 0 to 1.
@@ -54,7 +73,7 @@ public struct UpdateNotice: Equatable, Sendable {
             let version = offer.manifest.version
             let notes = offer.manifest.notes.trimmingCharacters(in: .whitespacesAndNewlines)
             self.init(
-                label: "Update to \(version)", title: "drift \(version) is available",
+                label: "New version \(version) available", title: "drift \(version) is available",
                 detail: notes.isEmpty ? "You have \(installed)." : "You have \(installed).\n\n\(notes)", action: .install
             )
         case .installing(let version):

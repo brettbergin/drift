@@ -1010,11 +1010,12 @@ How to cut a release is in [releasing.md](releasing.md).
   manifest that announces it, all into `dist/`. `make publish` puts it
   on GitHub Releases, and asks first. `make release-key` makes the key,
   once.
-- The app asks for the latest release on launch and daily
+- The app asks for the latest release on launch and hourly
   (`updates.check` in config.toml turns that off). When there is a
-  newer version an **Update** button appears in the status line of
-  every window; pressing it shows the release notes and Install and
-  Relaunch. drift > Check for Updates asks at once.
+  newer version the status line of every window says **New version
+  <version> available**; pressing it installs it and relaunches.
+  drift > Check for Updates asks at once, and shows the release notes
+  and Install and Relaunch.
 - Install: download, verify the Ed25519 signature against the public key
   the app carries, unpack beside the app, verify the bundle's code
   signature and that it is drift at the version the feed said, then

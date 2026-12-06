@@ -243,8 +243,11 @@ public enum UpdateRedirect {
 }
 
 public enum UpdateSchedule {
-    /// How often a running drift asks: once a day.
-    public static let interval: TimeInterval = 24 * 60 * 60
+    /// How often drift asks: once an hour, so that a release published
+    /// today is offered today. A drift started many times an hour still
+    /// asks once; an hour of one asking stays far inside what GitHub
+    /// allows a client with no token.
+    public static let interval: TimeInterval = 60 * 60
 
     public static func isDue(lastChecked: Date?, now: Date) -> Bool {
         guard let lastChecked else { return true }

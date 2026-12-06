@@ -122,9 +122,9 @@ final class UpdateController {
         guard let build, model != nil else { return }
         UpdateLeftovers.clean(beside: build.app, now: Date())
         checkIfDue()
-        // Looked at every hour, so that a drift left running for a week
-        // asks every day.
-        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+        // Looked at every ten minutes, so that a drift left running asks
+        // about once an hour, and one that slept asks soon after it wakes.
+        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkIfDue() }
         }
     }
@@ -153,10 +153,14 @@ final class UpdateController {
         }
     }
 
-    /// The button in a window's status line was pressed.
+    /// The button in a window's status line was pressed: a newer
+    /// release is installed at once, anything else is shown.
     func present(over window: NSWindow?) {
         guard let notice else { return }
-        show(notice, over: window)
+        switch notice.press {
+        case .install: perform(.install, over: window)
+        case .show: show(notice, over: window)
+        }
     }
 
     /// Puts `notice` up, as a sheet on `window` if there is one, and
