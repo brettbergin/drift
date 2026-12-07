@@ -47,11 +47,26 @@ final class GitViewPanels {
     var blameTimer: Timer?
     var blameDelay: TimeInterval = 0.4
 
+    /// A function's history.
+    var historyPanel: NSPanel?
+    var historyPane: FunctionHistoryPane?
+
+    /// The look for where a flow's path came in, while it is under
+    /// way; what asks how it is getting on; and what the last one
+    /// found.
+    var originLook: FlowOriginLook?
+    var originTimer: Timer?
+    var origin: Flow.Origin?
+
     func closeAll() {
         blameTimer?.invalidate()
         blameTimer = nil
-        for panel in [diffPanel, logPanel, blamePanel] { panel?.close() }
-        (diffPanel, logPanel, blamePanel) = (nil, nil, nil)
+        originTimer?.invalidate()
+        originTimer = nil
+        try? originLook?.cancel()
+        (originLook, origin) = (nil, nil)
+        for panel in [diffPanel, logPanel, blamePanel, historyPanel] { panel?.close() }
+        (diffPanel, logPanel, blamePanel, historyPanel, historyPane) = (nil, nil, nil, nil, nil)
         (logView, messageView, filesView, shown) = (nil, nil, nil, nil)
         (diffPath, diffCommit, blameFile, blamePath, blameRevision) = (nil, nil, nil, nil, nil)
     }
@@ -61,6 +76,7 @@ extension EditorWindowController {
     /// Whether a command of these views is on: each needs a
     /// repository. Nil for any other command.
     func validateGitView(_ item: NSMenuItem) -> Bool? {
+        if let archaeology = validateArchaeology(item) { return archaeology }
         switch item.action {
         case #selector(showFileChanges(_:)), #selector(showHistory(_:)):
             return gitStatus != nil
@@ -74,7 +90,7 @@ extension EditorWindowController {
 
     /// A window of its own beside this one, `size` large, over the
     /// panes' top right corner.
-    private func panel(_ title: String, size: NSSize, holding content: NSView) -> NSPanel {
+    func panel(_ title: String, size: NSSize, holding content: NSView) -> NSPanel {
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false
