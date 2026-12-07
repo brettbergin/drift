@@ -376,3 +376,48 @@ fn a_kind_of_project_a_pack_declares_is_in_the_profile() {
         }])
     );
 }
+
+#[test]
+fn a_file_s_entry_says_the_language_a_pack_knows_it_as() {
+    let tree = Tree::new(&[
+        ("main.py", "print(1)\n"),
+        ("Dockerfile.dev", "FROM scratch\n"),
+        // No extension: what it is, is in how it begins.
+        ("deploy", "#!/usr/bin/env python3\nprint(1)\n"),
+        ("plain", "nothing that says\n"),
+        ("notes.xyz", "#!/bin/sh\n"),
+        ("scripts/run", "#!/bin/bash\n"),
+    ]);
+    let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut engine = Engine::new();
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": repository.join("packs"), "grammars": repository.join("build/grammars")}),
+    );
+    let id = tree.open(&mut engine);
+    let top = run(&mut engine, "workspace.children", json!({"workspace": id}));
+    assert_eq!(
+        top["entries"],
+        json!([
+            {"name": "scripts", "path": "scripts", "kind": "folder", "ignored": false},
+            {"name": "deploy", "path": "deploy", "kind": "file", "ignored": false, "language": "python"},
+            {"name": "Dockerfile.dev", "path": "Dockerfile.dev", "kind": "file", "ignored": false, "language": "dockerfile"},
+            {"name": "main.py", "path": "main.py", "kind": "file", "ignored": false, "language": "python"},
+            // An extension no pack knows is not looked into.
+            {"name": "notes.xyz", "path": "notes.xyz", "kind": "file", "ignored": false},
+            {"name": "plain", "path": "plain", "kind": "file", "ignored": false},
+        ])
+    );
+    let inside = run(
+        &mut engine,
+        "workspace.children",
+        json!({"workspace": id, "folder": "scripts"}),
+    );
+    assert_eq!(
+        inside["entries"],
+        json!([
+            {"name": "run", "path": "scripts/run", "kind": "file", "ignored": false, "language": "bash"},
+        ])
+    );
+}

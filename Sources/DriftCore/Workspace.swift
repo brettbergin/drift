@@ -27,12 +27,18 @@ public final class Workspace {
         public var kind: Kind
         /// Whether git would leave it out.
         public var ignored: Bool
+        /// The language a pack knows a file as, by the pack's name:
+        /// from the file's name, or for a name with no extension from
+        /// how it begins (a script's `#!` line). Nil for a folder and
+        /// for a file no pack knows.
+        public var language: String?
 
-        public init(name: String, path: String, kind: Kind, ignored: Bool) {
+        public init(name: String, path: String, kind: Kind, ignored: Bool, language: String? = nil) {
             self.name = name
             self.path = path
             self.kind = kind
             self.ignored = ignored
+            self.language = language
         }
     }
 

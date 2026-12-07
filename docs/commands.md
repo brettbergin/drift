@@ -2526,7 +2526,7 @@ List a Folder: One folder's entries: folders first, then files, each by name.
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{entries}`: each a `name`, a `path`, its `kind` (`folder` or `file`), and whether it is `ignored`.
+- Gives: `{entries}`: each a `name`, a `path`, its `kind` (`folder` or `file`), and whether it is `ignored`. A file a language pack knows, by its name or by the `#!` line of one with no extension, also has its `language`: the pack's name.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
