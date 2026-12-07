@@ -107,8 +107,8 @@ data through a program.
   server itself the first time a file needs one and none is installed
   (Go and Ruby with the Go and the Ruby 3 you have), at a version it
   pins, into its own folder.
-- Markdown Preview (Cmd+Shift+V) draws a Markdown file beside its text
-  as you type.
+- Markdown Preview (Cmd+Shift+V) draws a Markdown file as you type,
+  in a tab of its own beside it: drag it between panes like any tab.
 
 ![A README's Markdown text on the left and its Markdown Preview on the right](docs/images/markdown.png)
 

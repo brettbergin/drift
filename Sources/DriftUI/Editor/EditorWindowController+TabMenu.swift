@@ -9,10 +9,10 @@ import DriftCore
 /// item can hold it.
 final class TabMenuChoice: NSObject {
     let action: TabMenu.Action
-    weak var tab: WindowTab?
+    weak var tab: (any PaneTab)?
     let pane: PaneLayout.Pane
 
-    init(_ action: TabMenu.Action, tab: WindowTab, pane: PaneLayout.Pane) {
+    init(_ action: TabMenu.Action, tab: any PaneTab, pane: PaneLayout.Pane) {
         self.action = action
         self.tab = tab
         self.pane = pane
@@ -22,8 +22,8 @@ final class TabMenuChoice: NSObject {
 extension EditorWindowController {
     /// The tabs the bar over `pane` shows: the window's bar, with every
     /// tab, while there is one pane.
-    func barTabs(_ pane: PaneLayout.Pane) -> [WindowTab] {
-        editors.count > 1 ? tabs(in: pane) : tabs
+    func barTabs(_ pane: PaneLayout.Pane) -> [any PaneTab] {
+        isSplit ? items(in: pane) : strip
     }
 
     /// The menu for tab number `index` of the bar over `pane`; the
@@ -54,13 +54,13 @@ extension EditorWindowController {
 
     @objc private func chooseTabMenuItem(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? TabMenuChoice, let tab = choice.tab,
-              tabs.contains(where: { $0 === tab })
+              strip.contains(where: { $0 === tab })
         else { return }
         switch choice.action {
         case .addToSplitScreen: addToSplitScreen(tab, from: choice.pane)
         case .exitSplitScreen: exitSplitScreen(tab, from: choice.pane)
-        case .moveToNewWindow: moveToNewWindow(tab)
-        case .close: close(tab)
+        case .moveToNewWindow: moveToNewWindow(item: tab)
+        case .close: close(item: tab)
         }
     }
 
@@ -77,17 +77,17 @@ extension EditorWindowController {
         }
         bar.onClose = { [weak self] index in
             guard let self, let tab = barTabs(pane)[safe: index] else { return }
-            close(tab)
+            close(item: tab)
         }
         bar.onMove = { [weak self] index, gap in
             guard let self else { return }
             let shown = barTabs(pane)
-            guard let tab = shown[safe: index], let from = tabs.firstIndex(where: { $0 === tab }) else { return }
+            guard let tab = shown[safe: index], let from = strip.firstIndex(where: { $0 === tab }) else { return }
             // The gap among this bar's tabs, as a gap among the window's.
             let to = if let after = shown[safe: gap] {
-                tabs.firstIndex { $0 === after } ?? tabs.count
+                strip.firstIndex { $0 === after } ?? strip.count
             } else {
-                (shown.last.flatMap { last in tabs.firstIndex { $0 === last } } ?? tabs.count - 1) + 1
+                (shown.last.flatMap { last in strip.firstIndex { $0 === last } } ?? strip.count - 1) + 1
             }
             moveTab(from: from, to: to)
         }
@@ -97,7 +97,7 @@ extension EditorWindowController {
                 if target != pane { move(tab, from: pane, to: target) }
                 return
             }
-            guard let from = tabs.firstIndex(where: { $0 === tab }) else { return }
+            guard let from = strip.firstIndex(where: { $0 === tab }) else { return }
             dropTab(from, at: point)
         }
         bar.onMenu = { [weak self] index in self?.tabMenu(for: index, in: pane) }
@@ -106,8 +106,7 @@ extension EditorWindowController {
 
     /// Gives `pane` the keyboard.
     private func focus(_ pane: PaneLayout.Pane) {
-        guard let view = grid.view(for: pane) as? EditorView else { return }
-        window?.makeFirstResponder(view)
+        giveKeyboard(to: pane)
     }
 
     /// The pane of this window, its bar or its text, at `point` on the

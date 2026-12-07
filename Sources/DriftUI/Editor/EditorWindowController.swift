@@ -13,17 +13,25 @@ import DriftCore
 /// through the responder chain.
 @MainActor
 public final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
-    /// The pane with the keyboard: the one commands, the status line, and
-    /// the palette act on.
-    public private(set) var editor: EditorView
+    /// The editor commands, the status line, and the palette act on:
+    /// that of the pane with the keyboard; while a Markdown preview has
+    /// it, one on the preview's file (see `followSource`).
+    public internal(set) var editor: EditorView
+    /// The pane with the keyboard. It shows `editor`, or a Markdown
+    /// preview.
+    public internal(set) var keyPane: PaneLayout.Pane = 0
     /// The panes and the dividers between them.
     public let grid: PaneGridView
     /// The document the pane with the keyboard shows, through that
     /// pane's view of it.
     public var editorDocument: EditorDocument { editor.document }
+    /// The window's tabs, in their order: its documents, and the
+    /// Markdown previews of them (see
+    /// EditorWindowController+MarkdownPreview.swift).
+    public internal(set) var strip: [any PaneTab]
     /// The documents open in this window, in the order of their tabs.
     /// Never empty while the window is open.
-    public private(set) var tabs: [WindowTab]
+    public var tabs: [WindowTab] { strip.compactMap { $0 as? WindowTab } }
     /// For each pane, the view it has on each document it has shown.
     /// One of them is the one it shows now.
     var paneViews: [PaneLayout.Pane: [DocumentID: EditorView]] = [:]
@@ -40,9 +48,28 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Called when the tabs, or what one of them says, have changed.
     var onTabsChange: (() -> Void)?
 
-    /// The tab of the document the pane with the keyboard shows.
+    /// The tab of the document `editor` shows: the one the pane with
+    /// the keyboard shows, or the file of the preview it shows.
     public var currentTab: WindowTab {
         tabs.first { $0.id == editor.document.id } ?? tabs[0]
+    }
+
+    /// The tab the pane with the keyboard shows: a document's, or a
+    /// Markdown preview's.
+    public var currentItem: any PaneTab {
+        shownID(in: keyPane).flatMap(item) ?? currentTab
+    }
+
+    /// The tab numbered `id`, of either kind.
+    func item(_ id: DocumentID) -> (any PaneTab)? {
+        strip.first { $0.id == id }
+    }
+
+    /// The number of the tab `pane` shows.
+    func shownID(in pane: PaneLayout.Pane) -> DocumentID? {
+        guard let view = grid.view(for: pane) else { return nil }
+        if let shown = view as? EditorView { return shown.document.id }
+        return markdownPreviews.first { $0.view === view }?.id
     }
 
     private var lastInfo: DocumentInfo? {
@@ -762,26 +789,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The pins, as chips at the left of the status line (see
     /// EditorWindowController+Pins.swift).
     public let pinBar = PinBarView(theme: .standard)
-    /// A Markdown file drawn beside its text, while it is wanted and
-    /// the file is Markdown (see EditorWindowController+MarkdownPreview.swift).
-    let markdownPreview = MarkdownPreviewView(theme: .standard)
-    /// Whether View > Markdown Preview is on in this window.
-    var wantsMarkdownPreview = false
-    /// What the preview last drew, so that only a change draws it again.
-    var markdownPreviewDrawn: MarkdownPreviewKey?
-    /// The preview's width: none while it is not shown, half the room
-    /// while it is.
-    var markdownPreviewNone: NSLayoutConstraint?
-    var markdownPreviewHalf: NSLayoutConstraint?
-    /// The preview's left edge, which can be dragged to make it wider
-    /// or narrower.
-    let markdownPreviewHandle = SidebarHandleView()
-    /// How much of the room beside the side the preview takes: half
-    /// until its edge is dragged.
-    var markdownPreviewShare: CGFloat = 0.5
-    /// The preview's width as a drag of its edge started.
-    var markdownPreviewWidthAtDrag: CGFloat = 0
-
     /// Draws every pane again: what is picked out in the text changed.
     public func redrawEditors() {
         for views in paneViews.values {
@@ -895,7 +902,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         TestWindows.keepOffScreen()
         editor = EditorView(document: document, theme: theme)
         grid = PaneGridView(first: editor)
-        tabs = [WindowTab(document: document)]
+        strip = [WindowTab(document: document)]
         grid.dividerColor = theme.divider
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
@@ -961,9 +968,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         sideSwitcher.theme = theme
         sideSwitcher.isHidden = true
         pinBar.theme = theme
-        markdownPreview.theme = theme
-        markdownPreview.isHidden = true
-        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, sideSwitcher, tabBar, breadcrumbBar, grid, markdownPreview, findBar, status, versionField, updateButton, pinBar] {
+        for view in [sidebar, searchPanel, changesPanel, flowPanel, featurePanel, sideSwitcher, tabBar, breadcrumbBar, grid, findBar, status, versionField, updateButton, pinBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -1043,19 +1048,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             featurePanel.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             featurePanel.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
             tabBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            // The tabs and the breadcrumbs stop where the preview starts.
-            tabBar.trailingAnchor.constraint(equalTo: markdownPreview.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             tabBarHeight,
             // Then the breadcrumbs, when there are any.
             grid.topAnchor.constraint(equalTo: breadcrumbBar.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            // A Markdown preview to the right of the panes, when there
-            // is one.
-            grid.trailingAnchor.constraint(equalTo: markdownPreview.leadingAnchor),
-            // The preview has its own tab, level with the window's.
-            markdownPreview.topAnchor.constraint(equalTo: tabBar.topAnchor),
-            markdownPreview.bottomAnchor.constraint(equalTo: grid.bottomAnchor),
-            markdownPreview.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            grid.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
             // Under the panes, the find bar when it is wanted.
             grid.bottomAnchor.constraint(equalTo: findBar.topAnchor),
             findBar.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
@@ -1075,18 +1073,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             updateBar.topAnchor.constraint(equalTo: updateButton.bottomAnchor),
             updateBar.heightAnchor.constraint(equalToConstant: UpdateProgressBar.thickness),
         ])
-        let markdownPreviewNone = markdownPreview.widthAnchor.constraint(equalToConstant: 0)
-        markdownPreviewNone.isActive = true
-        self.markdownPreviewNone = markdownPreviewNone
-        markdownPreviewHandle.translatesAutoresizingMaskIntoConstraints = false
-        markdownPreviewHandle.isHidden = true
-        glass.addSubview(markdownPreviewHandle)
-        NSLayoutConstraint.activate([
-            markdownPreviewHandle.centerXAnchor.constraint(equalTo: markdownPreview.leadingAnchor),
-            markdownPreviewHandle.topAnchor.constraint(equalTo: markdownPreview.topAnchor),
-            markdownPreviewHandle.bottomAnchor.constraint(equalTo: markdownPreview.bottomAnchor),
-            markdownPreviewHandle.widthAnchor.constraint(equalToConstant: SidebarHandleView.width),
-        ])
 
         super.init(window: window)
         TestWindows.keepOffScreen(window)
@@ -1098,7 +1084,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         paneViews[0] = [document.id: editor]
         watchLoading()
         grid.onLayoutChange = { [weak self] in self?.onStateChange?() }
-        setUpMarkdownPreview()
         sidebarHandle.onBegin = { [weak self] in
             guard let self else { return }
             // This window's look now, not the one it was made with.
@@ -1127,12 +1112,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         updateButton.action = #selector(updatePressed(_:))
         sideSwitcher.onPick = { [weak self] kind in self?.pickSide(kind) }
         tabBar.onSelect = { [weak self] index in
-            guard let self, tabs.indices.contains(index) else { return }
-            select(tabs[index])
+            guard let self, strip.indices.contains(index) else { return }
+            select(strip[index])
         }
         tabBar.onClose = { [weak self] index in
-            guard let self, tabs.indices.contains(index) else { return }
-            close(tabs[index])
+            guard let self, strip.indices.contains(index) else { return }
+            close(item: strip[index])
         }
         tabBar.onMove = { [weak self] index, gap in self?.moveTab(from: index, to: gap) }
         tabBar.onDropOutside = { [weak self] index, point in self?.dropTab(index, at: point) }
@@ -1154,11 +1139,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// the tabs it holds, and the window's goes.
     private func reloadTabBar() {
         settlePaneTabs()
-        let split = editors.count > 1
-        let current = currentTab
-        tabBar.items = Self.barItems(tabs, current: current.id)
+        let split = isSplit
+        tabBar.items = Self.barItems(strip, current: shownID(in: keyPane))
         let shows = !split && TabBarRule.shows(
-            tabCount: tabs.count, onlyTabHasFile: tabs.first?.path != nil, isTransient: isTransient || isQuickEdit
+            tabCount: strip.count, onlyTabHasFile: strip.first?.path != nil, isTransient: isTransient || isQuickEdit
         )
         if tabBar.isHidden == shows {
             tabBar.isHidden = !shows
@@ -1173,15 +1157,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             let bar = paneBars[pane] ?? makePaneBar(for: pane)
             paneBars[pane] = bar
             grid.setHeader(bar, for: pane)
-            let shown = (grid.view(for: pane) as? EditorView)?.document.id
-            bar.items = Self.barItems(tabs(in: pane), current: shown)
+            bar.items = Self.barItems(items(in: pane), current: shownID(in: pane))
         }
         paneBars = split ? paneBars.filter { grid.arrangement.contains($0.key) } : [:]
     }
 
     /// What a bar shows of `tabs`, `current` being the one its pane
     /// shows.
-    private static func barItems(_ tabs: [WindowTab], current: DocumentID?) -> [TabBarView.Item] {
+    private static func barItems(_ tabs: [any PaneTab], current: DocumentID?) -> [TabBarView.Item] {
         let titles = TabTitles.unique(tabs.map { (name: $0.title, path: $0.path) })
         return zip(tabs, titles).map { tab, title in
             TabBarView.Item(title: title, isDirty: tab.isDirty, isCurrent: tab.id == current, isPreview: tab.isPreview)
@@ -1225,7 +1208,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             sideSwitcher.theme = newValue
             flowCanvas?.theme = newValue
             pinBar.theme = newValue
-            markdownPreview.theme = newValue
+            for preview in markdownPreviews {
+                preview.view.theme = newValue
+                preview.drawn = nil
+            }
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
             versionField.textColor = newValue.statusText
@@ -1237,8 +1223,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             layOutBreadcrumbs()
             layOutStatus()
             // Drawn again in the new look.
-            markdownPreviewDrawn = nil
-            updateMarkdownPreview()
+            updateMarkdownPreviews()
         }
     }
 
@@ -1250,10 +1235,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     // MARK: Panes
 
     /// Every pane's editor, in reading order: left before right, top
-    /// before bottom.
+    /// before bottom. A pane that shows a Markdown preview has none.
     public var editors: [EditorView] {
         grid.arrangement.panes.compactMap { grid.view(for: $0) as? EditorView }
     }
+
+    /// Whether the window is in more than one pane.
+    public var isSplit: Bool { grid.arrangement.panes.count > 1 }
 
     /// How far one press of a resize key moves a divider, in points.
     /// Ghostty's default for resize_split.
@@ -1281,9 +1269,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     /// Only one pane among several fades when it loses the keyboard.
-    private func updateFading() {
-        let panes = editors
-        for pane in panes { pane.fadesWhenUnfocused = panes.count > 1 }
+    func updateFading() {
+        for pane in editors { pane.fadesWhenUnfocused = isSplit }
     }
 
     private func paneChanged(_ view: EditorView) {
@@ -1320,8 +1307,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return existing
         }
         let tab = WindowTab(document: document)
-        let current = tabs.firstIndex { $0 === currentTab } ?? tabs.count - 1
-        tabs.insert(tab, at: current + 1)
+        let current = strip.firstIndex { $0 === currentItem } ?? strip.count - 1
+        strip.insert(tab, at: current + 1)
         select(tab)
         // After it is in front: what there is to say about its server
         // is said of the document being looked at.
@@ -1333,12 +1320,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         return tab
     }
 
-    /// Shows `tab`'s document in the pane with the keyboard.
-    public func select(_ tab: WindowTab) {
-        guard tabs.contains(where: { $0 === tab }), let pane = grid.pane(of: editor) else { return }
+    /// Shows `tab` in the pane with the keyboard. A Markdown preview,
+    /// which is shown in one pane at a time, is shown in the pane that
+    /// holds it, which takes the keyboard.
+    public func select(_ tab: any PaneTab) {
+        guard strip.contains(where: { $0 === tab }) else { return }
+        var pane = keyPane
+        if tab is MarkdownPreviewTab, let holder = paneTabs.panes(holding: tab.id).first { pane = holder }
         closeAssist()
         paneTabs.add(tab.id, to: pane)
         show(tab, in: pane)
+        if pane != keyPane { giveKeyboard(to: pane) }
         notice = nil
         refresh()
         onStateChange?()
@@ -1354,9 +1346,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    /// Closes the tab that is showing, whatever the panes.
+    /// Closes the tab the pane with the keyboard shows.
     @objc public func closeTab(_: Any?) {
-        close(currentTab)
+        close(item: currentItem)
     }
 
     @objc public func selectNextTab(_: Any?) {
@@ -1369,15 +1361,26 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Steps round the tabs of the pane with the keyboard.
     private func step(by count: Int) {
-        let here = grid.pane(of: editor).map { tabs(in: $0) } ?? tabs
-        guard here.count > 1, let current = here.firstIndex(where: { $0 === currentTab }) else { return }
+        let here = isSplit ? items(in: keyPane) : strip
+        let shown = currentItem
+        guard here.count > 1, let current = here.firstIndex(where: { $0 === shown }) else { return }
         select(here[(current + count + here.count) % here.count])
     }
 
-    /// Shows `tab` in `pane`, through the view that pane had on it
-    /// before, or a new one.
-    private func show(_ tab: WindowTab, in pane: PaneLayout.Pane) {
-        guard let showing = grid.view(for: pane) as? EditorView, showing.document.id != tab.id else { return }
+    /// Shows `tab` in `pane`: a document through the view that pane
+    /// had on it before, or a new one; a Markdown preview through its
+    /// own.
+    func show(_ item: any PaneTab, in pane: PaneLayout.Pane) {
+        guard grid.view(for: pane) != nil, shownID(in: pane) != item.id else { return }
+        let hadKeyboard = pane == keyPane
+        if let preview = item as? MarkdownPreviewTab {
+            grid.replace(pane, with: preview.view)
+            draw(preview)
+            if hadKeyboard { giveKeyboard(to: pane) }
+            updateFading()
+            return
+        }
+        guard let tab = item as? WindowTab else { return }
         let view: EditorView
         if let kept = paneViews[pane]?[tab.id] {
             view = kept
@@ -1388,7 +1391,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             view = made
             paneViews[pane, default: [:]][tab.id] = view
         }
-        let hadKeyboard = showing === editor
         grid.replace(pane, with: view)
         if hadKeyboard {
             editor = view
@@ -1438,12 +1440,37 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
+    /// Closes `tab`, of either kind (see `close(_:)`).
+    @discardableResult
+    public func close(item tab: any PaneTab) -> Bool {
+        if let preview = tab as? MarkdownPreviewTab {
+            close(preview)
+            return true
+        }
+        guard let tab = tab as? WindowTab else { return false }
+        return close(tab)
+    }
+
+    /// Closes `preview`: the tab beside it shows wherever it was
+    /// showing. Nothing to ask.
+    public func close(_ preview: MarkdownPreviewTab) {
+        guard strip.contains(where: { $0 === preview }) else { return }
+        let heir = tabs.contains(where: { $0 === preview.source }) ? preview.source : tabs[0]
+        letGo(of: preview, heir: heir)
+        strip.removeAll { $0 === preview }
+        preview.view.removeFromSuperview()
+        settleEditor()
+        refresh()
+        onStateChange?()
+    }
+
     /// Closes `tab`: asks first if its document has unsaved changes,
-    /// then shows the tab beside it wherever it was showing. Closing
-    /// the only tab closes the window. False if it stays open.
+    /// then shows the tab beside it wherever it was showing. Its
+    /// Markdown preview closes with it. Closing the only document's tab
+    /// closes the window. False if it stays open.
     @discardableResult
     public func close(_ tab: WindowTab) -> Bool {
-        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return false }
+        guard tabs.contains(where: { $0 === tab }) else { return false }
         var asked = false
         if tabs.count == 1, !folders.isEmpty, !isTransient, !isQuickEdit, tab.path != nil {
             // A window on a folder is on the folder, not on its one
@@ -1459,6 +1486,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return true
         }
         guard asked || mayClose(tab) else { return false }
+        if let preview = markdownPreview(of: tab) { close(preview) }
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return false }
         let heir = index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
         letGo(of: tab, heir: heir)
         for pane in Array(paneViews.keys) {
@@ -1474,28 +1503,88 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // Closing the document closes every view of it.
         try? tab.document.close()
         control?.documentClosed(tab.id, path: tab.path)
-        tabs.remove(at: index)
+        strip.removeAll { $0 === tab }
+        settleEditor()
         refresh()
         onStateChange?()
         return true
     }
 
+    /// Keeps `editor` on a view this window has of one of its
+    /// documents: the pane with the keyboard's, if it shows a document;
+    /// the one it was on, if that is still the window's; or else the
+    /// first a pane shows or keeps.
+    func settleEditor() {
+        if let shown = grid.view(for: keyPane) as? EditorView {
+            editor = shown
+            return
+        }
+        let open = Set(tabs.map(\.id))
+        func kept(_ view: EditorView) -> Bool {
+            open.contains(view.document.id) && paneViews.values.contains { $0[view.document.id] === view }
+        }
+        if kept(editor) { return }
+        if let shown = editors.first {
+            editor = shown
+        } else if let any = paneViews.values.lazy.flatMap(\.values).first(where: kept) {
+            editor = any
+        } else if let tab = tabs.first, let made = makeView(of: tab) {
+            paneViews[keyPane, default: [:]][tab.id] = made
+            editor = made
+        }
+    }
+
+    /// Gives the keyboard to `pane`: its editor, or the text of the
+    /// Markdown preview it shows.
+    func giveKeyboard(to pane: PaneLayout.Pane) {
+        guard let view = grid.view(for: pane) else { return }
+        keyPane = pane
+        if let shown = view as? EditorView {
+            let previous = editor
+            editor = shown
+            if previous !== shown { previous.needsDisplay = true }
+            window?.makeFirstResponder(shown)
+        } else if let preview = markdownPreviews.first(where: { $0.view === view }) {
+            followSource(of: preview)
+            window?.makeFirstResponder(preview.view.textView)
+        }
+    }
+
     /// Puts the tab at `index` in gap `gap` of the row (see `TabOrder`).
     public func moveTab(from index: Int, to gap: Int) {
-        guard tabs.indices.contains(index), TabOrder.moves(from: index, to: gap) else { return }
-        tabs = TabOrder.moving(tabs, from: index, to: gap)
+        guard strip.indices.contains(index), TabOrder.moves(from: index, to: gap) else { return }
+        strip = TabOrder.moving(strip, from: index, to: gap)
         refresh()
         onStateChange?()
     }
 
     /// Moves `tab` to `other`, into gap `gap` of its tabs, and shows it
+    /// there, as `move(_:to:at:)` moves a document's; a Markdown
+    /// preview goes with its file, and is shown, with the keyboard.
+    public func move(item tab: any PaneTab, to other: EditorWindowController, at gap: Int) {
+        if let preview = tab as? MarkdownPreviewTab {
+            let source = preview.source
+            move(source, to: other, at: gap)
+            if let there = other.markdownPreview(of: source) { other.select(there) }
+        } else if let tab = tab as? WindowTab {
+            move(tab, to: other, at: gap)
+        }
+    }
+
+    /// Moves `tab` to `other`, into gap `gap` of its tabs, and shows it
     /// there: the same document, with its unsaved text, its cursors, and
-    /// a task still running in it. A window left with no tab closes, as
-    /// it does when its last tab is closed, asking nothing.
+    /// a task still running in it. Its Markdown preview goes with it,
+    /// beside it there. A window left with no tab closes, as it does
+    /// when its last tab is closed, asking nothing.
     public func move(_ tab: WindowTab, to other: EditorWindowController, at gap: Int) {
         guard other !== self, other.window != nil, tabs.contains(where: { $0 === tab }),
               !isTransient, !other.isTransient, !isQuickEdit, !other.isQuickEdit
         else { return }
+        // Made again beside it there.
+        let previewed = markdownPreview(of: tab).map { preview in
+            close(preview)
+            return true
+        } ?? false
         let lastTab = tabs.count == 1
         if lastTab {
             // Something to show while it goes, closed with the window.
@@ -1514,18 +1603,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         settlePlaces(in: tab)
         // A document with no file cannot be gone back to from here.
         jumps.forget { $0.path == nil && $0.document == tab.id }
-        tabs.remove(at: index)
+        strip.removeAll { $0 === tab }
+        settleEditor()
         refresh()
         onStateChange?()
 
         other.take(tab, at: gap, scrolledTo: scroll, task: task)
+        if previewed { other.openMarkdownPreview(of: tab) }
         if lastTab { window?.close() }
     }
 
     /// Takes in `tab`, moved from another window, at gap `gap`, and
     /// shows it.
     private func take(_ tab: WindowTab, at gap: Int, scrolledTo scroll: CGPoint?, task: Running?) {
-        tabs.insert(tab, at: min(max(gap, 0), tabs.count))
+        strip.insert(tab, at: min(max(gap, 0), strip.count))
         // Moving it was choosing it: it stays.
         tab.isPreview = false
         if let task {
@@ -1552,7 +1643,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     private func paneTookFocus(_ view: EditorView) {
-        guard view !== editor else { return }
+        let pane = grid.pane(of: view)
+        guard view !== editor || (pane != nil && pane != keyPane) else { return }
+        if let pane { keyPane = pane }
         let previous = editor
         editor = view
         previous.needsDisplay = true
@@ -1561,10 +1654,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Splits the pane with the keyboard and gives the new pane the
     /// keyboard. The new pane shows the same document from where you
-    /// were, with cursors of its own.
+    /// were, with cursors of its own; split from a Markdown preview, the
+    /// preview's file.
     @discardableResult
     public func split(toward direction: PaneLayout.Direction) -> EditorView? {
-        guard let pane = grid.pane(of: editor) else { return nil }
+        let pane = keyPane
+        if let preview = focusedPreview { followSource(of: preview) }
         let document: EditorDocument
         do {
             document = try editor.document.openView()
@@ -1574,7 +1669,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         let new = EditorView(document: document, theme: theme)
         new.wrapsLines = wrapsLines
-        new.scrollOffset = editor.scrollOffset
+        if focusedPreview == nil { new.scrollOffset = editor.scrollOffset }
         guard let added = grid.split(pane, toward: direction, adding: new) else {
             // The window is as split as it gets.
             try? document.closeView()
@@ -1602,35 +1697,42 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// tabs. With only one pane, closes the tab it shows, and the last
     /// tab goes with the window.
     @objc public func closePane(_: Any?) {
-        guard editors.count > 1, let pane = grid.pane(of: editor) else {
-            close(currentTab)
+        guard isSplit else {
+            close(item: currentItem)
             return
         }
-        close(pane: pane)
+        close(pane: keyPane)
     }
 
     /// Closes `pane`, one of several; its documents stay open as tabs.
     /// If it had the keyboard, the pane that takes its room has it.
     private func close(pane: PaneLayout.Pane) {
-        let hadKeyboard = grid.view(for: pane) === editor
-        guard let heir = grid.close(pane), let next = grid.view(for: heir) as? EditorView else { return }
+        let hadKeyboard = pane == keyPane
+        guard let heir = grid.close(pane) else { return }
         for view in (paneViews.removeValue(forKey: pane) ?? [:]).values {
             discard(view)
         }
         paneTabs.close(pane, into: heir)
         paneBars[pane] = nil
-        if hadKeyboard { editor = next }
+        if hadKeyboard {
+            giveKeyboard(to: heir)
+        }
+        settleEditor()
         updateFading()
-        if hadKeyboard { window?.makeFirstResponder(next) }
         refresh()
     }
 
     // MARK: Split screen
 
-    /// The tabs `pane` holds, in the window's order.
+    /// The documents' tabs `pane` holds, in the window's order.
     func tabs(in pane: PaneLayout.Pane) -> [WindowTab] {
-        let held = Set(paneTabs.tabs(in: pane, order: tabs.map(\.id)))
-        return tabs.filter { held.contains($0.id) }
+        items(in: pane).compactMap { $0 as? WindowTab }
+    }
+
+    /// The tabs of either kind `pane` holds, in the window's order.
+    func items(in pane: PaneLayout.Pane) -> [any PaneTab] {
+        let held = Set(paneTabs.tabs(in: pane, order: strip.map(\.id)))
+        return strip.filter { held.contains($0.id) }
     }
 
     /// The pane that is the window's own: the first. The others are its
@@ -1641,26 +1743,26 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Makes every tab held by a pane, and each pane hold what it shows;
     /// a tab no pane holds goes to the first.
-    private func settlePaneTabs() {
+    func settlePaneTabs() {
         let panes = grid.arrangement.panes
         for pane in panes {
-            if let shown = (grid.view(for: pane) as? EditorView)?.document.id { paneTabs.add(shown, to: pane) }
+            if let shown = shownID(in: pane) { paneTabs.add(shown, to: pane) }
         }
-        paneTabs.settle(order: tabs.map(\.id), panes: panes, into: panes[0])
+        paneTabs.settle(order: strip.map(\.id), panes: panes, into: panes[0])
     }
 
     /// `tab` goes from every pane: one that shows it shows the tab
     /// beside it among its own instead, and one left with none closes,
     /// while there is another; the last shows `heir`.
-    private func letGo(of tab: WindowTab, heir: WindowTab) {
+    private func letGo(of tab: any PaneTab, heir: WindowTab) {
         for pane in grid.arrangement.panes {
             guard grid.arrangement.contains(pane) else { continue }
-            let mine = paneTabs.tabs(in: pane, order: tabs.map(\.id))
+            let mine = paneTabs.tabs(in: pane, order: strip.map(\.id))
             paneTabs.remove(tab.id, from: pane)
-            guard (grid.view(for: pane) as? EditorView)?.document.id == tab.id else { continue }
-            if let next = PaneTabs.neighbor(of: tab.id, in: mine).flatMap({ id in tabs.first { $0.id == id } }) {
+            guard shownID(in: pane) == tab.id else { continue }
+            if let next = PaneTabs.neighbor(of: tab.id, in: mine).flatMap(item) {
                 show(next, in: pane)
-            } else if editors.count > 1 {
+            } else if isSplit {
                 close(pane: pane)
             } else {
                 paneTabs.add(heir.id, to: pane)
@@ -1677,60 +1779,70 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// it held nothing else. The tab is shown in its new pane, with the
     /// keyboard. Nil, with a beep, if it cannot go: `source` does not
     /// hold it, or would be left with nothing and no pane to give way to.
+    /// A Markdown preview moves the same way, through its own view.
     @discardableResult
-    public func move(_ tab: WindowTab, from source: PaneLayout.Pane, to target: PaneLayout.Pane?) -> EditorView? {
+    public func move(_ tab: any PaneTab, from source: PaneLayout.Pane, to target: PaneLayout.Pane?) -> NSView? {
         settlePaneTabs()
-        guard tabs.contains(where: { $0 === tab }), paneTabs.holds(source, tab.id), target != source,
+        guard strip.contains(where: { $0 === tab }), paneTabs.holds(source, tab.id), target != source,
               target.map(grid.arrangement.contains) ?? true,
               target != nil || (paneTabs.count(in: source) > 1 && grid.arrangement.panes.count < PaneLayout.maximumPanes)
         else {
             NSSound.beep()
             return nil
         }
-        let mine = paneTabs.tabs(in: source, order: tabs.map(\.id))
-        let shownThere = (grid.view(for: source) as? EditorView)?.document.id == tab.id
+        let mine = paneTabs.tabs(in: source, order: strip.map(\.id))
+        let shownThere = shownID(in: source) == tab.id
         let moving = paneViews[source]?.removeValue(forKey: tab.id)
         paneTabs.remove(tab.id, from: source)
         // Held where it goes before anything settles the panes' tabs.
         if let target { paneTabs.add(tab.id, to: target) }
         if shownThere {
-            if let next = PaneTabs.neighbor(of: tab.id, in: mine).flatMap({ id in tabs.first { $0.id == id } }) {
+            if let next = PaneTabs.neighbor(of: tab.id, in: mine).flatMap(item) {
                 show(next, in: source)
             } else {
                 close(pane: source)
             }
         }
-        let view: EditorView
-        if let target {
-            if let moving {
-                if let kept = paneViews[target]?[tab.id], kept !== moving, kept !== grid.view(for: target) { discard(kept) }
-                paneViews[target, default: [:]][tab.id] = moving
-                if let showing = grid.view(for: target) as? EditorView, showing.document.id == tab.id, showing !== moving {
-                    grid.replace(target, with: moving)
-                    if showing === editor { editor = moving }
-                    discard(showing)
-                }
+        let view: NSView
+        if let preview = tab as? MarkdownPreviewTab {
+            if let target {
+                show(preview, in: target)
+            } else {
+                guard let added = grid.split(source, toward: .right, adding: preview.view) else { return nil }
+                paneTabs.add(preview.id, to: added)
+                draw(preview)
             }
-            show(tab, in: target)
-            guard let shown = grid.view(for: target) as? EditorView else { return nil }
-            view = shown
+            view = preview.view
+        } else if let tab = tab as? WindowTab {
+            if let target {
+                if let moving {
+                    if let kept = paneViews[target]?[tab.id], kept !== moving, kept !== grid.view(for: target) { discard(kept) }
+                    paneViews[target, default: [:]][tab.id] = moving
+                    if let showing = grid.view(for: target) as? EditorView, showing.document.id == tab.id, showing !== moving {
+                        grid.replace(target, with: moving)
+                        if showing === editor { editor = moving }
+                        discard(showing)
+                    }
+                }
+                show(tab, in: target)
+                guard let shown = grid.view(for: target) as? EditorView else { return nil }
+                view = shown
+            } else {
+                guard let made = moving ?? makeView(of: tab),
+                      let added = grid.split(source, toward: .right, adding: made)
+                else { return nil }
+                paneViews[added] = [tab.id: made]
+                paneTabs.add(tab.id, to: added)
+                view = made
+            }
+            // Choosing it was choosing it: it stays.
+            tab.isPreview = false
         } else {
-            guard let made = moving ?? makeView(of: tab),
-                  let added = grid.split(source, toward: .right, adding: made)
-            else { return nil }
-            paneViews[added] = [tab.id: made]
-            paneTabs.add(tab.id, to: added)
-            view = made
+            return nil
         }
-        // Choosing it was choosing it: it stays.
-        tab.isPreview = false
-        if view !== editor {
-            let previous = editor
-            editor = view
-            previous.needsDisplay = true
-        }
+        if let pane = grid.pane(of: view) { giveKeyboard(to: pane) }
+        settleEditor()
         updateFading()
-        window?.makeFirstResponder(view)
         refresh()
         onStateChange?()
         return view
@@ -1740,7 +1852,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// (the first pane, if not said) into the split screen: the pane on
     /// its right, or a new one made there.
     @discardableResult
-    public func addToSplitScreen(_ tab: WindowTab, from source: PaneLayout.Pane? = nil) -> EditorView? {
+    public func addToSplitScreen(_ tab: any PaneTab, from source: PaneLayout.Pane? = nil) -> NSView? {
         let source = source ?? firstPane
         let others = grid.arrangement.panes.filter { $0 != source }
         let target = grid.arrangement.neighbor(of: source, toward: .right) ?? others.first
@@ -1751,7 +1863,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// pane that shows it, if not said) back into the first pane. A pane
     /// left with no tab closes.
     @discardableResult
-    public func exitSplitScreen(_ tab: WindowTab, from source: PaneLayout.Pane? = nil) -> EditorView? {
+    public func exitSplitScreen(_ tab: any PaneTab, from source: PaneLayout.Pane? = nil) -> NSView? {
         settlePaneTabs()
         let first = firstPane
         guard let source = source ?? paneTabs.panes(holding: tab.id).first(where: { $0 != first }) else { return nil }
@@ -1762,12 +1874,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// `direction`. False if there is none.
     @discardableResult
     public func focus(toward direction: PaneLayout.Direction) -> Bool {
-        guard let pane = grid.pane(of: editor),
-              let neighbor = grid.arrangement.neighbor(of: pane, toward: direction),
-              let view = grid.view(for: neighbor) as? EditorView
-        else { return false }
+        guard let neighbor = grid.arrangement.neighbor(of: keyPane, toward: direction) else { return false }
         grid.unzoom()
-        window?.makeFirstResponder(view)
+        giveKeyboard(to: neighbor)
+        refresh()
         return true
     }
 
@@ -1788,8 +1898,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     }
 
     private func resize(toward direction: PaneLayout.Direction) {
-        guard let pane = grid.pane(of: editor) else { return }
-        grid.resize(pane, toward: direction, by: Self.resizeStep)
+        grid.resize(keyPane, toward: direction, by: Self.resizeStep)
     }
 
     @objc public func resizePaneLeft(_: Any?) {
@@ -1831,8 +1940,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Gives the pane with the keyboard the whole window, or gives it
     /// back.
     @objc public func zoomPane(_: Any?) {
-        guard let pane = grid.pane(of: editor) else { return }
-        grid.toggleZoom(pane)
+        grid.toggleZoom(keyPane)
     }
 
     /// Commands that need another pane are off while there is only one.
@@ -1844,9 +1952,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
              #selector(focusPaneDown(_:)), #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),
              #selector(resizePaneUp(_:)), #selector(resizePaneDown(_:)), #selector(equalizePanes(_:)),
              #selector(zoomPane(_:)):
-            return editors.count > 1
+            return isSplit
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
-            return tabs.count > 1
+            return strip.count > 1
         case #selector(moveTabToNewWindow(_:)):
             // The only tab has a window of its own already.
             return tabs.count > 1 && !isTransient && !isQuickEdit
@@ -1961,10 +2069,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         case #selector(openInFullWindow(_:)):
             return isQuickEdit
         case #selector(toggleMarkdownPreview(_:)):
-            // Checked while it is on; off for a file that is not
-            // Markdown, unless it is on and can be turned off.
-            item.state = wantsMarkdownPreview ? .on : .off
-            return wantsMarkdownPreview || MarkdownPreview.previews(language: (try? editorDocument.info())?.language)
+            // Checked while the file has a preview, or a preview has the
+            // keyboard; off for a file that is not Markdown.
+            let open = focusedPreview != nil || markdownPreview(of: currentTab) != nil
+            item.state = open ? .on : .off
+            return open || MarkdownPreview.previews(language: (try? editorDocument.info())?.language)
         case #selector(toggleSoftWrap(_:)):
             // Checked while the window wraps.
             item.state = wrapsLines ? .on : .off
@@ -1991,7 +2100,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // to stay.
         if info.dirty { currentTab.isPreview = false }
         onStateChange?()
-        window.title = currentTab.title
+        window.title = currentItem.title
         window.representedURL = info.path.map { URL(fileURLWithPath: $0) }
         window.isDocumentEdited = currentTab.isDirty
         let wrong = Self.problemsText(servers.problemCount(in: editorDocument))
@@ -2009,7 +2118,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         revealCurrent()
         findFollowsDocument()
         updateFindLabel()
-        updateMarkdownPreview()
+        updateMarkdownPreviews()
         onTabsChange?()
     }
 
@@ -2525,17 +2634,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
         let showsOwn = own.tab === currentTab
         let several = savable.count > 1
-        let panes = editors
+        let (layout, panes) = sessionPanes()
         var split: Session.Split?
-        if panes.count > 1, let focus = panes.firstIndex(where: { $0 === editor }) {
+        if panes.count > 1 {
+            let focus = panes.firstIndex { $0.pane == keyPane } ?? panes.firstIndex { $0.view === editor } ?? 0
             split = Session.Split(
-                layout: grid.arrangement,
-                panes: panes.map { pane in
+                layout: layout,
+                panes: panes.map { place, pane in
                     Session.Pane(
                         caret: pane.caret, scroll: Self.point(pane.scrollOffset),
                         tab: several ? savable.firstIndex { $0.tab.id == pane.document.id } : nil,
                         folds: Self.folds(of: pane.document),
-                        tabs: several ? heldTabs(of: pane, among: savable.map(\.tab)) : nil
+                        tabs: several ? heldTabs(of: place, among: savable.map(\.tab)) : nil
                     )
                 },
                 focus: focus
@@ -2571,6 +2681,26 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         return saved
     }
 
+    /// The panes a session records, in reading order, each with the
+    /// editor whose caret and scroll it records, and the layout they
+    /// are in. A session keeps no Markdown preview: a pane that shows
+    /// one is recorded on the document it kept a view of, if it has
+    /// one, and is left out of the layout if not.
+    private func sessionPanes() -> (layout: PaneLayout, panes: [(pane: PaneLayout.Pane, view: EditorView)]) {
+        var layout = grid.arrangement
+        var panes: [(pane: PaneLayout.Pane, view: EditorView)] = []
+        for pane in grid.arrangement.panes {
+            if let view = grid.view(for: pane) as? EditorView {
+                panes.append((pane, view))
+            } else if let view = tabs(in: pane).lazy.compactMap({ self.paneViews[pane]?[$0.id] }).first {
+                panes.append((pane, view))
+            } else {
+                layout.close(pane)
+            }
+        }
+        return (layout, panes)
+    }
+
     /// The lines `document`'s view has something folded under; nil for
     /// none, as a session keeps them.
     private static func folds(of document: EditorDocument) -> [UInt64]? {
@@ -2586,8 +2716,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         if let saved = tab.restoredPlace {
             return Session.Place(tab: 0, caret: saved.caret, scroll: saved.scroll, folds: Self.folds(of: tab.document))
         }
-        let focused = grid.pane(of: editor)
-        let kept = focused.flatMap { paneViews[$0]?[tab.id] }
+        let kept = paneViews[keyPane]?[tab.id]
             ?? tab.holder
             ?? paneViews.values.lazy.compactMap { $0[tab.id] }.first
         guard let view = kept, let state = try? view.document.refresh() else { return nil }
@@ -2664,7 +2793,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 ordered.append(tab)
             }
             if !ordered.contains(where: { $0 === own }) { ordered.insert(own, at: 0) }
-            tabs = ordered
+            strip = ordered
             // Each tab no pane showed, where it was: its folds now, and
             // its caret and scroll when a pane first shows it.
             for spot in saved.places {
@@ -2716,9 +2845,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Which of `savable` the bar over `pane` holds, by their numbers
     /// there.
-    private func heldTabs(of pane: EditorView, among savable: [WindowTab]) -> [Int]? {
-        guard let place = grid.pane(of: pane) else { return nil }
-        return savable.indices.filter { paneTabs.holds(place, savable[$0].id) }
+    private func heldTabs(of pane: PaneLayout.Pane, among savable: [WindowTab]) -> [Int]? {
+        savable.indices.filter { paneTabs.holds(pane, savable[$0].id) }
     }
 
     private func place(_ pane: EditorView, caret: TextPosition, scroll: Session.Point, folds: [UInt64]? = nil) {
@@ -2774,6 +2902,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             place(pane, caret: saved.caret, scroll: saved.scroll, folds: saved.folds)
         }
         if shown.indices.contains(split.focus) { editor = shown[split.focus] }
+        keyPane = grid.pane(of: editor) ?? firstPane
         window?.makeFirstResponder(editor)
         refresh()
         return true

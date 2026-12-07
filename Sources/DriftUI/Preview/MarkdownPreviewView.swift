@@ -1,16 +1,14 @@
 import AppKit
 import DriftCore
 
-/// View > Markdown Preview: a Markdown file drawn as what it says,
-/// beside its text, under a tab of its own that names the file and
-/// closes the preview. It is read, not edited: what it shows can be
-/// selected and copied, and a link in it opens in the browser.
+/// What a Markdown preview's tab shows in its pane: the file drawn as
+/// what it says. It is read, not edited: what it shows can be selected
+/// and copied, and a link in it opens in the browser.
 final class MarkdownPreviewView: NSView {
-    /// The preview's tab: what it shows, and a close mark.
-    let header: TabBarView
     private let scroll = NSScrollView()
-    private let textView = NSTextView(frame: .zero)
-    private var headerHeight: NSLayoutConstraint?
+    /// Where the drawn file is: what takes the keyboard when the pane
+    /// does.
+    let textView = PreviewTextView(frame: .zero)
 
     /// What is shown.
     var shown: NSAttributedString {
@@ -22,17 +20,13 @@ final class MarkdownPreviewView: NSView {
     var textWidth: CGFloat { textView.frame.width }
     var scrollWidth: CGFloat { scroll.contentSize.width }
 
-    /// The document shown.
-    var document: DocumentID?
+    /// How far down it is scrolled.
+    var scrollOffset: CGPoint { scroll.contentView.bounds.origin }
 
-    /// The name of the file shown, on its tab.
-    var title: String = "" {
-        didSet { if title != oldValue { header.items = [TabBarView.Item(title: "Preview: \(title)", isDirty: false, isCurrent: true)] } }
-    }
-
-    /// The tab's close mark was clicked.
-    var onClose: (() -> Void)? {
-        didSet { header.onClose = { [weak self] _ in self?.onClose?() } }
+    /// The keyboard came into it: a click, or the window gave it.
+    var onFocus: (() -> Void)? {
+        get { textView.onFocus }
+        set { textView.onFocus = newValue }
     }
 
     var theme: EditorTheme {
@@ -41,7 +35,6 @@ final class MarkdownPreviewView: NSView {
 
     init(theme: EditorTheme) {
         self.theme = theme
-        header = TabBarView(theme: theme)
         super.init(frame: .zero)
         textView.isEditable = false
         textView.isSelectable = true
@@ -60,18 +53,10 @@ final class MarkdownPreviewView: NSView {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
-        for view in [header, scroll] as [NSView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-        }
-        let headerHeight = header.heightAnchor.constraint(equalToConstant: header.barHeight)
-        self.headerHeight = headerHeight
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            headerHeight,
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -103,24 +88,27 @@ final class MarkdownPreviewView: NSView {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    /// Scrolls to the top.
-    func scrollToTop() {
-        scroll.contentView.scroll(to: .zero)
+    /// Scrolls to `point`, as far as there is to scroll.
+    func scroll(to point: CGPoint) {
+        scroll.contentView.scroll(to: point)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     private func restyle() {
-        header.theme = theme
-        headerHeight?.constant = header.barHeight
         layer?.backgroundColor = theme.background.cgColor
         textView.linkTextAttributes = [.underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
         textView.selectedTextAttributes = [.backgroundColor: theme.selection]
     }
+}
 
-    /// A line down its left edge, between it and the panes.
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        theme.divider.setFill()
-        NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
+/// The text of a preview, which says when it takes the keyboard: the
+/// pane it is in is then the one with the keyboard.
+final class PreviewTextView: NSTextView {
+    var onFocus: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { onFocus?() }
+        return took
     }
 }
