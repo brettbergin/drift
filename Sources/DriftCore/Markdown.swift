@@ -442,20 +442,35 @@ extension HoverText {
 
     /// `text`, Markdown or not, as `styled(_:lines:)` has a hover.
     public static func styled(_ text: String, markdown: Bool, lines: Int = 30) -> StyledText {
+        mapped(text, markdown: markdown, lines: lines).styled
+    }
+
+    /// `text` as `styled(_:markdown:lines:)` has it, and which line of
+    /// `text` each line of what is shown was read from: a mark for each
+    /// line shown that a line of `text` starts, and one at the end.
+    static func mapped(_ text: String, markdown: Bool, lines: Int = 30) -> (styled: StyledText, map: SourceMap) {
         var kept: [(text: String, runs: [StyledText.Run])] = []
+        // The line of `text` each kept line was read from, where it
+        // starts one.
+        var from: [Int?] = []
         /// Keeps a line: the space at its end goes, and what was styled
         /// with it; and an empty line after an empty line is not kept.
-        func keep(_ said: (text: String, runs: [StyledText.Run])) {
+        func keep(_ said: (text: String, runs: [StyledText.Run]), _ source: Int?) {
             let ended = said.text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
             if ended.isEmpty, kept.last?.text.isEmpty ?? true { return }
             kept.append((ended, clip(said.runs, to: ended.utf16.count)))
+            from.append(source)
         }
+        let all = text.components(separatedBy: "\n")
         if markdown {
-            read(text, keep: keep)
+            read(all, keep: keep)
         } else {
-            for line in text.components(separatedBy: "\n") { keep((line, [])) }
+            for (number, line) in all.enumerated() { keep((line, []), number) }
         }
-        while kept.last?.text.isEmpty == true { kept.removeLast() }
+        while kept.last?.text.isEmpty == true {
+            kept.removeLast()
+            from.removeLast()
+        }
         if let first = kept.first {
             let start = first.text.utf16.count
             let trimmed = first.text.trimmingCharacters(in: .whitespaces)
@@ -469,19 +484,33 @@ extension HoverText {
         }
         if kept.count > lines {
             kept = Array(kept.prefix(lines)) + [("...", [])]
+            from = Array(from.prefix(lines)) + [nil]
         }
-        return join(kept)
+        let styled = join(kept)
+        var marks: [SourceMap.Mark] = []
+        var offset = 0
+        for (line, source) in zip(kept, from) {
+            if let source, source > (marks.last?.line ?? -1) {
+                marks.append(SourceMap.Mark(line: source, offset: offset))
+            }
+            offset += line.text.utf16.count + 1
+        }
+        if marks.first.map({ $0.line > 0 }) ?? true { marks.insert(SourceMap.Mark(line: 0, offset: 0), at: 0) }
+        // The end of the text is the end of what is shown.
+        let end = SourceMap.Mark(line: max(all.count, (marks.last?.line ?? 0) + 1), offset: styled.text.utf16.count)
+        marks.append(end)
+        return (styled, SourceMap(marks: marks))
     }
 
     /// Reads `text` as Markdown, a block at a time, and hands `keep`
     /// each line there is to show: a fenced block's lines as they are;
     /// a heading; a paragraph, its lines joined into one for the panel
     /// to wrap; each item of a list, likewise; and each row of a table.
-    private static func read(_ text: String, keep: ((text: String, runs: [StyledText.Run])) -> Void) {
+    private static func read(_ all: [String], keep: ((text: String, runs: [StyledText.Run]), Int?) -> Void) {
         var fence: (mark: String, language: String?)?
         // The paragraph or item being read: what it is shown behind,
-        // and its lines so far.
-        var open: (mark: String, isItem: Bool, parts: [String])?
+        // its lines so far, and the line it starts on.
+        var open: (mark: String, isItem: Bool, parts: [String], line: Int)?
         func close() {
             guard let said = open else { return }
             open = nil
@@ -492,7 +521,7 @@ extension HoverText {
             if said.isItem {
                 all.insert(StyledText.Run(range: 0..<whole.utf16.count, style: .item(mark: units)), at: 0)
             }
-            keep((whole, all))
+            keep((whole, all), said.line)
         }
         /// Adds `line` to what is being read, and ends that there if
         /// the line says to: with two spaces at its end, or a backslash.
@@ -506,10 +535,10 @@ extension HoverText {
             open?.parts.append(part)
             if ends { close() }
         }
-        let all = text.components(separatedBy: "\n")
         var index = 0
         while index < all.count {
             let line = all[index]
+            let number = index
             index += 1
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if let inside = fence {
@@ -517,7 +546,7 @@ extension HoverText {
                     fence = nil
                 } else {
                     let block = StyledText.Run(range: 0..<line.utf16.count, style: .block(language: inside.language))
-                    keep((line, line.isEmpty ? [] : [block]))
+                    keep((line, line.isEmpty ? [] : [block]), number)
                 }
             } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 close()
@@ -525,26 +554,28 @@ extension HoverText {
                 fence = (mark, trimmed.dropFirst(mark.count).split(separator: " ").first.map(String.init))
             } else if trimmed.isEmpty {
                 close()
-                keep(("", []))
+                keep(("", []), number)
             } else if MarkdownLine.isRule(trimmed) || MarkdownLine.isHeading(trimmed) {
                 close()
-                keep(MarkdownLine.read(line))
+                keep(MarkdownLine.read(line), number)
             } else if let item = MarkdownLine.item(line) {
                 close()
-                open = (item.mark, true, [])
+                open = (item.mark, true, [], number)
                 add(item.rest)
             } else if let heading = MarkdownLine.cells(line), index < all.count,
                       let sides = MarkdownLine.sides(all[index]), sides.count == heading.count {
                 close()
                 index += 1
                 var rows = [heading]
+                var from = [number]
                 while index < all.count, let row = MarkdownLine.cells(all[index]) {
                     rows.append(row)
+                    from.append(index)
                     index += 1
                 }
-                table(rows, sides: sides).forEach(keep)
+                for (row, source) in zip(table(rows, sides: sides), from) { keep(row, source) }
             } else {
-                if open == nil { open = ("", false, []) }
+                if open == nil { open = ("", false, [], number) }
                 add(line)
             }
         }

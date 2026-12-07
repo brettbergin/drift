@@ -76,6 +76,11 @@ extension EditorWindowController {
         paneTabs.add(preview.id, to: target)
         show(preview, in: target)
         draw(preview)
+        // At the place the file is scrolled to.
+        if let view = editor.document.id == tab.id ? editor : editors.first(where: { $0.document.id == tab.id }) {
+            preview.view.follow(view.topLine)
+            preview.view.settle()
+        }
         updateFading()
         refresh()
         onStateChange?()
@@ -124,8 +129,26 @@ extension EditorWindowController {
         guard key != preview.drawn, let text = try? preview.source.document.text(in: TextRange(start: 0, end: info.length))
         else { return }
         preview.drawn = key
+        let (styled, map) = MarkdownPreview.rendered(text)
         preview.view.show(TipStyle.attributed(
-            MarkdownPreview.styled(text), theme: theme, size: size, headingScale: 1.3, colors: fenceColors()
-        ))
+            styled, theme: theme, size: size, headingScale: 1.3, colors: fenceColors()
+        ), map: map)
+    }
+
+    // MARK: Following the file
+
+    /// `view` was scrolled: every preview of its file, in this window
+    /// or another, puts the line at the top of `view` at its own top,
+    /// at the next frame. Scrolling a preview moves no file.
+    func editorScrolled(_ view: EditorView) {
+        let document = view.document
+        var line: Double?
+        for preview in MarkdownPreviewTab.all
+            where preview.source.document.id == document.id && preview.source.document.session === document.session {
+            // Asked of the view only when a preview wants it.
+            let top = line ?? view.topLine
+            line = top
+            preview.view.follow(top)
+        }
     }
 }
