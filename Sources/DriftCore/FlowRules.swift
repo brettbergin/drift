@@ -64,18 +64,18 @@ public enum FlowRules {
     }
 
     /// The text as lines, each without its ending.
-    private static func lines(of text: String) -> [Substring] {
+    static func lines(of text: String) -> [Substring] {
         var lines = text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
         // What follows the last line ending is not a line.
         if lines.last?.isEmpty == true { lines.removeLast() }
         return lines
     }
 
-    private static func isBlank(_ line: Substring) -> Bool {
+    static func isBlank(_ line: Substring) -> Bool {
         line.allSatisfy { $0 == " " || $0 == "\t" }
     }
 
-    private static func isComment(_ line: Substring) -> Bool {
+    static func isComment(_ line: Substring) -> Bool {
         line.drop { $0 == " " || $0 == "\t" }.first == "#"
     }
 
@@ -83,7 +83,7 @@ public enum FlowRules {
     /// goes on over lines, where a line that looks like a table's
     /// start is not one. A query is such a string, and is full of
     /// brackets.
-    private static func headers(in lines: [Substring]) -> [Int] {
+    static func headers(in lines: [Substring]) -> [Int] {
         var headers: [Int] = []
         var inside: String?
         for (number, line) in lines.enumerated() {
@@ -175,9 +175,15 @@ public enum FlowRules {
     public static func removing(_ mark: Mark, from text: String) -> String? {
         var lines = lines(of: text)
         guard let block = blocks(in: lines).first(where: { self.mark($0, in: lines) == mark }) else { return nil }
-        lines.removeSubrange(block.lines)
-        // The blank line that set it off goes with it.
-        let at = block.lines.lowerBound
+        take(block.lines, outOf: &lines)
+        return joined(lines.map(String.init), as: text)
+    }
+
+    /// Takes the lines of a rule out of `lines`, with the blank line
+    /// that set it off.
+    static func take(_ rule: Range<Int>, outOf lines: inout [Substring]) {
+        lines.removeSubrange(rule)
+        let at = rule.lowerBound
         if at == 0 {
             while lines.first.map(isBlank) == true { lines.removeFirst() }
         } else if at == lines.count {
@@ -185,12 +191,11 @@ public enum FlowRules {
         } else if isBlank(lines[at - 1]), isBlank(lines[at]) {
             lines.remove(at: at - 1)
         }
-        return joined(lines.map(String.init), as: text)
     }
 
     /// Lines as a file, each with the ending `text` has its lines end
     /// with.
-    private static func joined(_ lines: [String], as text: String) -> String {
+    static func joined(_ lines: [String], as text: String) -> String {
         let ending = text.contains("\r\n") ? "\r\n" : "\n"
         return lines.isEmpty ? "" : lines.joined(separator: ending) + ending
     }

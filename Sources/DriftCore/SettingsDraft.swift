@@ -43,10 +43,59 @@ public struct SettingsDraft: Equatable, Sendable {
         public var value: TOMLValue?
     }
 
+    /// A change to a folder's architecture rules, which are entries
+    /// of a list and not values with names.
+    public struct RuleChange: Equatable, Sendable {
+        public var file: SettingsFile
+        public var change: ArchRuleEdit.Change
+    }
+
     /// In the order they were made; one for each value changed.
     public private(set) var changes: [Change] = []
+    /// In the order they were made, after the values.
+    public private(set) var ruleChanges: [RuleChange] = []
 
     public init() {}
+
+    /// Whether nothing has been changed.
+    public var isEmpty: Bool { changes.isEmpty && ruleChanges.isEmpty }
+
+    /// Makes `change` to the architecture rules of `file`. A change to
+    /// the entry the change before it left is one change with it: an
+    /// entry typed in a letter at a time is added once, as it ended up,
+    /// and one added and taken out again was never there.
+    public mutating func make(_ change: ArchRuleEdit.Change, in file: SettingsFile) {
+        guard let last = ruleChanges.last, last.file == file else {
+            if !Self.changesNothing(change) { ruleChanges.append(RuleChange(file: file, change: change)) }
+            return
+        }
+        let joined: ArchRuleEdit.Change?? = switch (last.change, change) {
+        case let (.addMark(added), .changeMark(was, to)) where added == was: .addMark(to)
+        case let (.addMark(added), .removeMark(gone)) where added == gone: .some(nil)
+        case let (.changeMark(first, between), .changeMark(was, to)) where between == was: .changeMark(was: first, to: to)
+        case let (.changeMark(first, between), .removeMark(gone)) where between == gone: .removeMark(first)
+        case let (.addRequirement(added), .changeRequirement(was, to)) where added == was: .addRequirement(to)
+        case let (.addRequirement(added), .removeRequirement(gone)) where added == gone: .some(nil)
+        case let (.changeRequirement(first, between), .changeRequirement(was, to)) where between == was:
+            .changeRequirement(was: first, to: to)
+        case let (.changeRequirement(first, between), .removeRequirement(gone)) where between == gone: .removeRequirement(first)
+        default: nil
+        }
+        guard let joined else {
+            if !Self.changesNothing(change) { ruleChanges.append(RuleChange(file: file, change: change)) }
+            return
+        }
+        ruleChanges.removeLast()
+        if let joined, !Self.changesNothing(joined) { ruleChanges.append(RuleChange(file: file, change: joined)) }
+    }
+
+    private static func changesNothing(_ change: ArchRuleEdit.Change) -> Bool {
+        switch change {
+        case let .changeMark(was, to): was == to
+        case let .changeRequirement(was, to): was == to
+        default: false
+        }
+    }
 
     /// Sets `path` of `file` to `value`, or takes it out. A later
     /// change to the same value takes the place of an earlier one.
@@ -58,18 +107,20 @@ public struct SettingsDraft: Equatable, Sendable {
     /// Forgets every change.
     public mutating func discard() {
         changes = []
+        ruleChanges = []
     }
 
     /// The files with a change waiting.
     public var files: [SettingsFile] {
         var seen: [SettingsFile] = []
-        for change in changes where !seen.contains(change.file) { seen.append(change.file) }
+        for file in changes.map(\.file) + ruleChanges.map(\.file) where !seen.contains(file) { seen.append(file) }
         return seen
     }
 
     /// `disk`, the text of `file` as it is now, with the changes made.
     public func text(of file: SettingsFile, over disk: String) -> String {
-        changes.filter { $0.file == file }.reduce(disk) { TOMLEdit.set($1.path, to: $1.value, in: $0) }
+        let set = changes.filter { $0.file == file }.reduce(disk) { TOMLEdit.set($1.path, to: $1.value, in: $0) }
+        return ruleChanges.filter { $0.file == file }.reduce(set) { ArchRuleEdit.making($1.change, in: $0) }
     }
 
     /// Whether applying would change any file, given how to read one.

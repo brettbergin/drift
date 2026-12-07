@@ -49,6 +49,14 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// Asked to check for a newer release now.
     public var onCheckForUpdates: (() -> Void)?
 
+    /// Asked what is looked for in a folder (`flow.catalog`), for what
+    /// a requirement can be from, to, and through. Nil, or an answer
+    /// of nil, leaves the packs' kinds to choose from.
+    public var flowCatalog: ((String) -> Flow.Catalog?)?
+    /// Asked what the last check of a folder's architecture rules
+    /// found, if a window has checked them.
+    public var architectureFound: ((String) -> ArchRules.Progress?)?
+
     public private(set) var context: Context
     public private(set) var draft = SettingsDraft()
     public private(set) var selected = SettingsCategory.ID.general
@@ -73,6 +81,13 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     var keysView: SettingsKeysView?
     /// The lists of named values of the pane, by what each lists.
     var entryViews: [String: SettingsEntriesView] = [:]
+    /// The marks and the requirements the Architecture Rules category
+    /// is showing, each as its row has it now.
+    var ruleMarks: [ArchRuleEdit.Mark] = []
+    var ruleRequirements: [ArchRuleEdit.Requirement] = []
+    /// What is looked for in each folder that has been asked about,
+    /// until the window is shown again or something is applied.
+    var catalogs: [String: Flow.Catalog] = [:]
 
     public init(context: Context) {
         self.context = context
@@ -107,6 +122,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         self.context.version = context.version
         self.context.features = context.features
         if projectFolder.map({ !context.folders.contains($0) }) ?? true { projectFolder = context.folders.first }
+        catalogs = [:]
         rebuildPane()
     }
 
@@ -115,6 +131,30 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// `file` as it would be with what is waiting applied.
     func document(_ file: SettingsFile) -> TOMLDocument {
         store.document(file, with: draft)
+    }
+
+    /// The text of `file` as it would be with what is waiting applied.
+    func text(of file: SettingsFile) -> String {
+        draft.text(of: file, over: store.read(file))
+    }
+
+    /// What is wrong with the architecture rules as they would be
+    /// applied that is not wrong with them as they are: an entry made
+    /// here that the engine would refuse the folder's whole file for.
+    /// While there is any, nothing is applied.
+    public var ruleProblems: [String] {
+        draft.files.flatMap { file -> [String] in
+            guard case .projectFlow = file else { return [] }
+            let disk = store.read(file)
+            let had = ArchRuleEdit.problems(in: disk)
+            return ArchRuleEdit.problems(in: draft.text(of: file, over: disk)).filter { !had.contains($0) }
+        }
+    }
+
+    /// Makes a change to the architecture rules of `file`, in the draft.
+    func make(_ change: ArchRuleEdit.Change, in file: SettingsFile) {
+        draft.make(change, in: file)
+        refreshButtons()
     }
 
     /// The settings as they would be with what is waiting applied.
@@ -148,9 +188,14 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// Writes what is waiting to the files, and tells `onApply`.
     public func apply() {
         window?.makeFirstResponder(nil)
+        guard ruleProblems.isEmpty else {
+            refreshButtons()
+            return
+        }
         do {
             let written = try store.apply(draft)
             draft.discard()
+            catalogs = [:]
             problem = nil
             if !written.isEmpty { onApply?(written) }
         } catch {
@@ -313,12 +358,16 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// The buttons as what is waiting leaves them.
     func refreshButtons() {
         let waiting = hasChanges
-        applyButton.isEnabled = waiting
-        revertButton.isEnabled = waiting || !draft.changes.isEmpty
+        let refused = ruleProblems.first
+        applyButton.isEnabled = waiting && refused == nil
+        revertButton.isEnabled = waiting || !draft.isEmpty
         let category = SettingsCatalog.category(selected)
         defaultsButton.isEnabled = !category.fields.isEmpty || [.syntax, .keys].contains(selected)
         if let problem {
             statusLabel.stringValue = problem
+            statusLabel.textColor = .systemRed
+        } else if let refused {
+            statusLabel.stringValue = refused
             statusLabel.textColor = .systemRed
         } else {
             statusLabel.stringValue = waiting ? "Changes wait until you press Apply." : ""
@@ -441,6 +490,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         case .extensions: views += extensionsViews()
         case .updates: views += updatesViews()
         case .project: views += projectViews()
+        case .architecture: views += architectureViews()
         case .editor, .appearance, .git: break
         }
         return views

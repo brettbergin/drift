@@ -282,6 +282,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     weak var archFolder: Workspace?
     /// What the last check that finished found. Nil until one has.
     public internal(set) var archFound: ArchRules.Progress?
+    /// Called when a check has finished and what it found is taken
+    /// in, and when what was found is let go of.
+    public var onArchitectureChecked: (() -> Void)?
     /// Asks now and then how the check is getting on.
     var archTimer: Timer?
     /// When the rules are to be checked again, the text or the folder

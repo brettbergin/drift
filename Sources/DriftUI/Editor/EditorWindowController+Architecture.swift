@@ -106,6 +106,7 @@ extension EditorWindowController {
         archFound = progress
         redrawEditors()
         refresh()
+        onArchitectureChecked?()
         if archListWhenDone {
             archListWhenDone = false
             listBrokenRules(progress)
@@ -140,6 +141,37 @@ extension EditorWindowController {
         archRefresh.forget()
         archSeenRevision = [:]
         archListWhenDone = false
+        onArchitectureChecked?()
+    }
+
+    // MARK: For the Settings window
+
+    /// What the last check of the folder at `root` found, if it is the
+    /// folder this window checks: the one in front.
+    public func architectureFound(in root: String) -> ArchRules.Progress? {
+        archFolder?.root == root ? archFound : nil
+    }
+
+    /// What is looked for in the folder at `root`, if this window is
+    /// on it: for what a requirement can be from, to, and through.
+    public func flowCatalog(of root: String) -> Flow.Catalog? {
+        folders.first { $0.root == root }.flatMap { try? $0.flowCatalog() }
+    }
+
+    /// The rules of the folder at `root` were written: if it is the
+    /// folder in front, they are checked now, without waiting to be
+    /// told the folder changed.
+    public func architectureRulesChanged(in root: String) {
+        guard workspace?.root == root else { return }
+        architectureMayHaveChanged(at: .distantPast)
+        // Rules that require nothing any more leave nothing to check,
+        // and nothing found.
+        if !ArchRules.requires(in: workspace?.flowRules() ?? ""), archFound?.broken.isEmpty ?? true, archFound != nil {
+            try? archCheck?.cancel()
+            archCheck = nil
+            archFound = nil
+            onArchitectureChecked?()
+        }
     }
 
     // MARK: Commands

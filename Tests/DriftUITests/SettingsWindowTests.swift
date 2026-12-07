@@ -77,6 +77,7 @@ struct SettingsWindowTests {
         }
         #expect(titles == [
             "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "Languages", "Extensions", "Updates", "Project",
+            "Architecture Rules",
         ])
         #expect(controller.selected == .general)
         #expect(controller.sidebar.selectedRow == 0)
