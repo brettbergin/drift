@@ -308,6 +308,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         statusLabel.cell?.truncatesLastVisibleLine = true
         statusLabel.lineBreakMode = .byWordWrapping
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // It takes the room between the buttons, which keep their size.
+        statusLabel.setContentHuggingPriority(.init(1), for: .horizontal)
 
         let divider = NSBox()
         divider.boxType = .separator
