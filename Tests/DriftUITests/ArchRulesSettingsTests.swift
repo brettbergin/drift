@@ -302,6 +302,22 @@ struct ArchRulesSettingsTests {
         #expect(ArchRuleEdit.requirements(in: fixture.rules(of: app)).map(\.name) == ["Handlers check", "Nothing reaches eval"])
     }
 
+    @Test("What the footer says is all there to read, however long")
+    func footerShowsItAll() throws {
+        let fixture = try Fixture()
+        let app = try fixture.folder("app", rules: Self.rules)
+        let controller = fixture.open([app])
+        try press(controller, "architecture.mark.add")
+        let label = controller.statusLabel
+        controller.window?.layoutIfNeeded()
+        let said = label.stringValue
+        try #require(said.hasPrefix("The mark \"New mark\" names nothing to call"))
+        let needed = try #require(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 1000))
+        #expect(needed.height <= label.frame.height + 0.5, "every line of it is shown")
+        #expect(label.frame.maxX <= controller.revertButton.frame.minX)
+        #expect(label.toolTip == said)
+    }
+
     @Test("What is wrong with a file written by hand does not stop a change to it")
     func alreadyWrong() throws {
         let fixture = try Fixture()

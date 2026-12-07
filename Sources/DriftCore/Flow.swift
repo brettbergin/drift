@@ -313,6 +313,8 @@ extension Flow.Path {
         }
         // To two places, as the engine's own report says it.
         let hundredths = Int((confidence * 100).rounded())
+        // A path that is listed is trusted some, however little.
+        if hundredths == 0 { return "\(long), trust under 0.01" }
         let cents = hundredths % 100
         return "\(long), trust \(hundredths / 100).\(cents < 10 ? "0" : "")\(cents)"
     }

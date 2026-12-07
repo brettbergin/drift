@@ -53,6 +53,9 @@ struct FlowListTests {
         one.hops.removeLast()
         one.confidence = 0.8
         #expect(one.summary == "1 hop, trust 0.80")
+        // A path that is listed is trusted some: not rounded to none.
+        one.confidence = 0.004
+        #expect(one.summary == "1 hop, trust under 0.01")
     }
 
     @Test("A path's steps are its source, each hop, and its sink, each with where it is and its line")

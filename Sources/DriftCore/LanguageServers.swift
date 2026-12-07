@@ -1443,7 +1443,7 @@ extension LanguageServers.Known {
             return URL(fileURLWithPath: found).deletingLastPathComponent().path == bin ? "Got by drift" : "Installed: \(found)"
         }
         if provide != nil, gets, !yours {
-            return "drift gets it when a \(title) file is opened"
+            return "drift gets it when the first \(title) file is opened"
         }
         return install.map { "Not installed. To get it: \($0)" } ?? "Not installed"
     }

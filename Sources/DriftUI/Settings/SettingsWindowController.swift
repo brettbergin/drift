@@ -72,6 +72,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     let defaultsButton = NSButton(title: "Restore Defaults", target: nil, action: nil)
     let statusLabel = NSTextField(labelWithString: "")
     private let scroll = NSScrollView()
+    /// The pane the chosen category's settings scroll in. For tests.
+    var paneScroll: NSScrollView { scroll }
     /// What the buttons and controls of the pane call, kept while the
     /// pane is.
     private var handlers: [SettingsAction] = []
@@ -297,8 +299,14 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         revertButton.action = #selector(revertPressed(_:))
         defaultsButton.target = self
         defaultsButton.action = #selector(defaultsPressed(_:))
+        // Two lines of small type fit beside the buttons; what is
+        // longer still is all in the label's tooltip.
         statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        statusLabel.maximumNumberOfLines = 2
+        statusLabel.cell?.wraps = true
+        statusLabel.cell?.truncatesLastVisibleLine = true
+        statusLabel.lineBreakMode = .byWordWrapping
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let divider = NSBox()
@@ -346,7 +354,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
             defaultsButton.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 20),
             defaultsButton.centerYAnchor.constraint(equalTo: applyButton.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: defaultsButton.trailingAnchor, constant: 14),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: revertButton.leadingAnchor, constant: -14),
+            statusLabel.trailingAnchor.constraint(equalTo: revertButton.leadingAnchor, constant: -14),
             statusLabel.centerYAnchor.constraint(equalTo: applyButton.centerYAnchor),
         ])
     }
@@ -373,6 +381,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
             statusLabel.stringValue = waiting ? "Changes wait until you press Apply." : ""
             statusLabel.textColor = .secondaryLabelColor
         }
+        statusLabel.toolTip = statusLabel.stringValue.isEmpty ? nil : statusLabel.stringValue
         window?.isDocumentEdited = waiting
     }
 

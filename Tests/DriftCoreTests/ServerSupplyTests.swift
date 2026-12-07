@@ -239,7 +239,7 @@ struct ServerStandingTests {
         #expect(found.standing(bin: "/drift/servers/bin", gets: true) == "Installed: /opt/homebrew/bin/pyright-langserver")
         found.found = "/drift/servers/bin/pyright-langserver"
         #expect(found.standing(bin: "/drift/servers/bin", gets: true) == "Got by drift")
-        #expect(python.standing(bin: "/drift/servers/bin", gets: true) == "drift gets it when a Python file is opened")
+        #expect(python.standing(bin: "/drift/servers/bin", gets: true) == "drift gets it when the first Python file is opened")
         #expect(
             python.standing(bin: "/drift/servers/bin", gets: false)
                 == "Not installed. To get it: npm install -g pyright"
