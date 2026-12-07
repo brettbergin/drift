@@ -1,9 +1,9 @@
 import AppKit
 
-/// The edge of the side, or of the Markdown preview, which can be
-/// dragged to make it wider or narrower. It draws nothing until the
-/// pointer is on it, and then a thin line down its middle, so that
-/// there is something to aim at; the pointer says what it is for.
+/// The edge of the side, which can be dragged to make it wider or
+/// narrower. It draws nothing until the pointer is on it, and then a
+/// thin line down its middle, so that there is something to aim at;
+/// the pointer says what it is for.
 @MainActor
 public final class SidebarHandleView: NSView {
     /// How wide it is, across the edge.

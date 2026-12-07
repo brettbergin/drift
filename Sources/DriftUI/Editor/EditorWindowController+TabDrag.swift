@@ -13,7 +13,7 @@ extension EditorWindowController {
     /// screen, is over, if there is one in front there; and anywhere
     /// else, to a window of its own there.
     func dropTab(_ index: Int, at point: CGPoint) {
-        guard tabs.indices.contains(index) else { return }
+        guard strip.indices.contains(index) else { return }
         // Let go of over this window's own bar, or its title bar: it
         // stays.
         if tabDropGap(atScreen: point) != nil { return }
@@ -22,11 +22,11 @@ extension EditorWindowController {
             // The window in front there takes it on its bar, and no
             // window behind that one does.
             guard other !== self, let gap = other.tabDropGap(atScreen: point) else { break }
-            move(tabs[index], to: other, at: gap)
+            move(item: strip[index], to: other, at: gap)
             if otherWindow.isVisible { otherWindow.makeKeyAndOrderFront(nil) }
             return
         }
-        moveToNewWindow(tabs[index], at: point)
+        moveToNewWindow(item: strip[index], at: point)
     }
 
     /// The gap of this window's row a tab let go of at `point`, on the
@@ -121,9 +121,23 @@ extension EditorWindowController {
         return fresh
     }
 
+    /// Takes `tab` out to a window of its own, as `moveToNewWindow(_:at:)`
+    /// takes a document's; a Markdown preview goes with its file, and is
+    /// shown there, with the keyboard.
+    @discardableResult
+    public func moveToNewWindow(item tab: any PaneTab, at point: CGPoint? = nil) -> EditorWindowController? {
+        guard let preview = tab as? MarkdownPreviewTab else {
+            return (tab as? WindowTab).flatMap { moveToNewWindow($0, at: point) }
+        }
+        let source = preview.source
+        guard let there = moveToNewWindow(source, at: point) else { return nil }
+        if let moved = there.markdownPreview(of: source) { there.select(moved) }
+        return there
+    }
+
     /// Move Tab to New Window: the tab that is showing, to a window of
     /// its own.
     @objc public func moveTabToNewWindow(_: Any?) {
-        moveToNewWindow(currentTab)
+        moveToNewWindow(item: currentItem)
     }
 }
