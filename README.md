@@ -109,6 +109,7 @@ data through a program.
   pins, into its own folder.
 - Markdown Preview (Cmd+Shift+V) draws a Markdown file as you type,
   in a tab of its own beside it: drag it between panes like any tab.
+  It scrolls with the file, to the part at the top of the editor.
 
 ![A README's Markdown text on the left and its Markdown Preview on the right](docs/images/markdown.png)
 

@@ -1263,6 +1263,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         pane.onType = { [weak self] view, text in self?.typed(text, in: view) }
         pane.onAssistKey = { [weak self] view, key in self?.assistKey(key, in: view) ?? false }
         pane.onPointerRest = { [weak self] view, position in self?.pointerRested(at: position, in: view) }
+        // A Markdown preview of the file follows where it is scrolled.
+        pane.onScrollFollowed = { [weak self] view in self?.editorScrolled(view) }
         // A right click offers what drift does at the place clicked.
         pane.onMenu = { [weak self] view in self?.editorMenu(for: view) }
         pane.onKey = { [weak self] view, event in self?.taskKey(event, in: view) ?? false }

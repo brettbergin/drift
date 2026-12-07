@@ -313,4 +313,209 @@ struct MarkdownPreviewWindowTests {
             #expect(preview.scrollWidth <= preview.frame.width)
         }
     }
+
+    // MARK: Following the file's scroll
+
+    /// Forty sections, each a heading, an empty line, three lines of one
+    /// paragraph, and an empty line: section `n`'s heading is line `6n`.
+    private static let sections = (0..<40).map { number in
+        "# Section \(number)\n\nThe first line of section \(number),\nits second,\nand its third.\n"
+    }.joined(separator: "\n")
+
+    /// Scrolls `controller`'s editor so that `line` of its file is at its top.
+    private func scrollEditor(_ controller: EditorWindowController, toLine line: Double) {
+        let editor = controller.editor
+        editor.scrollOffset = CGPoint(x: 0, y: editor.textOrigin.y + CGFloat(line) * editor.lineHeight)
+    }
+
+    /// The line of what `preview` shows at its top edge.
+    private func topLine(of preview: MarkdownPreviewView) -> String {
+        let text = preview.textView
+        guard let layout = text.layoutManager, let container = text.textContainer else { return "(not laid out)" }
+        // Just inside the text, under the room above it.
+        let glyph = layout.glyphIndex(for: NSPoint(x: 1, y: preview.scrollOffset.y + 1), in: container)
+        let index = layout.characterIndexForGlyph(at: glyph)
+        let shown = preview.shown.string as NSString
+        return shown.substring(with: shown.lineRange(for: NSRange(location: index, length: 0)))
+            .trimmingCharacters(in: .newlines)
+    }
+
+    /// Where the line of what `preview` shows that starts with `start`
+    /// is laid out, from the top of its text.
+    private func place(of start: String, in preview: MarkdownPreviewView) throws -> CGFloat {
+        let text = preview.textView
+        let layout = try #require(text.layoutManager)
+        let found = (preview.shown.string as NSString).range(of: start)
+        #expect(found.location != NSNotFound, "\(start) is shown")
+        let glyph = layout.glyphIndexForCharacter(at: found.location)
+        return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+    }
+
+    @Test("Scrolling the file puts the heading at its top line at the top of its preview")
+    func followsScroll() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab)).view
+        controller.window?.layoutIfNeeded()
+        #expect(preview.scrollOffset.y == 0)
+
+        scrollEditor(controller, toLine: 6 * 20)
+        #expect(abs(controller.editor.topLine - 120) < 0.001, "the file is at section 20's heading")
+        preview.settle()
+        #expect(topLine(of: preview) == "Section 20", "\(topLine(of: preview))")
+        #expect(abs(preview.scrollOffset.y - (try place(of: "Section 20", in: preview))) < 0.5)
+
+        // Further down, and back up.
+        scrollEditor(controller, toLine: 6 * 33)
+        preview.settle()
+        #expect(topLine(of: preview) == "Section 33", "at \(topLine(of: preview))")
+        scrollEditor(controller, toLine: 6 * 7)
+        preview.settle()
+        #expect(topLine(of: preview) == "Section 7", "at \(topLine(of: preview))")
+    }
+
+    @Test("Between two marked lines the preview is between their places, and moves on smoothly")
+    func followsSmoothly() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab)).view
+        controller.window?.layoutIfNeeded()
+        let heading = try place(of: "Section 12", in: preview)
+        let paragraph = try place(of: "The first line of section 12", in: preview)
+        var previous = -1.0 as CGFloat
+        // From the heading, over the empty line under it, to the paragraph.
+        for step in 0...8 {
+            scrollEditor(controller, toLine: 72 + Double(step) * 0.25)
+            preview.settle()
+            let y = preview.scrollOffset.y
+            #expect(y >= heading - 0.5 && y <= paragraph + 0.5, "at \(y), between \(heading) and \(paragraph)")
+            #expect(y > previous, "it moves on at every step")
+            previous = y
+        }
+        #expect(abs(previous - paragraph) < 0.5, "and lands on the paragraph")
+    }
+
+    @Test("Many scrolls in one frame scroll the preview once, to the last; and only at the frame")
+    func coalesces() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab)).view
+        controller.window?.layoutIfNeeded()
+        let before = preview.follows
+        for section in 1...25 { scrollEditor(controller, toLine: Double(6 * section)) }
+        #expect(preview.follows == before, "nothing before the frame")
+        #expect(preview.scrollOffset.y == 0)
+        preview.settle()
+        #expect(preview.follows == before + 1, "once")
+        #expect(topLine(of: preview) == "Section 25", "at \(topLine(of: preview))")
+        preview.settle()
+        #expect(preview.follows == before + 1, "nothing more to do")
+    }
+
+    @Test("The display's next frame scrolls the preview without being asked")
+    func followsAtTheFrame() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        controller.showWindow(nil)
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab)).view
+        controller.window?.layoutIfNeeded()
+        let before = preview.follows
+        scrollEditor(controller, toLine: 6 * 15)
+        let deadline = Date().addingTimeInterval(3)
+        while preview.follows == before, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        #expect(preview.follows == before + 1)
+        #expect(topLine(of: preview) == "Section 15", "at \(topLine(of: preview)) \(preview.scrollOffset) \((try? place(of: "Section 15", in: preview)) ?? -1) \(preview.textWidth) \(controller.editor.topLine)")
+        controller.window?.close()
+    }
+
+    @Test("Drawn again after typing, the preview stays at the line it follows")
+    func keepsPlaceWhenDrawnAgain() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab))
+        controller.window?.layoutIfNeeded()
+        scrollEditor(controller, toLine: 6 * 20)
+        preview.view.settle()
+        #expect(topLine(of: preview.view) == "Section 20", "at \(topLine(of: preview.view))")
+
+        // Drawn bigger: everything above section 20 is taller now.
+        let before = preview.view.scrollOffset.y
+        controller.theme = plain.withFontSize(21)
+        controller.window?.layoutIfNeeded()
+        preview.view.settle()
+        #expect(preview.view.scrollOffset.y > before + 1, "further down, at \(preview.view.scrollOffset.y)")
+        #expect(topLine(of: preview.view) == "Section 20", "at \(topLine(of: preview.view))")
+
+        // Typed below it, with no scroll: it stays on section 20.
+        scrollEditor(controller, toLine: 6 * 20)
+        preview.view.settle()
+        #expect(topLine(of: preview.view) == "Section 20", "at \(topLine(of: preview.view))")
+        try controller.editorDocument.move(.documentEnd)
+        _ = try controller.editorDocument.insert("\nMore.")
+        controller.refresh()
+        #expect(preview.view.shown.string.hasSuffix("More."), "drawn again")
+        #expect(topLine(of: preview.view) == "Section 20", "at \(topLine(of: preview.view))")
+    }
+
+    @Test("Scrolled by hand, the preview moves no file, and stays put when drawn again")
+    func oneWay() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab))
+        controller.window?.layoutIfNeeded()
+        scrollEditor(controller, toLine: 6 * 20)
+        preview.view.settle()
+        let editorTop = controller.editor.topLine
+
+        let byHand = try place(of: "Section 5", in: preview.view)
+        preview.view.scroll(to: CGPoint(x: 0, y: byHand))
+        #expect(controller.editor.topLine == editorTop, "the file stays where it was")
+        try controller.editorDocument.move(.documentEnd)
+        _ = try controller.editorDocument.insert("\nMore.")
+        controller.refresh()
+        #expect(preview.view.shown.string.hasSuffix("More."))
+        #expect(topLine(of: preview.view) == "Section 5", "where the reader put it")
+
+        // The file scrolls again, and the preview follows again.
+        scrollEditor(controller, toLine: 6 * 30)
+        preview.view.settle()
+        #expect(topLine(of: preview.view) == "Section 30", "at \(topLine(of: preview.view))")
+    }
+
+    @Test("A preview of the file in another window follows it too")
+    func followsInAnotherWindow() throws {
+        let session = try session()
+        let controller = try controller(Self.sections, like: "notes.md", in: session)
+        let other = try self.controller("other\n", like: "other.txt", in: session)
+        let there = other.open(controller.editorDocument)
+        let preview = try #require(other.openMarkdownPreview(of: there))
+        other.window?.layoutIfNeeded()
+        #expect(controller.markdownPreviews.isEmpty, "none in the first window")
+
+        scrollEditor(controller, toLine: 6 * 24)
+        preview.view.settle()
+        #expect(topLine(of: preview.view) == "Section 24", "at \(topLine(of: preview.view))")
+        other.window?.close()
+        controller.window?.close()
+    }
+
+    @Test("A new preview opens at the place its file is scrolled to")
+    func opensAtPlace() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        scrollEditor(controller, toLine: 6 * 18)
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab))
+        controller.window?.layoutIfNeeded()
+        preview.view.settle()
+        #expect(topLine(of: preview.view) == "Section 18", "at \(topLine(of: preview.view))")
+    }
+
+    @Test("Made wider or narrower, the preview stays at the heading it follows")
+    func keepsPlaceWhenResized() throws {
+        let controller = try controller(Self.sections, like: "notes.md")
+        let preview = try #require(controller.openMarkdownPreview(of: controller.currentTab)).view
+        controller.window?.layoutIfNeeded()
+        scrollEditor(controller, toLine: 6 * 26)
+        preview.settle()
+        for width in [700.0, 1600.0, 900.0] {
+            controller.window?.setContentSize(NSSize(width: width, height: 500))
+            controller.window?.layoutIfNeeded()
+            #expect(topLine(of: preview) == "Section 26", "at \(width): \(topLine(of: preview))")
+        }
+    }
 }

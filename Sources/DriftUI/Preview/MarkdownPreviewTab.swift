@@ -46,11 +46,17 @@ public final class MarkdownPreviewTab: PaneTab {
     /// What it last drew.
     var drawn: MarkdownPreviewKey?
 
+    /// Every preview there is, in any window: what follows a file
+    /// that scrolls. One that has closed goes when nothing holds it.
+    private static let made = NSHashTable<MarkdownPreviewTab>.weakObjects()
+    static var all: [MarkdownPreviewTab] { made.allObjects }
+
     init(of source: WindowTab, theme: EditorTheme) {
         id = MarkdownPreview.firstNumber + Self.given
         Self.given += 1
         self.source = source
         view = MarkdownPreviewView(theme: theme)
+        Self.made.add(self)
     }
 
     public var title: String { MarkdownPreview.title(of: source.title) }

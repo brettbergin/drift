@@ -57,6 +57,11 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Called after the text has been scrolled: what is laid over the
     /// text at a line goes with it.
     public var onScroll: ((EditorView) -> Void)?
+    /// Called after the text has been scrolled too, for what follows
+    /// where the view is from outside it: a Markdown preview of its
+    /// file. `onScroll` is taken and given back by what lies over the
+    /// text; this stays.
+    public var onScrollFollowed: ((EditorView) -> Void)?
     /// Called when the pointer has rested over the text for a moment,
     /// with where in the text it is.
     public var onPointerRest: ((EditorView, TextPosition) -> Void)?
@@ -242,7 +247,7 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             scroll = clamped
             commandHover = nil
             needsDisplay = true
-            onScroll?(self)
+            scrolled()
         }
     }
 
@@ -268,7 +273,25 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         anchor = place
         commandHover = nil
         needsDisplay = true
+        scrolled()
+    }
+
+    private func scrolled() {
         onScroll?(self)
+        onScrollFollowed?(self)
+    }
+
+    /// The line at the top edge of the view, counted from zero, and how
+    /// much of it is above the edge: 12.5 is halfway down line 12's
+    /// rows. Folded lines count, as the file has them.
+    public var topLine: Double {
+        guard lineHeight > 0 else { return 0 }
+        if wrapsLines {
+            let line = folds.line(atRow: anchor.line)
+            let rows = Double(wrappedLine(line)?.rows.count ?? 1)
+            return Double(line) + min(max(0, anchor.rows), rows) / rows
+        }
+        return max(0, folds.line(atRowOffset: Double((scroll.y - padding.y) / lineHeight)))
     }
 
     // MARK: Wrapping
