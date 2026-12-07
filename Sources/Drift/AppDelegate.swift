@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     private var watchedKeysDirectory: URL?
     /// The Settings window, once it has been asked for.
     private var settingsWindow: SettingsWindowController?
+    private var noticesWindow: NoticesWindowController?
     private var appearanceObserver: NSKeyValueObservation?
     /// The socket that programs outside drift drive it and add to it
     /// by (`drift ctl`, features). Nil when the settings say not to
@@ -751,6 +752,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             }
         }
         _ = open(path: file.path)
+    }
+
+    /// drift > Third-Party Notices: the file the bundle carries.
+    @objc func showNotices(_: Any?) {
+        if noticesWindow == nil {
+            guard let file = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt") else {
+                DriftLog.problem("the app carries no third-party notices", category: "app")
+                return
+            }
+            do {
+                noticesWindow = NoticesWindowController(text: try String(contentsOf: file, encoding: .utf8))
+            } catch {
+                report(error, doing: "read the third-party notices")
+                return
+            }
+        }
+        noticesWindow?.showWindow(nil)
+        noticesWindow?.window?.makeKeyAndOrderFront(nil)
     }
 
     /// drift > Check for Updates.

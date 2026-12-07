@@ -88,6 +88,9 @@ done
 # is found nowhere (ServerSupply): data, which nothing runs from here.
 mkdir -p "$APP/Contents/Resources/servers/npm"
 cp servers/npm/package.json servers/npm/package-lock.json "$APP/Contents/Resources/servers/npm/"
+# The licenses of what drift is built from, which drift > Third-Party
+# Notices shows (`make notices` writes it; a test keeps it current).
+cp THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Frameworks/grammars"
 cp build/grammars/*.dylib "$APP/Contents/Frameworks/grammars/"
 
