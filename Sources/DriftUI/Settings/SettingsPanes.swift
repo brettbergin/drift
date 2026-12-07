@@ -301,6 +301,10 @@ extension SettingsWindowController {
 
     // MARK: Languages, extensions, updates
 
+    /// How wide a server's command, and what is said of how it stands,
+    /// are in the Languages category.
+    private static let serverColumn: CGFloat = 260
+
     func languagesViews() -> [NSView] {
         let servers = SettingsEntriesView(
             owner: self, file: .config, prefix: "servers.", defaults: [],
@@ -328,11 +332,12 @@ extension SettingsWindowController {
     }
 
     /// A row for each server the packs name: its language, its name,
-    /// the command it is started with, which can be typed over, and how
-    /// it stands.
+    /// the command it is started with, which can be typed over, and
+    /// under it how it stands. Three columns, so that a row fits the
+    /// pane.
     private func serverGrid() -> NSView {
-        let grid = NSGridView(numberOfColumns: 4, rows: 0)
-        grid.rowSpacing = 6
+        let grid = NSGridView(numberOfColumns: 3, rows: 0)
+        grid.rowSpacing = 10
         grid.columnSpacing = 10
         grid.rowAlignment = .firstBaseline
         let gets = value(of: "languages.get_servers") != .boolean(false)
@@ -353,7 +358,7 @@ extension SettingsWindowController {
             let command = NSTextField(string: written)
             command.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
             command.placeholderString = LanguageServers.Known.written(server.command)
-            command.widthAnchor.constraint(equalToConstant: 230).isActive = true
+            command.widthAnchor.constraint(equalToConstant: Self.serverColumn).isActive = true
             let typed = keep(SettingsAction { [weak self, weak command] _ in
                 guard let self, let command else { return }
                 let words = LanguageServers.Known.words(command.stringValue)
@@ -366,9 +371,13 @@ extension SettingsWindowController {
             let standing = NSTextField(wrappingLabelWithString: server.standing(bin: context.serverBin, gets: gets))
             standing.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             standing.textColor = .secondaryLabelColor
-            standing.preferredMaxLayoutWidth = 230
+            standing.preferredMaxLayoutWidth = Self.serverColumn
             standing.isSelectable = true
-            grid.addRow(with: [title, name, command, standing])
+            let both = TopBaselineStack(views: [command, standing])
+            both.orientation = .vertical
+            both.alignment = .leading
+            both.spacing = 3
+            grid.addRow(with: [title, name, both])
         }
         return grid
     }
@@ -524,5 +533,15 @@ extension NSColor {
         guard let color = usingColorSpace(.sRGB) else { return nil }
         func channel(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
         return String(format: "#%02x%02x%02x", channel(color.redComponent), channel(color.greenComponent), channel(color.blueComponent))
+    }
+}
+
+/// A vertical stack whose first baseline is its first view's: in a
+/// grid row lined up by baselines, the labels beside it line up with
+/// the top line of it.
+private final class TopBaselineStack: NSStackView {
+    override var firstBaselineOffsetFromTop: CGFloat {
+        // The first view is at the top: the stack has no insets.
+        arrangedSubviews.first?.firstBaselineOffsetFromTop ?? 0
     }
 }

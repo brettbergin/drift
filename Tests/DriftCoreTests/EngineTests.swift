@@ -45,6 +45,15 @@ struct EngineTests {
         try Engine.requireCompatibleABI(linked: Engine.expectedABI)
     }
 
+    @Test("An engine error, as it is said to a person, is what the engine said, not how Swift prints the case")
+    func errorsSaid() {
+        let refused: any Error = EngineError.command(code: "no_such_look", message: "There is no look 4")
+        #expect("\(refused)" == "There is no look 4")
+        #expect("\(EngineError.unavailable)" == "drift's engine did not answer")
+        #expect(!"\(EngineError.malformed("x"))".contains("malformed("))
+        #expect(!"\(EngineError.abiMismatch(expected: 3, linked: 2))".contains("abiMismatch("))
+    }
+
     @Test("A different ABI fails the launch check and names both versions")
     func mismatchedABIThrows() {
         let newer = Engine.expectedABI + 1

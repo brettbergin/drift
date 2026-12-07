@@ -37,3 +37,20 @@ public enum EngineError: Error, Equatable {
     /// the shell and the engine disagree about a command's shape.
     case malformed(String)
 }
+
+/// What went wrong, as a person is told it: what the engine said, and
+/// not how Swift prints the case.
+extension EngineError: CustomStringConvertible {
+    public var description: String {
+        switch self {
+        case let .abiMismatch(expected, linked):
+            "drift's window and its engine are from different builds (\(expected) and \(linked))"
+        case .unavailable:
+            "drift's engine did not answer"
+        case let .command(_, message):
+            message
+        case let .malformed(what):
+            "drift's window and its engine did not understand each other: \(what)"
+        }
+    }
+}

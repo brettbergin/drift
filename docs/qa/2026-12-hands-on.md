@@ -69,6 +69,8 @@ a review of one marks them all. Not yet decided whether to fold them.
 Two of the three paths say "8 hops, trust 0.00". A path that is listed
 has a trust above nothing; two decimals round it away.
 
+Fixed in 0.1.35.
+
 ### Q6. When Did This Path Come In? shows a raw error
 
 1. Find Flows in a window.
@@ -78,6 +80,8 @@ has a trust above nothing; two decimals round it away.
 
 The status line says `... could not be looked for: command(code:
 "no_such...`: the engine's error as Swift prints it.
+
+Fixed in 0.1.35.
 
 ## Editor
 
@@ -104,12 +108,16 @@ The last column runs past the pane's edge and is cut after two lines:
 "Not installed. To get it: npm install -g bash-language-", "drift gets
 it when a CSS file". The grid is wider than the pane.
 
+Fixed in 0.1.35.
+
 ### Q9. The footer cuts a long message
 
 1. Settings > Architecture Rules > Add Mark.
 
 The footer says "The mark "New mark" names nothing to call: give..."
 and there is no way to read the rest.
+
+Fixed in 0.1.35.
 
 ## Not bugs
 

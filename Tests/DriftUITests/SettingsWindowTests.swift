@@ -19,7 +19,10 @@ struct SettingsWindowTests {
         var checks = 0
         private(set) var controller: SettingsWindowController!
 
-        init(config: String? = nil, keys: String? = nil, theme: String? = nil, folders: [String] = [], features: [FeatureProgram] = []) throws {
+        init(
+            config: String? = nil, keys: String? = nil, theme: String? = nil, folders: [String] = [], features: [FeatureProgram] = [],
+            servers: [LanguageServers.Known] = []
+        ) throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("drift-settings-window-\(UUID().uuidString)", isDirectory: true)
             location = DriftConfigLocation(directory: root.appendingPathComponent("config/drift", isDirectory: true))
@@ -27,12 +30,12 @@ struct SettingsWindowTests {
             if let config { try Data(config.utf8).write(to: location.config) }
             if let keys { try Data(keys.utf8).write(to: location.keys) }
             if let theme { try Data(theme.utf8).write(to: location.theme) }
-            make(folders: folders, features: features)
+            make(folders: folders, features: features, servers: servers)
         }
 
-        func make(folders: [String] = [], features: [FeatureProgram] = []) {
+        func make(folders: [String] = [], features: [FeatureProgram] = [], servers: [LanguageServers.Known] = []) {
             controller = SettingsWindowController(context: .init(
-                location: location, folders: folders, version: "9.9.9", features: features
+                location: location, folders: folders, version: "9.9.9", features: features, servers: servers, serverBin: "/drift/bin"
             ))
             controller.onApply = { [weak self] in self?.applied.append($0) }
             controller.onOpenFile = { [weak self] in self?.opened.append($0) }
@@ -466,6 +469,42 @@ struct SettingsWindowTests {
     }
 
     // MARK: Lists of named values
+
+    @Test("Each server's row fits the pane: its command and how it stands are all there to read")
+    func serverRowsFit() throws {
+        let servers = [
+            LanguageServers.Known(
+                language: "bash", title: "Bash", name: "bash-language-server", command: ["bash-language-server", "start"],
+                install: "npm install -g bash-language-server"
+            ),
+            LanguageServers.Known(
+                language: "typescript", title: "TypeScript", name: "typescript-language-server",
+                command: ["typescript-language-server", "--stdio"], install: "npm install -g typescript-language-server typescript"
+            ),
+        ]
+        let fixture = try Fixture(servers: servers)
+        let controller = fixture.controller!
+        controller.select(.languages)
+        controller.window?.layoutIfNeeded()
+        let pane = try #require(controller.paneScroll.documentView)
+        let width = controller.paneScroll.contentView.bounds.width
+        var labels: [NSTextField] = []
+        func walk(_ view: NSView) {
+            if let field = view as? NSTextField { labels.append(field) }
+            view.subviews.forEach(walk)
+        }
+        walk(pane)
+        let standing = labels.filter { $0.stringValue.hasPrefix("Not installed") }
+        #expect(standing.count == 2)
+        for label in labels where !label.stringValue.isEmpty {
+            let frame = label.convert(label.bounds, to: controller.paneScroll.contentView)
+            #expect(frame.maxX <= width, "\(label.stringValue) runs past the pane")
+            let needed = try #require(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 1000))
+            if !label.isEditable {
+                #expect(needed.height <= label.frame.height + 0.5, "\(label.stringValue) is cut off")
+            }
+        }
+    }
 
     @Test("A language server's command and settings are added, written over, and taken out")
     func servers() throws {
