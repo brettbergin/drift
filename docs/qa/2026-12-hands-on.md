@@ -90,6 +90,8 @@ pane (View > Split Right) does the same: the top line stays and the
 caret goes out of sight below. Expected: a caret that was in sight
 stays in sight when the pane's width changes.
 
+Fixed in 0.1.33.
+
 ## Settings
 
 ### Q8. Languages: what each server's status says is cut off

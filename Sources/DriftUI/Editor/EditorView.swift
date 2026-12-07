@@ -126,6 +126,10 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Whether a line too long for the view goes on over more rows
     /// instead of running off the side. Nothing in the file changes: rows
     /// are only how its lines are shown.
+    /// Whether the caret was to be revealed while there was no room
+    /// to: it is, once there is.
+    private var revealsCaretWhenSized = false
+
     public var wrapsLines = false {
         didSet { if wrapsLines != oldValue { wrappingDidChange() } }
     }
@@ -227,6 +231,8 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
             return CGPoint(x: 0, y: CGFloat(rowScroll.offset(of: anchor)) * lineHeight)
         }
         set {
+            // A place scrolled to is where to be, not the caret.
+            revealsCaretWhenSized = false
             if wrapsLines {
                 scroll(to: rowScroll.anchor(atOffset: Double(newValue.y / lineHeight)))
                 return
@@ -1168,8 +1174,18 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
 
     /// Scrolls just far enough that the primary caret is on screen.
     private func revealCaret() {
-        guard bounds.height > 0 else { return }
+        guard bounds.height > 0 else {
+            revealsCaretWhenSized = true
+            return
+        }
         if wrapsLines {
+            // With no room to wrap in there are no rows to go by: it is
+            // revealed once there are.
+            guard wrapWidth > 0 else {
+                revealsCaretWhenSized = true
+                return
+            }
+            revealsCaretWhenSized = false
             scroll(to: rowScroll.revealing(line: folds.row(of: caret.line), row: caretRow, from: anchor))
             return
         }
@@ -1192,13 +1208,21 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     }
 
     override public func setFrameSize(_ newSize: NSSize) {
+        // A caret in sight stays in sight: a pane split, or a file
+        // opened at a line before the pane had its width.
+        let caretInSight = wrapsLines && wrapWidth > 0 && bounds.height > 0 && {
+            let caretRect = rect(at: caret)
+            return caretRect.minY >= 0 && caretRect.maxY <= bounds.height
+        }()
         super.setFrameSize(newSize)
         if wrapsLines {
-            // A new width is new rows; the line at the top stays. A view
-            // with no room for text (a pane sliding open from nothing)
-            // has no rows to go by, and keeps its place until it has.
+            // A new width is new rows; the line at the top stays, unless
+            // the caret was in sight. A view with no room for text (a
+            // pane sliding open from nothing) has no rows to go by, and
+            // keeps its place until it has.
             if wrapWidth > 0, bounds.height > 0 {
                 anchor = rowScroll.clamped(anchor)
+                if caretInSight || revealsCaretWhenSized { revealCaret() }
             }
         } else {
             scrollOffset = scroll
