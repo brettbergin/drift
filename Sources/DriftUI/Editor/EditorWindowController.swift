@@ -259,6 +259,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The one function looks are asked about (What Reaches Here,
     /// Where Does This Go). Nil while they are about the rules' ends.
     var flowAsk: Flow.Ask?
+    /// What was asked, and how the list was cut, before the ask that
+    /// is being looked for: put back if that ask finds no function.
+    var flowAskReplaced: (ask: Flow.Ask?, since: String?, onlyChanged: Bool)?
     /// What the open path was last marked from (`updateFlowMarks`).
     var flowMarksState: FlowMarksState?
     /// For each document of the window, what the engine keeps of the

@@ -958,6 +958,32 @@ struct FlowWindowTests {
         #expect(list.flows.paths.count == 2)
     }
 
+    @Test("Asking where there is no function keeps what was asked before: its list, and the same function when looked for again")
+    func askedNowhereKeepsTheAsk() throws {
+        let (controller, _) = try window()
+        let list = controller.flowPanel.list
+        controller.openFile("app.py")
+        _ = try controller.editorDocument.setCursor(TextPosition(line: 6, column: 4))
+        controller.showWhereThisGoes(nil)
+        try controller.finishLookingForFlows()
+        #expect(list.flows.paths.map(\.title) == ["search to SQL execution"])
+
+        // The caret where there is no function.
+        _ = try controller.editorDocument.setCursor(TextPosition(line: 0, column: 0))
+        controller.showWhatReachesHere(nil)
+        try controller.finishLookingForFlows()
+        #expect(controller.flowAsk?.what == .goes, "what was asked before is asked still")
+        #expect(list.flows.paths.map(\.title) == ["search to SQL execution"], "what was listed stays")
+        let problem = try #require(controller.notice)
+        #expect(!problem.hasPrefix("Where search goes"), "the problem is said")
+        // Looked for again, it is about search still, and the problem
+        // is still what is said: nothing listed changed.
+        try controller.finishLookingForFlows()
+        #expect(controller.flowFound?.asked?.function == "search")
+        #expect(controller.notice == problem)
+        #expect(list.flows.paths.map(\.title) == ["search to SQL execution"])
+    }
+
     // MARK: Several open, and a row's menu
 
     @Test("Several paths can be open at once, and a click on a path's arrow opens or closes it")

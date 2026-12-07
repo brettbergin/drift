@@ -86,13 +86,18 @@ extension EditorWindowController {
         flowShown = true
         let before = flowFound
         if flowAsk != nil, !progress.cancelled {
+            let replaced = flowAskReplaced
+            flowAskReplaced = nil
             if let asked = progress.asked {
                 // Asked again, it is that function wherever it then is.
                 flowAsk = asked.again
             } else {
                 // No function there to ask about: said, and what was
-                // listed stays, looked for again if anything was.
-                flowAsk = nil
+                // listed stays, as it was asked for, looked for again
+                // if anything was.
+                flowAsk = replaced?.ask
+                flowSince = replaced?.since
+                flowPanel.onlyChanged = replaced?.onlyChanged ?? false
                 say(progress.problems.first ?? "No function here to ask about")
                 if before != nil {
                     lookForFlows(byItself: true, in: flowFolder)
@@ -182,6 +187,7 @@ extension EditorWindowController {
     @objc public func findFlows(_: Any?) {
         // The rules' ends again, if one function was asked about.
         flowAsk = nil
+        flowAskReplaced = nil
         findFlowsAsAsked()
     }
 
@@ -230,6 +236,7 @@ extension EditorWindowController {
         flowShown = false
         flowSince = nil
         flowAsk = nil
+        flowAskReplaced = nil
         flowPanel.onlyChanged = false
         flowRefresh.forget()
         flowPanel.list.flows.update([])
