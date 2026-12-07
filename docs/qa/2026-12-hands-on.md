@@ -83,6 +83,22 @@ The status line says `... could not be looked for: command(code:
 
 Fixed in 0.1.35.
 
+### Q11. A method called on an attribute is followed to any method of that name
+
+1. Find Flows in `~/code/lantern-backend` (0.1.36).
+
+With join and items gone (Q1), the 500 paths are now led by other
+names: `self._file.write(line)` (a file) is followed to `_Apply.write`
+in `replan.py` in 199 paths, and `self._granted.add(domain)` (a set)
+to a repository's `add`, "one of 3". Each hop says it was resolved by
+name and how many candidates there were, which is what docs/flow.md
+promises; but a call on an attribute of `self` says nothing about
+which class it is, so these are guesses. Not fixed: telling them apart
+needs the value's type (a language server's answer), not a longer
+list of names. Open question for the owner: whether a call on
+something other than `self`, a module, or an imported name should be
+followed by name at all.
+
 ## Editor
 
 ### Q7. With soft wrap, going to a line in a file just opened stops short of it
@@ -129,6 +145,17 @@ The blame window opens with line 1 chosen and at the top. Expected:
 the line the caret was on, in sight.
 
 Fixed in 0.1.36.
+
+### Q12. Since 0.1.35 the Settings footer's Apply button stretches
+
+1. Open Settings (0.1.36), any category.
+
+Apply is about 400 points wide and Revert sits in the middle of the
+footer: the message beside them, now held to Revert's edge, gave way
+to the buttons instead of taking the room. Found on re-QA of the Q9
+fix.
+
+Fixed in 0.1.37.
 
 ## Not bugs
 

@@ -318,6 +318,18 @@ struct ArchRulesSettingsTests {
         #expect(label.toolTip == said)
     }
 
+    @Test("The footer's buttons keep their size: the message takes the room between them")
+    func footerButtonsKeepTheirSize() throws {
+        let fixture = try Fixture()
+        let controller = fixture.open([try fixture.folder("app", rules: Self.rules)])
+        controller.window?.layoutIfNeeded()
+        let content = try #require(controller.window?.contentView)
+        for button in [controller.applyButton, controller.revertButton] {
+            #expect(button.frame.width < 140, "\(button.title) is \(button.frame.width) wide")
+        }
+        #expect(abs(controller.applyButton.frame.maxX - (content.bounds.width - 20)) < 1, "Apply is at the right")
+    }
+
     @Test("What is wrong with a file written by hand does not stop a change to it")
     func alreadyWrong() throws {
         let fixture = try Fixture()
