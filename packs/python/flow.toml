@@ -28,6 +28,33 @@ imports = '''
   name: (aliased_import name: (dotted_name) @name alias: (identifier) @local))
 '''
 
+# The methods the language's own values have. A call of one on
+# something (`parts.join(",")`) is taken to be the language's, and is
+# not followed by its name to a function of the folder's in another
+# file; one in the calling file is still the one meant. Names a
+# program's own classes often have too (get, update, close) are left
+# out, so that a call of one is still followed.
+builtins = [
+    "capitalize", "casefold", "center", "count", "decode", "encode",
+    "endswith", "expandtabs", "find", "format", "format_map", "index",
+    "isalnum", "isalpha", "isascii", "isdecimal", "isdigit",
+    "isidentifier", "islower", "isnumeric", "isspace", "istitle",
+    "isupper", "join", "ljust", "lower", "lstrip", "partition",
+    "removeprefix", "removesuffix", "replace", "rfind", "rindex", "rjust",
+    "rpartition", "rsplit", "rstrip", "split", "splitlines", "startswith",
+    "strip", "swapcase", "title", "translate", "upper", "zfill", "append",
+    "extend", "sort", "reverse", "items", "keys", "values", "setdefault",
+    "popitem", "fromkeys", "discard", "difference", "difference_update",
+    "intersection", "intersection_update", "union", "issubset",
+    "issuperset", "isdisjoint", "symmetric_difference", "readline",
+    "readlines", "writelines", "seek", "tell", "flush", "fileno", "exists",
+    "is_file", "is_dir", "is_symlink", "is_absolute", "mkdir", "rmdir",
+    "unlink", "iterdir", "glob", "rglob", "resolve", "absolute",
+    "expanduser", "open", "read_text", "read_bytes", "write_text",
+    "write_bytes", "stat", "lstat", "touch", "with_name", "with_suffix",
+    "with_stem", "relative_to", "as_posix", "samefile", "chmod",
+]
+
 # Where data comes in.
 
 [[source]]

@@ -633,7 +633,8 @@ impl<'a> Map<'a> {
     /// from outside the folder. Otherwise those of the name it ends in:
     /// one in the calling file is taken to be the one meant; failing
     /// that, each one there is, unless there are too many for the name
-    /// to say anything.
+    /// to say anything, or the call is of a method of the language's
+    /// own (`Call::builtin`), whose name says nothing of the folder's.
     fn targets(&self, file: usize, call: &Call, bounds: &Bounds) -> Vec<Target> {
         if let Some(reached) = self.known.get(&(file, call.bytes.start, call.bytes.end)) {
             let resolved = Resolved::Server {
@@ -664,6 +665,9 @@ impl<'a> Map<'a> {
             .filter(|node| node.file == file)
             .collect();
         let (same_file, meant) = if here.is_empty() {
+            if call.builtin {
+                return Vec::new();
+            }
             (false, all.clone())
         } else {
             (true, here)
@@ -702,6 +706,14 @@ impl<'a> Map<'a> {
             .collect();
         let callee = callee.replace("?.", ".").replace("!.", ".");
         let bound = &self.bound[file];
+        // Through a module from outside the folder, however far in:
+        // `os.path.join` is the library's, as `os.getcwd` is.
+        if let Some((head, _)) = callee.split_once('.')
+            && let Some(Bound { files, name: None }) = bound.get(head)
+            && files.is_empty()
+        {
+            return Some(Vec::new());
+        }
         let (files, called) = match callee
             .strip_suffix(name)
             .and_then(|rest| rest.strip_suffix('.'))

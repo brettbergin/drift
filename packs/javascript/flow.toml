@@ -58,6 +58,30 @@ imports = '''
   (#eq? @require "require"))
 '''
 
+# The methods the language's own values have. A call of one on
+# something (`parts.join(",")`) is taken to be the language's, and is
+# not followed by its name to a function of the folder's in another
+# file; one in the calling file is still the one meant. Names a
+# program's own classes often have too (get, update, close) are left
+# out, so that a call of one is still followed.
+builtins = [
+    "push", "pop", "shift", "unshift", "slice", "splice", "concat", "join",
+    "map", "filter", "reduce", "reduceRight", "forEach", "find",
+    "findIndex", "findLast", "findLastIndex", "some", "every", "includes",
+    "indexOf", "lastIndexOf", "flat", "flatMap", "fill", "sort", "reverse",
+    "entries", "at", "trim", "trimStart", "trimEnd", "split", "replace",
+    "replaceAll", "toLowerCase", "toUpperCase", "toLocaleLowerCase",
+    "toLocaleUpperCase", "startsWith", "endsWith", "padStart", "padEnd",
+    "charAt", "charCodeAt", "codePointAt", "substring", "substr", "match",
+    "matchAll", "localeCompare", "normalize", "repeat", "search", "then",
+    "catch", "finally", "toString", "toFixed", "toISOString", "valueOf",
+    "hasOwnProperty", "addEventListener", "removeEventListener",
+    "dispatchEvent", "initEvent", "preventDefault", "stopPropagation",
+    "querySelector", "querySelectorAll", "getAttribute", "setAttribute",
+    "removeAttribute", "appendChild", "removeChild", "closest", "scrollTo",
+    "scrollIntoView", "getBoundingClientRect",
+]
+
 # Where data comes in.
 
 [[source]]

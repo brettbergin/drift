@@ -110,12 +110,17 @@ end at. Each hop says how it was worked out and how far to trust it.
   (a library) is a call to nothing in it, and is not followed. If
   the file has no function of the name (it hands on another's), or
   the module is one a build tool names (`@/x`, `~/x`), the call is
-  resolved by name.
+  resolved by name. A call through a module from outside the folder
+  is the library's however far in it goes: `os.path.join` is as
+  `os.getcwd` is.
 - **Any other call is resolved by name.** `self.db.run(q)` is a call to `run`.
   A function called `run` in the calling file is taken to be the one
   meant. Failing that, every function of that name in a language of
   the same family is a candidate, and the hop says "one of 3". More
   than four, and the name says too little: the call is not followed.
+  Nor is a method of the language's own followed out of the calling
+  file: one called on a value written in place (`", ".join(x)`), or
+  one the catalog's `builtins` name (`parts.join(",")`, `d.items()`).
 - **Unless a language server said where it goes.** A look can be
   handed what a server said calls reach (`calls`, below). Such a call
   goes to the function the server named and to no other, and a call
@@ -348,6 +353,9 @@ imports = '''
 (import_from_statement module_name: (_) @module name: (dotted_name) @name)
 '''
 
+# Optional. The methods the language's own values have.
+builtins = ["join", "items", "split", "read_text"]
+
 [[source]]
 name = "Flask request data"   # what a report calls it
 kind = "request"              # the sort of thing, in a word
@@ -371,6 +379,11 @@ symbols = ["*.execute", "sqlalchemy.text"]
   JavaScript family; a catalog without `imports` resolves every call
   by name. A function several patterns find is one function, with a
   name if any of them gives it one.
+- `builtins` names the methods the language's own values have: a
+  string's `join`, a dict's `items`. A call of one on something
+  (`parts.join(",")`) is the language's: it goes to a function of
+  that name in the calling file, if there is one, and otherwise
+  nowhere. A catalog that inherits has its own and the other's.
 - A rule finds its places by a `query` (each place is what it captures
   as `@source`, or `@sink`), by `symbols`, or by both.
 - `symbols` are names of things whose calls are the places. A name is
