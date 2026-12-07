@@ -21,12 +21,15 @@
 //! - [`changed`] and [`within`] are drift's own comparison of two
 //!   texts, for what is in an editor and in no file yet.
 //! - [`graph`] lays a log out as columns.
+//! - [`Repo::history_of`] is a function's history: each version of a
+//!   stretch of lines, through renames and moves ([`Version`]).
 //!
 //! Nothing here asks before it destroys. What cannot be undone says so
 //! in its documentation, and whoever calls it asks first.
 
 mod conflict;
 mod diff;
+mod function_history;
 mod lines;
 mod log;
 mod repo;
@@ -41,6 +44,7 @@ mod property_tests;
 
 pub use conflict::{Conflicts, MARKER_SIZE, Region, Take};
 pub use diff::{Direction, FileDiff, Hunk, Line, LineKind};
+pub use function_history::{Moved, Version, VersionLine};
 pub use lines::{Changed, ChangedKind, changed, within};
 pub use log::{Commit, GraphRow, graph, graph_from};
 pub use repo::{

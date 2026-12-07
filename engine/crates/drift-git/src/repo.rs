@@ -376,7 +376,7 @@ impl Repo {
         &self.root
     }
 
-    fn run(&self, args: &[&str]) -> Done<Vec<u8>> {
+    pub(crate) fn run(&self, args: &[&str]) -> Done<Vec<u8>> {
         self.git.run(&self.root, args)
     }
 
@@ -464,6 +464,27 @@ impl Repo {
             .ok_or_else(|| Error::Unreadable(format!("the commit {found}")))?;
         let parent = commit.parents.first().cloned();
         Ok((commit, parent))
+    }
+
+    /// The commit `named` names.
+    pub fn commit_info(&self, named: &str) -> Done<Commit> {
+        Ok(self.commit_named(named)?.0)
+    }
+
+    /// The commits from the one checked out back along each first
+    /// parent, newest first: at most `count`. None if there is no
+    /// commit yet.
+    pub fn first_parents(&self, count: usize) -> Done<Vec<String>> {
+        if !self.has_commits() {
+            return Ok(Vec::new());
+        }
+        let count = format!("--max-count={count}");
+        let printed = self.run(&["rev-list", "--first-parent", &count, "HEAD"])?;
+        Ok(text(&printed)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect())
     }
 
     /// What is compared to show what `commit` did: its first parent

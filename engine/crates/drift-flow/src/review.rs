@@ -213,6 +213,33 @@ pub(crate) fn fingerprint(path: &Path) -> String {
     format!("{:016x}", fnv(&said))
 }
 
+/// What `path` is wherever its code is written: the rule at each end
+/// and the name of each function it goes through, in order, with how it
+/// got there, and not their files. A path whose files were renamed, or
+/// whose functions moved from one file to another, is the same shape;
+/// so are two paths through functions of the same names in different
+/// files.
+#[must_use]
+pub fn shape(path: &Path) -> String {
+    let name = |name: Option<&str>| name.unwrap_or("-").to_string();
+    let mut said = format!(
+        "{}\n{}\n{}",
+        path.source.rule,
+        path.sink.rule,
+        name(path.source.function.as_deref())
+    );
+    for hop in &path.hops {
+        let how = match hop.kind {
+            crate::HopKind::Calls => '>',
+            crate::HopKind::Returns => '<',
+            crate::HopKind::Encloses => '^',
+        };
+        let _ = write!(said, "\n{how}{}", name(hop.to.as_deref()));
+    }
+    let _ = write!(said, "\n={}", name(path.sink.function.as_deref()));
+    format!("{:016x}", fnv(&said))
+}
+
 impl Found {
     /// Puts on each path what `reviews` says of it, and takes off what
     /// they no longer say.

@@ -729,6 +729,55 @@ Mark a Name as a Source or a Sink: Adds a rule to a folder's own that makes call
 | `as` | string | yes | `source`, `sink`, or `mark`. One of `source`, `sink`, `mark`. |
 | `kind` | string |  | For a mark, what its places are for, in a word: `auth`, `sanitize`. A requirement names a mark by its kind or its name. |
 
+### `flow.origin`
+
+Find Where a Flow Came In: Sets a look going for the commit that brought one of a look's paths in. The commits from the one checked out back along each first parent are halved: the folder is read as a commit has it, by the rules as they are now and as far as the look looked, and the path is there if one of its shape is (the same rule at each end and the same functions, by name, wherever they are written, so that a file renamed does not bring it in again). The answer is a commit at which the path is there and at whose first parent it is not: one of them, if it came and went. Whatever look of this kind the folder had is called off.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{origin}`: the look's number. A look that has no such path, or is not done, is refused (`no_such_path`).
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `flow` | number | yes | The look that found the path, by the number `flow.start` gave it. It must be done. |
+| `fingerprint` | string | yes | The path, by the `fingerprint` that look gave it. |
+
+### `flow.origin_cancel`
+
+Stop Finding Where a Flow Came In: Calls off a look for where a path came in, and forgets it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `origin` | number | yes | The look, by the number `flow.origin` gave it. |
+
+### `flow.origin_poll`
+
+Where a Flow Came In: How a look for where a path came in is getting on; and, once it is done, what it found.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Whether it is `done` or `cancelled`, how many commits it looks between (`searched`) and at how many it has read the folder (`checked`), the `commit` the path came in with (`{id, parents, author, email, time, refs, subject}`, or null), the commit before it at which the path was not there (`before`, or null), whether it came in with what is not committed (`uncommitted`) or with the first commit there is (`first`), and `problems`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `origin` | number | yes | The look, by the number `flow.origin` gave it. |
+
+### `flow.origin_wait`
+
+Wait for Where a Flow Came In: Does not answer until a look for where a path came in is over. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `origin` | number | yes | The look, by the number `flow.origin` gave it. |
+
 ### `flow.poll`
 
 Flows Found So Far: How a look is getting on; and, once it is done, what it found.
@@ -1073,6 +1122,23 @@ Fetch: Fetches from the remote.
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `git.history`
+
+Show Function History: A function's history: each version of a stretch of a file's lines, newest first. git follows the lines through every commit that changed them and through a file's new name. Where a commit wrote them all at once, the files it took lines out of are looked through as its parent had them, and if the lines are there (their first line the same, and at least half the rest) the history goes on from there: that version says where they were moved from. The lines are found in the last commit by comparing the text with it; if they are not as it has them, the text is the newest version, in no commit.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{request}`: a number. The answer comes as an event of `git.poll` with that `request`, and its `result` is `{versions}`, newest first: each with its `commit` (as `git.log` gives one, or null for the text now), the `path` and first `line` (from 0) it was at, its `lines` (`{text, came}`, `came` for a line this version wrote), how many lines it took out (`gone`), whether it is where the lines were first written (`born`), and where they were before if this is where they were moved to (`moved_from`, `{path, line}`, or null).
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `path` | string | yes | The file, by its path from the repository's root. |
+| `start` | number | yes | The stretch's first line, from 0, in the text as it is now. |
+| `end` | number | yes | Its last line, from 0, counted. |
+| `doc` | number |  | The open document whose text that is, saved or not, in place of the file as it is on disk. |
+| `name` | string |  | What the lines define, if it is known: a move from another file is believed only if the first line there has it. |
 
 ### `git.lines`
 

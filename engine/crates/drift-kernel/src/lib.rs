@@ -23,6 +23,7 @@ mod describe;
 mod document;
 mod estimate;
 mod flow;
+mod flow_origin;
 mod fold;
 mod git;
 mod jump_marks;
@@ -185,6 +186,9 @@ pub struct Engine {
     /// What broke each folder's requirements when they were last
     /// checked, by the folder's id.
     arch_found: BTreeMap<u64, arch::Broken>,
+    /// The looks for where a path came in, each with the folder it is
+    /// of: one a folder.
+    flow_origins: BTreeMap<u64, (u64, flow_origin::Origin)>,
 }
 
 impl Default for Engine {
@@ -218,6 +222,7 @@ impl Engine {
             flow_before: BTreeMap::new(),
             checks: BTreeMap::new(),
             arch_found: BTreeMap::new(),
+            flow_origins: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()
@@ -225,6 +230,7 @@ impl Engine {
             .chain(search::COMMANDS)
             .chain(flow::COMMANDS)
             .chain(arch::COMMANDS)
+            .chain(flow_origin::COMMANDS)
             .chain(fold::COMMANDS)
             .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)

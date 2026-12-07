@@ -183,6 +183,45 @@ pub(crate) struct Look {
     /// The folder's root, which the files' paths are from.
     pub(crate) root: PathBuf,
     pub(crate) shared: Arc<Shared>,
+    /// Whether it was told to look through tests, and how far it
+    /// looked: what a look for where one of its paths came in looks
+    /// with.
+    tests: Option<bool>,
+    bounds: Bounds,
+}
+
+impl Look {
+    /// The folder it looks through.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Whether it looks through tests, and how far.
+    pub(crate) fn how(&self) -> (bool, Bounds) {
+        (
+            self.tests.unwrap_or_else(|| tests_wanted(&self.root)),
+            self.bounds,
+        )
+    }
+
+    /// The path of `fingerprint` it found, once it is done: None if it
+    /// is not done or found none.
+    pub(crate) fn path(&self, fingerprint: &str) -> Option<drift_flow::Path> {
+        let progress = self
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !progress.done {
+            return None;
+        }
+        progress
+            .found
+            .paths
+            .iter()
+            .find(|path| path.fingerprint == fingerprint)
+            .cloned()
+    }
 }
 
 impl Drop for Look {
@@ -272,58 +311,19 @@ fn compare(
     let by = format!("{commit}\n{tests}\n{bounds:?}\n{rules}");
     let mut before = since.before.lock().unwrap_or_else(PoisonError::into_inner);
     if before.by != by {
-        // The files the commit has under the folder that a catalog
-        // may read: by their names, and, for what may be a script, by
-        // what their first lines say.
-        let asked: Vec<String> = repo
-            .files_at(&commit)
-            .map_err(|why| said(&why))?
-            .into_iter()
-            .filter(|path| {
-                path.strip_prefix(prefix.as_str()).is_some_and(|inside| {
-                    let name = inside.rsplit('/').next().unwrap_or(inside);
-                    !name.contains('.') || readers.language_of(languages, inside, || None).is_some()
-                })
-            })
-            .collect();
-        let texts: HashMap<String, String> = repo
-            .texts_at(&commit, &asked)
-            .map_err(|why| said(&why))?
-            .into_iter()
-            .filter_map(|(path, bytes)| {
-                let inside = path.strip_prefix(prefix.as_str())?.to_string();
-                Some((inside, String::from_utf8(bytes).ok()?))
-            })
-            .collect();
-        let mut wanted: Vec<(String, String)> = texts
-            .iter()
-            .filter_map(|(path, text)| {
-                let language = readers
-                    .language_of(languages, path, || Some(text.chars().take(256).collect()))?;
-                let is_test = languages
-                    .packs()
-                    .pack(&language)
-                    .is_some_and(|pack| pack.is_test(path));
-                (tests || !is_test).then(|| (path.clone(), language))
-            })
-            .collect();
-        wanted.sort();
-        let read = readers.read_all(
+        let found = found_at(
+            &repo,
+            &commit,
+            &prefix,
+            tests,
+            bounds,
             languages,
-            &wanted,
-            &|path| texts.get(path).cloned(),
+            readers,
             &mut before.kept,
             &|| !shared.cancelled.load(Ordering::Relaxed),
-        );
-        if read.stopped {
-            return Err(said(&"the look was called off"));
-        }
-        let files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
-        before.fingerprints = paths_with(&files, bounds, &[])
-            .paths
-            .into_iter()
-            .map(|path| path.fingerprint)
-            .collect();
+        )
+        .map_err(|why| said(&why))?;
+        before.fingerprints = found.into_iter().map(|path| path.fingerprint).collect();
         before.by = by;
     }
     found.compared(
@@ -335,6 +335,74 @@ fn compare(
         &before.fingerprints,
     );
     Ok(commit)
+}
+
+/// The paths through the folder at `prefix` in `repo` (its place from
+/// the repository's top, ending in `/`, or nothing for the top) as
+/// `commit` has it, by the rules as they are now. `kept` is what was
+/// read of each file before, by its text, and is added to; reading
+/// stops when `going` says not to.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn found_at(
+    repo: &Repo,
+    commit: &str,
+    prefix: &str,
+    tests: bool,
+    bounds: &Bounds,
+    languages: &mut Languages,
+    readers: &mut Readers,
+    kept: &mut Kept,
+    going: &(dyn Fn() -> bool + Sync),
+) -> Result<Vec<drift_flow::Path>, String> {
+    let said = |why: &dyn std::fmt::Display| why.to_string();
+    // The files the commit has under the folder that a catalog may
+    // read: by their names, and, for what may be a script, by what
+    // their first lines say.
+    let asked: Vec<String> = repo
+        .files_at(commit)
+        .map_err(|why| said(&why))?
+        .into_iter()
+        .filter(|path| {
+            path.strip_prefix(prefix).is_some_and(|inside| {
+                let name = inside.rsplit('/').next().unwrap_or(inside);
+                !name.contains('.') || readers.language_of(languages, inside, || None).is_some()
+            })
+        })
+        .collect();
+    let texts: HashMap<String, String> = repo
+        .texts_at(commit, &asked)
+        .map_err(|why| said(&why))?
+        .into_iter()
+        .filter_map(|(path, bytes)| {
+            let inside = path.strip_prefix(prefix)?.to_string();
+            Some((inside, String::from_utf8(bytes).ok()?))
+        })
+        .collect();
+    let mut wanted: Vec<(String, String)> = texts
+        .iter()
+        .filter_map(|(path, text)| {
+            let language =
+                readers.language_of(languages, path, || Some(text.chars().take(256).collect()))?;
+            let is_test = languages
+                .packs()
+                .pack(&language)
+                .is_some_and(|pack| pack.is_test(path));
+            (tests || !is_test).then(|| (path.clone(), language))
+        })
+        .collect();
+    wanted.sort();
+    let read = readers.read_all(
+        languages,
+        &wanted,
+        &|path| texts.get(path).cloned(),
+        kept,
+        going,
+    );
+    if read.stopped {
+        return Err("the look was called off".to_string());
+    }
+    let files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
+    Ok(paths_with(&files, bounds, &[]).paths)
 }
 
 /// The byte of `text` that column `column` of its line `line` is at,
@@ -643,7 +711,7 @@ fn no_such_flow(id: u64) -> CommandError {
 }
 
 impl Engine {
-    fn flow(&self, id: u64) -> Result<&Look, CommandError> {
+    pub(crate) fn flow(&self, id: u64) -> Result<&Look, CommandError> {
         self.flows
             .get(&id)
             .map(|(_, look)| look)
@@ -757,7 +825,18 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     }
     engine.flows.retain(|_, (of, _)| *of != workspace);
     let id = engine.next_id();
-    engine.flows.insert(id, (workspace, Look { root, shared }));
+    engine.flows.insert(
+        id,
+        (
+            workspace,
+            Look {
+                root,
+                shared,
+                tests,
+                bounds,
+            },
+        ),
+    );
     // A folder still being listed is looked through as far as it is
     // listed.
     Ok(json!({"flow": id, "listing": listing}))
