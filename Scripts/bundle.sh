@@ -88,6 +88,11 @@ done
 # is found nowhere (ServerSupply): data, which nothing runs from here.
 mkdir -p "$APP/Contents/Resources/servers/npm"
 cp servers/npm/package.json servers/npm/package-lock.json "$APP/Contents/Resources/servers/npm/"
+# The pictures the folder tree shows beside its names, and the table
+# that says which name gets which (docs/icons.md): data.
+mkdir -p "$APP/Contents/Resources/icons"
+cp icons/icons.json "$APP/Contents/Resources/icons/"
+cp -R icons/svg "$APP/Contents/Resources/icons/"
 # The licenses of what drift is built from, which drift > Third-Party
 # Notices shows (`make notices` writes it; a test keeps it current).
 cp THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/"

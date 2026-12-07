@@ -1,7 +1,8 @@
 import AppKit
 import DriftCore
 
-/// A folder's tree, drawn: a row for each entry in view, folders with a
+/// A folder's tree, drawn: a row for each entry in view, each with a
+/// picture of what it is (`FileIconImages`), folders with a
 /// mark that says whether they are open, what git ignores drawn
 /// fainter, and a dot at the end of each row git says has changed. Clicking a folder opens or closes it; clicking a file
 /// opens the file. With the keyboard, the arrows move through it and
@@ -39,6 +40,16 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     private static let indent: CGFloat = 14
     /// Space above the first row.
     private static let top: CGFloat = 6
+    /// How big a row's picture is, and the space between it and the
+    /// name.
+    private static let iconSide: CGFloat = 16
+    private static let iconGap: CGFloat = 5
+
+    /// The pictures shown beside the names (docs/icons.md): the app's
+    /// own unless told otherwise. With none a row is its name alone.
+    public var icons: FileIconImages? = FileIconImages.standard {
+        didSet { needsDisplay = true }
+    }
 
     /// The rows, what is open, and what is selected.
     public var tree = FileTree { _ in [] } {
@@ -441,8 +452,35 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
     private var naming: (entry: Workspace.Entry, isNew: Bool)?
 
     /// How far in the name of a row at `depth` starts.
-    private func nameStart(depth: Int) -> CGFloat {
-        (12 + CGFloat(depth) * Self.indent + 14) * theme.scale
+    func nameStart(depth: Int) -> CGFloat {
+        (12 + CGFloat(depth) * Self.indent + 14 + (icons == nil ? 0 : Self.iconSide + Self.iconGap)) * theme.scale
+    }
+
+    /// Where row number `index`'s picture is, in this view: after the
+    /// place of a folder's arrow and before the name. Nil with no
+    /// pictures.
+    func iconFrame(ofRow index: Int) -> CGRect? {
+        guard icons != nil, tree.rows.indices.contains(index) else { return nil }
+        let frame = rowFrame(index)
+        let side = Self.iconSide * theme.scale
+        let x = (12 + CGFloat(tree.rows[index].depth) * Self.indent + 14) * theme.scale
+        return CGRect(x: x.rounded(), y: (frame.midY - side / 2).rounded(), width: side, height: side)
+    }
+
+    /// Whether the tree is on a light background: some pictures have a
+    /// form drawn for one.
+    private var isLight: Bool {
+        guard let color = theme.background.usingColorSpace(.sRGB) else { return false }
+        return 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent > 0.5
+    }
+
+    /// Which picture row number `index` has, by its name: its entry's
+    /// (`FileIcons`), a folder's as it is open or not, in the form
+    /// for this background.
+    func picture(ofRow index: Int) -> String? {
+        guard let icons, tree.rows.indices.contains(index) else { return nil }
+        let row = tree.rows[index]
+        return icons.icons.picture(of: icons.icons.icon(for: row.entry, open: row.isExpanded), light: isLight)
     }
 
     /// The part of `name` that is selected when it is first shown to
@@ -722,8 +760,20 @@ public final class FileTreeView: NSView, NSTextFieldDelegate, NSDraggingSource {
                     .font: nameFont, .foregroundColor: theme.text.withAlphaComponent(0.45), .paragraphStyle: style,
                 ]))
             }
+            if let picture = picture(ofRow: index), let area = iconFrame(ofRow: index),
+               let image = icons?.image(named: picture, side: area.width, scale: window?.backingScaleFactor ?? 2),
+               let context = NSGraphicsContext.current?.cgContext {
+                // The view counts down from its top and the picture
+                // up from its foot: turned over in its own place.
+                context.saveGState()
+                context.setAlpha(row.entry.ignored ? 0.4 : 1)
+                context.translateBy(x: area.minX, y: area.maxY)
+                context.scaleBy(x: 1, y: -1)
+                context.draw(image, in: CGRect(origin: .zero, size: area.size))
+                context.restoreGState()
+            }
             let height = name.size().height
-            let start = x + 14 * scale
+            let start = nameStart(depth: row.depth)
             // A changed row has a dot at its end, and its name gives it
             // room.
             let markColor = markColor(ofRow: index)

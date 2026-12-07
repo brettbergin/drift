@@ -26,7 +26,7 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types feature notices
+	release release-key publish check-update grammars pack-types feature notices icons
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -58,8 +58,16 @@ grammars:
 pack-types:
 	@$(CARGO) run $(CARGO_FLAGS) --quiet -p drift-syntax --bin drift-types -- packs $(KIND)
 
+# icons/: the pictures the folder tree shows beside its names, and the
+# table that says which name gets which, from the icon theme at the
+# version Scripts/icons.py pins (docs/icons.md). Needs the network;
+# what it writes is committed, so only a change of version runs it.
+icons:
+	python3 Scripts/icons.py
+
 # THIRD_PARTY_NOTICES.txt: every crate linked into the engine with its
-# license files, and the grammars' notice (packs/NOTICE.md). Written
+# license files, the grammars' notice (packs/NOTICE.md), and the file
+# icons' (icons/NOTICE.md). Written
 # again here after a dependency changes; `make test` (and CI) fails
 # while it is out of date (engine/crates/drift-ffi/tests/notices.rs).
 notices:

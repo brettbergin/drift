@@ -1,8 +1,9 @@
 //! `THIRD_PARTY_NOTICES.txt`, at the top of the repository, is what the
 //! app is built from that drift did not write: every crate linked into
 //! the engine (this crate and what it depends on, for a Mac), each with
-//! the license files it ships, and the language packs' grammars
-//! (`packs/NOTICE.md`). `Scripts/bundle.sh` puts it in the app, and
+//! the license files it ships, the language packs' grammars
+//! (`packs/NOTICE.md`), and the folder tree's pictures
+//! (`icons/NOTICE.md`). `Scripts/bundle.sh` puts it in the app, and
 //! drift > Third-Party Notices shows it.
 //!
 //! The test writes it out again and fails if the file says anything
@@ -150,6 +151,8 @@ fn notices() -> String {
     let crates = linked_crates(&metadata());
     let grammars =
         fs::read_to_string(repository().join("packs/NOTICE.md")).expect("read packs/NOTICE.md");
+    let icons =
+        fs::read_to_string(repository().join("icons/NOTICE.md")).expect("read icons/NOTICE.md");
 
     let mut out = String::new();
     out.push_str(
@@ -227,6 +230,16 @@ fn notices() -> String {
          \n",
     );
     out.push_str(grammars.trim_end());
+    out.push('\n');
+
+    out.push_str(
+        "\n\
+         \n\
+         File icons (icons/NOTICE.md)\n\
+         ----------------------------\n\
+         \n",
+    );
+    out.push_str(icons.trim_end());
     out.push('\n');
     out
 }

@@ -1356,6 +1356,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // bundle was put together without them.
         let languages = (try? controller.editorDocument.session.languages().count) ?? 0
         guard languages > 0 else { fail("smoke: the app has no language packs") }
+        // Nor one whose tree has no pictures: the bundle has no icons
+        // folder, or what is in it cannot be drawn.
+        guard let icons = FileIconImages.standard,
+              icons.image(named: icons.icons.file(named: "main.py"), side: 16, scale: 2) != nil
+        else { fail("smoke: the app has no file icons") }
         print("drift \(bundle) engine \(Engine.version) abi \(Engine.linkedABI) window \(Int(size.width))x\(Int(size.height)) editor ok languages \(languages)")
         exit(0)
     }

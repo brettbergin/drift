@@ -32,6 +32,7 @@ struct ReadmeCaptures {
 
     private final class Kept {
         var places: [ShopPlace] = []
+        var folders: [TestFolder] = []
     }
 
     private let kept = Kept()
@@ -86,6 +87,35 @@ struct ReadmeCaptures {
         }
         try settleGit(controller)
         try write(controller.window?.contentView?.superview, "workspace.png")
+    }
+
+    @Test("icons.png: the tree, a picture for each kind of file")
+    func icons() throws {
+        let scripts = ["scripts/deploy": "#!/bin/bash\nset -e\n", "scripts/seed": "#!/usr/bin/env python3\nprint('seeded')\n"]
+        let plain = [
+            "src/main.rs", "src/lib.rs", "src/app.ts", "src/app.test.ts", "src/types.d.ts", "src/index.html",
+            "src/styles.css", "src/server.py", "src/handler.go", "src/App.swift", "src/view.tsx",
+            "tests/test_api.py", "docs/guide.md", ".github/workflows/ci.yml",
+            "assets/logo.png", "assets/logo.svg", "assets/prices.csv", "assets/fonts.zip",
+            "Cargo.toml", "Cargo.lock", "package.json", "go.mod", "Dockerfile", "Makefile", "LICENSE", "README.md",
+            ".gitignore", ".env", "docker-compose.yml", "notes.txt", "mystery.xyz",
+        ]
+        var files = scripts
+        for name in plain { files[name] = "" }
+        files["README.md"] = "# shop-web\n\nA shop's front, in a little of everything.\n"
+        let folder = try TestFolder(Dictionary(uniqueKeysWithValues: files.map { ("shop-web/\($0)", $1) }))
+        kept.folders.append(folder)
+        let controller = try window(on: [folder.path + "/shop-web"], git: false)
+        let tree = controller.fileTree
+        for name in ["src", "scripts", "assets"] {
+            if let row = tree.tree.rows.firstIndex(where: { $0.entry.name == name && !$0.isExpanded }) {
+                tree.tree.toggle(row)
+            }
+        }
+        controller.openFile("README.md")
+        settle(controller)
+        // The tree and a little of the editor beside it.
+        try write(controller.window?.contentView?.superview, "icons.png", width: 620)
     }
 
     @Test("git.png: the changes panel, a staged and an unstaged change, the margin marked")
@@ -157,6 +187,9 @@ struct ReadmeCaptures {
         let controller = EditorWindowController(document: try EditorDocument.untitled(in: session), contentSize: Self.size)
         controller.grid.animation = .off
         controller.usesGit = git
+        // The app's own pictures in the tree: a test has no bundle to
+        // find them in.
+        controller.fileTree.icons = try FileIconImages(folder: Self.root.appendingPathComponent("icons"))
         // No language server: whether one is installed is this Mac's business.
         controller.usesLanguageServers = false
         controller.askToSave = { info in
@@ -252,8 +285,13 @@ struct ReadmeCaptures {
         return try #require(bitmap.cgImage)
     }
 
-    private func write(_ view: NSView?, _ name: String) throws {
-        let picture = try image(of: view, scale: 2)
+    /// Writes `view` as it is drawn: all of it, or its left `width`
+    /// points.
+    private func write(_ view: NSView?, _ name: String, width: CGFloat? = nil) throws {
+        var picture = try image(of: view, scale: 2)
+        if let width {
+            picture = try #require(picture.cropping(to: CGRect(x: 0, y: 0, width: Int(width * 2), height: picture.height)))
+        }
         let url = Self.out.appendingPathComponent(name)
         let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, picture, [kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144] as CFDictionary)

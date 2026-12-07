@@ -3974,7 +3974,7 @@ const ALL: &[Described] = &[
                 "The folder to list, from the root. The root itself when left out.",
             ),
         ],
-        result: "`{entries}`: each a `name`, a `path`, its `kind` (`folder` or `file`), and whether it is `ignored`.",
+        result: "`{entries}`: each a `name`, a `path`, its `kind` (`folder` or `file`), and whether it is `ignored`. A file a language pack knows, by its name or by the `#!` line of one with no extension, also has its `language`: the pack's name.",
     },
     Described {
         name: "workspace.close",

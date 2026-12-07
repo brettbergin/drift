@@ -81,7 +81,9 @@ data through a program.
   `drift --add <folder>`, puts a service beside the library it uses.
   Go to File, Go to Symbol, Find in Files, and Run Task cover all of
   them. There are no workspace files: the session remembers.
-- A file tree, a fuzzy file finder (Cmd+P), and breadcrumbs.
+- A file tree with a picture for each kind of file
+  ([docs/icons.md](docs/icons.md)), a fuzzy file finder (Cmd+P), and
+  breadcrumbs.
 
 ![One window on two folders, shop-api and shop-lib, each a top row in the file tree](docs/images/workspace.png)
 

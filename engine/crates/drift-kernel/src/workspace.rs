@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use drift_syntax::{Pack, Packs};
+use drift_syntax::{Pack, Packs, read_start};
 use drift_workspace::{Detector, DetectorTask, Kind, Workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -144,17 +144,29 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     Ok(Value::Null)
 }
 
-/// One folder's entries: folders first, then files, each by name.
+/// The most files of one folder that are opened to see what they are.
+/// Only a name with no extension that no pack knows is opened, so this
+/// is reached in a folder of nothing but such files (`.git/objects`),
+/// where the rest go without a language.
+const STARTS_READ: usize = 256;
+
+/// One folder's entries: folders first, then files, each by name. A
+/// file a pack knows says its language: by its name, or for a name
+/// with no extension by how it begins (a script and its `#!` line).
 fn workspace_children(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let ChildrenArgs { workspace, folder } = parse(args)?;
-    let entries = engine
-        .workspace(workspace)?
+    let workspace = engine.workspace(workspace)?;
+    let root = workspace.root().to_path_buf();
+    let entries = workspace
         .children(&folder)
         .map_err(|error| io_error(&error))?;
+    let languages = engine.languages.borrow();
+    let packs = languages.packs();
+    let mut read = 0;
     let entries: Vec<Value> = entries
         .iter()
         .map(|entry| {
-            json!({
+            let mut value = json!({
                 "name": entry.name,
                 "path": entry.path,
                 "kind": match entry.kind {
@@ -162,7 +174,18 @@ fn workspace_children(engine: &mut Engine, args: Value) -> Result<Value, Command
                     Kind::File => "file",
                 },
                 "ignored": entry.ignored,
-            })
+            });
+            if matches!(entry.kind, Kind::File) {
+                let whole = root.join(&entry.path);
+                let pack = packs.detect_file(&whole, || {
+                    read += 1;
+                    (read <= STARTS_READ).then(|| read_start(&whole)).flatten()
+                });
+                if let Some(pack) = pack {
+                    value["language"] = json!(pack.name);
+                }
+            }
+            value
         })
         .collect();
     Ok(json!({"entries": entries}))

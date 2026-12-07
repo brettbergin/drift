@@ -18,6 +18,7 @@ milestone you are in.
 | `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped), the space-bar preview of a megabyte against its own, then the file finder, the search of a folder, and the index of what a folder defines against theirs (the first run writes a 1 GB folder and an 85 MB one under `build/bench`), then a look for flows against its own (needs `make grammars`) |
 | `make grammars` | Fetch and build each language pack's tree-sitter grammar into `build/grammars` (needs the network the first time; `make test` and the app builds run it) |
 | `make notices` | Write `THIRD_PARTY_NOTICES.txt` again: every crate linked into the engine with its license files, and the grammars' notice; `make test` and CI fail while it is out of date |
+| `make icons` | Write `icons/` again from the icon theme at the version `Scripts/icons.py` pins (needs the network; only for a change of version or of the names drift adds) |
 | `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
 | `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
 | `make release` | Build and sign a release into `dist/`; publishes nothing (see `docs/releasing.md`) |
@@ -135,6 +136,14 @@ staged last and does not notice Rust changes. Rust comes from rustup
   declares, and what it opens are built into the bundle from the
   packs' `[types]` tables (`Scripts/bundle.sh`, `make pack-types`). Do
   not write a type into a property list by hand.
+
+- **A file's picture in the tree is a line in a table.** `icons/` is
+  written by `Scripts/icons.py` from the icon theme it pins
+  (`docs/icons.md`): add a name there, not in `icons/icons.json`, and
+  not in Swift. Which picture a name gets is `FileIcons` (DriftCore);
+  a language's files get theirs through the pack that detects them.
+  Pictures from anywhere else need a license a public repository may
+  carry and a credit in `icons/NOTICE.md`.
 
 ## Workflow
 
