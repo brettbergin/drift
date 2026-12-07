@@ -341,7 +341,7 @@ public enum MainMenu {
     /// takes, but from a view that is named: a program outside drift
     /// asks while drift is behind other apps, when no window is the
     /// key one.
-    private static func answerer(of action: Selector, from start: NSResponder?) -> AnyObject? {
+    static func answerer(of action: Selector, from start: NSResponder?) -> AnyObject? {
         var responder = start
         while let current = responder {
             if current.responds(to: action) { return current }

@@ -240,6 +240,19 @@ window's bar is back. A tab dragged from one pane's bar onto another
 pane moves there. Below them are Move Tab to New Window and Close Tab,
 for the tab clicked.
 
+A right click in the text puts the caret where was clicked (unless it
+is in what is selected, which stays) and offers the commands above that
+act there, each on its key, in groups: Go to Definition, Peek
+Definition, Find References, Go to Implementation, Show Callers;
+Rename Symbol..., Quick Fix..., Format Document; Cut, Copy, Paste;
+Where Does This Go, What Reaches Here, When Did This Path Come In?,
+Mark as a Source, Mark as a Sink, Mark as a Check...; Blame Line, Show
+Function History, Stage Change, Discard Change...; and Add to Split
+Screen or Exit Split Screen. Only what applies is there: what needs a
+name only on one, Cut and Copy only with something selected, a
+change's commands only on its lines, and what a language server does
+only while one that can do it is running (`EditorMenu`).
+
 ## In the tree
 
 With the keyboard in the folder's tree, these keys are the tree's own,

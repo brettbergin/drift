@@ -1593,6 +1593,9 @@ Done, each with tests written first unless its commit says otherwise:
   tests that spin the run loop hold the main thread for a minute and
   more in a whole run, and a task's end was found waiting in the main
   queue behind a test that had given up.
+- The text has a right-click menu (`EditorMenu`): drift's commands that
+  act at the place clicked, each the menu bar's command on the menu
+  bar's key, offered only while the window says it can be done there.
 - The tree does things to files. A right click on a row offers New
   File, New Folder, Rename..., and Move to Trash, and below the rows
   the first two for the folder itself; with the keyboard in the tree

@@ -231,7 +231,7 @@ extension EditorWindowController {
 
     /// The runs of lines of the document in front that are not as the
     /// index has them.
-    private var changedRuns: [Git.LineChange] {
+    var changedRuns: [Git.LineChange] {
         (try? git.lines(of: editorDocument))?.changes ?? []
     }
 
