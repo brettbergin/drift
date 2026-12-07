@@ -457,6 +457,36 @@ struct SoftWrapTests {
         #expect(abs(view.scrollOffset.y - (view.textOrigin.y + 10 * view.lineHeight)) < 0.01)
     }
 
+    @Test("A caret in sight stays in sight when the width changes: a split, or a file opened at a line")
+    func caretStaysInSight() throws {
+        let view = try wrapped(paragraphs(40))
+        command(view, "moveToEndOfDocument:")
+        try #require(view.caretRect().maxY <= view.bounds.height)
+
+        // Narrower: each line takes more rows, and the caret's line would
+        // go below the bottom if the top line stayed.
+        view.setFrameSize(NSSize(width: width(for: 10, of: view), height: 400))
+        #expect(view.caretRect().minY >= 0)
+        #expect(view.caretRect().maxY <= view.bounds.height, "the caret is in sight still")
+
+        // Wider again.
+        view.setFrameSize(NSSize(width: width(for: 30, of: view), height: 400))
+        #expect(view.caretRect().minY >= 0)
+        #expect(view.caretRect().maxY <= view.bounds.height)
+    }
+
+    @Test("A caret put somewhere while the view has no room to wrap in is in sight once it has")
+    func caretPlacedWhileTooNarrow() throws {
+        let view = try wrapped(paragraphs(40))
+        let size = view.frame.size
+        view.setFrameSize(NSSize(width: 6, height: size.height))
+        try #require(view.wrapWidth == 0)
+        command(view, "moveToEndOfDocument:")
+        view.setFrameSize(size)
+        #expect(view.caretRect().minY >= 0)
+        #expect(view.caretRect().maxY <= view.bounds.height, "the caret is in sight")
+    }
+
     @Test("A pane keeps its place through a moment of being too narrow to wrap in")
     func tooNarrowForAMoment() throws {
         // Twelve lines of three rows: more than the view holds wrapped,
