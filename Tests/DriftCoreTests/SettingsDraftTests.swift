@@ -12,6 +12,7 @@ struct SettingsCatalogTests {
         #expect(categories.map(\.id) == SettingsCategory.ID.allCases)
         #expect(categories.map(\.title) == [
             "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "Languages", "Extensions", "Updates", "Project",
+            "Architecture Rules",
         ])
         #expect(Set(categories.map(\.title)).count == categories.count)
         for category in categories {
@@ -203,6 +204,92 @@ struct SettingsDraftTests {
                 == "[servers.pyright.settings.python.analysis]\ntypeCheckingMode = \"strict\"\n"
         )
         #expect(try String(contentsOfFile: folder + "/.drift/flow.toml", encoding: .utf8) == "tests = true\n")
+    }
+
+    // MARK: A folder's architecture rules
+
+    private let login = ArchRuleEdit.Mark(name: "Login check", kind: "auth", symbols: ["require_login"])
+    private let checked = ArchRuleEdit.Requirement(name: "Logins are checked", from: "request", to: "sql", through: "auth")
+
+    @Test("A folder's marks and requirements wait in the draft as its values do, and are written with them on Apply")
+    func rules() throws {
+        let store = try scratch()
+        defer { remove(store) }
+        let folder = store.location.directory.deletingLastPathComponent().appendingPathComponent("app").path
+        let file = SettingsFile.projectFlow(folder: folder)
+        var draft = SettingsDraft()
+        #expect(draft.isEmpty)
+        draft.make(.addMark(login), in: file)
+        draft.make(.addRequirement(checked), in: file)
+        draft.set("tests", to: .boolean(true), in: file)
+        #expect(!draft.isEmpty)
+        #expect(draft.files == [file])
+        #expect(draft.changesAnything(read: store.read))
+        #expect(store.read(file) == "", "nothing is written before Apply")
+        #expect(try store.apply(draft) == [file])
+        #expect(store.read(file) == """
+        tests = true
+
+        [[mark]]
+        name = "Login check"
+        kind = "auth"
+        symbols = ["require_login"]
+
+        [[require]]
+        name = "Logins are checked"
+        from = "request"
+        to = "sql"
+        through = "auth"
+
+        """)
+        draft.discard()
+        #expect(draft.isEmpty && draft.ruleChanges.isEmpty)
+    }
+
+    @Test("A change is made to the file as it is at Apply: what was written by hand meanwhile is kept, comments and all")
+    func rulesOverHandEdits() throws {
+        let file = SettingsFile.projectFlow(folder: "/code/app")
+        let opened = ArchRuleEdit.making(.addRequirement(checked), in: ArchRuleEdit.making(.addMark(login), in: ""))
+        var draft = SettingsDraft()
+        var to = checked
+        to.to = "command"
+        draft.make(.changeRequirement(was: checked, to: to), in: file)
+        // Meanwhile, by hand: a comment, and another requirement above.
+        let byHand = "# ours\n[[require]]\nname = \"No eval\"\nfrom = \"*\"\nto = \"eval\"\n\n" + opened
+        #expect(draft.text(of: file, over: byHand) == byHand.replacingOccurrences(of: "to = \"sql\"", with: "to = \"command\""))
+        // And one that took the requirement out leaves nothing to change.
+        let without = ArchRuleEdit.making(.removeRequirement(checked), in: byHand)
+        #expect(draft.text(of: file, over: without) == without)
+        #expect(!draft.changesAnything { _ in without })
+    }
+
+    @Test("Changes to one entry are one change: an entry typed a field at a time is added as it ended up")
+    func rulesJoined() {
+        let file = SettingsFile.projectFlow(folder: "/code/app")
+        var draft = SettingsDraft()
+        let new = ArchRuleEdit.Mark(name: "New mark", kind: "auth", symbols: [])
+        var named = new
+        named.name = "Login check"
+        draft.make(.addMark(new), in: file)
+        draft.make(.changeMark(was: new, to: named), in: file)
+        draft.make(.changeMark(was: named, to: login), in: file)
+        #expect(draft.ruleChanges.map(\.change) == [.addMark(login)])
+        // Added and taken out again: it was never there.
+        draft.make(.removeMark(login), in: file)
+        #expect(draft.isEmpty)
+
+        var to = checked
+        to.through = nil
+        draft.make(.changeRequirement(was: checked, to: to), in: file)
+        draft.make(.changeRequirement(was: to, to: checked), in: file)
+        #expect(draft.isEmpty, "changed and changed back")
+        draft.make(.changeRequirement(was: checked, to: to), in: file)
+        draft.make(.removeRequirement(to), in: file)
+        #expect(draft.ruleChanges.map(\.change) == [.removeRequirement(checked)])
+        // A change in another folder's file is its own.
+        draft.make(.addMark(login), in: .projectFlow(folder: "/code/lib"))
+        draft.make(.changeMark(was: login, to: named), in: file)
+        #expect(draft.ruleChanges.count == 3)
     }
 }
 

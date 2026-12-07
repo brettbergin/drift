@@ -718,6 +718,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             controller.onApply = { [weak self] written in self?.settingsApplied(written) }
             controller.onOpenFile = { [weak self] file in self?.openSettingsFile(file) }
             controller.onCheckForUpdates = { [weak self] in self?.checkForUpdates(nil) }
+            // What a folder's architecture rules can name, and how
+            // they stand, are what the windows on it know.
+            controller.flowCatalog = { [weak self] folder in
+                self?.editors.lazy.compactMap { $0.flowCatalog(of: folder) }.first
+            }
+            controller.architectureFound = { [weak self] folder in
+                self?.editors.lazy.compactMap { $0.architectureFound(in: folder) }.first
+            }
             settingsWindow = controller
         }
         settingsWindow?.showWindow(nil)
@@ -735,6 +743,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         let forServers = written.contains { if case .projectServers = $0 { true } else { false } }
         if forServers {
             try? session?.languageServers.readSettings(at: DriftConfigLocation.locate().config.path)
+        }
+        // A folder's rules for flow are checked again by the windows
+        // that check them.
+        for file in written {
+            guard case let .projectFlow(folder) = file else { continue }
+            for editor in editors { editor.architectureRulesChanged(in: folder) }
         }
     }
 
@@ -1129,6 +1143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
+        controller.onArchitectureChecked = { [weak self] in self?.settingsWindow?.architectureChecked() }
         controller.histories = searchHistories
         // What one window picks out in the text, or pins, every window
         // on the same engine shows.

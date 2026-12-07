@@ -494,6 +494,38 @@ the path.
 - **Mark as a Check...** marks calls of the name at the caret as
   being for something, typed in a word (`auth`), and checks again.
 
+None of this needs the file written by hand. Settings > Architecture
+Rules (Cmd+,) shows the marks and the requirements of a folder of the
+window in front, a row each:
+
+- **A mark** has its name, what it is for, and the names whose calls
+  it is of, with commas between. A mark found by a `query` keeps its
+  query as it is written; that is still written in the file.
+- **A requirement** has its name, where its paths are from and to,
+  what they are to pass, and what to say where one does not. From, to,
+  and passing are chosen from the kinds and the names the folder's
+  catalog has (`flow.catalog`), the folder's own marks among them, one
+  that waits for Apply included; "No mark" is no `through`. What the
+  file says that is none of them is still shown, as not known.
+- **Add Mark**, **Add Requirement**, and each row's **Remove** add an
+  entry under the last of its kind and take one out.
+- **How the rules stand** is said over the rows and beside each
+  requirement: how many are broken and by how many paths, as the
+  window on the folder last checked, and again each time it checks. A
+  change that waits has not been checked, and the count says so.
+
+As everywhere in Settings, nothing is written until Apply. Then each
+change is made to the file as it is at that moment, as text
+(`ArchRuleEdit` in `Sources/DriftCore/ArchRuleEdit.swift`): a value
+that changed is written over where it is, and the file's comments, its
+order, and every other line stay, so it can be kept by hand and here
+both. An entry is known by what it says, not where it is: one that was
+changed or taken out by hand meanwhile is left as the hand left it.
+The rules are checked as soon as they are written. An entry the engine
+would refuse the whole file for (a mark that names nothing to call, a
+requirement with no name, two requirements of one name) is not
+applied: Apply waits and says what is missing.
+
 It is by calls and not by values, as all of flow is: a mark on the way
 is passed whether or not it checks the data that goes by, and a path
 that breaks a rule says that calls lead there, not that data arrives.

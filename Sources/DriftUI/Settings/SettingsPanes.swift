@@ -29,7 +29,7 @@ extension SettingsWindowController {
         return button
     }
 
-    private func row(_ views: [NSView]) -> NSStackView {
+    func row(_ views: [NSView]) -> NSStackView {
         let row = NSStackView(views: views)
         row.orientation = .horizontal
         row.spacing = 8
@@ -408,19 +408,15 @@ extension SettingsWindowController {
 
     // MARK: Project
 
-    func projectViews() -> [NSView] {
-        guard let folder = projectFolder else {
-            let none = note("No folder is open in the window in front. Open a folder, and its own settings are here.")
-            register(none, as: "project.none")
-            return [none]
-        }
-        var views: [NSView] = []
+    /// The folders of the window in front, on the one whose settings
+    /// are shown; choosing another shows its.
+    func folderChooser(named name: String) -> NSView {
         let chooser = NSPopUpButton()
         for path in context.folders {
             chooser.addItem(withTitle: (path as NSString).abbreviatingWithTildeInPath)
             chooser.lastItem?.representedObject = path
         }
-        chooser.selectItem(at: context.folders.firstIndex(of: folder) ?? 0)
+        chooser.selectItem(at: projectFolder.flatMap(context.folders.firstIndex(of:)) ?? 0)
         let chose = keep(SettingsAction { [weak self] sender in
             guard let path = (sender as? NSPopUpButton)?.selectedItem?.representedObject as? String else { return }
             self?.selectProject(path)
@@ -431,8 +427,17 @@ extension SettingsWindowController {
         (chooser.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingMiddle
         chooser.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         chooser.widthAnchor.constraint(lessThanOrEqualToConstant: 560).isActive = true
-        register(chooser, as: "project.folder")
-        views.append(row([NSTextField(labelWithString: "Folder:"), chooser]))
+        register(chooser, as: name)
+        return row([NSTextField(labelWithString: "Folder:"), chooser])
+    }
+
+    func projectViews() -> [NSView] {
+        guard let folder = projectFolder else {
+            let none = note("No folder is open in the window in front. Open a folder, and its own settings are here.")
+            register(none, as: "project.none")
+            return [none]
+        }
+        var views: [NSView] = [folderChooser(named: "project.folder")]
 
         // Language servers: .drift/servers.toml.
         let servers = SettingsEntriesView(
@@ -499,6 +504,14 @@ extension SettingsWindowController {
                     self?.onOpenFile?(drift.appendingPathComponent("servers.toml"))
                 },
             ]),
+        ]
+        views += [
+            heading("Architecture rules in this folder"),
+            note(
+                "What the folder requires of its paths, its marks and its requirements, is kept in the same flow.toml "
+                    + "and has a category of its own."
+            ),
+            button("Show Architecture Rules", named: "project.architecture") { [weak self] in self?.select(.architecture) },
         ]
         return views
     }

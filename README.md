@@ -128,7 +128,8 @@ data through a program.
 - Press Space on a source file in Finder for a preview in its language,
   with an Edit button that opens a small Quick Edit window.
 - A Settings window (Cmd+,) for everything: themes, font, keys, syntax
-  colors, language servers, and a folder's own settings.
+  colors, language servers, and a folder's own settings and
+  architecture rules.
 - `drift --wait` makes drift your git editor.
 - Releases are signed, notarized by Apple, and update themselves from
   an Update button in the status line.

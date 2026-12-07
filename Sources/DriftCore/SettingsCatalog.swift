@@ -10,7 +10,7 @@ import Foundation
 /// (`SettingsWindowController`), from the same files.
 public struct SettingsCategory: Equatable, Sendable {
     public enum ID: String, CaseIterable, Sendable {
-        case general, editor, appearance, syntax, keys, git, languages, extensions, updates, project
+        case general, editor, appearance, syntax, keys, git, languages, extensions, updates, project, architecture
     }
 
     public let id: ID
@@ -143,6 +143,10 @@ public enum SettingsCatalog {
         SettingsCategory(
             id: .project, title: "Project", symbol: "folder",
             summary: "The settings a folder keeps for itself, in its .drift folder.", fields: []
+        ),
+        SettingsCategory(
+            id: .architecture, title: "Architecture Rules", symbol: "checkmark.shield",
+            summary: "What a folder requires of its paths by calls, kept in its .drift/flow.toml.", fields: []
         ),
     ]
 

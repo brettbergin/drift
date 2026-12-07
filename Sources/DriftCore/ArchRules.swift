@@ -67,6 +67,20 @@ public enum ArchRules {
         public var broken: [Broken]
         public var truncated: Bool
         public var problems: [String]
+
+        public init(
+            done: Bool = true, cancelled: Bool = false, files: Int = 0, read: Int = 0, requirements: [Requirement],
+            broken: [Broken] = [], truncated: Bool = false, problems: [String] = []
+        ) {
+            self.done = done
+            self.cancelled = cancelled
+            self.files = files
+            self.read = read
+            self.requirements = requirements
+            self.broken = broken
+            self.truncated = truncated
+            self.problems = problems
+        }
     }
 
     /// Whether `text`, a folder's own rules, requires anything: has a
@@ -85,6 +99,43 @@ public enum ArchRules {
         guard let first = broken.first else { return nil }
         let count = broken.count == 1 ? "1 architecture rule broken" : "\(broken.count) architecture rules broken"
         return "\(count): \(first.name)"
+    }
+
+    /// What the Settings window says of how a folder's rules stand:
+    /// how many are broken as a check last found them, or why that is
+    /// not known. `requires` is whether the folder's file requires
+    /// anything; `waiting` whether rules have been changed in the
+    /// window and not applied, which no check has seen.
+    public static func standing(of progress: Progress?, requires: Bool, waiting: Bool) -> String {
+        guard requires else {
+            return waiting ? "Nothing is required yet: what is here waits for Apply." : "This folder requires nothing yet."
+        }
+        guard let progress else {
+            return "Not checked yet: the rules are checked in a window with this folder in front."
+        }
+        let broken = progress.requirements.filter { $0.broken > 0 }
+        let paths = broken.reduce(0) { $0 + $1.broken }
+        let all = progress.requirements.count
+        var said: String
+        if broken.isEmpty {
+            said = all == 1 ? "The 1 rule holds: no path breaks it." : "All \(all) rules hold: no path breaks one."
+        } else {
+            said = "\(broken.count) of \(all) \(all == 1 ? "rule is" : "rules are") broken, by \(paths) \(paths == 1 ? "path" : "paths")."
+        }
+        if waiting { said += " Counted before the changes that wait for Apply." }
+        return said
+    }
+
+    /// What the Settings window says beside one requirement: how many
+    /// paths break it as it was last checked, or nothing if no check
+    /// knows it by that name.
+    public static func standing(of name: String, in progress: Progress?) -> String {
+        guard let found = progress?.requirements.first(where: { $0.name == name }) else { return "" }
+        switch found.broken {
+        case 0: return "holds"
+        case 1: return "1 path breaks it"
+        default: return "\(found.broken) paths break it"
+        }
     }
 
     /// What breaks a rule in `progress` that did not in `before`.

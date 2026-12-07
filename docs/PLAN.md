@@ -351,14 +351,19 @@ panel kinds, list and text.
   reads it.)
 - **Settings window:** drift > Settings... (Cmd+,) and File >
   Settings.... A side of kinds (General, Editor, Appearance, Syntax
-  Colors, Keys, Git, Languages, Extensions, Updates, Project) and the
-  settings of the chosen one beside it. Changes are a draft
+  Colors, Keys, Git, Languages, Extensions, Updates, Project,
+  Architecture Rules) and the settings of the chosen one beside it. Changes are a draft
   (`SettingsDraft`) until Apply, which writes them into the TOML files
   in place (`TOMLEdit`), keeping comments and every other line; the
   folder watcher then applies them as it does a hand edit. What the
   window shows is `SettingsCatalog`, and a test holds it to
   `Settings.all`. Project writes the open folder's
-  `.drift/servers.toml` and `.drift/flow.toml`.
+  `.drift/servers.toml` and `.drift/flow.toml`. Architecture Rules
+  shows that folder's `[[mark]]` and `[[require]]` entries a row each,
+  to change, add, and take out, with how many paths break each as a
+  window's check last found; they are changed as text
+  (`ArchRuleEdit`), an entry known by what it says, so what was
+  written by hand is kept.
 - **Syntax colors:** tree-sitter capture names map onto the theme's 16
   colors plus foreground/background through one role table. Overrides go
   in `~/.config/drift/theme.toml`.

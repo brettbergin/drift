@@ -751,6 +751,9 @@ extension Flow {
         public var family: String
         public var sources: [Rule]
         public var sinks: [Rule]
+        /// What places are for, for a folder's requirements to name.
+        /// Nil from an engine that does not say.
+        public var marks: [Rule]?
     }
 
     /// What is looked for in a folder.
