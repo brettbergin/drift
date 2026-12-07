@@ -25,6 +25,7 @@ extension EditorWindowController {
             say("This is not a file of the folder")
             return
         }
+        flowAskReplaced = (flowAsk, flowSince, flowPanel.onlyChanged)
         flowAsk = Flow.Ask(what: what, file: file, line: info.caret.line, column: info.caret.column)
         flowSince = nil
         flowPanel.onlyChanged = false
@@ -36,6 +37,7 @@ extension EditorWindowController {
     /// are that folder's.
     func askAboutFlows(_ asked: Flow.Ask) {
         guard let folder = flowFolder ?? workspace else { return }
+        flowAskReplaced = (flowAsk, flowSince, flowPanel.onlyChanged)
         flowAsk = asked
         flowSince = nil
         flowPanel.onlyChanged = false

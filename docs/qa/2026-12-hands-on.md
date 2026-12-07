@@ -38,6 +38,8 @@ asked ("... is not a file flow reads here") flashes and is gone.
 Expected: what was listed stays as it was, and the status line says
 why nothing was asked.
 
+Fixed in 0.1.32.
+
 ### Q3. A function written inside another is reached from other files
 
 1. In `~/code/gitlab`, ask Where Does This Go in `loadDiff`.
