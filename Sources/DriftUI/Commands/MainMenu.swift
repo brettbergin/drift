@@ -30,6 +30,8 @@ public struct ShellCommand {
     func checkForUpdates(_ sender: Any?)
     /// The Settings window.
     func showSettings(_ sender: Any?)
+    /// The licenses of what drift is built from.
+    func showNotices(_ sender: Any?)
     /// The size of the editor's text, in every window.
     func increaseFontSize(_ sender: Any?)
     func decreaseFontSize(_ sender: Any?)
@@ -50,6 +52,8 @@ public enum MainMenu {
     private static let menus: [(title: String, items: [ShellCommand?])] = [
         ("drift", [
             ShellCommand("app.about", "About drift", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            // The app delegate's.
+            ShellCommand("app.notices", "Third-Party Notices", #selector(AppActions.showNotices(_:))),
             // The app delegate's.
             ShellCommand("app.check_for_updates", "Check for Updates...", #selector(AppActions.checkForUpdates(_:))),
             nil,

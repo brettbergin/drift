@@ -47,6 +47,7 @@ terminal split an editor.
 | Command | Does | Default key |
 |---|---|---|
 | `app.about` | About drift | |
+| `app.notices` | Third-Party Notices: the licenses of what drift is built from (THIRD_PARTY_NOTICES.txt) | |
 | `app.check_for_updates` | Check for Updates... | |
 | `app.settings` | Settings...: the window that sets everything in [config.md](config.md), the keys here, and the colors in [theme.md](theme.md); a change waits for its Apply | `cmd+,` |
 | `app.hide` | Hide drift | `cmd+h` |

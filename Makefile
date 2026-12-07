@@ -26,7 +26,7 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types feature
+	release release-key publish check-update grammars pack-types feature notices
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -57,6 +57,13 @@ grammars:
 # declarations, or documents. Scripts/bundle.sh asks for each.
 pack-types:
 	@$(CARGO) run $(CARGO_FLAGS) --quiet -p drift-syntax --bin drift-types -- packs $(KIND)
+
+# THIRD_PARTY_NOTICES.txt: every crate linked into the engine with its
+# license files, and the grammars' notice (packs/NOTICE.md). Written
+# again here after a dependency changes; `make test` (and CI) fails
+# while it is out of date (engine/crates/drift-ffi/tests/notices.rs).
+notices:
+	DRIFT_WRITE_NOTICES=1 $(CARGO) test $(CARGO_FLAGS) -p drift-ffi --test notices
 
 test: engine grammars
 	$(CARGO) test $(CARGO_FLAGS) --workspace

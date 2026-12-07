@@ -17,6 +17,7 @@ milestone you are in.
 | `make fmt`   | Apply rustfmt                                                    |
 | `make bench` | Measure the built editor against its limits (a window scrolls for a few seconds, twice: unwrapped, then wrapped), the space-bar preview of a megabyte against its own, then the file finder, the search of a folder, and the index of what a folder defines against theirs (the first run writes a 1 GB folder and an 85 MB one under `build/bench`), then a look for flows against its own (needs `make grammars`) |
 | `make grammars` | Fetch and build each language pack's tree-sitter grammar into `build/grammars` (needs the network the first time; `make test` and the app builds run it) |
+| `make notices` | Write `THIRD_PARTY_NOTICES.txt` again: every crate linked into the engine with its license files, and the grammars' notice; `make test` and CI fail while it is out of date |
 | `make logs`  | What drift has reported to the system log in the last ten minutes (`MINUTES=60` for an hour) |
 | `make check-update` | Real self-updates against a local feed: installs, refusals, a rollback (builds four release apps; windows open and close) |
 | `make release` | Build and sign a release into `dist/`; publishes nothing (see `docs/releasing.md`) |
