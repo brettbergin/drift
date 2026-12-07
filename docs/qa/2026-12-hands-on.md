@@ -119,6 +119,17 @@ and there is no way to read the rest.
 
 Fixed in 0.1.35.
 
+## Git
+
+### Q10. Blame File opens on the first line
+
+1. Put the caret on line 250 of a long file and choose Git > Blame File.
+
+The blame window opens with line 1 chosen and at the top. Expected:
+the line the caret was on, in sight.
+
+Fixed in 0.1.36.
+
 ## Not bugs
 
 - Close Tab with one file shown in both halves of a split closes it in
