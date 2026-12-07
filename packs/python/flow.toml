@@ -6,8 +6,10 @@
 # as @source or @sink), by names of things whose calls are its places
 # (`*` is anything), or by both.
 
+# A function captured as @local too is one whose name is bound where it
+# is written: inside another function, only that function calls it.
 functions = '''
-(function_definition name: (identifier) @name) @function
+(function_definition name: (identifier) @name) @function @local
 (lambda) @function
 '''
 

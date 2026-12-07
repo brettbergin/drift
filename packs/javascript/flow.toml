@@ -9,13 +9,15 @@
 
 # A function is found once however many of these find it, with a name
 # if any of them gives it one.
+# A function captured as @local too is one whose name is bound where it
+# is written: inside another function, only that function calls it.
 functions = '''
-(function_declaration name: (identifier) @name) @function
-(generator_function_declaration name: (identifier) @name) @function
+(function_declaration name: (identifier) @name) @function @local
+(generator_function_declaration name: (identifier) @name) @function @local
 (method_definition name: (property_identifier) @name) @function
 (variable_declarator
   name: (identifier) @name
-  value: [(arrow_function) (function_expression)] @function)
+  value: [(arrow_function) (function_expression)] @function @local)
 (assignment_expression
   left: [(identifier) @name (member_expression property: (property_identifier) @name)]
   right: [(arrow_function) (function_expression)] @function)

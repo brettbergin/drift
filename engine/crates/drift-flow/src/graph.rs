@@ -659,6 +659,14 @@ impl<'a> Map<'a> {
         let Some(all) = self.named.get(&(self.files[file].family.as_str(), name)) else {
             return Vec::new();
         };
+        let all: Vec<Node> = all
+            .iter()
+            .copied()
+            .filter(|&node| self.callable(node, file, &call.bytes))
+            .collect();
+        if all.is_empty() {
+            return Vec::new();
+        }
         let here: Vec<Node> = all
             .iter()
             .copied()
@@ -668,7 +676,7 @@ impl<'a> Map<'a> {
             if call.builtin {
                 return Vec::new();
             }
-            (false, all.clone())
+            (false, all)
         } else {
             (true, here)
         };
@@ -688,6 +696,26 @@ impl<'a> Map<'a> {
                 confidence,
             })
             .collect()
+    }
+
+    /// Whether `node` can be called by its name from `bytes` of `file`:
+    /// a function whose name is bound inside another function is that
+    /// function's own, and is called by it only from inside that one.
+    fn callable(&self, node: Node, file: usize, bytes: &std::ops::Range<usize>) -> bool {
+        let Some(index) = node.function else {
+            return true;
+        };
+        let functions = &self.files[node.file].facts.functions;
+        if !functions[index].local {
+            return true;
+        }
+        match self.outer[node.file][index] {
+            None => true,
+            Some(outer) => {
+                let within = &functions[outer].bytes;
+                node.file == file && within.start <= bytes.start && bytes.end <= within.end
+            }
+        }
     }
 
     /// The functions a call to `callee`, which ends in `name`, is to

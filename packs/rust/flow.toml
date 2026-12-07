@@ -12,8 +12,10 @@
 # call is resolved by what follows its last `.`. A call by a name
 # brought in with `use`, or a method, is.
 
+# A function captured as @local too is one whose name is bound where it
+# is written: inside another function, only that function calls it.
 functions = '''
-(function_item name: (identifier) @name) @function
+(function_item name: (identifier) @name) @function @local
 (closure_expression) @function
 '''
 

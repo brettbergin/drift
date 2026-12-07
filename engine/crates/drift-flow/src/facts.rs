@@ -33,6 +33,12 @@ pub struct Function {
     pub bytes: Range<usize>,
     /// Where its name is, or all of it if it has no name.
     pub at: Place,
+    /// Whether its name is bound where it is written, as a statement
+    /// is (`def`, `function f()`, `const f = () => ...`): written
+    /// inside another function, it is that function's own, and is
+    /// called by its name only from inside it. The catalog's
+    /// `@local` says which are.
+    pub local: bool,
 }
 
 /// A call.
@@ -115,6 +121,7 @@ struct Functions {
     pattern: Pattern,
     function: usize,
     name: Option<usize>,
+    local: Option<usize>,
 }
 
 /// The query that finds calls, and which of its captures is all of a
@@ -279,10 +286,12 @@ impl Reader {
             match pattern(language, source, &["function"]) {
                 Ok((pattern, captures)) => {
                     let name = pattern.capture("name");
+                    let local = pattern.capture("local");
                     Some(Functions {
                         pattern,
                         function: captures[0],
                         name,
+                        local,
                     })
                 }
                 Err(why) => {
@@ -412,13 +421,16 @@ impl Reader {
                     .clone()
                     .map_or(String::new(), |name| text.slice_to_string(name)),
                 at: place(text, name.as_ref().unwrap_or(&bytes)),
+                local: functions
+                    .local
+                    .is_some_and(|local| matched.get(local).is_some()),
                 bytes,
             };
             // A function two patterns find is one function: the one
             // with a name, if only one of them gives it one.
             match found.iter_mut().find(|had| had.bytes == function.bytes) {
                 Some(had) if had.name.is_empty() => *had = function,
-                Some(_) => {}
+                Some(had) => had.local |= function.local,
                 None => found.push(function),
             }
         }
