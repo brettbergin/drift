@@ -60,6 +60,9 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// Called when the pointer has rested over the text for a moment,
     /// with where in the text it is.
     public var onPointerRest: ((EditorView, TextPosition) -> Void)?
+    /// Makes the menu a right click in the text shows, once the caret
+    /// is where was clicked. No menu without it.
+    public var onMenu: ((EditorView) -> NSMenu?)?
     private var restTimer: Timer?
     /// How long the pointer rests before that is said, in seconds.
     static let restDelay: TimeInterval = 0.6
@@ -2306,6 +2309,37 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
         default:
             perform { try document.setCursor(position, extend: event.modifierFlags.contains(.shift)) }
         }
+    }
+
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        contextMenu(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// The menu a right click at `point` shows, which `onMenu` makes.
+    /// The caret goes to where was clicked first, so what the menu does
+    /// is done there, unless that is in what is selected, which stays.
+    func contextMenu(at point: NSPoint) -> NSMenu? {
+        // Not on the scroll bar, while there is one.
+        let onScrollBar = point.x >= bounds.maxX - Self.scrollBarWidth && scrollThumb() != nil
+        guard let onMenu, bounds.contains(point), !onScrollBar else { return nil }
+        window?.makeFirstResponder(self)
+        if marked != nil { unmarkText() }
+        let position = self.position(at: point)
+        let selected = (try? document.cursors().cursors)?.contains { cursor in
+            let (start, end) = Self.ordered(cursor.anchor, cursor.head)
+            return Self.precedes(start, position) && Self.precedes(position, end) && start != end
+        } ?? false
+        if !selected { perform { try document.setCursor(position) } }
+        return onMenu(self)
+    }
+
+    /// Whether `one` is at or before `other`.
+    private static func precedes(_ one: TextPosition, _ other: TextPosition) -> Bool {
+        (one.line, one.column) <= (other.line, other.column)
+    }
+
+    private static func ordered(_ one: TextPosition, _ other: TextPosition) -> (TextPosition, TextPosition) {
+        precedes(one, other) ? (one, other) : (other, one)
     }
 
     override public func mouseDragged(with event: NSEvent) {
