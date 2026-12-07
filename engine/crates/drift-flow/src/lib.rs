@@ -14,6 +14,11 @@
 //!   a source to a sink: a [`Path`] is a source, the hops from it, and
 //!   a sink.
 //! - [`markdown`] and [`sarif`] write the paths out.
+//! - [`check`] holds paths to what a folder requires of them
+//!   ([`Requirement`]): that every path from some sources to some sinks
+//!   passes a place marked as being for something (a check, a
+//!   sanitizer), or that there is none. A path that does not is
+//!   [`Broken`].
 //!
 //! This is reachability, not proof. Nothing here follows a value: a
 //! path says that calls lead from a function that reads a stranger's
@@ -23,6 +28,7 @@
 mod ask;
 mod catalog;
 mod catalogs;
+mod check;
 mod export;
 mod facts;
 mod graph;
@@ -30,8 +36,9 @@ mod readers;
 mod review;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
-pub use catalog::{Catalog, Defined, Project, Rule, names};
+pub use catalog::{Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
+pub use check::{Broken, Checked, check};
 pub use export::{markdown, sarif};
 pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, shown};
 pub use graph::{

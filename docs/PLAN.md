@@ -706,6 +706,33 @@ As built, in the editor (a Flow menu; `docs/keys.md` has each command):
   write the folder's `.drift/flow.toml`, and look again if a look has
   been made. What Flow Looks For lists the rules in force.
 
+As built, architecture rules ([flow.md](flow.md), "Architecture
+rules"):
+
+- **A folder says what it requires of its paths** in its
+  `.drift/flow.toml`: `[[mark]]` says what places are for (a check of
+  a login, an escape), found as sources and sinks are, and
+  `[[require]]` that every path from some sources to some sinks
+  passes a mark, or that there is none.
+- **What breaks one is looked for as it is** (`drift_flow::check`):
+  the search that finds paths, not taking a way out of a function
+  that is written after a mark there begins. So a way that skips the
+  check is found however many shorter ones pass it.
+- **The engine checks off to one side** (`arch.start`, `arch.poll`,
+  on the files a look kept), and marks what is broken at each path's
+  sink in what is open, on a layer of its own: a warning's underline,
+  and a problem by `drift` beside the language server's.
+- **A window checks as it is typed in**, half a second after the
+  typing stops, and on a save or a change to the folder
+  (`EditorWindowController+Architecture`); a folder that requires
+  nothing is not checked. Check Architecture Rules lists what is
+  broken, and Mark as a Check... marks the name at the caret.
+- **Later, the same check as a gate:** an agent's edit, sent over the
+  socket, is checked before it is taken, and refused or flagged with
+  the rule it would break. `arch.*` already answers a program outside
+  drift; what is to come is the check of text that is not yet in a
+  document, and the refusal.
+
 ### 7.8 Git and worktrees (M8)
 
 - **Engine:** the git CLI, driven by our own layer (`status

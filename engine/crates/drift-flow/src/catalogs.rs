@@ -33,6 +33,7 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
         imports: own.imports.clone().or_else(|| base.imports.clone()),
         sources: rules(&base.sources, &own.sources),
         sinks: rules(&base.sinks, &own.sinks),
+        marks: rules(&base.marks, &own.marks),
     }
 }
 

@@ -188,6 +188,10 @@ public typealias ViewID = UInt64
 /// Every engine command this shell calls. `EngineSessionTests` checks the
 /// list against what the engine registers, in both directions.
 public enum EngineCommand: String, CaseIterable, Sendable {
+    case archCancel = "arch.cancel"
+    case archPoll = "arch.poll"
+    case archStart = "arch.start"
+    case archWait = "arch.wait"
     case commandsDescribe = "commands.describe"
     case commandsList = "commands.list"
     case cursorAdd = "cursor.add"

@@ -93,6 +93,9 @@ pub struct Facts {
     pub sources: Vec<Site>,
     /// The places it must not reach.
     pub sinks: Vec<Site>,
+    /// The places marked as being for something: a check, a
+    /// sanitizer. What a folder's requirements say a path is to pass.
+    pub marks: Vec<Site>,
 }
 
 /// The most of what is called that is kept, in bytes, and the most of
@@ -139,6 +142,7 @@ pub struct Reader {
     imports: Option<Imports>,
     sources: Vec<Finder>,
     sinks: Vec<Finder>,
+    marks: Vec<Finder>,
 }
 
 /// `source` read as a query that captures each of `needed`. What is
@@ -280,6 +284,7 @@ impl Reader {
         });
         let sources = finders(language, "source", &catalog.sources, &mut problems);
         let sinks = finders(language, "sink", &catalog.sinks, &mut problems);
+        let marks = finders(language, "mark", &catalog.marks, &mut problems);
         (
             Self {
                 functions,
@@ -287,6 +292,7 @@ impl Reader {
                 imports,
                 sources,
                 sinks,
+                marks,
             },
             problems,
         )
@@ -343,12 +349,14 @@ impl Reader {
             found.into_iter().map(|(_, site)| site).collect()
         };
         let (sources, sinks) = (sites(&self.sources), sites(&self.sinks));
+        let marks = sites(&self.marks);
         Facts {
             functions,
             calls,
             imports: self.imports(syntax, text),
             sources,
             sinks,
+            marks,
         }
     }
 

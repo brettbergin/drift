@@ -17,6 +17,7 @@
 //! UTF-16 offset into the whole text, because that is what AppKit counts
 //! in. Inside, everything is bytes.
 
+mod arch;
 mod commands;
 mod describe;
 mod document;
@@ -178,6 +179,12 @@ pub struct Engine {
     /// What a look found in a folder as a commit has it, for the look
     /// after it that is compared with the same commit.
     flow_before: BTreeMap<u64, flow::BeforeKept>,
+    /// The checks of folders' requirements that are under way or over
+    /// and not let go of.
+    checks: BTreeMap<u64, arch::Check>,
+    /// What broke each folder's requirements when they were last
+    /// checked, by the folder's id.
+    arch_found: BTreeMap<u64, arch::Broken>,
 }
 
 impl Default for Engine {
@@ -209,12 +216,15 @@ impl Engine {
             last_mark: 0,
             flow_kept: BTreeMap::new(),
             flow_before: BTreeMap::new(),
+            checks: BTreeMap::new(),
+            arch_found: BTreeMap::new(),
         };
         for command in commands::BUILT_IN
             .iter()
             .chain(workspace::COMMANDS)
             .chain(search::COMMANDS)
             .chain(flow::COMMANDS)
+            .chain(arch::COMMANDS)
             .chain(fold::COMMANDS)
             .chain(git::COMMANDS)
             .chain(symbols::COMMANDS)
@@ -489,7 +499,11 @@ impl Engine {
         for &view in &document.views {
             self.views.insert(view, document.id);
         }
-        self.documents.insert(document.id, document);
+        let id = document.id;
+        self.documents.insert(id, document);
+        // What breaks a folder's requirements is marked in a file
+        // opened after the check, too.
+        self.mark_arch_in(id, None);
     }
 
     /// Forgets a document and its views.

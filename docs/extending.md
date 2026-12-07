@@ -183,7 +183,7 @@ added goes.
 **Any command the engine has can be sent**: the ones the menus, the
 keys, and the tests use. They are named `doc.*`, `edit.*`,
 `cursor.*`, `find.*`, `fold.*`, `mark.*`, `workspace.*`, `search.*`,
-`symbols.*`, `syntax.*`, `lsp.*`, `git.*`, `flow.*`, and take and
+`symbols.*`, `syntax.*`, `lsp.*`, `git.*`, `flow.*`, `arch.*`, and take and
 give what they take and give inside drift.
 
 **What each takes and gives is in [commands.md](commands.md)**, and
@@ -213,7 +213,7 @@ described in words, and no test reads those.
   35 ms when each named one document, and nothing when each only
   read: at a hundred commands a second, a quarter of every second
   before, and a thirtieth or none now.
-- `git.*`, `lsp.*`, `search.*`, `symbols.*`, and `flow.*` commands
+- `git.*`, `lsp.*`, `search.*`, `symbols.*`, `flow.*`, and `arch.*` commands
   that take time answer with a number, and their answer is asked for
   with the matching `*.poll`. Nothing waits; do not use `*.wait`,
   which is for tests and holds every window up while it waits.

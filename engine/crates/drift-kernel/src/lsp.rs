@@ -860,7 +860,7 @@ fn to_json(value: &impl Serialize) -> Value {
 
 /// The byte a line and a UTF-16 column name in `text`: no further than
 /// the end of the line, or of the text.
-fn offset_in(text: &Rope, line: u64, column: u64) -> usize {
+pub(crate) fn offset_in(text: &Rope, line: u64, column: u64) -> usize {
     let Ok(line) = usize::try_from(line) else {
         return text.len_bytes();
     };
@@ -998,6 +998,20 @@ impl Document {
                 }
             })
             .collect();
+        // And what breaks the folder's requirements.
+        now.extend(self.arch_here().into_iter().map(|(range, found)| {
+            let (line, column) = self.place(range.start);
+            let (end_line, end_column) = self.place(range.end);
+            Diagnostic {
+                span: Span {
+                    line,
+                    column,
+                    end_line,
+                    end_column,
+                },
+                ..found.clone()
+            }
+        }));
         now.sort_by_key(|found| (found.span.line, found.span.column));
         now
     }
@@ -2845,6 +2859,13 @@ fn lsp_problems(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
                 .or_default()
                 .extend(found.iter().map(|found| found.diagnostic.clone()));
         }
+    }
+    // What breaks a folder's requirements, as it was last checked.
+    for (path, found) in engine.arch_problems() {
+        by_file
+            .entry(path.to_string_lossy().into_owned())
+            .or_default()
+            .extend(found.iter().cloned());
     }
     let files: Vec<Value> = by_file
         .into_iter()

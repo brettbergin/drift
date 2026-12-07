@@ -399,6 +399,77 @@ the name, and then the editor says that instead. Remove a Mark lists
 a mark of one definition with where it is, and takes its rule out
 with the line that ties it there.
 
+## Architecture rules
+
+A folder can say what it requires of its paths, and drift holds the
+code to it as it is typed. In the folder's `.drift/flow.toml`:
+
+```toml
+# What places are for. A mark is neither a source nor a sink.
+[[mark]]
+name = "Login check"
+kind = "auth"
+symbols = ["require_login", "*.require_login"]
+
+# What the folder requires.
+[[require]]
+name = "Handlers check the login before the database"
+from = "request"      # sources: a rule's kind or its name, or "*"
+to = "sql"            # sinks, the same
+through = "auth"      # marks, the same; left out: no path may go at all
+message = "call require_login first"   # optional: what to say there
+```
+
+- **A mark** finds its places as a source or a sink does: by `symbols`
+  (calls of a name), by a `query` that captures each place as `@mark`
+  (which needs a `language`), or both. A query that captures all of a
+  function marks the whole of it: a Python function under
+  `@login_required` can be marked so.
+- **A requirement** is about the paths, by calls, from the sources
+  `from` names to the sinks `to` names. With `through`, each is to
+  pass a mark it names. Without, there is to be no such path: "the
+  handlers never reach `eval`".
+- **A path passes a mark** when, in a function it goes through, it
+  leaves that function, or reaches its sink there, by what is written
+  after the mark begins. `require_login()` above the call that goes on
+  to the database is passed; one under it is not. A mark written
+  inside the call or the sink itself (`cursor.execute(escape(q))`) is
+  passed. A function marked whole is passed by every path through it.
+- **What breaks a requirement** is a path that does not. They are
+  looked for as they are, not picked out of what Find Flows lists:
+  ways that pass the mark are not taken, so a way that does not is
+  found however many shorter ones do. The bounds are a look's usual.
+
+In a window, a folder that requires anything is checked when it is
+opened, half a second after the typing stops (four seconds at most
+while it does not stop), and when a file is saved or the folder
+changes. Text that is not saved is read as it is. What breaks a rule
+is underlined at the path's sink as a warning is, and is a problem
+like any other: F8 goes to it, Show Problems lists it, and it says
+which rule and where the path comes from ("Logins are checked: Flask
+request data at app.py:7 reaches here by calls, passing no auth"). A
+break that is new is said in the status line as it appears, and so is
+the last one going. The underline stays on its text as lines are
+written above it, and goes with the first check that does not find
+the path.
+
+- **Check Architecture Rules** checks now and lists each path that
+  breaks a rule; choosing one goes to its sink.
+- **Mark as a Check...** marks calls of the name at the caret as
+  being for something, typed in a word (`auth`), and checks again.
+
+It is by calls and not by values, as all of flow is: a mark on the way
+is passed whether or not it checks the data that goes by, and a path
+that breaks a rule says that calls lead there, not that data arrives.
+A requirement whose `from`, `to`, or `through` no rule is called or is
+of is said as a problem: it could never be broken.
+
+A program outside drift asks the same (`arch.start`, `arch.poll`
+over the socket, docs/extending.md): an agent that has edited a file
+can ask what its edit broke before it goes on. What is asked reads
+the files as they are and the open text as it is; nothing is refused
+yet on the answer.
+
 ## Commands
 
 | Command        | Arguments                                         | Answer |
@@ -407,10 +478,14 @@ with the line that ties it there.
 | `flow.poll`    | `flow`                                            | `{done, cancelled, files, read, parsed, tests_left_out, paths, since, asked, truncated, problems}`: `paths` is empty until it is done; `parsed` is how many files were read through this time, the rest being as they were the look before; `tests_left_out` how many test files were not read |
 | `flow.cancel`  | `flow`                                            | Calls it off and forgets it |
 | `flow.export`  | `flow`, `format` (`markdown` or `sarif`)          | `{text}` |
-| `flow.mark`    | `workspace`, `name`, `as` (`source` or `sink`), `defined?` (`{file, line}`) | `{path, changed, defined}` |
+| `flow.mark`    | `workspace`, `name`, `as` (`source`, `sink`, or `mark`), `kind?` (for a mark: what it is for), `defined?` (`{file, line}`) | `{path, changed, defined}` |
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
-| `flow.catalog` | `workspace`                                       | `{languages, disabled, problems}`: for each language, its family and the rules in force; and each rule the folder switches off, as `{name, language, kind, framework, as}` |
+| `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
+| `arch.start`   | `workspace`                                       | `{check, listing}`: a number for the check of the folder's requirements. A folder has one at a time |
+| `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, broken}`, and each path that breaks one as `{requirement, through, said, file, at, path}`, `file` and `at` being its sink. Answered done for the first time, what is broken is marked in what is open |
+| `arch.cancel`  | `check`                                           | Calls it off and forgets it |
+| `arch.wait`    | `check`                                           | For tests: does not answer until the check is over |
 
 Nothing waits on a look: it runs on a thread of its own. A folder has
 one at a time, and starting another calls off the one before. Text
