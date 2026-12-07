@@ -6,7 +6,8 @@ import DriftCore
 
 /// The lines of the version a function's history is on, each with its
 /// number in the file it was in then; a line that version wrote has a
-/// bar beside it and is tinted.
+/// bar beside it and is tinted. The lines are colored as the editor
+/// colors their language, in the look's font and colors.
 ///
 /// The left and right arrows move the slider a version back and on,
 /// Space shows the version's commit, and Return goes to the function as
@@ -68,7 +69,26 @@ public final class FunctionHistoryView: GitRowsView {
         )
         let size = number.size()
         number.draw(at: CGPoint(x: numberEnd - size.width, y: frame.midY - size.height / 2))
-        write(line.text, in: CGRect(x: textStart, y: frame.minY, width: frame.width - textStart, height: frame.height), color: theme.text)
+        let text = styled(index)
+        let height = text.size().height
+        text.draw(at: CGPoint(x: textStart, y: frame.midY - height / 2))
+    }
+
+    /// Line `index` of the version shown as it is drawn: in the look's
+    /// font, colored as the editor colors its language, and slanted
+    /// where the look slants a role.
+    func styled(_ index: Int) -> NSAttributedString {
+        guard lines.indices.contains(index) else { return NSAttributedString() }
+        let text = NSMutableAttributedString(string: lines[index].text, attributes: [
+            .font: font, .foregroundColor: theme.text,
+        ])
+        let slanted = EditorTheme.slanted(font as CTFont) as NSFont
+        for stretch in history.colors(of: index)
+            where stretch.range.upperBound <= text.length && theme.syntax.indices.contains(stretch.role.number) {
+            text.addAttribute(.foregroundColor, value: theme.syntax[stretch.role.number], range: NSRange(stretch.range))
+            if theme.slanted.contains(stretch.role) { text.addAttribute(.font, value: slanted, range: NSRange(stretch.range)) }
+        }
+        return text
     }
 }
 

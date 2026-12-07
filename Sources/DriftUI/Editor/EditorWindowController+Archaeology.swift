@@ -51,9 +51,24 @@ extension EditorWindowController {
             switch answer {
             case let .failure(why): self?.say(why.said)
             case let .success(versions):
-                self?.showHistory(FunctionHistory(name: symbol.name, newestFirst: versions), file: file, at: symbol.position)
+                guard let self else { return }
+                showHistory(colored(FunctionHistory(name: symbol.name, newestFirst: versions)), file: file, at: symbol.position)
             }
         }
+    }
+
+    /// `history` with each version colored as the language of the file
+    /// it was in then, the way the editor colors it.
+    private func colored(_ history: FunctionHistory) -> FunctionHistory {
+        // Past this much text the colors are not worth the wait.
+        let most = 400_000
+        guard !theme.syntax.isEmpty else { return history }
+        let session = editorDocument.session
+        var history = history
+        history.color { text, path in
+            text.utf16.count > most ? [] : ((try? session.syntaxRoles(of: text, like: (path as NSString).lastPathComponent)) ?? [])
+        }
+        return history
     }
 
     /// Puts `history` up in its window, in place of whatever history

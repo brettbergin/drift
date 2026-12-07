@@ -102,6 +102,10 @@ public struct FunctionHistory: Equatable, Sendable {
     public var name: String
     /// Its versions, oldest first: the slider's order.
     public private(set) var versions: [Git.Version]
+    /// What each stretch of each line of each version is in its
+    /// language, in UTF-16 places of the line, as `versions` and their
+    /// lines are ordered: none until the history is colored.
+    public private(set) var colors: [[[SyntaxStretch]]] = []
     /// Which is shown: an index into `versions`.
     public var position: Int {
         didSet { position = versions.isEmpty ? 0 : min(max(position, 0), versions.count - 1) }
@@ -117,6 +121,41 @@ public struct FunctionHistory: Equatable, Sendable {
     /// The version shown.
     public var shown: Git.Version? {
         versions.indices.contains(position) ? versions[position] : nil
+    }
+
+    /// What each stretch of line `line` (from 0) of the version shown
+    /// is, in UTF-16 places of the line: none if it is not colored.
+    public func colors(of line: Int) -> [SyntaxStretch] {
+        guard colors.indices.contains(position), colors[position].indices.contains(line) else { return [] }
+        return colors[position][line]
+    }
+
+    /// Colors each version the way the editor colors a file: `roles`
+    /// says what each stretch of a text is (in UTF-16 places of the
+    /// whole) in the language of the file at the path given, and each
+    /// version is asked of it once, as a text of its own, in the file
+    /// it was in then.
+    public mutating func color(_ roles: (_ text: String, _ path: String) -> [SyntaxStretch]) {
+        colors = versions.map { version in
+            let lines = version.lines.map(\.text)
+            var colored = [[SyntaxStretch]](repeating: [], count: lines.count)
+            guard !lines.isEmpty else { return colored }
+            // Where each line starts in the whole.
+            var starts: [Int] = []
+            var offset = 0
+            for line in lines {
+                starts.append(offset)
+                offset += line.utf16.count + 1
+            }
+            for stretch in roles(lines.joined(separator: "\n"), version.path) {
+                let at = starts.partitionPoint { $0 <= stretch.range.lowerBound } - 1
+                guard at >= 0 else { continue }
+                let length = lines[at].utf16.count
+                let range = (stretch.range.lowerBound - starts[at])..<min(stretch.range.upperBound - starts[at], length)
+                if !range.isEmpty { colored[at].append(SyntaxStretch(range: range, role: stretch.role)) }
+            }
+            return colored
+        }
     }
 
     /// Moves the slider `by` versions: back is negative. Whether it

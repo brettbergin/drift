@@ -539,7 +539,7 @@ public struct BlameSheet: Equatable, Sendable {
     }
 }
 
-private extension Array {
+extension Array {
     /// The index of the first element that `before` is false of, all
     /// those before it being true of it.
     func partitionPoint(_ before: (Element) -> Bool) -> Int {
