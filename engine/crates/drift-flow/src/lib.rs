@@ -45,4 +45,4 @@ pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
 };
 pub use readers::{Kept, Read, Readers};
-pub use review::{Review, Reviews, Verdict};
+pub use review::{Review, Reviews, Verdict, shape};

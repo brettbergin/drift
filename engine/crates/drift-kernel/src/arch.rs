@@ -204,7 +204,12 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         id,
         Check {
             workspace,
-            look: Look { root, shared },
+            look: Look {
+                root,
+                shared,
+                tests: None,
+                bounds: drift_flow::Bounds::default(),
+            },
             taken: false,
         },
     );

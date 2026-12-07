@@ -1083,6 +1083,50 @@ fn git_blame(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
 }
 
 #[derive(Deserialize)]
+struct HistoryArgs {
+    workspace: u64,
+    path: String,
+    /// The stretch of lines, from 0 and both counted, in the text as it
+    /// is now.
+    start: u32,
+    end: u32,
+    /// The open document whose text that is, saved or not, in place of
+    /// the file as it is on disk.
+    doc: Option<u64>,
+    /// What the lines define, if it is known.
+    name: Option<String>,
+}
+
+/// The versions of a stretch of a file's lines, newest first, through
+/// renames and moves: a function's history.
+fn git_history(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let HistoryArgs {
+        workspace,
+        path,
+        start,
+        end,
+        doc,
+        name,
+    } = parse(args)?;
+    if start > end {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "a stretch of lines ends where it starts or after",
+        ));
+    }
+    // A copy of the text as it is now: a pointer, not the text.
+    let text = match doc {
+        Some(doc) => Some(engine.document_mut(doc)?.buffer.text().clone()),
+        None => None,
+    };
+    engine.git_read(workspace, move |repo| {
+        let text = text.map(|text| text.to_string());
+        let versions = repo.history_of(&path, start, end, text.as_deref(), name.as_deref())?;
+        said(&json!({"versions": versions}))
+    })
+}
+
+#[derive(Deserialize)]
 struct CountArgs {
     workspace: u64,
     #[serde(default = "usual_count")]
@@ -2021,6 +2065,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "git.fetch",
         title: "Fetch",
         run: git_fetch,
+    },
+    CommandSpec {
+        name: "git.history",
+        title: "Show Function History",
+        run: git_history,
     },
     CommandSpec {
         name: "git.lines",

@@ -705,6 +705,13 @@ As built, in the editor (a Flow menu; `docs/keys.md` has each command):
 - **Mark as a Source and Mark as a Sink** take the name at the caret,
   write the folder's `.drift/flow.toml`, and look again if a look has
   been made. What Flow Looks For lists the rules in force.
+- **When Did This Path Come In?** finds the commit that brought the
+  path the list is on into the folder (`flow.origin`): the folder is
+  read as commits back along the first parents have it, halving them,
+  and the path is there if one of its shape is, the same rules and
+  function names whatever the files. The commit, who made it, and the
+  day are said in the status line, and the commit is shown. It is by
+  calls, as the paths are ([flow.md](flow.md)).
 
 As built, architecture rules ([flow.md](flow.md), "Architecture
 rules"):
@@ -959,6 +966,17 @@ As built so far, in the editor:
 - **git can be turned off** (`git.enabled`): every window forgets what
   it showed of its repository and asks git nothing, and the engine
   lets go of each open file's index text (`git.untrack`).
+- **A function's history is shown a version at a time** (Show
+  Function History, `git.history`): the function the caret is in, as
+  each commit that changed it left it, in a window beside the editor
+  with a slider across its top, the oldest at its left
+  (`FunctionHistory`, `FunctionHistoryPane`). git follows the lines
+  (`log -L`) through a file's new names; where a commit wrote them all
+  at once and took the same lines out of another file, or from
+  elsewhere in the same one, the history goes on from there, and the
+  version says where it was moved from. That one step is a guess: the
+  first line the same and at least half the rest. Text in no commit is
+  the newest version.
 - **A row of a list is one line** (`PaletteRow`). A title too long for
   its row is cut at its end with a mark; with something said beside
   it, the title has what it needs up to six tenths of the row.
