@@ -51,6 +51,8 @@ That `retry` is local to `attempt`: nothing outside it can call it.
 Expected: a function declared inside another is reached by name only
 from inside that other.
 
+Fixed in 0.1.34.
+
 ### Q4. Paths that are one path by fingerprint are listed apart
 
 1. Find Flows in `~/code/lantern-backend`.

@@ -121,6 +121,9 @@ end at. Each hop says how it was worked out and how far to trust it.
   Nor is a method of the language's own followed out of the calling
   file: one called on a value written in place (`", ".join(x)`), or
   one the catalog's `builtins` name (`parts.join(",")`, `d.items()`).
+  A function written as a statement inside another (a nested `def`,
+  `const retry = () => ...` in a function's body) is that other's
+  own: it is a candidate only for a call from inside that other.
 - **Unless a language server said where it goes.** A look can be
   handed what a server said calls reach (`calls`, below). Such a call
   goes to the function the server named and to no other, and a call
@@ -334,9 +337,10 @@ files: 4 s for the first, 1.2 s for one after it.
 A language is looked through if its pack has a `flow.toml`.
 
 ```toml
-# What a function is: all of one as @function, its name as @name.
+# What a function is: all of one as @function, its name as @name,
+# and as @local too if its name is bound where it is written.
 functions = '''
-(function_definition name: (identifier) @name) @function
+(function_definition name: (identifier) @name) @function @local
 (lambda) @function
 '''
 
@@ -378,7 +382,11 @@ symbols = ["*.execute", "sqlalchemy.text"]
   the pack's grammar. Imports are understood for Python and the
   JavaScript family; a catalog without `imports` resolves every call
   by name. A function several patterns find is one function, with a
-  name if any of them gives it one.
+  name if any of them gives it one. A function captured as `@local`
+  too is one whose name is bound where it is written (`def`,
+  `function f()`, `const f = ...`): written inside another function,
+  only a call from inside that one is to it. A method, or a function
+  put on an object, is not `@local`: it is reached through the object.
 - `builtins` names the methods the language's own values have: a
   string's `join`, a dict's `items`. A call of one on something
   (`parts.join(",")`) is the language's: it goes to a function of
