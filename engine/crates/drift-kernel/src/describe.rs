@@ -366,6 +366,54 @@ pub fn commands_document() -> String {
 /// Every command's description, in order of name.
 const ALL: &[Described] = &[
     Described {
+        name: "arch.cancel",
+        about: "Calls a check of a folder's requirements off and forgets it. What an earlier check marked stays marked.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "check",
+            NUMBER,
+            "The check, by the number `arch.start` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
+        name: "arch.poll",
+        about: "How a check of a folder's requirements is getting on; and, once it is done, what breaks each. The first time it is answered done, what breaks them is marked at each path's sink in every document open on that file, and in any opened later, and said as a problem (`lsp.diagnostics`, `lsp.problems`) by `drift`, with the requirement's name as its `code`, in place of what the check before marked.",
+        access: "read",
+        changes: "everything",
+        params: &[req(
+            "check",
+            NUMBER,
+            "The check, by the number `arch.start` gave it.",
+        )],
+        result: "Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, each of the folder's `requirements` (`{name, from, to, through, broken}`, `broken` being how many paths break it), what is `broken` (each `{requirement, through, said, file, at, path}`: `said` is what is said at the place, `file` and `at` where the path's sink is, and `path` the path as `flow.poll` gives one), whether looking was `truncated`, and `problems`, among them a requirement whose source, sink, or mark no catalog has.",
+    },
+    Described {
+        name: "arch.start",
+        about: "Sets a check of a folder's requirements going: the `[[require]]`s of its `.drift/flow.toml`, each that every path by calls from some sources to some sinks passes a place marked (`[[mark]]`) as being for something, or that there is none. Whatever check the folder had is called off. Text that is open and not saved is read as it is. A folder that requires nothing is checked at once, and reads nothing.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{check, listing}`: the check's number, and whether the folder was still being listed.",
+    },
+    Described {
+        name: "arch.wait",
+        about: "Does not answer until a check of a folder's requirements is over. For tests: it holds every window up while it waits.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "check",
+            NUMBER,
+            "The check, by the number `arch.start` gave it.",
+        )],
+        result: "Nothing: `null`.",
+    },
+    Described {
         name: "commands.describe",
         about: "What each command takes and gives, as data: every command, or the one named.",
         access: "always",
@@ -1329,7 +1377,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The open folder, by the number `workspace.open` gave it.",
         )],
-        result: "`{languages, problems}`: for each language its `sources` and `sinks`, and what is wrong with the folder's own rules.",
+        result: "`{languages, disabled, requirements, problems}`: for each language its `sources`, `sinks` and `marks`; each rule the folder switches off; what the folder requires of its paths (`{name, from, to, through, message}`); and what is wrong with the folder's own rules.",
     },
     Described {
         name: "flow.export",
@@ -1348,7 +1396,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "flow.mark",
-        about: "Adds a rule to a folder's own that makes calls of a name sources, or sinks.",
+        about: "Adds a rule to a folder's own that makes calls of a name sources, or sinks; or marks them as being for something (`mark`), for its requirements to name.",
         access: "files",
         changes: "everything",
         params: &[
@@ -1362,9 +1410,15 @@ const ALL: &[Described] = &[
                 STRING,
                 "The name whose calls are to be sources, or sinks.",
             ),
-            req("as", STRING, "`source` or `sink`."),
+            req("as", STRING, "`source`, `sink`, or `mark`.")
+                .one_of(&["source", "sink", "mark"]),
+            opt(
+                "kind",
+                STRING,
+                "For a mark, what its places are for, in a word: `auth`, `sanitize`. A requirement names a mark by its kind or its name.",
+            ),
         ],
-        result: "`{path, changed}`: the rules file, and whether it was changed.",
+        result: "`{path, changed, defined}`: the rules file, whether it was changed, and whether the rule is tied to one definition.",
     },
     Described {
         name: "flow.poll",

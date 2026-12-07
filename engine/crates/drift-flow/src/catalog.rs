@@ -55,6 +55,77 @@ pub struct Catalog {
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
     pub sinks: Vec<Rule>,
+    /// What places are for, so that a folder's requirements can say a
+    /// path passes one: a check of a login, an escape. A mark is
+    /// neither a source nor a sink. Its query captures its place as
+    /// `@mark`; one that captures all of a function marks the whole of
+    /// it.
+    pub marks: Vec<Rule>,
+}
+
+/// What a folder requires of its paths: that every path from a source
+/// `from` names to a sink `to` names passes a mark `through` names, or,
+/// with no `through`, that there is no such path at all. Each of the
+/// three is a rule's name or its kind; `*` is any.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Requirement {
+    /// What it is called, which says what is broken.
+    pub name: String,
+    /// The sources it is about.
+    pub from: String,
+    /// The sinks it is about.
+    pub to: String,
+    /// The marks a path is to pass. None: no path may go at all.
+    pub through: Option<String>,
+    /// What to say where it is broken, in a person's words, if not
+    /// what drift says.
+    pub message: Option<String>,
+}
+
+/// Whether `word`, a requirement's end or mark, names `rule`: by its
+/// name or its kind, or as `*`.
+#[must_use]
+pub fn names_rule(word: &str, rule_name: &str, kind: &str) -> bool {
+    word == "*" || word == rule_name || word == kind
+}
+
+impl Requirement {
+    /// What it says that none of `catalogs` has: a source of its
+    /// `from`, a sink of its `to`, a mark of its `through`. A
+    /// requirement that names nothing can never be broken, which is
+    /// more likely a misspelling than what was meant.
+    #[must_use]
+    pub fn unknown(&self, catalogs: &[&Catalog]) -> Vec<String> {
+        let any = |word: &str, rules: &dyn Fn(&Catalog) -> &[Rule]| {
+            catalogs.iter().any(|catalog| {
+                rules(catalog)
+                    .iter()
+                    .any(|rule| names_rule(word, &rule.name, &rule.kind))
+            }) || word == "*"
+        };
+        let mut said = Vec::new();
+        if !any(&self.from, &|catalog| &catalog.sources) {
+            said.push(format!(
+                "the requirement \"{}\" is from \"{}\", which no source is called or is of",
+                self.name, self.from
+            ));
+        }
+        if !any(&self.to, &|catalog| &catalog.sinks) {
+            said.push(format!(
+                "the requirement \"{}\" is to \"{}\", which no sink is called or is of",
+                self.name, self.to
+            ));
+        }
+        if let Some(through) = &self.through
+            && !any(through, &|catalog| &catalog.marks)
+        {
+            said.push(format!(
+                "the requirement \"{}\" passes \"{through}\", which no mark is called or is of",
+                self.name
+            ));
+        }
+        said
+    }
 }
 
 /// A rule as a file writes it. `language` is for a project's file
@@ -94,6 +165,18 @@ struct CatalogFile {
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
     sinks: Vec<RuleFile>,
+    #[serde(default, rename = "mark")]
+    marks: Vec<RuleFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequirementFile {
+    name: String,
+    from: String,
+    to: String,
+    through: Option<String>,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +190,10 @@ struct ProjectFile {
     sources: Vec<ProjectRuleFile>,
     #[serde(default, rename = "sink")]
     sinks: Vec<ProjectRuleFile>,
+    #[serde(default, rename = "mark")]
+    marks: Vec<ProjectRuleFile>,
+    #[serde(default, rename = "require")]
+    requirements: Vec<RequirementFile>,
 }
 
 /// What is wrong with `text` as TOML, in one line: the line it is on,
@@ -187,6 +274,7 @@ impl Catalog {
             imports: file.imports,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
+            marks: rules("mark", file.marks)?,
         })
     }
 }
@@ -204,6 +292,39 @@ pub struct Project {
     tests: bool,
     sources: Vec<ProjectRule>,
     sinks: Vec<ProjectRule>,
+    marks: Vec<ProjectRule>,
+    requirements: Vec<Requirement>,
+}
+
+/// `file` as a requirement, if it can mean something.
+fn required(file: RequirementFile) -> Result<Requirement, String> {
+    let name = file.name.trim().to_string();
+    if name.is_empty() {
+        return Err("a requirement has no name".to_string());
+    }
+    let word = |text: String| text.trim().to_string();
+    let (from, to) = (word(file.from), word(file.to));
+    if from.is_empty() {
+        return Err(format!(
+            "the requirement \"{name}\" says no source it is from"
+        ));
+    }
+    if to.is_empty() {
+        return Err(format!("the requirement \"{name}\" says no sink it is to"));
+    }
+    let through = file.through.map(word);
+    if through.as_deref() == Some("") {
+        return Err(format!(
+            "the requirement \"{name}\" says an empty mark to pass"
+        ));
+    }
+    Ok(Requirement {
+        name,
+        from,
+        to,
+        through,
+        message: file.message.map(word).filter(|message| !message.is_empty()),
+    })
 }
 
 impl Project {
@@ -242,7 +363,32 @@ impl Project {
             tests: file.tests,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
+            marks: rules("mark", file.marks)?,
+            requirements: {
+                let read = file
+                    .requirements
+                    .into_iter()
+                    .map(required)
+                    .collect::<Result<Vec<Requirement>, String>>()?;
+                let mut seen: Vec<&str> = Vec::new();
+                for requirement in &read {
+                    if seen.contains(&requirement.name.as_str()) {
+                        return Err(format!(
+                            "there are two requirements called \"{}\"",
+                            requirement.name
+                        ));
+                    }
+                    seen.push(&requirement.name);
+                }
+                read
+            },
         })
+    }
+
+    /// What the folder requires of its paths, in the order it says.
+    #[must_use]
+    pub fn requirements(&self) -> &[Requirement] {
+        &self.requirements
     }
 
     /// Whether the folder's tests are looked through: its languages'
@@ -293,6 +439,7 @@ impl Project {
         };
         over(&mut catalog.sources, &self.sources);
         over(&mut catalog.sinks, &self.sinks);
+        over(&mut catalog.marks, &self.marks);
         catalog
     }
 
@@ -343,6 +490,35 @@ impl Project {
                 at.line
             ));
         }
+    }
+}
+
+impl Project {
+    /// Adds to `text`, a `.drift/flow.toml`, a mark of kind `kind` on
+    /// calls of `name`: a check, a sanitizer, whatever a requirement
+    /// says a path is to pass. Nothing if it has one already. What the
+    /// file holds is left as it is written.
+    pub fn mark_as(text: &mut String, name: &str, kind: &str) {
+        let called = format!("{name} (marked {kind})");
+        if let Ok(project) = Self::parse(text)
+            && project.marks.iter().any(|(_, rule)| rule.name == called)
+        {
+            return;
+        }
+        if !text.is_empty() {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push('\n');
+        }
+        let quoted = |text: &str| toml::Value::String(text.to_string()).to_string();
+        text.push_str(&format!(
+            "[[mark]]\nname = {}\nkind = {}\nsymbols = [{}, {}]\n",
+            quoted(&called),
+            quoted(kind),
+            quoted(name),
+            quoted(&format!("*.{name}")),
+        ));
     }
 }
 

@@ -319,6 +319,7 @@ fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         generation: 0,
         problems: Vec::new(),
         token_roles: Vec::new(),
+        arch: Vec::new(),
         tracked: None,
         marks: Vec::new(),
         places: Vec::new(),

@@ -1,0 +1,400 @@
+//! Architecture rules, as commands: a folder's requirements of its
+//! paths are checked off to one side, and what breaks one is handed
+//! over, marked where it is in what is open, and said as a problem.
+//! What `drift-flow` finds is tested there.
+//!
+//! These need the packs' grammars built: `make grammars`.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use drift_kernel::Engine;
+use serde_json::{Value, json};
+
+fn run(engine: &mut Engine, name: &str, args: Value) -> Value {
+    engine
+        .run(name, args)
+        .unwrap_or_else(|error| panic!("{name} failed: {error:?}"))
+}
+
+/// The code a command refuses with.
+fn refused(engine: &mut Engine, name: &str, args: Value) -> String {
+    match engine.run(name, args) {
+        Ok(answer) => panic!("{name} answered: {answer}"),
+        Err(error) => error.code.to_string(),
+    }
+}
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// A folder of files, gone when this is dropped.
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "drift-kernel-arch-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let tree = Self(fs::canonicalize(&root).unwrap());
+        for (path, text) in files {
+            tree.write(path, text);
+        }
+        tree
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let whole = self.0.join(path);
+        fs::create_dir_all(whole.parent().unwrap()).unwrap();
+        fs::write(whole, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.0.join(path)).unwrap_or_default()
+    }
+
+    fn path(&self, path: &str) -> String {
+        self.0.join(path).to_string_lossy().into_owned()
+    }
+
+    /// Opens the folder in an engine that knows the packs, and waits
+    /// for its files to be listed.
+    fn open(&self) -> (Engine, u64) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut engine = Engine::new();
+        run(
+            &mut engine,
+            "syntax.configure",
+            json!({"packs": root.join("packs"), "grammars": root.join("build/grammars")}),
+        );
+        let opened = run(&mut engine, "workspace.open", json!({"path": self.0}));
+        let id = opened["id"].as_u64().expect("an id");
+        run(&mut engine, "workspace.wait", json!({"workspace": id}));
+        (engine, id)
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+use drift_kernel::{MARK_ERROR, MARK_HINT, MARK_WARNING};
+
+const APP: &str = "\
+from flask import request
+
+import db
+
+
+def search():
+    q = request.args.get('q')
+    return db.run_query(q)
+";
+const DB: &str = "\
+def run_query(q):
+    cursor.execute(q)
+";
+const RULES: &str = r#"
+[[mark]]
+name = "Login check"
+kind = "auth"
+symbols = ["require_login"]
+
+[[require]]
+name = "Logins are checked"
+from = "request"
+to = "sql"
+through = "auth"
+"#;
+
+fn app() -> Tree {
+    Tree::new(&[
+        ("app.py", APP),
+        ("store/db.py", DB),
+        (".drift/flow.toml", RULES),
+    ])
+}
+
+/// Checks the folder's requirements, waits, and gives what was found.
+fn checked(engine: &mut Engine, workspace: u64) -> Value {
+    let check = run(engine, "arch.start", json!({"workspace": workspace}))["check"]
+        .as_u64()
+        .expect("a number");
+    run(engine, "arch.wait", json!({"check": check}));
+    run(engine, "arch.poll", json!({"check": check}))
+}
+
+/// What breaks a requirement, as its name, its place, and what it says.
+fn broken(found: &Value) -> Vec<String> {
+    found["broken"]
+        .as_array()
+        .unwrap_or_else(|| panic!("broken: {found}"))
+        .iter()
+        .map(|broken| {
+            format!(
+                "{} at {}:{}:{}: {}",
+                broken["requirement"].as_str().unwrap(),
+                broken["file"].as_str().unwrap(),
+                broken["at"]["line"],
+                broken["at"]["column"],
+                broken["said"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+/// The marks of what is wrong on the first `count` lines of a view.
+fn problems_marked(engine: &Engine, view: u64, count: u32) -> Vec<Vec<(u32, u32, u8)>> {
+    let viewport = engine.viewport(view, 0, count).expect("a viewport");
+    viewport
+        .lines
+        .iter()
+        .map(|line| {
+            viewport
+                .marks(line)
+                .iter()
+                .filter(|mark| (MARK_ERROR..=MARK_HINT).contains(&mark.kind))
+                .map(|mark| (mark.start, mark.end, mark.kind))
+                .collect()
+        })
+        .collect()
+}
+
+fn open(engine: &mut Engine, path: &str) -> (u64, u64) {
+    let opened = run(engine, "doc.open", json!({"path": path}));
+    (
+        opened["id"].as_u64().expect("an id"),
+        opened["view"].as_u64().expect("a view"),
+    )
+}
+
+#[test]
+fn a_path_that_skips_the_check_breaks_the_requirement_at_its_sink() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["done"], json!(true));
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(
+        broken(&found),
+        [
+            "Logins are checked at store/db.py:1:4: Logins are checked: Flask request data at app.py:7 reaches here by calls, passing no auth"
+        ]
+    );
+    assert_eq!(
+        found["requirements"],
+        json!([{"name": "Logins are checked", "from": "request", "to": "sql", "through": "auth", "broken": 1}])
+    );
+    // The path is a path as a look gives one.
+    assert_eq!(
+        found["broken"][0]["path"]["source"]["file"],
+        json!("app.py")
+    );
+    assert_eq!(
+        found["broken"][0]["path"]["hops"].as_array().map(Vec::len),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_check_on_the_way_keeps_it_and_what_is_not_saved_is_read_as_it_is() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let (doc, _) = open(&mut engine, &tree.path("app.py"));
+    let at = APP.find("    return db.run_query(q)").expect("the call") as u64;
+    run(
+        &mut engine,
+        "edit.replace",
+        json!({"doc": doc, "start": at, "end": at, "text": "    require_login()\n"}),
+    );
+    assert!(broken(&checked(&mut engine, workspace)).is_empty());
+    assert!(
+        !tree.read("app.py").contains("require_login"),
+        "nothing is saved"
+    );
+    run(&mut engine, "edit.undo", json!({"doc": doc}));
+    assert_eq!(broken(&checked(&mut engine, workspace)).len(), 1);
+}
+
+#[test]
+fn what_breaks_a_requirement_is_marked_where_it_is_and_is_said_as_a_problem() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let (doc, view) = open(&mut engine, &tree.path("store/db.py"));
+    checked(&mut engine, workspace);
+    assert_eq!(
+        problems_marked(&engine, view, 2),
+        [vec![], vec![(4, 18, MARK_WARNING)]]
+    );
+    let said = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
+    assert_eq!(said["diagnostics"][0]["source"], json!("drift"));
+    assert_eq!(said["diagnostics"][0]["code"], json!("Logins are checked"));
+    assert_eq!(said["diagnostics"][0]["severity"], json!("warning"));
+    assert_eq!(said["diagnostics"][0]["line"], json!(1));
+    // The mark stays on its text as lines are written above it.
+    run(
+        &mut engine,
+        "edit.insert",
+        json!({"view": view, "text": "# first\n"}),
+    );
+    assert_eq!(
+        problems_marked(&engine, view, 3),
+        [vec![], vec![], vec![(4, 18, MARK_WARNING)]]
+    );
+    // Once nothing breaks it, the mark goes.
+    tree.write(".drift/flow.toml", "");
+    checked(&mut engine, workspace);
+    assert_eq!(problems_marked(&engine, view, 3), [vec![], vec![], vec![]]);
+    assert_eq!(
+        run(&mut engine, "lsp.diagnostics", json!({"doc": doc}))["diagnostics"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_file_opened_after_the_check_is_marked_and_every_file_is_listed() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    checked(&mut engine, workspace);
+    let problems = run(&mut engine, "lsp.problems", json!({}));
+    assert_eq!(
+        problems["files"][0]["path"],
+        json!(tree.path("store/db.py"))
+    );
+    assert_eq!(problems["files"][0]["warnings"], json!(1));
+    let (_, view) = open(&mut engine, &tree.path("store/db.py"));
+    assert_eq!(
+        problems_marked(&engine, view, 2),
+        [vec![], vec![(4, 18, MARK_WARNING)]]
+    );
+}
+
+#[test]
+fn a_folder_with_no_requirements_reads_nothing() {
+    let tree = app();
+    tree.write(".drift/flow.toml", "");
+    let (mut engine, workspace) = tree.open();
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["done"], json!(true));
+    assert_eq!(found["files"], json!(0));
+    assert_eq!(found["requirements"], json!([]));
+    assert_eq!(found["broken"], json!([]));
+}
+
+#[test]
+fn what_is_wrong_with_the_requirements_is_said() {
+    let tree = app();
+    tree.write(
+        ".drift/flow.toml",
+        "[[require]]\nname = \"Typo\"\nfrom = \"requst\"\nto = \"sql\"\n",
+    );
+    let (mut engine, workspace) = tree.open();
+    let found = checked(&mut engine, workspace);
+    assert_eq!(
+        found["problems"],
+        json!(["the requirement \"Typo\" is from \"requst\", which no source is called or is of"])
+    );
+    tree.write(".drift/flow.toml", "[[require]]\nname = 3\n");
+    let found = checked(&mut engine, workspace);
+    let problems = found["problems"].as_array().expect("problems");
+    assert!(
+        problems[0]
+            .as_str()
+            .unwrap()
+            .starts_with(".drift/flow.toml: line 2"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_check_can_be_called_off_and_is_then_no_more() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let check = run(&mut engine, "arch.start", json!({"workspace": workspace}))["check"]
+        .as_u64()
+        .unwrap();
+    run(&mut engine, "arch.cancel", json!({"check": check}));
+    assert_eq!(
+        refused(&mut engine, "arch.poll", json!({"check": check})),
+        "no_such_check"
+    );
+}
+
+#[test]
+fn a_name_is_marked_as_being_for_something() {
+    let tree = app();
+    tree.write(
+        ".drift/flow.toml",
+        RULES
+            .replace(
+                "symbols = [\"require_login\"]",
+                "symbols = [\"nothing_at_all\"]",
+            )
+            .as_str(),
+    );
+    let (mut engine, workspace) = tree.open();
+    let marked = run(
+        &mut engine,
+        "flow.mark",
+        json!({"workspace": workspace, "name": "check_user", "as": "mark", "kind": "auth"}),
+    );
+    assert_eq!(marked["changed"], json!(true));
+    assert!(tree.read(".drift/flow.toml").contains(
+        "[[mark]]\nname = \"check_user (marked auth)\"\nkind = \"auth\"\nsymbols = [\"check_user\", \"*.check_user\"]\n"
+    ));
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.mark",
+            json!({"workspace": workspace, "name": "check_user", "as": "mark"})
+        ),
+        "bad_arguments"
+    );
+    let catalog = run(&mut engine, "flow.catalog", json!({"workspace": workspace}));
+    let python = catalog["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|language| language["pack"] == json!("python"))
+        .expect("python");
+    let marks: Vec<&str> = python["marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mark| mark["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(marks, ["Login check", "check_user (marked auth)"]);
+    assert_eq!(
+        catalog["requirements"][0]["name"],
+        json!("Logins are checked")
+    );
+}
+
+#[test]
+fn closing_the_folder_takes_its_marks_back() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let (doc, view) = open(&mut engine, &tree.path("store/db.py"));
+    checked(&mut engine, workspace);
+    assert_eq!(problems_marked(&engine, view, 2)[1].len(), 1);
+    run(
+        &mut engine,
+        "workspace.close",
+        json!({"workspace": workspace}),
+    );
+    assert_eq!(problems_marked(&engine, view, 2), [vec![], vec![]]);
+    assert_eq!(
+        run(&mut engine, "lsp.diagnostics", json!({"doc": doc}))["diagnostics"],
+        json!([])
+    );
+    assert_eq!(
+        run(&mut engine, "lsp.problems", json!({}))["files"],
+        json!([])
+    );
+}

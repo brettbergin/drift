@@ -1,0 +1,431 @@
+//! The commands for architecture rules: what a folder requires of its
+//! paths, held to them off to one side.
+//!
+//! - A folder's `.drift/flow.toml` marks what places are for
+//!   (`[[mark]]`: a check of a login, an escape) and says what it
+//!   requires (`[[require]]`): that every path from some sources to
+//!   some sinks passes a mark, or that there is none.
+//! - `arch.start` sets a check going and answers at once; `arch.poll`
+//!   says how it is getting on and, once it is done, what breaks each
+//!   requirement. A folder has one check at a time. Text open and not
+//!   saved is read as it is, and a file that has not changed is not
+//!   read through again: a check costs little more than the search.
+//! - What breaks a requirement is marked where it is, at the path's
+//!   sink, in every document open on that file and in any opened
+//!   later, and is said as a problem (`lsp.diagnostics`,
+//!   `lsp.problems`) with `drift` as who says it. The marks stay on
+//!   their text as it is written in, and are taken back by the next
+//!   check that does not find them. They are taken in when a check is
+//!   first polled done.
+//! - `arch.wait` is for tests.
+//!
+//! What is found is a path by calls, as every path is: a mark on the
+//! way is passed whether or not it checks the data.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+use std::thread;
+
+use drift_flow::{Bounds, Project, Readers, Requirement, check, shown};
+use drift_lsp::read::{Diagnostic, Severity, Span};
+use drift_syntax::{Languages, Packs};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::commands::parse;
+use crate::document::Document;
+use crate::flow::{KeptFiles, Look, PROJECT, Shared, catalogs_for, read_folder, tests_wanted};
+use crate::{CommandError, CommandSpec, Engine};
+
+/// The layer of a buffer's tracked ranges that holds what breaks a
+/// folder's requirements.
+pub(crate) const LAYER_ARCH: u32 = 5;
+
+/// Who says what is broken, as a problem.
+const SAID_BY: &str = "drift";
+
+/// A check under way or over, the folder it is of, and whether what it
+/// found has been taken in.
+pub(crate) struct Check {
+    workspace: u64,
+    look: Look,
+    taken: bool,
+}
+
+/// What breaks a folder's requirements, by the whole path of each
+/// file, as problems.
+pub(crate) type Broken = BTreeMap<PathBuf, Vec<Diagnostic>>;
+
+fn check_folder(
+    root: &Path,
+    files: &[String],
+    packs: Packs,
+    unsaved: &HashMap<String, String>,
+    kept: &KeptFiles,
+    shared: &Shared,
+) {
+    let requirements: Vec<Requirement> = match fs::read_to_string(root.join(PROJECT)) {
+        Err(_) => Vec::new(),
+        Ok(text) => match Project::parse(&text) {
+            Ok(project) => project.requirements().to_vec(),
+            Err(why) => {
+                shared.finish(|progress| progress.problems.push(format!("{PROJECT}: {why}")));
+                return;
+            }
+        },
+    };
+    if requirements.is_empty() {
+        shared.finish(|_| {});
+        return;
+    }
+    let mut languages = Languages::new(packs);
+    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
+    let every: Vec<&drift_flow::Catalog> = catalogs
+        .packs()
+        .into_iter()
+        .filter_map(|pack| catalogs.get(pack))
+        .collect();
+    for requirement in &requirements {
+        problems.extend(requirement.unknown(&every));
+    }
+    let mut readers = Readers::new(catalogs.clone());
+    let tests = tests_wanted(root);
+    let Some(read) = read_folder(
+        root,
+        files,
+        tests,
+        &mut languages,
+        &mut readers,
+        unsaved,
+        kept,
+        shared,
+    ) else {
+        shared.finish(|progress| progress.cancelled = true);
+        return;
+    };
+    let mut checked = check(&read, &requirements, &Bounds::default(), &[]);
+    // The line of each hop, from the few files the paths go through.
+    let mut texts: HashMap<String, Option<String>> = HashMap::new();
+    for hop in checked
+        .broken
+        .iter_mut()
+        .flat_map(|broken| &mut broken.path.hops)
+    {
+        let text = texts.entry(hop.file.clone()).or_insert_with(|| {
+            unsaved
+                .get(&hop.file)
+                .cloned()
+                .or_else(|| fs::read_to_string(root.join(&hop.file)).ok())
+        });
+        if let Some(line) = text
+            .as_deref()
+            .and_then(|text| text.lines().nth(hop.at.line as usize))
+        {
+            hop.text = shown(line);
+        }
+    }
+    let summary: Vec<Value> = requirements
+        .iter()
+        .map(|requirement| {
+            json!({
+                "name": requirement.name,
+                "from": requirement.from,
+                "to": requirement.to,
+                "through": requirement.through,
+                "broken": checked.broken.iter().filter(|broken| broken.requirement == requirement.name).count(),
+            })
+        })
+        .collect();
+    problems.extend(readers.take_problems());
+    problems.extend(languages.take_problems());
+    problems.extend(std::mem::take(&mut checked.problems));
+    shared.finish(|progress| {
+        progress.checked = checked;
+        progress.requirements = summary;
+        progress.problems = problems;
+    });
+}
+
+#[derive(Deserialize)]
+struct StartArgs {
+    workspace: u64,
+}
+
+#[derive(Deserialize)]
+struct CheckArgs {
+    check: u64,
+}
+
+fn no_such_check(id: u64) -> CommandError {
+    CommandError::new("no_such_check", format!("there is no check {id}"))
+}
+
+/// Sets a check of a folder's requirements going. Whatever check that
+/// folder had is called off.
+fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let StartArgs { workspace } = parse(args)?;
+    let unsaved: HashMap<String, String> = engine
+        .open_under(workspace)?
+        .into_iter()
+        .filter(|(_, document)| document.buffer.is_dirty())
+        .map(|(path, document)| {
+            let text = document.buffer.text();
+            (path, text.slice_to_string(0..text.len_bytes()))
+        })
+        .collect();
+    let folder = engine.workspace(workspace)?;
+    let (root, files, listing) = (
+        folder.root().to_path_buf(),
+        folder.files(),
+        folder.is_indexing(),
+    );
+    let packs = engine.languages.borrow().packs().clone();
+    let kept = engine.flow_kept.entry(workspace).or_default().clone();
+    let shared = Arc::new(Shared::new());
+    let (running, from) = (shared.clone(), root.clone());
+    let spawned = thread::Builder::new()
+        .name("drift-arch".to_owned())
+        .spawn(move || check_folder(&from, &files, packs, &unsaved, &kept, &running));
+    if spawned.is_err() {
+        shared.finish(|progress| {
+            progress
+                .problems
+                .push("no thread could be started to check".to_string());
+        });
+    }
+    engine
+        .checks
+        .retain(|_, check| check.workspace != workspace);
+    let id = engine.next_id();
+    engine.checks.insert(
+        id,
+        Check {
+            workspace,
+            look: Look { root, shared },
+            taken: false,
+        },
+    );
+    Ok(json!({"check": id, "listing": listing}))
+}
+
+/// How a check is getting on; and, once it is done, what breaks each
+/// requirement. The first time it is found done, what breaks them is
+/// marked in what is open.
+fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CheckArgs { check: id } = parse(args)?;
+    let check = engine.checks.get(&id).ok_or_else(|| no_such_check(id))?;
+    let (answer, broken) = {
+        let progress = check
+            .look
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let root = &check.look.root;
+        let mut marked: Broken = BTreeMap::new();
+        let broken: Vec<Value> = progress
+            .checked
+            .broken
+            .iter()
+            .map(|broken| {
+                let sink = &broken.path.sink;
+                let said = broken.said();
+                marked
+                    .entry(root.join(&sink.file))
+                    .or_default()
+                    .push(Diagnostic {
+                        span: Span {
+                            line: u64::from(sink.at.line),
+                            column: u64::from(sink.at.column),
+                            end_line: u64::from(sink.at.end_line),
+                            end_column: u64::from(sink.at.end_column),
+                        },
+                        severity: Severity::Warning,
+                        message: said.clone(),
+                        source: Some(SAID_BY.to_string()),
+                        code: Some(broken.requirement.clone()),
+                    });
+                json!({
+                    "requirement": broken.requirement,
+                    "through": broken.through,
+                    "said": said,
+                    "file": sink.file,
+                    "at": sink.at,
+                    "path": broken.path,
+                })
+            })
+            .collect();
+        let answer = json!({
+            "done": progress.done,
+            "cancelled": progress.cancelled,
+            "files": progress.files,
+            "read": progress.read,
+            "requirements": progress.requirements,
+            "broken": broken,
+            "truncated": progress.checked.truncated,
+            "problems": progress.problems,
+        });
+        let take = progress.done && !progress.cancelled && !check.taken;
+        (answer, take.then_some(marked))
+    };
+    if let Some(marked) = broken {
+        let workspace = check.workspace;
+        if let Some(check) = engine.checks.get_mut(&id) {
+            check.taken = true;
+        }
+        engine.arch_found.insert(workspace, marked);
+        engine.mark_arch(workspace);
+    }
+    Ok(answer)
+}
+
+/// Does not answer until a check is over. For tests.
+fn arch_wait(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CheckArgs { check } = parse(args)?;
+    let shared = engine
+        .checks
+        .get(&check)
+        .ok_or_else(|| no_such_check(check))?
+        .look
+        .shared
+        .clone();
+    let mut progress = shared
+        .progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    while !progress.done {
+        progress = shared
+            .done
+            .wait(progress)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+    Ok(Value::Null)
+}
+
+/// Calls a check off and forgets it. What an earlier check marked
+/// stays marked.
+fn arch_cancel(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CheckArgs { check } = parse(args)?;
+    let gone = engine
+        .checks
+        .remove(&check)
+        .ok_or_else(|| no_such_check(check))?;
+    gone.look.shared.cancelled.store(true, Ordering::Relaxed);
+    Ok(Value::Null)
+}
+
+impl Engine {
+    /// Marks what breaks the requirements of the folder `workspace`, as
+    /// last checked, in every document open on a file under it.
+    fn mark_arch(&mut self, workspace: u64) {
+        let ids: Vec<u64> = self.documents.keys().copied().collect();
+        for id in ids {
+            self.mark_arch_in(id, Some(workspace));
+        }
+    }
+
+    /// Lets go of the checks of the folder `workspace`, which was at
+    /// `root`, and of what they found: nothing of it stays marked in
+    /// what is open.
+    pub(crate) fn forget_arch(&mut self, workspace: u64, root: &Path) {
+        self.checks.retain(|_, check| check.workspace != workspace);
+        if self.arch_found.remove(&workspace).is_none() {
+            return;
+        }
+        for document in self.documents.values_mut() {
+            if !document.arch.is_empty()
+                && document.path().is_some_and(|path| path.starts_with(root))
+            {
+                document.set_arch(Vec::new());
+            }
+        }
+    }
+
+    /// Marks in document `id` what breaks the requirements of the
+    /// folder it is under, as last checked: of the folder `only`, if
+    /// one is said.
+    pub(crate) fn mark_arch_in(&mut self, id: u64, only: Option<u64>) {
+        let Some(path) = self
+            .documents
+            .get(&id)
+            .and_then(|document| document.path().map(Path::to_path_buf))
+        else {
+            return;
+        };
+        let found = self
+            .arch_found
+            .iter()
+            .filter(|(workspace, _)| only.is_none_or(|only| only == **workspace))
+            .filter(|(workspace, _)| {
+                self.workspaces
+                    .get(workspace)
+                    .is_some_and(|folder| path.starts_with(folder.root()))
+            })
+            .map(|(_, broken)| broken.get(&path).cloned().unwrap_or_default())
+            .next();
+        if let (Some(found), Some(document)) = (found, self.documents.get_mut(&id)) {
+            document.set_arch(found);
+        }
+    }
+
+    /// What breaks a folder's requirements in each file, as last
+    /// checked, for files that are not open: open ones say where their
+    /// own text is now.
+    pub(crate) fn arch_problems(&self) -> impl Iterator<Item = (&PathBuf, &Vec<Diagnostic>)> {
+        self.arch_found.values().flatten()
+    }
+}
+
+impl Document {
+    /// Takes `found` as what breaks the folder's requirements in the
+    /// text as it is now.
+    pub(crate) fn set_arch(&mut self, found: Vec<Diagnostic>) {
+        let text = self.buffer.text();
+        let ranges = found
+            .iter()
+            .map(|found| {
+                let span = &found.span;
+                let start = crate::lsp::offset_in(text, span.line, span.column);
+                start..crate::lsp::offset_in(text, span.end_line, span.end_column).max(start)
+            })
+            .collect();
+        self.buffer.set_tracked(LAYER_ARCH, ranges);
+        self.arch = found;
+    }
+
+    /// What breaks the folder's requirements, each with where its text
+    /// is now.
+    pub(crate) fn arch_here(&self) -> Vec<(std::ops::Range<usize>, &Diagnostic)> {
+        let tracked = self.buffer.tracked(LAYER_ARCH);
+        if tracked.len() != self.arch.len() {
+            return Vec::new();
+        }
+        tracked.iter().cloned().zip(&self.arch).collect()
+    }
+}
+
+pub(crate) const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "arch.cancel",
+        title: "Stop Checking Architecture Rules",
+        run: arch_cancel,
+    },
+    CommandSpec {
+        name: "arch.poll",
+        title: "Architecture Rules Broken So Far",
+        run: arch_poll,
+    },
+    CommandSpec {
+        name: "arch.start",
+        title: "Check Architecture Rules",
+        run: arch_start,
+    },
+    CommandSpec {
+        name: "arch.wait",
+        title: "Wait for Architecture Rules",
+        run: arch_wait,
+    },
+];

@@ -61,7 +61,7 @@ use crate::commands::{io_error, parse};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// Where a folder keeps its own rules, from its root.
-const PROJECT: &str = ".drift/flow.toml";
+pub(crate) const PROJECT: &str = ".drift/flow.toml";
 /// Where it keeps what has been said of its paths.
 const REVIEWS: &str = ".drift/flow-reviews.toml";
 
@@ -98,41 +98,53 @@ const MOST_CALLS: usize = 100_000;
 
 /// How a look is getting on, and what it found.
 #[derive(Default)]
-struct Progress {
+pub(crate) struct Progress {
     /// How many files it has to read, and how many it has.
-    files: usize,
-    read: usize,
+    pub(crate) files: usize,
+    pub(crate) read: usize,
     /// How many of them it read through: the rest were as they were
     /// the look before.
-    parsed: usize,
+    pub(crate) parsed: usize,
     /// How many files of a language with a catalog it left out as
     /// tests.
-    tests_left_out: usize,
-    done: bool,
-    cancelled: bool,
+    pub(crate) tests_left_out: usize,
+    pub(crate) done: bool,
+    pub(crate) cancelled: bool,
     /// What it was compared with, if it was: the name asked for, and
     /// the commit that came to.
-    since: Option<(String, String)>,
+    pub(crate) since: Option<(String, String)>,
     /// The one function it was asked about, if it was, as it is
     /// handed over.
-    asked: Option<Value>,
-    found: Found,
-    problems: Vec<String>,
+    pub(crate) asked: Option<Value>,
+    pub(crate) found: Found,
+    pub(crate) problems: Vec<String>,
+    /// For a check of a folder's requirements: what breaks them, and
+    /// each requirement with how many paths do.
+    pub(crate) checked: drift_flow::Checked,
+    pub(crate) requirements: Vec<Value>,
 }
 
 /// What a look and whoever asks about it share.
-struct Shared {
-    cancelled: AtomicBool,
-    progress: Mutex<Progress>,
-    done: Condvar,
+pub(crate) struct Shared {
+    pub(crate) cancelled: AtomicBool,
+    pub(crate) progress: Mutex<Progress>,
+    pub(crate) done: Condvar,
 }
 
 impl Shared {
-    fn change(&self, change: impl FnOnce(&mut Progress)) {
+    pub(crate) fn new() -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            progress: Mutex::new(Progress::default()),
+            done: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn change(&self, change: impl FnOnce(&mut Progress)) {
         change(&mut self.progress.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
-    fn finish(&self, change: impl FnOnce(&mut Progress)) {
+    pub(crate) fn finish(&self, change: impl FnOnce(&mut Progress)) {
         self.change(|progress| {
             change(progress);
             progress.done = true;
@@ -169,8 +181,8 @@ struct Since {
 /// A look through a folder, under way or over.
 pub(crate) struct Look {
     /// The folder's root, which the files' paths are from.
-    root: PathBuf,
-    shared: Arc<Shared>,
+    pub(crate) root: PathBuf,
+    pub(crate) shared: Arc<Shared>,
 }
 
 impl Drop for Look {
@@ -181,7 +193,7 @@ impl Drop for Look {
 
 /// The packs' catalogs with the rules of the folder at `root` over
 /// them, and what was wrong with any of it.
-fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>) {
+pub(crate) fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>) {
     let (catalogs, mut problems) = Catalogs::load(packs);
     // No file is a folder with no rules of its own.
     let Ok(text) = fs::read_to_string(root.join(PROJECT)) else {
@@ -199,7 +211,7 @@ fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>) {
 /// Whether the folder at `root` says in its own rules that its tests
 /// are looked through. Rules that cannot be read say nothing of it:
 /// what is wrong with them is said where the rules are read.
-fn tests_wanted(root: &Path) -> bool {
+pub(crate) fn tests_wanted(root: &Path) -> bool {
     fs::read_to_string(root.join(PROJECT))
         .ok()
         .and_then(|text| Project::parse(&text).ok())
@@ -396,36 +408,35 @@ fn asked_of(
     }))
 }
 
+/// Reads `files`, which are paths from `root`, by `readers`: those
+/// whose language has a catalog, and of those the ones its pack calls
+/// tests only if `tests`. `unsaved` is the text of those open in an
+/// editor and not saved, and `kept` what was found in each file the
+/// look before. Says how it is getting on in `shared`. None if it was
+/// called off.
 #[allow(clippy::too_many_arguments)]
-fn look(
+pub(crate) fn read_folder(
     root: &Path,
     files: &[String],
-    tests: Option<bool>,
-    packs: Packs,
+    tests: bool,
+    languages: &mut Languages,
+    readers: &mut Readers,
     unsaved: &HashMap<String, String>,
-    bounds: &Bounds,
-    known: &[Known],
     kept: &Mutex<Kept>,
-    since: Option<&Since>,
-    asked: Option<&AskArgs>,
     shared: &Shared,
-) {
-    let mut languages = Languages::new(packs);
-    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
-    let mut readers = Readers::new(catalogs);
+) -> Option<Vec<File>> {
     let text_of = |path: &str| {
         unsaved
             .get(path)
             .cloned()
             .or_else(|| fs::read_to_string(root.join(path)).ok())
     };
-    let tests = tests.unwrap_or_else(|| tests_wanted(root));
     let mut tests_left_out = 0;
     let wanted: Vec<(String, String)> = files
         .iter()
         .filter_map(|path| {
             let language =
-                readers.language_of(&languages, path, || match unsaved.get(path.as_str()) {
+                readers.language_of(languages, path, || match unsaved.get(path.as_str()) {
                     Some(text) => Some(text.clone()),
                     None => drift_syntax::read_start(&root.join(path)),
                 })?;
@@ -450,18 +461,56 @@ fn look(
         // One look at a time reads a folder: a look that was called
         // off stops at its next file, and this one waits that long.
         let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-        readers.read_all(&mut languages, &wanted, &text_of, &mut kept, &|| {
+        readers.read_all(languages, &wanted, &text_of, &mut kept, &|| {
             shared.change(|progress| progress.read += 1);
             !shared.cancelled.load(Ordering::Relaxed)
         })
     };
     if read.stopped || shared.cancelled.load(Ordering::Relaxed) {
-        shared.finish(|progress| progress.cancelled = true);
-        return;
+        return None;
     }
     shared.change(|progress| progress.parsed = read.parsed);
     // What is kept stays as it is: the search has its own of each.
-    let mut files: Vec<File> = read.files.iter().map(|file| File::clone(file)).collect();
+    Some(read.files.iter().map(|file| File::clone(file)).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn look(
+    root: &Path,
+    files: &[String],
+    tests: Option<bool>,
+    packs: Packs,
+    unsaved: &HashMap<String, String>,
+    bounds: &Bounds,
+    known: &[Known],
+    kept: &Mutex<Kept>,
+    since: Option<&Since>,
+    asked: Option<&AskArgs>,
+    shared: &Shared,
+) {
+    let mut languages = Languages::new(packs);
+    let (catalogs, mut problems) = catalogs_for(root, languages.packs());
+    let mut readers = Readers::new(catalogs);
+    let text_of = |path: &str| {
+        unsaved
+            .get(path)
+            .cloned()
+            .or_else(|| fs::read_to_string(root.join(path)).ok())
+    };
+    let tests = tests.unwrap_or_else(|| tests_wanted(root));
+    let Some(mut files) = read_folder(
+        root,
+        files,
+        tests,
+        &mut languages,
+        &mut readers,
+        unsaved,
+        kept,
+        shared,
+    ) else {
+        shared.finish(|progress| progress.cancelled = true);
+        return;
+    };
     // One function for an end, if that was asked: or nothing found,
     // if there is no such function.
     let of = asked.map(|asked| asked_of(&mut files, asked, root, &text_of));
@@ -817,9 +866,12 @@ struct MarkArgs {
     workspace: u64,
     /// The name whose calls are to be sources, or sinks.
     name: String,
-    /// `source` or `sink`.
+    /// `source`, `sink`, or `mark`.
     #[serde(rename = "as")]
     what: String,
+    /// For a mark, what the places are for, in a word: `auth`.
+    #[serde(default)]
+    kind: Option<String>,
     /// The one function whose calls are meant, if only one's are: its
     /// file, from the folder, and the line its name is on, from 0.
     #[serde(default)]
@@ -833,18 +885,37 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         workspace,
         name,
         what,
+        kind,
         defined,
     } = parse(args)?;
     let sink = match what.as_str() {
-        "sink" => true,
-        "source" => false,
+        "sink" => Some(true),
+        "source" => Some(false),
+        "mark" => None,
         _ => {
             return Err(CommandError::new(
                 "bad_arguments",
-                "a name is marked as a \"source\" or as a \"sink\"",
+                "a name is marked as a \"source\", a \"sink\", or a \"mark\"",
             ));
         }
     };
+    let kind = kind.as_deref().map(str::trim).unwrap_or_default();
+    let is_a_word = !kind.is_empty()
+        && kind
+            .chars()
+            .all(|character| character.is_alphanumeric() || "_-".contains(character));
+    if sink.is_none() && !is_a_word {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "a mark says what its places are for in a word: its \"kind\", such as \"auth\"",
+        ));
+    }
+    if sink.is_none() && defined.is_some() {
+        return Err(CommandError::new(
+            "bad_arguments",
+            "a mark is of a name, not of one definition",
+        ));
+    }
     let name = name.trim();
     let is_a_name = !name.is_empty()
         && name
@@ -871,7 +942,10 @@ fn flow_mark(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let path = engine.workspace(workspace)?.root().join(PROJECT);
     let before = fs::read_to_string(&path).unwrap_or_default();
     let mut text = before.clone();
-    Project::mark_defined(&mut text, name, sink, defined.as_ref());
+    match sink {
+        Some(sink) => Project::mark_defined(&mut text, name, sink, defined.as_ref()),
+        None => Project::mark_as(&mut text, name, kind),
+    }
     let changed = text != before;
     if changed {
         if let Some(folder) = path.parent() {
@@ -1004,10 +1078,36 @@ fn flow_catalog(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
                 "family": catalogs.family(pack),
                 "sources": rules(&catalog.sources),
                 "sinks": rules(&catalog.sinks),
+                "marks": rules(&catalog.marks),
             }))
         })
         .collect();
-    Ok(json!({"languages": languages, "disabled": disabled, "problems": problems}))
+    // What the folder requires of its paths.
+    let requirements: Vec<Value> = fs::read_to_string(root.join(PROJECT))
+        .ok()
+        .and_then(|text| Project::parse(&text).ok())
+        .map(|project| {
+            project
+                .requirements()
+                .iter()
+                .map(|requirement| {
+                    json!({
+                        "name": requirement.name,
+                        "from": requirement.from,
+                        "to": requirement.to,
+                        "through": requirement.through,
+                        "message": requirement.message,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "languages": languages,
+        "disabled": disabled,
+        "requirements": requirements,
+        "problems": problems,
+    }))
 }
 
 pub(crate) const COMMANDS: &[CommandSpec] = &[

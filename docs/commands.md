@@ -19,6 +19,56 @@ Numbers that are places count from 0. A `line` and a `column` are a
 line and a UTF-16 column in it; a `start` and an `end` are UTF-16
 offsets into the whole text.
 
+## arch
+
+### `arch.cancel`
+
+Stop Checking Architecture Rules: Calls a check of a folder's requirements off and forgets it. What an earlier check marked stays marked.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `check` | number | yes | The check, by the number `arch.start` gave it. |
+
+### `arch.poll`
+
+Architecture Rules Broken So Far: How a check of a folder's requirements is getting on; and, once it is done, what breaks each. The first time it is answered done, what breaks them is marked at each path's sink in every document open on that file, and in any opened later, and said as a problem (`lsp.diagnostics`, `lsp.problems`) by `drift`, with the requirement's name as its `code`, in place of what the check before marked.
+
+- Access: `read`
+- Changes: everything
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, each of the folder's `requirements` (`{name, from, to, through, broken}`, `broken` being how many paths break it), what is `broken` (each `{requirement, through, said, file, at, path}`: `said` is what is said at the place, `file` and `at` where the path's sink is, and `path` the path as `flow.poll` gives one), whether looking was `truncated`, and `problems`, among them a requirement whose source, sink, or mark no catalog has.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `check` | number | yes | The check, by the number `arch.start` gave it. |
+
+### `arch.start`
+
+Check Architecture Rules: Sets a check of a folder's requirements going: the `[[require]]`s of its `.drift/flow.toml`, each that every path by calls from some sources to some sinks passes a place marked (`[[mark]]`) as being for something, or that there is none. Whatever check the folder had is called off. Text that is open and not saved is read as it is. A folder that requires nothing is checked at once, and reads nothing.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{check, listing}`: the check's number, and whether the folder was still being listed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `arch.wait`
+
+Wait for Architecture Rules: Does not answer until a check of a folder's requirements is over. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `check` | number | yes | The check, by the number `arch.start` gave it. |
+
 ## commands
 
 ### `commands.describe`
@@ -645,7 +695,7 @@ What Flow Looks For: What is looked for in a folder: for each language that has 
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{languages, problems}`: for each language its `sources` and `sinks`, and what is wrong with the folder's own rules.
+- Gives: `{languages, disabled, requirements, problems}`: for each language its `sources`, `sinks` and `marks`; each rule the folder switches off; what the folder requires of its paths (`{name, from, to, through, message}`); and what is wrong with the folder's own rules.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -666,17 +716,18 @@ Write Out Flows: What a look found, written out.
 
 ### `flow.mark`
 
-Mark a Name as a Source or a Sink: Adds a rule to a folder's own that makes calls of a name sources, or sinks.
+Mark a Name as a Source or a Sink: Adds a rule to a folder's own that makes calls of a name sources, or sinks; or marks them as being for something (`mark`), for its requirements to name.
 
 - Access: `files`
 - Changes: everything
-- Gives: `{path, changed}`: the rules file, and whether it was changed.
+- Gives: `{path, changed, defined}`: the rules file, whether it was changed, and whether the rule is tied to one definition.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `name` | string | yes | The name whose calls are to be sources, or sinks. |
-| `as` | string | yes | `source` or `sink`. |
+| `as` | string | yes | `source`, `sink`, or `mark`. One of `source`, `sink`, `mark`. |
+| `kind` | string |  | For a mark, what its places are for, in a word: `auth`, `sanitize`. A requirement names a mark by its kind or its name. |
 
 ### `flow.poll`
 

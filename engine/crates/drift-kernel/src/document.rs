@@ -84,6 +84,9 @@ pub struct Document {
     /// the buffer's tracked ranges of that layer, in the order of the
     /// text.
     pub token_roles: Vec<Role>,
+    /// What breaks the folder's requirements, as last checked, one for
+    /// each of the buffer's tracked ranges of that layer.
+    pub arch: Vec<drift_lsp::read::Diagnostic>,
     /// What git's index holds of the document's file, and how the text
     /// stands against it, once the engine has been asked to keep that
     /// (`git.track`).
@@ -203,6 +206,7 @@ impl Document {
             generation: 0,
             problems: Vec::new(),
             token_roles: Vec::new(),
+            arch: Vec::new(),
             tracked: None,
             load: None,
             marks: Vec::new(),
@@ -528,6 +532,17 @@ impl Document {
             };
             if range.start < shown.end && shown.start < range.end {
                 marked.push((range, kind));
+            }
+        }
+        // What breaks the folder's requirements, as a warning is.
+        for (range, _) in self.arch_here() {
+            let range = if range.is_empty() {
+                self.character_at(range.start)
+            } else {
+                range
+            };
+            if range.start < shown.end && shown.start < range.end {
+                marked.push((range, MARK_WARNING));
             }
         }
         marked.sort_by_key(|(range, kind)| (range.start, *kind));

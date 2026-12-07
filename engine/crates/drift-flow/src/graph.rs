@@ -422,6 +422,9 @@ struct Map<'a> {
     /// inside it; and its sinks, the same.
     calls: HashMap<Node, Vec<usize>>,
     sinks: HashMap<Node, Vec<usize>>,
+    /// For each node, the places marked in it, the same; a mark of
+    /// all of a function is in that function.
+    marks: HashMap<Node, Vec<usize>>,
     /// For each node, the functions written straight inside it.
     inner: HashMap<Node, Vec<usize>>,
     /// For each node, the calls that may be to it: the node the call
@@ -474,6 +477,7 @@ impl<'a> Map<'a> {
             bound: Vec::new(),
             calls: HashMap::new(),
             sinks: HashMap::new(),
+            marks: HashMap::new(),
             inner: HashMap::new(),
             callers: HashMap::new(),
             known: HashMap::new(),
@@ -508,6 +512,12 @@ impl<'a> Map<'a> {
             for (index, sink) in read.facts.sinks.iter().enumerate() {
                 map.sinks
                     .entry(node(innermost(functions, &sink.bytes, None)))
+                    .or_default()
+                    .push(index);
+            }
+            for (index, mark) in read.facts.marks.iter().enumerate() {
+                map.marks
+                    .entry(node(innermost(functions, &mark.bytes, None)))
                     .or_default()
                     .push(index);
             }
@@ -801,6 +811,19 @@ pub fn paths(files: &[File], bounds: &Bounds) -> Found {
 /// taken to reach what a language server said they do.
 #[must_use]
 pub fn paths_with(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
+    paths_guarded(files, bounds, known, false)
+}
+
+/// The paths, as [`paths_with`] finds them; and if `guarded`, only
+/// those that pass no place marked in their files: a path that leaves
+/// a function it goes through, or reaches its sink there, by what is
+/// written after a mark there begins, passes it.
+pub(crate) fn paths_guarded(
+    files: &[File],
+    bounds: &Bounds,
+    known: &[Known],
+    guarded: bool,
+) -> Found {
     let tied = files.iter().any(|read| {
         read.facts
             .sources
@@ -809,7 +832,7 @@ pub fn paths_with(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
             .any(|site| site.defined.is_some())
     });
     if !tied {
-        return search(files, bounds, known);
+        return search(files, bounds, known, guarded);
     }
     // A place a rule tied to one definition found is one only where
     // its call is worked out to be to that definition.
@@ -845,13 +868,25 @@ pub fn paths_with(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
             read
         })
         .collect();
-    search(&kept, bounds, known)
+    search(&kept, bounds, known, guarded)
 }
 
 /// The paths through `files`, as [`paths_with`] finds them, every
 /// place in them a source or a sink.
-fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
+fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Found {
     let map = Map::new(files, bounds, known);
+    // Whether data that leaves `node` by what ends at byte `end` has
+    // passed a mark there: one that begins before that. What is written
+    // inside a call (`run(escape(q))`) is passed before the call is.
+    let passes = |node: Node, end: usize| {
+        guarded
+            && map
+                .marks
+                .get(&node)
+                .into_iter()
+                .flatten()
+                .any(|mark| files[node.file].facts.marks[*mark].bytes.start < end)
+    };
     let mut found: Vec<Path> = Vec::new();
     let mut truncated = false;
     let mut taken = 0_usize;
@@ -894,7 +929,11 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
                     let inside_the_source = at == 0
                         && source.bytes.start <= site.bytes.start
                         && site.bytes.end <= source.bytes.end;
-                    if site.bytes.end <= since || inside_the_source || *count >= bounds.each {
+                    if site.bytes.end <= since
+                        || inside_the_source
+                        || *count >= bounds.each
+                        || passes(node, site.bytes.end)
+                    {
                         continue;
                     }
                     *count += 1;
@@ -979,7 +1018,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
                 // here.
                 for index in map.calls.get(&node).into_iter().flatten() {
                     let call = &here.calls[*index];
-                    if call.bytes.end <= since {
+                    if call.bytes.end <= since || passes(node, call.bytes.end) {
                         continue;
                     }
                     for target in map.targets(node.file, call, bounds) {
@@ -997,7 +1036,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
                 // Down: to the functions written inside this one.
                 for inner in map.inner.get(&node).into_iter().flatten() {
                     let function = &here.functions[*inner];
-                    if function.bytes.end <= since {
+                    if function.bytes.end <= since || passes(node, function.bytes.end) {
                         continue;
                     }
                     let to = Node {
@@ -1021,7 +1060,8 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known]) -> Found {
                 }
                 // Back up: to whoever calls this, as what it hands
                 // back, from where they call it on.
-                if rising && risen < bounds.returns {
+                // What is handed back leaves by the end of the function.
+                if rising && risen < bounds.returns && !passes(node, usize::MAX) {
                     for (caller, index, target) in map.callers.get(&node).into_iter().flatten() {
                         let call = &files[caller.file].facts.calls[*index];
                         let handed = Target {

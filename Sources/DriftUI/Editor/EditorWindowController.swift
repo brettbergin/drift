@@ -276,6 +276,24 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// Whether the look that is under way was started by the folder
     /// changing, not by being asked for: it says less.
     var flowLookIsItsOwn = false
+    /// The check of the folder's architecture rules that is under way,
+    /// or the last that was, and the folder it is of.
+    var archCheck: ArchCheck?
+    weak var archFolder: Workspace?
+    /// What the last check that finished found. Nil until one has.
+    public internal(set) var archFound: ArchRules.Progress?
+    /// Asks now and then how the check is getting on.
+    var archTimer: Timer?
+    /// When the rules are to be checked again, the text or the folder
+    /// having changed; and what goes off when it is time.
+    var archRefresh = FlowRefresh(quiet: 0.5, longest: 4)
+    var archRefreshTimer: Timer?
+    /// The revision of each document's text the rules were last asked
+    /// to be checked for.
+    var archSeenRevision: [DocumentID: UInt64] = [:]
+    /// Whether the check under way was asked for, and is to list what
+    /// it finds.
+    var archListWhenDone = false
     /// Asks now and then how the files still being read are getting on.
     var loadTimer: Timer?
     /// The window the graph is drawn in, while it is up.
@@ -408,6 +426,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // What was open before the window had a folder may be a file
         // of it.
         attachToServers()
+        // What the folder requires of its paths, as it is now.
+        architectureMayHaveChanged(at: .distantPast)
     }
 
     /// Takes this window off its folder, as closing the window lets go
@@ -434,6 +454,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         search.panel.filesField.stringValue = ""
         forgetGit()
         forgetFlows()
+        forgetArchitecture()
         stopHearingServers()
         fileTree.onOpen = nil
         fileTree.tree = FileTree { _ in [] }
@@ -654,6 +675,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         refreshGit()
         // And what flow found may no longer be what there is to find.
         flowsMayHaveChanged()
+        architectureMayHaveChanged()
     }
 
     /// Asks what kind of project the folder is, and asks again shortly
@@ -697,6 +719,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         updateSubtitle()
         gitFolderCameInFront()
         refreshGit()
+        architectureMayHaveChanged(at: .distantPast)
     }
 
     /// Selects the shown document's file in the tree, when the document
@@ -1269,6 +1292,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         if view === editor { assistAfterChange() }
         gitNotes(view.document)
         gitViewsNote(view.document)
+        architectureNotes(view.document)
         refresh()
     }
 
@@ -1874,6 +1898,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return gitStatus?.entries.contains(where: \.conflicted) == true
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
+        case #selector(checkArchitectureRules(_:)), #selector(markAsArchitectureCheck(_:)):
+            return workspace != nil
         case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)),
              #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),
              #selector(markDefinitionAsFlowSource(_:)), #selector(markDefinitionAsFlowSink(_:)):
@@ -2803,6 +2829,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tab.info = try? tab.document.info()
             control?.documentSaved(tab.id, path: tab.path)
             flowsMayHaveChanged()
+            architectureMayHaveChanged()
             refresh()
             // What a search listed in this file may not be there now.
             search.checkStale()

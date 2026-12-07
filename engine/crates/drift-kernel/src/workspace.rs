@@ -138,6 +138,8 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     engine.flows.retain(|_, (of, _)| *of != workspace);
     engine.flow_kept.remove(&workspace);
     engine.flow_before.remove(&workspace);
+    // And what broke its requirements, marked in what is open.
+    engine.forget_arch(workspace, &root);
     Ok(Value::Null)
 }
 
