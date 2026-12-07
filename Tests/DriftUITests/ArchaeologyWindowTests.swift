@@ -94,6 +94,16 @@ struct ArchaeologyWindowTests {
         #expect(pane.detailLabel.stringValue == "1 line written, 1 taken out, renamed from app.py   web.py:4")
         #expect(pane.rows.history.shown?.lines.map(\.text) == ["def handle(x):", "    y = x + 2", "    return y"])
         #expect(views.historyPanel?.firstResponder === pane.rows, "the keyboard is in the lines")
+        // Colored as the editor colors Python, in its look's font.
+        let keyword = try #require(controller.theme.syntax.indices.contains(SyntaxRole.keyword.number)
+            ? controller.theme.syntax[SyntaxRole.keyword.number] : nil)
+        let first = pane.rows.styled(0)
+        #expect(first.string == "def handle(x):")
+        #expect(first.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == keyword)
+        #expect(first.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor != keyword)
+        #expect((first.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.familyName == pane.rows.font.familyName)
+        #expect(pane.rows.styled(2).attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor == keyword,
+                "return, on the third line")
 
         // The left arrow goes a version back, and the slider with it.
         pane.rows.keyDown(with: try key("\u{F702}", code: 123))

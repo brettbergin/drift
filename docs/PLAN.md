@@ -981,7 +981,9 @@ As built so far, in the editor:
   elsewhere in the same one, the history goes on from there, and the
   version says where it was moved from. That one step is a guess: the
   first line the same and at least half the rest. Text in no commit is
-  the newest version.
+  the newest version. Each version is colored as the editor colors the
+  language of the file it was in then, parsed as a text of its own
+  (`FunctionHistory.color`), in the look's colors and font.
 - **A row of a list is one line** (`PaletteRow`). A title too long for
   its row is cut at its end with a mark; with something said beside
   it, the title has what it needs up to six tenths of the row.

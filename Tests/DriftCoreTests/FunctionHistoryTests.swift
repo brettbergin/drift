@@ -58,6 +58,45 @@ struct FunctionHistoryTests {
         #expect(history.detail == "First written   app.py:5")
     }
 
+    @Test("Each version is colored as a text of its own, in the language of the file it was in, a line at a time")
+    func colored() {
+        var history = FunctionHistory(name: "handle", newestFirst: Self.versions)
+        #expect(history.colors(of: 0).isEmpty, "nothing is colored until it is asked")
+        var asked: [String] = []
+        history.color { text, path in
+            asked.append("\(path): \(text)")
+            // "def" at the start of each version, and "return" on its
+            // second line, counted from the start of the whole.
+            var stretches = [SyntaxStretch(range: 0..<3, role: .keyword)]
+            if let second = text.range(of: "\n    return") {
+                let start = text.utf16.distance(from: text.utf16.startIndex, to: second.lowerBound) + 5
+                stretches.append(SyntaxStretch(range: start..<start + 6, role: .keyword))
+            }
+            return stretches
+        }
+        // Oldest first, each once, in the file it was in.
+        #expect(asked == [
+            "app.py: def handle(x):", "web.py: def handle(x):", "web.py: def handle(x):\n    return x",
+            "web.py: def handle(x):\n    return x or 0",
+        ])
+        // The newest, at the slider's right: one line, then the next.
+        #expect(history.colors(of: 0) == [SyntaxStretch(range: 0..<3, role: .keyword)])
+        #expect(history.colors(of: 1) == [SyntaxStretch(range: 4..<10, role: .keyword)])
+        #expect(history.colors(of: 2).isEmpty, "no such line")
+        history.position = 0
+        #expect(history.colors(of: 0) == [SyntaxStretch(range: 0..<3, role: .keyword)])
+        #expect(history.colors(of: 1).isEmpty)
+    }
+
+    @Test("A version is colored by the grammar of its file's language")
+    func coloredByGrammar() throws {
+        let session = try Packs.session()
+        var history = FunctionHistory(name: "handle", newestFirst: Self.versions)
+        history.color { text, path in (try? session.syntaxRoles(of: text, like: path)) ?? [] }
+        #expect(history.colors(of: 0).contains(SyntaxStretch(range: 0..<3, role: .keyword)), "\(history.colors(of: 0))")
+        #expect(history.colors(of: 1).contains(SyntaxStretch(range: 4..<10, role: .keyword)), "\(history.colors(of: 1))")
+    }
+
     @Test("Its function is the innermost one the caret is in, and its lines are its first to its last")
     func function() {
         let outline = [
