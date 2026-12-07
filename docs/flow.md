@@ -216,6 +216,42 @@ new; and staging or committing changes no file, so what is listed is
 as of the last look. A folder in no repository, or a name git does not
 know, is said as a problem of the look, and every path is listed.
 
+## When a path came in
+
+When Did This Path Come In? (`flow.origin`) finds the commit that
+brought the path the list is on into the folder, and says it in the
+status line with who made it and when. Blame says who last changed a
+line; this says when calls first led from that source to that sink.
+
+- **The commits looked through** are those from the one checked out
+  back along each first parent, so what a branch did before it was
+  merged came in with the merge.
+- **The folder is read as a commit has it**, by the rules as they are
+  now and as far as the look looked, the way a look compared with a
+  commit is. A file no commit in between changed is not read through
+  again.
+- **The path is there if one of its shape is**: the same rule at each
+  end and the same functions, by name, in the same order, whatever
+  files they are in. So a file given a new name, or a function moved
+  to another file, does not bring the path in again; and two paths
+  through functions of the same names in different files are one
+  shape.
+- **The commits are halved**: there at the newest, not at the oldest,
+  so the one in the middle says on which side it came in. A hundred
+  commits are settled by reading the folder at about nine. What is
+  found is a commit at which the path is there and at whose first
+  parent it is not. A path that came, went, and came again came in
+  more than once, and this is one of those times.
+- A path not there at the last commit came in with what is not
+  committed, and is said so; one there at the first commit came in
+  with it.
+
+What it does not do: it is by calls, as the paths are, and says when
+the calls came to be and not when data arrived. What a language server
+said calls reach is not used for the commits, so a hop only a server
+could work out is not found in them, and such a path is said to have
+come in with what is not committed.
+
 ## Asking about one function
 
 A look can be about one function in place of the rules' ends
@@ -482,6 +518,10 @@ yet on the answer.
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
+| `flow.origin`  | `flow`, `fingerprint`                             | `{origin}`: a number for the look for where that path came in |
+| `flow.origin_poll` | `origin`                                      | `{done, cancelled, searched, checked, commit, before, uncommitted, first, problems}`: `commit` is null until it is done |
+| `flow.origin_cancel` | `origin`                                    | Calls it off and forgets it |
+| `flow.origin_wait` | `origin`                                      | For tests: does not answer until it is over |
 | `arch.start`   | `workspace`                                       | `{check, listing}`: a number for the check of the folder's requirements. A folder has one at a time |
 | `arch.poll`    | `check`                                           | `{done, cancelled, files, read, requirements, broken, truncated, problems}`: each requirement as `{name, from, to, through, broken}`, and each path that breaks one as `{requirement, through, said, file, at, path}`, `file` and `at` being its sink. Answered done for the first time, what is broken is marked in what is open |
 | `arch.cancel`  | `check`                                           | Calls it off and forgets it |

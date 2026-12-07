@@ -107,6 +107,13 @@ struct Asked {
     shape: String,
 }
 
+/// What the folder is read with, kept from one commit to the next.
+struct Reading {
+    languages: Languages,
+    readers: Readers,
+    kept: Kept,
+}
+
 /// Whether a path of `asked`'s shape is in the folder as `commit` has
 /// it.
 fn there_at(
@@ -114,9 +121,7 @@ fn there_at(
     repo: &Repo,
     prefix: &str,
     commit: &str,
-    languages: &mut Languages,
-    readers: &mut Readers,
-    kept: &mut Kept,
+    reading: &mut Reading,
     shared: &Shared,
 ) -> Result<bool, String> {
     let paths = found_at(
@@ -125,9 +130,9 @@ fn there_at(
         prefix,
         asked.tests,
         &asked.bounds,
-        languages,
-        readers,
-        kept,
+        &mut reading.languages,
+        &mut reading.readers,
+        &mut reading.kept,
         &|| shared.going(),
     )?;
     shared.change(|progress| progress.checked += 1);
@@ -153,22 +158,14 @@ fn trace(asked: &Asked, shared: &Shared) -> Result<(), String> {
         shared.finish(|progress| progress.uncommitted = true);
         return Ok(());
     }
-    let mut languages = Languages::new(asked.packs.clone());
+    let languages = Languages::new(asked.packs.clone());
     let (catalogs, problems) = catalogs_for(&root, languages.packs());
-    let mut readers = Readers::new(catalogs);
-    let mut kept = Kept::default();
-    let mut there = |commit: &str| {
-        there_at(
-            asked,
-            &repo,
-            &prefix,
-            commit,
-            &mut languages,
-            &mut readers,
-            &mut kept,
-            shared,
-        )
+    let mut reading = Reading {
+        languages,
+        readers: Readers::new(catalogs),
+        kept: Kept::default(),
     };
+    let mut there = |commit: &str| there_at(asked, &repo, &prefix, commit, &mut reading, shared);
     let (mut newest, mut oldest) = (0, commits.len() - 1);
     if !there(&commits[newest])? {
         shared.finish(|progress| {
@@ -190,7 +187,9 @@ fn trace(asked: &Asked, shared: &Shared) -> Result<(), String> {
         }
     }
     let came = if first { oldest } else { newest };
-    let commit = repo.commit_info(&commits[came]).map_err(|why| why.to_string())?;
+    let commit = repo
+        .commit_info(&commits[came])
+        .map_err(|why| why.to_string())?;
     let before = (!first).then(|| commits[oldest].clone());
     shared.finish(|progress| {
         progress.commit = Some(commit);

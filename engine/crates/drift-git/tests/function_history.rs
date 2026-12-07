@@ -63,7 +63,11 @@ fn each_commit_that_changed_the_function_is_a_version_newest_first() {
     fixture.write("app.py", &ONE.replace("    y = x\n", "    y = x + 1\n"));
     fixture.commit("two");
     // Not the function: no version.
-    fixture.write("app.py", &ONE.replace("    y = x\n", "    y = x + 1\n").replace("pass", "return 2"));
+    fixture.write(
+        "app.py",
+        &ONE.replace("    y = x\n", "    y = x + 1\n")
+            .replace("pass", "return 2"),
+    );
     fixture.commit("elsewhere");
     let text = fixture.read("app.py");
     let versions = fixture
@@ -103,7 +107,10 @@ fn a_file_that_is_renamed_is_followed() {
     fixture.commit("one");
     fixture.git(&["mv", "app.py", "web.py"]);
     fixture.commit("renamed");
-    fixture.write("web.py", &format!("# top\n{}", ONE.replace("return y", "return y * 2")));
+    fixture.write(
+        "web.py",
+        &format!("# top\n{}", ONE.replace("return y", "return y * 2")),
+    );
     fixture.commit("three");
     let text = fixture.read("web.py");
     let versions = fixture
@@ -112,8 +119,14 @@ fn a_file_that_is_renamed_is_followed() {
         .unwrap();
     let said = told(&versions);
     assert_eq!(said.len(), 2, "{said:?}");
-    assert_eq!((said[0].0.as_str(), said[0].1.as_str(), said[0].2), ("three", "web.py", 6));
-    assert_eq!((said[1].0.as_str(), said[1].1.as_str(), said[1].2), ("one", "app.py", 5));
+    assert_eq!(
+        (said[0].0.as_str(), said[0].1.as_str(), said[0].2),
+        ("three", "web.py", 6)
+    );
+    assert_eq!(
+        (said[1].0.as_str(), said[1].1.as_str(), said[1].2),
+        ("one", "app.py", 5)
+    );
 }
 
 #[test]
@@ -125,10 +138,16 @@ fn a_function_moved_to_another_file_is_followed_there() {
     fixture.commit("two");
     // Cut from app.py and put in handlers.py.
     let moved = "def handle(x):\n    y = x + 1\n    return y\n";
-    fixture.write("app.py", &ONE.replace("def handle(x):\n    y = x\n    return y\n\n", ""));
+    fixture.write(
+        "app.py",
+        &ONE.replace("def handle(x):\n    y = x\n    return y\n\n", ""),
+    );
     fixture.write("handlers.py", &format!("import sys\n\n{moved}"));
     fixture.commit("moved");
-    fixture.write("handlers.py", &format!("import sys\n\n{}", moved.replace("return y", "return -y")));
+    fixture.write(
+        "handlers.py",
+        &format!("import sys\n\n{}", moved.replace("return y", "return -y")),
+    );
     fixture.commit("four");
     let text = fixture.read("handlers.py");
     let versions = fixture
@@ -228,6 +247,11 @@ fn a_range_that_is_no_range_is_refused() {
     let fixture = Fixture::new();
     fixture.write("app.py", ONE);
     fixture.commit("one");
-    assert!(fixture.repo().history_of("app.py", 4, 2, None, None).is_err());
+    assert!(
+        fixture
+            .repo()
+            .history_of("app.py", 4, 2, None, None)
+            .is_err()
+    );
     assert!(fixture.repo().history_of("-x", 0, 1, None, None).is_err());
 }

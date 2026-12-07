@@ -302,12 +302,20 @@ impl Repo {
         let Some((start, end)) = then else {
             return Ok(versions);
         };
-        let mut at = ("HEAD".to_string(), path.to_string(), start as u32, end as u32);
+        let mut at = (
+            "HEAD".to_string(),
+            path.to_string(),
+            start as u32,
+            end as u32,
+        );
         let mut moves = 0;
         loop {
             let (revision, file, start, end) = &at;
             let range = format!("-L{},{}:{file}", start + 1, end + 1);
-            let most = format!("--max-count={}", MOST_VERSIONS.saturating_sub(versions.len()));
+            let most = format!(
+                "--max-count={}",
+                MOST_VERSIONS.saturating_sub(versions.len())
+            );
             let printed = self.run(&[
                 "-c",
                 "core.quotePath=false",
@@ -353,7 +361,12 @@ impl Repo {
                 .blob(&format!("{parent}:{}", moved.path))
                 .map(|bytes| lines_of(&String::from_utf8_lossy(&bytes)).len() as u32)
                 .unwrap_or(0);
-            at = (parent, moved.path, moved.line, last_line.min(there.saturating_sub(1)));
+            at = (
+                parent,
+                moved.path,
+                moved.line,
+                last_line.min(there.saturating_sub(1)),
+            );
         }
         Ok(versions)
     }
@@ -414,6 +427,10 @@ mod tests {
         assert_eq!(found_in(text, &wanted, Some("handle")), Some((2, 2)));
         assert_eq!(found_in(text, &wanted, Some("other")), None);
         let little: Vec<String> = vec!["}".to_string()];
-        assert_eq!(found_in("}\n", &little, None), None, "too little to know it by");
+        assert_eq!(
+            found_in("}\n", &little, None),
+            None,
+            "too little to know it by"
+        );
     }
 }

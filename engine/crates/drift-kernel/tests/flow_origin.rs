@@ -191,7 +191,10 @@ fn a_functions_history_is_its_versions_newest_first() {
         .map(|version| version["commit"]["subject"].as_str().unwrap())
         .collect();
     assert_eq!(subjects, vec!["search the store", "first"], "{answer}");
-    assert_eq!(versions[0]["lines"][2]["text"], "    return db.run_query(q)");
+    assert_eq!(
+        versions[0]["lines"][2]["text"],
+        "    return db.run_query(q)"
+    );
     assert_eq!(versions[0]["lines"][2]["came"], true);
     assert_eq!(versions[1]["born"], true);
 }

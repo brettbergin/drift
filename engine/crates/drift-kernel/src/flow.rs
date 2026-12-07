@@ -186,8 +186,8 @@ pub(crate) struct Look {
     /// Whether it was told to look through tests, and how far it
     /// looked: what a look for where one of its paths came in looks
     /// with.
-    tests: Option<bool>,
-    bounds: Bounds,
+    pub(crate) tests: Option<bool>,
+    pub(crate) bounds: Bounds,
 }
 
 impl Look {
