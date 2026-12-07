@@ -596,7 +596,7 @@ extension EditorWindowController {
             switch answer {
             case let .failure(why): self?.say(why.said)
             case let .success(lines):
-                self?.showBlame(BlameSheet(lines), of: text, file: file, named: info.name)
+                self?.showBlame(BlameSheet(lines), of: text, file: file, named: info.name, at: Int(info.caret.line))
                 self?.gitViews.blamePath = path
                 self?.gitViews.blameRevision = info.revision
             }
@@ -650,13 +650,14 @@ extension EditorWindowController {
         }
     }
 
-    private func showBlame(_ sheet: BlameSheet, of text: String, file: String?, named name: String) {
+    /// Shows blame of `text`, on line `caret`: the one the caret was on.
+    private func showBlame(_ sheet: BlameSheet, of text: String, file: String?, named name: String, at caret: Int) {
         let views = gitViews
         let lines = Self.blameLines(text)
         let view = BlameView(theme: theme)
         view.sheet = sheet
         view.lines = lines
-        view.selection = lines.isEmpty ? nil : 0
+        view.selection = lines.isEmpty ? nil : min(caret, lines.count - 1)
         view.onGo = { [weak self] line in
             // The file's tab, if it is still open.
             guard let self, let file, let tab = tabs.first(where: { (try? $0.document.info())?.path == file }) else { return }
@@ -672,5 +673,9 @@ extension EditorWindowController {
         views.blameFile = file
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(view)
+        if let selection = view.selection {
+            view.layoutSubtreeIfNeeded()
+            view.reveal(selection)
+        }
     }
 }

@@ -285,6 +285,24 @@ struct GitViewsWindowTests {
         #expect(views.blamePanel == nil)
     }
 
+    @Test("Blame opens on the line the caret is on, in sight")
+    func blameAtTheCaret() throws {
+        let (controller, folder) = try window { folder in
+            try folder.write("long.txt", (1...300).map { "line \($0)" }.joined(separator: "\n") + "\n")
+            try folder.commit("three hundred lines")
+        }
+        _ = folder
+        controller.openFile("long.txt")
+        try settle(controller)
+        _ = try controller.editorDocument.setCursor(TextPosition(line: 250, column: 2))
+        controller.toggleBlame(nil)
+        try settle(controller)
+        let view = try #require(controller.gitViews.blameView)
+        #expect(view.selection == 250)
+        #expect(view.visibleRect.intersects(view.rowFrame(250)), "the line is in sight")
+        controller.toggleBlame(nil)
+    }
+
     @Test("Blame is of the text in the window, saved or not")
     func blameUnsaved() throws {
         let (controller, _) = try window()
