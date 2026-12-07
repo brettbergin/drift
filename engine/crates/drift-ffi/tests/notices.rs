@@ -148,8 +148,8 @@ fn license_files(c: &Crate) -> Vec<(String, String)> {
 /// The whole file.
 fn notices() -> String {
     let crates = linked_crates(&metadata());
-    let grammars = fs::read_to_string(repository().join("packs/NOTICE.md"))
-        .expect("read packs/NOTICE.md");
+    let grammars =
+        fs::read_to_string(repository().join("packs/NOTICE.md")).expect("read packs/NOTICE.md");
 
     let mut out = String::new();
     out.push_str(
@@ -207,7 +207,7 @@ fn notices() -> String {
          ---------------------------\n",
     );
     for (text, users) in &texts {
-        out.push_str("\n");
+        out.push('\n');
         out.push_str(&"=".repeat(72));
         out.push_str("\nFrom:\n");
         for user in users {
