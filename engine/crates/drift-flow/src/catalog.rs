@@ -51,6 +51,12 @@ pub struct Catalog {
     /// the name taken from it, if one is, as `@name`, and the name it
     /// is known by in the file, if another, as `@local`.
     pub imports: Option<String>,
+    /// The names of the methods the language's own values have: a
+    /// string's `join`, a dict's `items`. A call of one on something
+    /// (`parts.join(",")`) is taken to be the language's, and is not
+    /// followed by its name to a function of the folder's in another
+    /// file.
+    pub builtins: Vec<String>,
     /// Where a stranger's data comes in.
     pub sources: Vec<Rule>,
     /// Where it must not reach unchecked.
@@ -161,6 +167,8 @@ struct CatalogFile {
     functions: Option<String>,
     calls: Option<String>,
     imports: Option<String>,
+    #[serde(default)]
+    builtins: Vec<String>,
     #[serde(default, rename = "source")]
     sources: Vec<RuleFile>,
     #[serde(default, rename = "sink")]
@@ -272,6 +280,7 @@ impl Catalog {
             functions: file.functions,
             calls: file.calls,
             imports: file.imports,
+            builtins: file.builtins,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
             marks: rules("mark", file.marks)?,

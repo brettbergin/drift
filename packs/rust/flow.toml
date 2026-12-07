@@ -21,6 +21,23 @@ calls = '''
 (call_expression function: (_) @callee) @call
 '''
 
+# The methods the language's own values have. A call of one on
+# something (`parts.join(",")`) is taken to be the language's, and is
+# not followed by its name to a function of the folder's in another
+# file; one in the calling file is still the one meant. Names a
+# program's own classes often have too (get, update, close) are left
+# out, so that a call of one is still followed.
+builtins = [
+    "clone", "to_string", "to_owned", "into", "as_str", "as_ref", "as_mut",
+    "unwrap", "expect", "unwrap_or", "unwrap_or_else", "unwrap_or_default",
+    "ok", "err", "map", "map_err", "and_then", "or_else", "ok_or",
+    "ok_or_else", "iter", "iter_mut", "into_iter", "collect", "push",
+    "push_str", "extend", "join", "split", "trim", "lines", "chars",
+    "bytes", "starts_with", "ends_with", "parse", "to_lowercase",
+    "to_uppercase", "is_some", "is_none", "is_ok", "is_err", "filter",
+    "filter_map", "enumerate", "zip", "rev", "take", "skip",
+]
+
 # Where data comes in.
 
 [[source]]

@@ -45,6 +45,12 @@ pub struct Call {
     pub bytes: Range<usize>,
     /// Where what is called is.
     pub at: Place,
+    /// Whether it is taken to be a method of the language's own: one
+    /// called on a value written in place (`", ".join(x)`), or one the
+    /// catalog says the language's own values have, called on
+    /// something (`parts.join(",")`). Its name says nothing of which
+    /// of the folder's functions it is.
+    pub builtin: bool,
 }
 
 /// A name a file takes from another, or from a library.
@@ -140,9 +146,39 @@ pub struct Reader {
     functions: Option<Functions>,
     calls: Option<Calls>,
     imports: Option<Imports>,
+    builtins: Vec<String>,
     sources: Vec<Finder>,
     sinks: Vec<Finder>,
     marks: Vec<Finder>,
+}
+
+/// Whether `written`, the start of a call's callee, is a value written
+/// in place: a string, with or without a prefix (`f"`, `b'`), a
+/// template, a list, a dict or an object, a number.
+fn written_in_place(written: &str) -> bool {
+    let prefix = written
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .count();
+    let after = &written[prefix..];
+    match after.chars().next() {
+        Some('"' | '\'' | '`') => prefix <= 2,
+        Some('[' | '{') => prefix == 0,
+        Some(first) => prefix == 0 && first.is_ascii_digit(),
+        None => false,
+    }
+}
+
+/// Whether a call of `callee` is of a method of the language's own:
+/// see `Call::builtin`. A bare name (`join(x)`) is not.
+fn builtin(callee: &str, builtins: &[String]) -> bool {
+    let callee = callee.trim();
+    let Some(dot) = callee.rfind('.') else {
+        return false;
+    };
+    let name = callee[dot + 1..].trim();
+    let on = callee[..dot].trim_end_matches(['?', '!']).trim();
+    !on.is_empty() && (written_in_place(on) || builtins.iter().any(|builtin| builtin == name))
 }
 
 /// `source` read as a query that captures each of `needed`. What is
@@ -290,6 +326,7 @@ impl Reader {
                 functions,
                 calls,
                 imports,
+                builtins: catalog.builtins.clone(),
                 sources,
                 sinks,
                 marks,
@@ -444,8 +481,10 @@ impl Reader {
             while !written.is_char_boundary(kept - callee.start) {
                 kept += 1;
             }
+            let callee_text = written[kept - callee.start..].to_string();
             found.push(Call {
-                callee: written[kept - callee.start..].to_string(),
+                builtin: builtin(&written, &self.builtins),
+                callee: callee_text,
                 at: place(text, &callee),
                 bytes,
             });

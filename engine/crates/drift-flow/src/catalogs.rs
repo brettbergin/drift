@@ -31,6 +31,16 @@ fn over(base: &Catalog, own: &Catalog) -> Catalog {
         functions: own.functions.clone().or_else(|| base.functions.clone()),
         calls: own.calls.clone().or_else(|| base.calls.clone()),
         imports: own.imports.clone().or_else(|| base.imports.clone()),
+        builtins: {
+            let mut builtins = base.builtins.clone();
+            builtins.extend(
+                own.builtins
+                    .iter()
+                    .filter(|name| !base.builtins.contains(name))
+                    .cloned(),
+            );
+            builtins
+        },
         sources: rules(&base.sources, &own.sources),
         sinks: rules(&base.sinks, &own.sinks),
         marks: rules(&base.marks, &own.marks),
