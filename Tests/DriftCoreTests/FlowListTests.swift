@@ -44,11 +44,53 @@ struct FlowListTests {
 
     // MARK: How a path is said
 
+    @Test("A path whose steps are all on one line says so; one that leaves the line, or the file, does not")
+    func oneLine() {
+        #expect(direct.isOnOneLine)
+        #expect(!through.isOnOneLine)
+        var apart = direct
+        apart.sink.at = place(31)
+        #expect(!apart.isOnOneLine)
+        #expect(apart.summary == "in one function, trust 1.00")
+        apart = direct
+        apart.sink.file = "other.js"
+        #expect(!apart.isOnOneLine)
+        apart = direct
+        apart.sink.at.endLine = 31
+        #expect(!apart.isOnOneLine, "a step that goes on to the next line")
+        var hopped = direct
+        hopped.hops = [hop(.calls, to: "run", "server.js", 30)]
+        #expect(hopped.summary == "1 hop, on one line, trust 1.00")
+    }
+
+    @Test("A step knows which part of its line, as shown, it is")
+    func shownSpan() {
+        // `    q = request.args.get('q')`: shown without its four spaces.
+        var step = Flow.Step(
+            kind: .source, title: "", detail: "", file: "app.py",
+            at: Flow.Place(line: 6, column: 8, endLine: 6, endColumn: 20), text: "q = request.args.get('q')", indent: 4
+        )
+        #expect(step.shownSpan == 4..<16)
+        #expect((step.text as NSString).substring(with: NSRange(step.shownSpan!)) == "request.args")
+        step.indent = nil
+        #expect(step.shownSpan == nil, "an engine that does not say")
+        step.indent = 4
+        step.at.endLine = 8
+        #expect(step.shownSpan == 4..<25, "on past its line: to the end of what is shown")
+        step.at = Flow.Place(line: 6, column: 2, endLine: 6, endColumn: 6)
+        #expect(step.shownSpan == nil, "in the space that is not shown")
+        step.at = Flow.Place(line: 6, column: 26, endLine: 6, endColumn: 40)
+        step.text = "q = request\u{2026}"
+        #expect(step.shownSpan == nil, "past where a long line is cut")
+        step.at = Flow.Place(line: 6, column: 8, endLine: 6, endColumn: 40)
+        #expect(step.shownSpan == 4..<12, "as much as is shown")
+    }
+
     @Test("A path is called by where it starts and where it ends, and says how long it is and how far to trust it")
     func title() {
         #expect(through.title == "Flask request data to SQL execution")
         #expect(through.summary == "2 hops, trust 0.48")
-        #expect(direct.summary == "in one function, trust 1.00")
+        #expect(direct.summary == "in one function, on one line, trust 1.00")
         var one = through
         one.hops.removeLast()
         one.confidence = 0.8

@@ -560,16 +560,18 @@ struct Drawn {
     color: Option<String>,
 }
 
-/// What a server said, in Pango markup, as the Mac's `TipStyle` draws
-/// it: Markdown read as the preview reads it (`markdown::styled`), so
-/// prose is in the panel's font and code in the editor's, a fenced block
-/// colored as the pack its fence names (and slanted where the theme
-/// slants a role), lists a line an item, tables set in columns of the
-/// editor's font, headings and strong text bold, emphasis slanted, and a
-/// link in the link color, underlined. Text that is not Markdown is all
-/// code. At most `max_lines` lines are kept.
-#[must_use]
-pub fn tip_markup(text: &str, markdown: bool, max_lines: usize, look: &TipLook<'_>) -> String {
+/// What a tip's characters are drawn as, before they are written out.
+struct Laid {
+    characters: Vec<char>,
+    drawn: Vec<Drawn>,
+    /// Whether lines were left off its end.
+    cut: bool,
+    /// Lines whose wrapped part is set in: where each starts, and by how
+    /// many characters (a list's item, a table's row).
+    hangs: Vec<(usize, usize)>,
+}
+
+fn lay(text: &str, markdown: bool, max_lines: usize, look: &TipLook<'_>) -> Laid {
     let styled = if markdown {
         crate::markdown::styled(text)
     } else {
@@ -603,6 +605,7 @@ pub fn tip_markup(text: &str, markdown: bool, max_lines: usize, look: &TipLook<'
         }
     };
     use crate::markdown::Style;
+    let mut hangs = Vec::new();
     // Code first, which other styles are made bold or slanted in.
     let mut runs: Vec<&crate::markdown::Run> = styled.runs.iter().collect();
     runs.sort_by_key(|run| !matches!(run.style, Style::Code | Style::Block(_) | Style::Table));
@@ -631,11 +634,29 @@ pub fn tip_markup(text: &str, markdown: bool, max_lines: usize, look: &TipLook<'
                 one.underline = true;
                 one.color = Some(look.link.to_owned());
             }),
-            Style::Item { .. } | Style::WrapsUnder(_) => {}
+            Style::Item { mark: at } | Style::WrapsUnder(at) => {
+                if *at > 0 && run.start + at < run.end.min(length) {
+                    hangs.push((run.start, *at));
+                }
+            }
         }
     }
+    hangs.sort_unstable();
+    hangs.dedup_by_key(|(start, _)| *start);
+    Laid {
+        characters,
+        drawn,
+        cut,
+        hangs,
+    }
+}
+
+/// The characters `from..to` of a laid tip, in markup.
+fn render(laid: &Laid, from: usize, to: usize, look: &TipLook<'_>) -> String {
+    let (characters, drawn) = (&laid.characters, &laid.drawn);
+    let length = to.min(characters.len());
     let mut out = String::new();
-    let mut at = 0;
+    let mut at = from;
     while at < length {
         let what = &drawn[at];
         let mut end = at + 1;
@@ -666,8 +687,118 @@ pub fn tip_markup(text: &str, markdown: bool, max_lines: usize, look: &TipLook<'
         }
         at = end;
     }
-    if cut {
+    out
+}
+
+/// What a server said, in Pango markup, as the Mac's `TipStyle` draws
+/// it: Markdown read as the preview reads it (`markdown::styled`), so
+/// prose is in the panel's font and code in the editor's, a fenced block
+/// colored as the pack its fence names (and slanted where the theme
+/// slants a role), lists a line an item, tables set in columns of the
+/// editor's font, headings and strong text bold, emphasis slanted, and a
+/// link in the link color, underlined. Text that is not Markdown is all
+/// code. At most `max_lines` lines are kept.
+#[must_use]
+pub fn tip_markup(text: &str, markdown: bool, max_lines: usize, look: &TipLook<'_>) -> String {
+    let laid = lay(text, markdown, max_lines, look);
+    let mut out = render(&laid, 0, laid.characters.len(), look);
+    if laid.cut {
         out.push_str("\n\u{2026}");
+    }
+    out
+}
+
+/// A part of a tip as a panel lays it out, a widget each: GTK's labels
+/// set no line in from the others, so a line whose wrapped part is set in
+/// under its words (a list's item, as the Mac's `TipStyle` sets it with
+/// its paragraph's `headIndent`) is a part of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TipPiece {
+    /// Lines of markup, drawn as they come.
+    Text(String),
+    /// One line: `mark` (a bullet, or a table's first columns) and the
+    /// rest beside it, which wraps under itself.
+    Hanging {
+        /// What it is set in by.
+        mark: String,
+        /// What wraps.
+        rest: String,
+    },
+    /// An empty line between parts.
+    Gap,
+}
+
+/// What a server said, as `tip_markup` draws it, in parts: the lines
+/// that hang (`TipPiece::Hanging`) apart from the rest.
+#[must_use]
+pub fn tip_pieces(
+    text: &str,
+    markdown: bool,
+    max_lines: usize,
+    look: &TipLook<'_>,
+) -> Vec<TipPiece> {
+    let laid = lay(text, markdown, max_lines, look);
+    let length = laid.characters.len();
+    let mut pieces = Vec::new();
+    // Where the lines not yet written out begin.
+    let mut text_from: Option<usize> = None;
+    let mut start = 0;
+    let mut hangs = laid.hangs.iter().peekable();
+    while start <= length {
+        let end = laid.characters[start..]
+            .iter()
+            .position(|c| *c == '\n')
+            .map_or(length, |at| start + at);
+        while hangs.next_if(|(at, _)| *at < start).is_some() {}
+        if let Some((_, mark)) = hangs.next_if(|(at, _)| *at == start)
+            && start + mark < end
+        {
+            if let Some(from) = text_from.take() {
+                // Up to the line before, without the line's end.
+                pieces.push(TipPiece::Text(render(&laid, from, start - 1, look)));
+            }
+            pieces.push(TipPiece::Hanging {
+                mark: render(&laid, start, start + mark, look),
+                rest: render(&laid, start + mark, end, look),
+            });
+        } else if text_from.is_none() {
+            text_from = Some(start);
+        }
+        start = end + 1;
+    }
+    if let Some(from) = text_from
+        && from < length
+    {
+        pieces.push(TipPiece::Text(render(&laid, from, length, look)));
+    }
+    if laid.cut {
+        pieces.push(TipPiece::Text("\u{2026}".to_owned()));
+    }
+    pieces
+}
+
+/// `parts`, each a tip or a line of markup in parts, one after another
+/// with `blank` empty lines between: lines next to each other are one
+/// `Text`.
+#[must_use]
+pub fn joined_pieces(parts: Vec<Vec<TipPiece>>, blank: usize) -> Vec<TipPiece> {
+    let mut out: Vec<TipPiece> = Vec::new();
+    for part in parts.into_iter().filter(|part| !part.is_empty()) {
+        let mut part = part.into_iter();
+        if !out.is_empty() {
+            match (out.last_mut(), part.next()) {
+                (Some(TipPiece::Text(before)), Some(TipPiece::Text(after))) => {
+                    before.push_str(&"\n".repeat(blank + 1));
+                    before.push_str(&after);
+                }
+                (_, Some(first)) => {
+                    out.extend(std::iter::repeat_n(TipPiece::Gap, blank));
+                    out.push(first);
+                }
+                (_, None) => {}
+            }
+        }
+        out.extend(part);
     }
     out
 }
@@ -726,6 +857,115 @@ pub fn shown_path(path: &str, folder: Option<&std::path::Path>) -> String {
     folder
         .and_then(|folder| full.strip_prefix(folder).ok())
         .map_or_else(|| path.to_owned(), |rest| rest.display().to_string())
+}
+
+/// A line of Show Language Servers, as the Mac's `ServerLine`: a server
+/// started, or one a language needs that is missing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerLine {
+    /// Its name.
+    pub title: String,
+    /// How it stands and the folder it serves, or how to get it.
+    pub detail: String,
+    /// What choosing it does.
+    pub choice: ServerChoice,
+}
+
+/// What choosing a line of Show Language Servers does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerChoice {
+    /// Starts the server, by its number, again.
+    Restart(u64),
+    /// Says this: how to get the missing server.
+    Install(String),
+}
+
+/// What to say of a missing server, in a line: the Mac's
+/// `Missing.notice`.
+#[must_use]
+pub fn missing_notice(name: &str, install: Option<&str>) -> String {
+    match install {
+        Some(install) => format!("{name} is not installed. To get it: {install}"),
+        None => format!("{name} is not installed"),
+    }
+}
+
+/// How a server is doing, in a word or two; one that crashed says how, in
+/// a line. The Mac's `ServerLine.state`.
+fn server_state(server: &Value) -> String {
+    let why = server
+        .get("message")
+        .and_then(Value::as_str)
+        .and_then(|message| message.lines().find(|line| !line.is_empty()));
+    match server.get("state").and_then(Value::as_str).unwrap_or("") {
+        "starting" => why.map_or_else(
+            || "starting".to_owned(),
+            |why| format!("starting again after a crash: {why}"),
+        ),
+        "running" => server
+            .get("progress")
+            .and_then(Value::as_str)
+            .map_or_else(|| "running".to_owned(), |doing| format!("running: {doing}")),
+        "stopped" => "stopped".to_owned(),
+        "failed" => why.map_or_else(|| "crashed".to_owned(), |why| format!("crashed: {why}")),
+        other => other.to_owned(),
+    }
+}
+
+/// The lines of `lsp.status`'s answer: the servers started, in the order
+/// they were, then the missing ones. A folder in `home` is written from
+/// `~`. The Mac's `ServerLine.lines`.
+#[must_use]
+pub fn server_lines(status: &Value, home: &str) -> Vec<ServerLine> {
+    let shown = |root: &str| {
+        if root == home {
+            "~".to_owned()
+        } else if let Some(rest) = root.strip_prefix(home).filter(|rest| rest.starts_with('/')) {
+            format!("~{rest}")
+        } else {
+            root.to_owned()
+        }
+    };
+    let text = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let started = status
+        .get("servers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|server| ServerLine {
+            title: text(server, "name"),
+            detail: format!(
+                "{}   {}",
+                server_state(server),
+                shown(&text(server, "root"))
+            ),
+            choice: ServerChoice::Restart(server.get("id").and_then(Value::as_u64).unwrap_or(0)),
+        });
+    let missing = status
+        .get("missing")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|missing| {
+            let name = text(missing, "name");
+            let install = missing.get("install").and_then(Value::as_str);
+            let how = install.map_or_else(
+                || format!(": {} was not found", text(missing, "program")),
+                |install| format!(". To get it: {install}"),
+            );
+            ServerLine {
+                title: name.clone(),
+                detail: format!("missing, for {}{how}", text(missing, "language")),
+                choice: ServerChoice::Install(missing_notice(&name, install)),
+            }
+        });
+    started.chain(missing).collect()
 }
 
 #[cfg(test)]
@@ -954,6 +1194,120 @@ mod tests {
             plain,
             "<span font_family=\"Mono\">a &lt; b\nc</span>\n\u{2026}"
         );
+    }
+
+    #[test]
+    fn a_list_s_items_hang_under_their_words() {
+        let fence = |_: Option<&str>, _: &str| Vec::new();
+        let look = TipLook {
+            code_font: "Mono",
+            link: "#0000ff",
+            fence: &fence,
+        };
+        let text =
+            "Takes:\n\n- **one** thing\n- two\n\nThen `x`.\n\n| a | b |\n|---|---|\n| 1 | 22 |";
+        let pieces = tip_pieces(text, true, 20, &look);
+        assert_eq!(
+            pieces,
+            vec![
+                TipPiece::Text("Takes:\n".to_owned()),
+                TipPiece::Hanging {
+                    mark: "\u{2022} ".to_owned(),
+                    rest: "<span weight=\"bold\">one</span> thing".to_owned(),
+                },
+                TipPiece::Hanging {
+                    mark: "\u{2022} ".to_owned(),
+                    rest: "two".to_owned(),
+                },
+                TipPiece::Text("\nThen <span font_family=\"Mono\">x</span>.\n".to_owned()),
+                TipPiece::Hanging {
+                    mark: "<span font_family=\"Mono\" weight=\"bold\">a  </span>".to_owned(),
+                    rest: "<span font_family=\"Mono\" weight=\"bold\">b</span>".to_owned(),
+                },
+                TipPiece::Hanging {
+                    mark: "<span font_family=\"Mono\">1  </span>".to_owned(),
+                    rest: "<span font_family=\"Mono\">22</span>".to_owned(),
+                },
+            ],
+        );
+        // Nothing hangs in plain text, which is cut as the markup is.
+        assert_eq!(
+            tip_pieces("a\nb\nc", false, 2, &look),
+            vec![
+                TipPiece::Text("<span font_family=\"Mono\">a\nb</span>".to_owned()),
+                TipPiece::Text("\u{2026}".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parts_are_joined_with_empty_lines_between() {
+        let text = |s: &str| TipPiece::Text(s.to_owned());
+        let hang = TipPiece::Hanging {
+            mark: "- ".to_owned(),
+            rest: "x".to_owned(),
+        };
+        assert_eq!(
+            joined_pieces(
+                vec![vec![text("a")], vec![], vec![text("b"), hang.clone()]],
+                1
+            ),
+            vec![text("a\n\nb"), hang.clone()]
+        );
+        assert_eq!(
+            joined_pieces(vec![vec![hang.clone()], vec![text("b")]], 1),
+            vec![hang.clone(), TipPiece::Gap, text("b")]
+        );
+        assert_eq!(
+            joined_pieces(vec![vec![text("a")], vec![hang.clone()]], 0),
+            vec![text("a"), hang]
+        );
+    }
+
+    #[test]
+    fn servers_are_listed_as_the_mac_lists_them() {
+        let status = json!({
+            "servers": [
+                {"id": 3, "name": "pyright", "state": "running", "root": "/home/me/proj", "progress": "indexing"},
+                {"id": 4, "name": "gopls", "state": "failed", "root": "/srv/go", "message": "\nbad flag\nmore"},
+                {"id": 5, "name": "clangd", "state": "starting", "root": "/home/me"},
+            ],
+            "missing": [
+                {"name": "rust-analyzer", "language": "rust", "program": "rust-analyzer", "install": "rustup component add rust-analyzer"},
+                {"name": "zls", "language": "zig", "program": "zls", "install": null},
+            ],
+        });
+        let lines = server_lines(&status, "/home/me");
+        let shown: Vec<(&str, &str)> = lines
+            .iter()
+            .map(|line| (line.title.as_str(), line.detail.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("pyright", "running: indexing   ~/proj"),
+                ("gopls", "crashed: bad flag   /srv/go"),
+                ("clangd", "starting   ~"),
+                (
+                    "rust-analyzer",
+                    "missing, for rust. To get it: rustup component add rust-analyzer"
+                ),
+                ("zls", "missing, for zig: zls was not found"),
+            ]
+        );
+        assert_eq!(lines[1].choice, ServerChoice::Restart(4));
+        assert_eq!(
+            lines[3].choice,
+            ServerChoice::Install(
+                "rust-analyzer is not installed. To get it: rustup component add rust-analyzer"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            lines[4].choice,
+            ServerChoice::Install("zls is not installed".to_owned())
+        );
+        assert!(server_lines(&json!({}), "/home/me").is_empty());
     }
 
     #[test]

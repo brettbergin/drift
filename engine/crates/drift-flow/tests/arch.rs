@@ -291,7 +291,7 @@ fn ends_are_chosen_by_kind_or_by_name_and_star_is_any() {
 def search():
     q = request.args.get('q')
     cursor.execute(q)
-    eval(input())
+    eval(input() + q)
 ";
     let all = [("app.py", app)];
     // Of kind `sql`: one path. By the sink's name, `Eval`: the other.

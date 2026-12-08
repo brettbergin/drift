@@ -308,7 +308,8 @@ extension EditorWindowController {
     /// those files, open now or opened later. The engine keeps where
     /// each is (`FlowMarks`), so a mark stays on its text through
     /// edits; each pane then shows its own document's, the line of the
-    /// step the list is on the stronger. Nothing is marked while the
+    /// step the list is on the stronger, and each step's own text boxed,
+    /// the step the list is on filled. Nothing is marked while the
     /// flow panel is not shown, no path is open, or there is no
     /// folder.
     func updateFlowMarks() {
@@ -327,11 +328,14 @@ extension EditorWindowController {
             else {
                 if !view.flowMarks.isEmpty { view.flowMarks = [:] }
                 view.flowSelectedLine = nil
+                if !view.flowSpans.isEmpty { view.flowSpans = [] }
                 continue
             }
-            let shown = FlowMarks.shown(FlowMarks.placed(listed), wanted: FlowMarks.lines(of: list, in: marked.file))
+            let placed = FlowMarks.placed(listed)
+            let shown = FlowMarks.shown(placed, wanted: FlowMarks.lines(of: list, in: marked.file))
             if view.flowMarks != shown.kinds { view.flowMarks = shown.kinds }
             view.flowSelectedLine = shown.selected
+            view.flowSpans = FlowMarks.shown(FlowMarks.spans(of: list, in: marked.file), placed: placed)
         }
     }
 

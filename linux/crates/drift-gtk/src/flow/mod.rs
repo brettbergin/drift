@@ -74,6 +74,9 @@ struct State {
     check: Option<u64>,
     check_polling: Option<glib::SourceId>,
     checked: Option<arch::Progress>,
+    /// The folder the rules are checked in: the one in front when the
+    /// last check began.
+    checked_root: Option<PathBuf>,
     /// Whether the last check is to be listed once done.
     list_check: bool,
     check_booked: Option<glib::SourceId>,
@@ -899,6 +902,12 @@ pub fn edited(window: &Window) {
     book_check(window, wait);
 }
 
+/// Another folder of the window came in front (a file of it was shown):
+/// its rules are checked now, as the Mac's `noteFolderInFront` does.
+pub fn folder_in_front(window: &Window) {
+    book_check(window, Duration::ZERO);
+}
+
 /// A file was saved: the rules are checked now, and a look made is made
 /// again a moment later, as the folder now is.
 pub fn saved(window: &Window) {
@@ -1213,6 +1222,25 @@ fn check(window: &Window, listing: bool) {
     };
     let flows = window.flows();
     flows.state.borrow_mut().waiting_since = None;
+    // Another folder came in front: what was found in the last one is
+    // not this one's, and what this one breaks is said as new.
+    let other_folder = {
+        let mut state = flows.state.borrow_mut();
+        let other = state.checked_root.as_ref() != Some(&root);
+        if other {
+            state.checked_root = Some(root.clone());
+        }
+        other
+    };
+    if other_folder {
+        let had = flows.state.borrow_mut().checked.take();
+        if let Some(panel) = flows.state.borrow().panel.clone() {
+            panel.set_rules(&arch::Progress::default());
+        }
+        if had.is_some_and(|had| !had.broken.is_empty()) {
+            window.redraw();
+        }
+    }
     if !arch::requires(&rules_text(&root)) {
         if listing {
             window.say("This folder requires nothing yet: see [[require]] in docs/flow.md");

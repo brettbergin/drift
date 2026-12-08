@@ -99,7 +99,8 @@ pub fn save() {
     let windows = window::all();
     let mut kept = Session::default();
     let mut named: HashMap<Doc, String> = HashMap::new();
-    for window in &windows {
+    // A window opened for `drift --wait` is not one to come back to.
+    for window in windows.iter().filter(|window| !window.is_transient()) {
         let mut draft_of = |doc: Doc| draft(&engine, &drafts_folder, doc, &mut named);
         let state = window.session_state(&mut draft_of);
         if !state.tabs.is_empty() || state.folder.is_some() {

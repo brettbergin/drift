@@ -125,6 +125,7 @@ fn check_folder(
             .and_then(|text| text.lines().nth(hop.at.line as usize))
         {
             hop.text = shown(line);
+            hop.indent = drift_flow::indent(line);
         }
     }
     let summary: Vec<Value> = requirements

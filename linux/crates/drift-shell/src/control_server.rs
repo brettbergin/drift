@@ -64,6 +64,12 @@ pub struct ShellCommand {
 pub enum Ran {
     /// It was run.
     Ran,
+    /// It is to be run once the server is free, as the Mac's menu runs a
+    /// command on the main queue's next turn: the shell calls
+    /// [`Server::menu_done`] with the run's number when it has been done,
+    /// so what it did (a tab opened, a sheet up) is told of before the
+    /// answer. One that ends drift is never answered.
+    Started,
     /// There is no such command.
     NoSuchCommand,
     /// There is, but it has nothing to act on now.
@@ -74,9 +80,10 @@ pub enum Ran {
 pub trait Shell {
     /// The windows, the one in front first.
     fn windows(&self) -> Vec<WindowInfo>;
-    /// Opens the file or the folder at a path, as the launcher does.
-    /// Whether it could.
-    fn open(&self, path: &Path) -> bool;
+    /// Opens the file or the folder at a path, as the launcher does; a
+    /// file for a `waiter` (`drift --wait`) in a window of its own, as
+    /// the Mac's `OpenRoute` routes one. Whether it could.
+    fn open(&self, path: &Path, waiter: bool) -> bool;
     /// Adds the folder at a path to the window in front. Whether it is in
     /// that window now.
     fn add_folder(&self, path: &Path) -> bool;
@@ -84,8 +91,9 @@ pub trait Shell {
     fn say(&self, text: &str);
     /// The menus' commands.
     fn commands(&self) -> Vec<ShellCommand>;
-    /// Runs one of them in the window in front.
-    fn run(&self, command: &str) -> Ran;
+    /// Runs one of them in the window in front, as run `run` (for
+    /// [`Server::menu_done`], when it says [`Ran::Started`]).
+    fn run(&self, command: &str, run: u64) -> Ran;
     /// Shows a feature's panel down the side of the window in front.
     fn show_panel(&self, panel: &str);
     /// The key the keys file gives a feature's command, as it writes one.
@@ -164,6 +172,9 @@ pub struct Server {
     timers: Vec<Timer>,
     runs: u64,
     waiting: HashMap<u64, Waiting>,
+    /// Runs of menu commands the shell is to do, with who asked and
+    /// their request's id.
+    menu_runs: HashMap<u64, (Connection, Value)>,
     subscriptions: HashMap<Connection, BTreeSet<String>>,
     /// The documents each feature has marked lines of.
     marked: BTreeMap<String, BTreeSet<u64>>,
@@ -228,6 +239,7 @@ impl Server {
             timers: Vec::new(),
             runs: 0,
             waiting: HashMap::new(),
+            menu_runs: HashMap::new(),
             subscriptions: HashMap::new(),
             marked: BTreeMap::new(),
             feature_settings: BTreeMap::new(),
@@ -419,6 +431,7 @@ impl Server {
     pub fn closed(&mut self, connection: Connection, shell: &dyn Shell) {
         self.subscriptions.remove(&connection);
         self.identities.remove(&connection);
+        self.menu_runs.retain(|_, (asker, _)| *asker != connection);
         let mut runs: Vec<u64> = self
             .waiting
             .iter()
@@ -448,6 +461,7 @@ impl Server {
     /// Stops: lets go of every program and what it added, at once.
     pub fn stop(&mut self, shell: &dyn Shell) {
         self.waiting.clear();
+        self.menu_runs.clear();
         self.subscriptions.clear();
         self.identities.clear();
         self.outbox.clear();
@@ -649,9 +663,15 @@ impl Server {
             }
             return;
         }
-        // A menu's: done when it has been done, which here is at once.
-        let outcome = match shell.run(command) {
+        // A menu's: done when it has been done.
+        self.runs += 1;
+        let run = self.runs;
+        let outcome = match shell.run(command, run) {
             Ran::Ran => Ok(json!({})),
+            Ran::Started => {
+                self.menu_runs.insert(run, (connection, id.clone()));
+                return;
+            }
             Ran::NoSuchCommand => Err(Failure::new(
                 "no_such_command",
                 format!("there is no command called {command}"),
@@ -662,6 +682,14 @@ impl Server {
             )),
         };
         self.answer(id, outcome, connection);
+    }
+
+    /// The shell has done run `run` of a menu command, which it said it
+    /// had [`Ran::Started`]: whoever asked for it is answered.
+    pub fn menu_done(&mut self, run: u64) {
+        if let Some((asker, request)) = self.menu_runs.remove(&run) {
+            self.answer(&request, Ok(json!({})), asker);
+        }
     }
 
     /// Something the shell was asked to do later is due.
@@ -927,7 +955,11 @@ impl Server {
                         format!("there is nothing at {path}"),
                     ));
                 }
-                if !shell.open(Path::new(path)) {
+                // `drift --wait`'s, for a window of its own that it is
+                // told of the closing of (Linux's; the Mac's drift-wait
+                // asks by a URL).
+                let waiter = args.get("waiter").and_then(Value::as_bool) == Some(true);
+                if !shell.open(Path::new(path), waiter) {
                     return Err(Failure::new(
                         "not_opened",
                         format!("drift could not open {path}"),
@@ -1082,8 +1114,11 @@ mod tests {
                 }],
             }]
         }
-        fn open(&self, path: &Path) -> bool {
-            self.opened.borrow_mut().push(path.display().to_string());
+        fn open(&self, path: &Path, waiter: bool) -> bool {
+            let waits = if waiter { " (waiter)" } else { "" };
+            self.opened
+                .borrow_mut()
+                .push(format!("{}{waits}", path.display()));
             true
         }
         fn add_folder(&self, _path: &Path) -> bool {
@@ -1099,9 +1134,10 @@ mod tests {
                 key: Some("cmd+s".to_owned()),
             }]
         }
-        fn run(&self, command: &str) -> Ran {
+        fn run(&self, command: &str, _run: u64) -> Ran {
             match command {
                 "file.save" => Ran::Ran,
+                "file.new" => Ran::Started,
                 "file.close" => Ran::NotNow,
                 _ => Ran::NoSuchCommand,
             }
@@ -1233,6 +1269,14 @@ mod tests {
             json!({"id": 5, "cmd": "app.open", "args": {"path": "/"}}),
         );
         assert_eq!(*shell.opened.borrow(), vec!["/".to_owned()]);
+        // `drift --wait`'s asks for a window of its own.
+        ask(
+            &mut server,
+            &shell,
+            1,
+            json!({"id": 6, "cmd": "app.open", "args": {"path": "/", "waiter": true}}),
+        );
+        assert_eq!(shell.opened.borrow()[1], "/ (waiter)");
         let file = std::env::current_exe().unwrap();
         let not_folder = ask(
             &mut server,
@@ -1346,6 +1390,36 @@ mod tests {
             json!({"id": 3, "cmd": "app.run", "args": {"command": "x.y"}}),
         );
         assert_eq!(none[0]["error"]["code"], json!("no_such_command"));
+    }
+
+    #[test]
+    fn a_menu_command_run_later_is_answered_when_it_is_done() {
+        let (mut server, shell) = (Server::new(&engines()), Fake::default());
+        let asked = ask(
+            &mut server,
+            &shell,
+            1,
+            json!({"id": 4, "cmd": "app.run", "args": {"command": "file.new"}}),
+        );
+        assert!(asked.is_empty());
+        server.menu_done(server.runs);
+        let answered: Vec<Value> = server
+            .take_outbox()
+            .into_iter()
+            .map(|(_, line)| serde_json::from_str(&line).unwrap())
+            .collect();
+        assert_eq!(answered[0]["id"], json!(4));
+        assert_eq!(answered[0]["ok"], json!(true));
+        // One whose asker has gone is not answered.
+        ask(
+            &mut server,
+            &shell,
+            1,
+            json!({"id": 5, "cmd": "app.run", "args": {"command": "file.new"}}),
+        );
+        server.closed(1, &shell);
+        server.menu_done(server.runs);
+        assert!(server.take_outbox().is_empty());
     }
 
     #[test]
