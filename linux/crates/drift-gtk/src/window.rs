@@ -128,6 +128,13 @@ struct Shown {
 struct Inner {
     grid: gtk::Box,
     split: SideSplit,
+    /// The breadcrumbs over the panes.
+    crumbs: crate::crumbs::Bar,
+    /// The outline down the side, once the window is on a folder.
+    outline: RefCell<Option<crate::outline::OutlinePage>>,
+    /// Where a task's output shows, under the panes.
+    task_panel: crate::tasks::TaskPanel,
+    task_split: gtk::Paned,
     /// The folder's tree, once the window is on a folder.
     sidebar: RefCell<Option<Sidebar>>,
     /// The search panel of that folder.
@@ -283,9 +290,25 @@ impl Window {
         status_line.append(&git_status);
         status_line.append(&status);
 
+        // The breadcrumbs over the panes, and a task's output under them.
+        let crumbs = crate::crumbs::Bar::new();
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.append(crumbs.widget());
+        column.append(&grid);
+        let task_panel = crate::tasks::TaskPanel::new();
+        task_panel.widget().set_visible(false);
+        let task_split = gtk::Paned::new(gtk::Orientation::Vertical);
+        task_split.add_css_class("drift-panes");
+        task_split.set_wide_handle(false);
+        task_split.set_start_child(Some(&column));
+        task_split.set_end_child(Some(task_panel.widget()));
+        task_split.set_shrink_start_child(false);
+        task_split.set_shrink_end_child(false);
+        task_split.set_resize_end_child(false);
+
         // The tree goes beside the panes once the window is on a folder.
         let side = Side::new();
-        let split = SideSplit::new(side.widget(), &grid);
+        let split = SideSplit::new(side.widget(), &task_split);
         side.widget()
             .bind_property("visible", &sidebar_button, "active")
             .bidirectional()
@@ -308,6 +331,10 @@ impl Window {
             inner: Rc::new(Inner {
                 grid,
                 split,
+                crumbs,
+                outline: RefCell::new(None),
+                task_panel,
+                task_split,
                 sidebar: RefCell::new(None),
                 search: RefCell::new(None),
                 side,
@@ -340,6 +367,21 @@ impl Window {
             }),
         };
         this.add_actions();
+        this.inner.crumbs.connect(&this);
+        let weak = this.downgrade();
+        let shows = this.downgrade();
+        this.inner.task_panel.connect(
+            move |path, line, column| {
+                if let Some(window) = weak.upgrade() {
+                    window.go_to(path, line, column, true);
+                }
+            },
+            move |show| {
+                if let Some(window) = shows.upgrade() {
+                    window.show_task_panel(show);
+                }
+            },
+        );
         crate::flow::install(&this);
         let (areas, app_menu) = crate::menus::main_menus(&this.window);
         menu_bar.set_menu_model(Some(&areas));
@@ -1031,6 +1073,57 @@ impl Window {
             line + 1,
             column + 1
         ));
+        self.follow_caret(&editor, &info);
+    }
+
+    /// Brings the breadcrumbs and the outline up to the caret of `editor`,
+    /// the editor in front, `info` being what its document says of itself.
+    pub(crate) fn follow_caret(&self, editor: &EditorView, info: &Value) {
+        let root = self.workspace_opened().map(|(_, root)| root);
+        self.inner
+            .crumbs
+            .follow(self, editor, info, root.as_deref());
+        if let Some(page) = self.inner.outline.borrow().as_ref() {
+            let (asked, symbols) = self.inner.crumbs.outline();
+            let (line, column) = editor.caret();
+            page.follow(
+                asked,
+                &symbols,
+                drift_shell::outline::Spot {
+                    line,
+                    column: u64::from(column),
+                },
+            );
+        }
+    }
+
+    /// Draws the chrome of the window's own drawing again: the theme or
+    /// the font size changed.
+    pub(crate) fn restyle(&self) {
+        self.inner.crumbs.redraw();
+    }
+
+    /// The window's task panel.
+    pub(crate) fn task_panel(&self) -> crate::tasks::TaskPanel {
+        self.inner.task_panel.clone()
+    }
+
+    /// Shows the task panel under the panes, a third of the window high,
+    /// or puts it away and gives the editor the keyboard back.
+    fn show_task_panel(&self, show: bool) {
+        let panel = self.inner.task_panel.widget();
+        if show == panel.is_visible() {
+            return;
+        }
+        panel.set_visible(show);
+        if show {
+            let height = self.inner.task_split.height();
+            if height > 0 {
+                self.inner.task_split.set_position(height * 2 / 3);
+            }
+        } else {
+            self.grab_focus();
+        }
     }
 
     // MARK: Commands
@@ -1118,6 +1211,18 @@ impl Window {
             add(command, Box::new(move |this| this.move_divider(direction)));
         }
         add("pin.add", Box::new(Self::pin));
+        add("task.run", Box::new(crate::tasks::show_run_task));
+        add(
+            "task.stop",
+            Box::new(|this| {
+                let panel = this.inner.task_panel.clone();
+                if panel.running().is_some() {
+                    panel.stop();
+                } else {
+                    this.say_briefly("No task is running");
+                }
+            }),
+        );
         add(
             "pin.clear",
             Box::new(|this| {
@@ -2229,6 +2334,16 @@ impl Window {
     /// on, with the folder's tree down its left. `icons` is the folder the
     /// file pictures are in.
     pub fn open_folder(&self, path: &Path, icons: &Path) {
+        // A task running in the folder going is asked about first.
+        if self.inner.task_panel.running().is_some() && self.inner.folder.borrow().is_some() {
+            let (path, icons) = (path.to_path_buf(), icons.to_path_buf());
+            self.ask_to_stop_tasks(move |this| this.open_folder_now(&path, &icons));
+            return;
+        }
+        self.open_folder_now(path, icons);
+    }
+
+    fn open_folder_now(&self, path: &Path, icons: &Path) {
         let sidebar = match Sidebar::open(&self.inner.engine, &crate::config::colors(), icons, path)
         {
             Ok(sidebar) => sidebar,
@@ -2265,6 +2380,9 @@ impl Window {
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);
         self.set_changes_panel(sidebar.workspace());
+        let outline = crate::outline::OutlinePage::new(self);
+        self.inner.side.set(Page::Outline, outline.widget());
+        self.inner.outline.replace(Some(outline));
         // Under Xvfb, libadwaita 1.5 warns of a width that is not one while
         // the sidebar slides in (its animation's progress is not a number
         // for some frames); where it lands is right.
@@ -2798,6 +2916,8 @@ impl Window {
     }
 
     fn close_everything(&self) {
+        // A task of the window's ends with it, as on the Mac.
+        self.inner.task_panel.stop();
         let docs: Vec<Doc> = self
             .inner
             .tabs

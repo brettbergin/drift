@@ -60,8 +60,15 @@ struct Picker {
 
 /// Puts a picker over `parent`.
 pub fn present(parent: &impl IsA<gtk::Widget>, source: Source) {
+    let placeholder = source.placeholder;
+    present_as(parent, source, placeholder);
+}
+
+/// Puts a picker over `parent`, saying `placeholder` in its empty field
+/// in place of its source's.
+pub fn present_as(parent: &impl IsA<gtk::Widget>, source: Source, placeholder: &str) {
     let entry = gtk::SearchEntry::new();
-    entry.set_placeholder_text(Some(source.placeholder));
+    entry.set_placeholder_text(Some(placeholder));
     entry.set_hexpand(true);
     // Each key narrows the list at once, so that Return takes what
     // was typed, however fast.

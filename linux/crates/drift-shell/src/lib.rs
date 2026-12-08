@@ -4,6 +4,7 @@
 
 pub mod arch;
 pub mod arch_edit;
+pub mod breadcrumbs;
 pub mod columns;
 pub mod commands;
 pub mod flow;
@@ -20,6 +21,7 @@ pub mod lsp;
 pub mod markdown;
 pub mod menus;
 pub mod navigate;
+pub mod outline;
 pub mod panes;
 pub mod pins;
 pub mod places;
@@ -28,6 +30,7 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod tabs;
+pub mod tasks;
 pub mod theme;
 pub mod toml;
 pub mod toml_edit;

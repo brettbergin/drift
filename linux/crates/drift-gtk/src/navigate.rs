@@ -404,7 +404,7 @@ fn go_to_symbol(window: &Window) {
 
 /// Goes to `line` and `column` of the document in front, remembering
 /// where from.
-fn jump_to(window: &Window, line: u64, column: u64) {
+pub(crate) fn jump_to(window: &Window, line: u64, column: u64) {
     let Some(editor) = window.editor() else {
         return;
     };

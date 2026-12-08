@@ -10,6 +10,7 @@
 
 mod changes;
 mod config;
+mod crumbs;
 mod editor;
 mod engine;
 mod findbar;
@@ -25,6 +26,7 @@ mod log;
 mod lsp;
 mod menus;
 mod navigate;
+mod outline;
 mod palette;
 mod peek;
 mod picker;
@@ -37,6 +39,7 @@ mod settings_rules;
 mod settings_window;
 mod side;
 mod sidebar;
+mod tasks;
 mod window;
 
 use std::cell::RefCell;

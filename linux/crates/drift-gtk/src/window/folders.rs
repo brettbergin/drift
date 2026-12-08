@@ -242,6 +242,22 @@ impl Window {
             self.close_folder();
             return;
         }
+        // A task running in it is asked about first, as on the Mac.
+        let root = sidebar
+            .folders()
+            .get(index)
+            .map(|(_, root, _)| root.clone());
+        if root.is_some_and(|root| self.inner.task_panel.runs_in(&root)) {
+            self.ask_to_stop_tasks(move |this| {
+                if let Some(sidebar) = this.inner.sidebar.borrow().clone()
+                    && index < sidebar.folders().len()
+                {
+                    sidebar.remove(index);
+                }
+                this.folders_changed();
+            });
+            return;
+        }
         sidebar.remove(index);
         self.folders_changed();
     }
@@ -259,7 +275,39 @@ impl Window {
     /// Close Folder: the window lets go of its folders and stays open
     /// with its tabs, unsaved text and all; the tree and the panels in
     /// its place go, and the folders' search, git and flows with them.
+    /// A task running is asked about first, and stopped if it is to go.
     pub fn close_folder(&self) {
+        if self.inner.sidebar.borrow().is_some() && self.inner.task_panel.running().is_some() {
+            self.ask_to_stop_tasks(Self::close_folder_now);
+            return;
+        }
+        self.close_folder_now();
+    }
+
+    /// Asks whether the tasks running in this window are to stop for its
+    /// folder to go (the Mac's `askToStopTasks`); if so they are stopped,
+    /// then `then` runs.
+    pub(super) fn ask_to_stop_tasks(&self, then: impl Fn(&Self) + 'static) {
+        let alert = adw::AlertDialog::new(
+            Some("Stop the tasks running in this window?"),
+            Some("Closing the folder stops them."),
+        );
+        alert.add_response("cancel", "Cancel");
+        alert.add_response("stop", "Stop Tasks");
+        alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
+        alert.set_default_response(Some("cancel"));
+        alert.set_close_response("cancel");
+        let this = self.clone();
+        alert.connect_response(None, move |_, response| {
+            if response == "stop" {
+                this.inner.task_panel.stop();
+                then(&this);
+            }
+        });
+        alert.present(Some(&self.window));
+    }
+
+    fn close_folder_now(&self) {
         let Some(sidebar) = self.inner.sidebar.take() else {
             return;
         };
@@ -267,6 +315,7 @@ impl Window {
             search.close();
         }
         self.inner.changes.replace(None);
+        self.inner.outline.replace(None);
         self.inner.flows.close(&self.engine());
         for page in Page::ALL {
             self.inner.side.remove(page);
