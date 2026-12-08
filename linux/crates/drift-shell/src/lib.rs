@@ -18,6 +18,7 @@ pub mod feature_list;
 pub mod feature_programs;
 pub mod features;
 pub mod flow;
+pub mod flow_console;
 pub mod flow_graph;
 pub mod flow_rules;
 pub mod folds;

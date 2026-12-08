@@ -82,6 +82,16 @@ The Flow menu (docs/keys.md has every command):
   below). Once anything is said of a path the list is in two: the
   new paths first, under New, then the reviewed under Reviewed, each
   saying what was said of it.
+- **Flow Console** opens everything that sets what Flow looks for in
+  the folder as a tab: Overview; Sources & Sinks, every rule by
+  language with a switch, how many paths of the last look it starts
+  or ends, a pack's rule copied into the folder to be changed, and the
+  folder's own changed, taken out, added, and tried on the folder
+  before it is written; Requirements, each as a sentence with how it
+  stands and the paths that break it; Reviews; and Look, the folder's
+  bounds and whether test files are read. Every change is written to
+  `.drift/flow.toml` as text (see "The configuration as one thing"),
+  and a look is made again if one has been.
 - **Write Out as a Report**, **Write Out as SARIF** open what was
   found as a document, to be saved wherever it is wanted.
 

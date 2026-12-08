@@ -10,6 +10,7 @@
 //! nothing here words a path as a finding that data arrives. What is not
 //! drawing is `drift_shell::flow`, `flow_graph`, `arch`, and `history`.
 
+pub(crate) mod console;
 mod graph;
 pub(crate) mod history;
 mod panel;
@@ -164,6 +165,7 @@ pub fn install(window: &Window) {
     });
     add("flow.remove_mark", rules::remove_mark);
     add("flow.catalog", rules::catalog);
+    add("flow.console", Window::open_console);
     add("flow.reaches_here", |window| {
         ask_here(window, What::Reaches)
     });
@@ -410,6 +412,7 @@ fn poll(window: &Window) -> bool {
         state.progress = Some(progress);
     }
     refresh(window, true);
+    console_follows(window);
     if let Some(said) = rules::said_of_change(window) {
         window.say(&said);
     }
@@ -1181,6 +1184,38 @@ pub(crate) fn day(time: i64) -> String {
 
 /// The last check of the window's rules that is done, if one is: for the
 /// Settings window's Architecture Rules page.
+/// What the window's last look that is done found, if it has looked.
+pub(crate) fn last_progress(window: &Window) -> Option<Progress> {
+    window.flows().state.borrow().progress.clone()
+}
+
+/// What a change to the folder's rules from the Flow Console leads to: a
+/// look again if one has been made, and the rules checked again.
+pub(crate) fn config_changed(window: &Window) {
+    rules::rules_changed(window);
+}
+
+/// Checks the folder's architecture rules now, unless a check is under way
+/// or booked: the Flow Console opened on a folder not yet checked.
+pub(crate) fn check_soon(window: &Window) {
+    let flows = window.flows();
+    let idle = {
+        let state = flows.state.borrow();
+        state.check.is_none() && state.check_booked.is_none() && state.checked.is_none()
+    };
+    if idle {
+        book_check(window, Duration::ZERO);
+    }
+}
+
+/// Draws the Flow Console again, if the window has it: a look or a check
+/// is done.
+fn console_follows(window: &Window) {
+    if let Some(console) = window.console() {
+        console.draw();
+    }
+}
+
 pub(crate) fn checked(window: &Window) -> Option<arch::Progress> {
     window.flows().state.borrow().checked.clone()
 }
@@ -1324,6 +1359,7 @@ fn poll_check(window: &Window) -> bool {
         list_broken(window, &progress);
     }
     flows.state.borrow_mut().checked = Some(progress);
+    console_follows(window);
     // The engine has marked what breaks a rule in what is open.
     window.redraw();
     false

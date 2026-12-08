@@ -232,6 +232,8 @@ pub const LINUX_DEFAULTS: &[(&str, Option<&str>)] = &[
     ("go.back", Some("ctrl+opt+-")),
     // ctrl+shift+f (Format Document) is cmd+shift+f (Find in Files).
     ("code.format", Some("ctrl+opt+shift+f")),
+    // cmd+opt+shift+f (Flow Console) is Format Document's here, above.
+    ("flow.console", Some("ctrl+opt+shift+c")),
     // ctrl+shift+g (Show Changes) is cmd+shift+g (Find Previous).
     ("git.changes", Some("ctrl+opt+shift+g")),
     // Open Folder has no key on the Mac. Ctrl+Shift+O is Go to Symbol's

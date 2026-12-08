@@ -36,6 +36,7 @@ mod side_split;
 mod tab_menu;
 mod tree_commands;
 use drift_shell::commands;
+use drift_shell::flow_console;
 use drift_shell::markdown::{self, Placement, Toggle};
 use drift_shell::panes::{Axis, Direction, Node, Pane};
 use drift_shell::pins;
@@ -180,6 +181,10 @@ struct Inner {
     previews: RefCell<HashMap<Doc, Rc<Preview>>>,
     /// Each pane's view of each preview it holds.
     preview_views: RefCell<HashMap<(Pane, Doc), PreviewView>>,
+    /// The Flow Console, while the window has its tab
+    /// (`flow_console::TAB`), and each pane's view of it.
+    console: RefCell<Option<Rc<crate::flow::console::Console>>>,
+    console_views: RefCell<HashMap<Pane, gtk::Widget>>,
     /// The name on each tab, kept up to date as documents change.
     labels: RefCell<HashMap<(Pane, Doc), gtk::Label>>,
     /// Each pane's tab bar, to mark the pane with the keyboard.
@@ -413,6 +418,8 @@ impl Window {
                 spare_views: RefCell::new(HashMap::new()),
                 previews: RefCell::new(HashMap::new()),
                 preview_views: RefCell::new(HashMap::new()),
+                console: RefCell::new(None),
+                console_views: RefCell::new(HashMap::new()),
                 labels: RefCell::new(HashMap::new()),
                 bars: RefCell::new(HashMap::new()),
                 current,
@@ -615,6 +622,9 @@ impl Window {
         for view in inner.preview_views.borrow().values() {
             detach(&view.scroller);
         }
+        for view in inner.console_views.borrow().values() {
+            detach(view);
+        }
         for preview in inner.previews.borrow().values() {
             preview.draw();
         }
@@ -644,6 +654,12 @@ impl Window {
             let tabs = self.inner.tabs.borrow();
             (tabs.focus(), tabs.current())
         };
+        if current.is_some_and(flow_console::is_console) {
+            if let Some(view) = self.inner.console_views.borrow().get(&focus) {
+                view.grab_focus();
+            }
+            return;
+        }
         if let Some(current) = current
             && markdown::is_preview_number(current)
         {
@@ -665,6 +681,10 @@ impl Window {
             .views()
             .into_iter()
             .partition(|(_, tab)| !markdown::is_preview_number(*tab));
+        let (consoles, previews): (Views, Views) = previews
+            .into_iter()
+            .partition(|(_, tab)| flow_console::is_console(*tab));
+        self.reconcile_console(&consoles);
         self.reconcile_previews(&previews);
         // Let go of what no pane holds now.
         let gone: Vec<(Pane, Doc)> = self
@@ -722,6 +742,78 @@ impl Window {
                     view,
                 },
             );
+        }
+    }
+
+    /// Makes a view of the Flow Console for each pane that holds it and
+    /// has none, and lets go of those no pane holds now.
+    fn reconcile_console(&self, wanted: &[(Pane, Doc)]) {
+        let panes: Vec<Pane> = wanted.iter().map(|(pane, _)| *pane).collect();
+        let Some(console) = self.inner.console.borrow().clone() else {
+            return;
+        };
+        let gone: Vec<Pane> = self
+            .inner
+            .console_views
+            .borrow()
+            .keys()
+            .filter(|pane| !panes.contains(pane))
+            .copied()
+            .collect();
+        for pane in gone {
+            if let Some(view) = self.inner.console_views.borrow_mut().remove(&pane) {
+                detach(&view);
+                console.drop_view(&view);
+            }
+        }
+        for pane in panes {
+            if self.inner.console_views.borrow().contains_key(&pane) {
+                continue;
+            }
+            let view = console.view();
+            self.inner.console_views.borrow_mut().insert(pane, view);
+        }
+    }
+
+    /// Opens the Flow Console in the pane with the keyboard, or shows it
+    /// where it is if the window has it already.
+    pub(crate) fn open_console(&self) {
+        let had = self.inner.console.borrow().clone();
+        let console = match had {
+            Some(console) => {
+                let holders = self.inner.tabs.borrow().holders(flow_console::TAB);
+                let pane = holders.first().copied();
+                match pane {
+                    Some(pane) => {
+                        self.inner.tabs.borrow_mut().select(pane, flow_console::TAB);
+                    }
+                    None => self.inner.tabs.borrow_mut().open(flow_console::TAB),
+                }
+                console
+            }
+            None => {
+                let console = crate::flow::console::Console::new(self);
+                self.inner.console.replace(Some(console.clone()));
+                self.inner.tabs.borrow_mut().open(flow_console::TAB);
+                console
+            }
+        };
+        self.render();
+        console.refresh();
+    }
+
+    /// The Flow Console, if the window has its tab.
+    pub(crate) fn console(&self) -> Option<Rc<crate::flow::console::Console>> {
+        self.inner.console.borrow().clone()
+    }
+
+    /// Lets go of the Flow Console, whose last tab closed.
+    fn drop_console(&self) {
+        for (_, view) in self.inner.console_views.borrow_mut().drain() {
+            detach(&view);
+        }
+        if let Some(console) = self.inner.console.borrow_mut().take() {
+            console.close();
         }
     }
 
@@ -967,6 +1059,10 @@ impl Window {
             && let Some(view) = self.inner.preview_views.borrow().get(&(pane, doc))
         {
             column.append(&view.scroller);
+        } else if showing.is_some_and(flow_console::is_console)
+            && let Some(view) = self.inner.console_views.borrow().get(&pane)
+        {
+            column.append(view);
         }
         column.upcast()
     }
@@ -1035,6 +1131,10 @@ impl Window {
             } else {
                 label.remove_css_class("drift-tab-looked");
             }
+            if flow_console::is_console(*tab) {
+                label.set_text(flow_console::TITLE);
+                continue;
+            }
             if let Some(source) = self.source_of(*tab) {
                 let name = self
                     .info(source)
@@ -1071,6 +1171,13 @@ impl Window {
             shown.editor.set_faded(split && *pane != focus);
         }
         let opacity = crate::config::unfocused_pane_opacity();
+        for (pane, view) in self.inner.console_views.borrow().iter() {
+            view.set_opacity(if split && *pane != focus {
+                opacity
+            } else {
+                1.0
+            });
+        }
         for ((pane, _), view) in self.inner.preview_views.borrow().iter() {
             view.scroller.set_opacity(if split && *pane != focus {
                 opacity
@@ -2929,7 +3036,9 @@ impl Window {
         if closed.left_window {
             self.keep_looked_at(doc);
         }
-        if closed.left_window && markdown::is_preview_number(doc) {
+        if closed.left_window && flow_console::is_console(doc) {
+            self.drop_console();
+        } else if closed.left_window && markdown::is_preview_number(doc) {
             self.drop_preview(doc);
         } else if closed.left_window {
             self.drop_doc_views(doc);
@@ -3175,6 +3284,7 @@ impl Window {
         self.inner.shown.borrow_mut().clear();
         self.inner.preview_views.borrow_mut().clear();
         self.inner.previews.borrow_mut().clear();
+        self.drop_console();
         self.announce_all_closed();
         for doc in docs {
             let _ = self.engine().run("doc.close", json!({ "doc": doc }));

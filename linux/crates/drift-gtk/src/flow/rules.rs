@@ -183,7 +183,7 @@ fn write_rules(root: &Path, text: &str) -> std::io::Result<()> {
 
 /// What a change to the rules leads to: a look again, if one has been
 /// made, and the architecture rules checked again.
-fn rules_changed(window: &Window) {
+pub(super) fn rules_changed(window: &Window) {
     if window.flows().state.borrow().progress.is_some() {
         look_again(window);
     }
