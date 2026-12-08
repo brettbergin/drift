@@ -87,8 +87,8 @@ struct ArchRulesWindowTests {
         #expect(controller.archCheck == nil)
     }
 
-    @Test("The Settings window is answered from the window on the folder: what it can name, what a check found, and a check when it writes the rules")
-    func forSettings() throws {
+    @Test("The Flow Console is answered from the window on the folder: how each requirement stands, and a check when it changes them")
+    func forConsole() throws {
         let (controller, folder) = try window()
         var checks = 0
         controller.onArchitectureChecked = { checks += 1 }
@@ -97,44 +97,38 @@ struct ArchRulesWindowTests {
         let root = folder.top.path
         #expect(controller.architectureFound(in: root)?.requirements.map(\.broken) == [1])
         #expect(controller.architectureFound(in: root + "/elsewhere") == nil)
-        let catalog = try #require(controller.flowCatalog(of: root))
-        #expect(controller.flowCatalog(of: root + "/elsewhere") == nil)
-        let choices = ArchRuleEdit.choices(catalog: catalog, text: folder.read(".drift/flow.toml"))
-        #expect(choices.marks == .init(kinds: ["auth"], names: ["Login check"]))
-        #expect(choices.sources.kinds.contains("request") && choices.sinks.kinds.contains("sql"))
 
-        // A Settings window on the folder, asking this window.
-        let config = folder.top.appendingPathComponent("config", isDirectory: true)
-        let settings = SettingsWindowController(context: .init(location: DriftConfigLocation(directory: config), folders: [root]))
-        settings.flowCatalog = { controller.flowCatalog(of: $0) }
-        settings.architectureFound = { controller.architectureFound(in: $0) }
-        settings.onApply = { written in
-            for case let .projectFlow(folder) in written { controller.architectureRulesChanged(in: folder) }
-        }
-        controller.onArchitectureChecked = { settings.architectureChecked() }
-        settings.select(.architecture)
-        let standing = try #require(settings.control("architecture.standing") as? NSTextField)
-        #expect(standing.stringValue == "1 of 1 rule is broken, by 1 path.")
-        #expect((settings.control("architecture.require.0.standing") as? NSTextField)?.stringValue == "1 path breaks it")
+        let console = try #require(controller.openFlowConsole(at: .requirements))
+        #expect(console.section == .requirements)
+        #expect((console.control("requirement.0.sentence") as? NSTextField)?.stringValue == "Paths from request to sql must pass auth")
+        #expect((console.control("requirement.0.broken") as? NSButton)?.title == "1 path break it")
+        #expect(FlowConsole.count(of: .requirements, in: try #require(console.config), broken: 1) == "1 · 1 !")
+        // Its breaking path is listed, and goes to the sink.
+        (console.control("requirement.0.broken") as? NSButton)?.performClick(nil)
+        let path = try #require(console.control("requirement.0.path.0") as? NSButton)
+        #expect(path.title.hasPrefix("store/db.py:2"))
+        path.performClick(nil)
+        #expect(controller.currentTab.path == root + "/store/db.py")
+        #expect((try controller.editorDocument.info()).caret.line == 1)
 
-        // The rule is made one about a sink nothing reaches: on Apply
-        // it is checked, and holds.
-        let to = try #require(settings.control("architecture.require.0.to") as? NSPopUpButton)
-        to.selectItem(at: try #require(to.itemArray.firstIndex { $0.representedObject as? String == "eval" }))
+        // The rule is made one about a sink nothing reaches: it is
+        // written, checked, and holds.
+        controller.select(console)
+        (console.control("requirement.0.edit") as? NSButton)?.performClick(nil)
+        let to = try #require(console.control("requirement.form.to") as? NSPopUpButton)
+        to.selectItem(withTitle: "eval")
         _ = to.sendAction(to.action, to: to.target)
-        #expect(standing.stringValue == "1 of 1 rule is broken, by 1 path. Counted before the changes that wait for Apply.")
-        settings.apply()
+        (console.control("requirement.form.save") as? NSButton)?.performClick(nil)
         #expect(folder.read(".drift/flow.toml") == Self.rules.replacingOccurrences(of: "to = \"sql\"", with: "to = \"eval\""))
         try settle(controller)
         #expect(controller.archFound?.broken == [])
-        #expect((settings.control("architecture.standing") as? NSTextField)?.stringValue == "The 1 rule holds: no path breaks it.")
+        #expect((console.control("requirement.0.standing") as? NSTextField)?.stringValue == "kept")
 
         // With its requirement taken out, the folder requires nothing.
-        (settings.control("architecture.require.0.remove") as? NSButton)?.performClick(nil)
-        settings.apply()
+        (console.control("requirement.0.remove") as? NSButton)?.performClick(nil)
         try settle(controller)
         #expect(controller.architectureFound(in: root) == nil)
-        #expect((settings.control("architecture.standing") as? NSTextField)?.stringValue == "This folder requires nothing yet.")
+        #expect(console.config?.requirements == [])
     }
 
     @Test("Mark as a Check... and Check Architecture Rules are on only with a folder")

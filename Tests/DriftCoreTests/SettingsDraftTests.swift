@@ -12,7 +12,7 @@ struct SettingsCatalogTests {
         #expect(categories.map(\.id) == SettingsCategory.ID.allCases)
         #expect(categories.map(\.title) == [
             "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "Languages", "Extensions", "Updates", "Project",
-            "Architecture Rules",
+            "Flow",
         ])
         #expect(Set(categories.map(\.title)).count == categories.count)
         for category in categories {
