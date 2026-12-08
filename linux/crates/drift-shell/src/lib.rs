@@ -11,6 +11,7 @@ pub mod keys;
 pub mod lsp;
 pub mod panes;
 pub mod places;
+pub mod search;
 pub mod settings;
 pub mod tabs;
 pub mod theme;

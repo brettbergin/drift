@@ -211,6 +211,23 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Still owed: the Flatpak (it needs Flathub, which the cloud threads
   cannot reach), an AppImage, signed Linux releases, and the license
   the metadata names (the repository has none yet).
+- L5: search in files, one folder. Find in Files (Ctrl+Shift+F) shows
+  the search panel where the tree was, with what is selected on one
+  line in its field; Show Files (Ctrl+Shift+E) brings the tree back,
+  and a row of buttons at the foot of the side switches between the
+  two (`drift-gtk` `side.rs`, the Mac's SideSwitcherView; the git
+  panel adds its page there). It searches as you type (`search.start`,
+  polled with `search.poll`), with Match Case, Whole Words, Regular
+  Expression, and files to include and exclude; results come by file,
+  each line cut to show its match. The arrows show each match in the
+  editor, Return or a click opens it there with the keyboard, and
+  Delete leaves a match (or a whole file) out of Replace All, struck
+  out. With text in Replace each row shows what its match becomes;
+  Replace All asks first (`search.replace`), then Undo puts the files
+  back (`search.undo`). The up and down arrows in the field step
+  through what was looked for. The logic is `drift_shell::search`.
+  Still owed: a window of several folders (L2 opens one), the
+  history kept across sessions, and pinning a search.
 - L8: language servers, mostly done. A document is shown to its
   language's server as its editor is made (`lsp.open`; the server is
   the one its pack names, found on `PATH`), and `config.toml`'s
