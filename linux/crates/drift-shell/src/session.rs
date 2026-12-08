@@ -162,6 +162,11 @@ pub struct Window {
     /// How wide its side was, in points; `None` for the usual width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_width: Option<f64>,
+    /// How wide each other page down its side was dragged to, by the
+    /// page's name (`search`, `changes`, `flows`, `outline`, `feature`);
+    /// a page not here is at its usual width (`side_views::usual_width`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub panel_widths: BTreeMap<String, f64>,
     /// What its search panel asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<Search>,
@@ -212,6 +217,7 @@ impl Default for Window {
             side_shown: false,
             tree_open: Vec::new(),
             side_width: None,
+            panel_widths: BTreeMap::new(),
             search: None,
             jumps: None,
         }
@@ -398,6 +404,8 @@ impl Session {
                     .as_ref()
                     .map(|jumps| restorable_jumps(jumps, &is_file))
                     .filter(|jumps| !jumps.places().is_empty());
+                // A feature's panel needs no folder, so these stay.
+                window.panel_widths = crate::side_views::kept_widths(&window.panel_widths);
                 window.side_width = window
                     .side_width
                     .filter(|width| width.is_finite())
@@ -618,6 +626,10 @@ mod tests {
         second.folder = Some("/proj".to_owned());
         second.tree_open = vec!["src".to_owned(), "../up".to_owned(), "nope".to_owned()];
         second.side_width = Some(10.0);
+        second.panel_widths = BTreeMap::from([
+            ("search".to_owned(), 9000.0),
+            ("flows".to_owned(), f64::INFINITY),
+        ]);
         let mut drafts = window(&[]);
         drafts.tabs = vec![
             Tab::Draft("kept.txt".to_owned()),
@@ -652,6 +664,10 @@ mod tests {
         assert_eq!(second.folder.as_deref(), Some("/proj"));
         assert_eq!(second.tree_open, vec!["src".to_owned()]);
         assert_eq!(second.side_width, Some(SIDE_WIDTHS.0));
+        assert_eq!(
+            second.panel_widths,
+            BTreeMap::from([("search".to_owned(), 600.0)])
+        );
         assert_eq!(back.windows[2].tabs, vec![Tab::Draft("kept.txt".into())]);
     }
 

@@ -363,6 +363,46 @@ impl<T: Copy + Eq> WindowTabs<T> {
         Some(new)
     }
 
+    /// The window's first pane, its own; the others are its split
+    /// screen (the Mac's `firstPane`).
+    pub fn first_pane(&self) -> Pane {
+        self.layout.panes().first().copied().unwrap_or(0)
+    }
+
+    /// Add to Split Screen: moves `tab` out of the first pane into the
+    /// pane on its right, made for it if there is none, where it shows
+    /// with the keyboard. False, and nothing done, if `from` is not the
+    /// first pane, does not hold the tab, or the tab is all it holds.
+    pub fn add_to_split_screen(&mut self, tab: T, from: Pane) -> bool {
+        let first = self.first_pane();
+        let held = self.tabs(from);
+        if from != first || !held.contains(&tab) || held.len() < 2 {
+            return false;
+        }
+        match self.layout.neighbor(first, Direction::Right) {
+            Some(right) => {
+                let gap = self.tabs(right).len();
+                self.move_tab(tab, from, right, gap)
+            }
+            None => self
+                .split_move(tab, from, first, Direction::Right)
+                .is_some(),
+        }
+    }
+
+    /// Exit Split Screen: moves `tab` from `from`, a pane of the split
+    /// screen, back to the end of the first pane's row, where it shows
+    /// with the keyboard. A pane left with no tab closes. False, and
+    /// nothing done, if `from` is the first pane or does not hold it.
+    pub fn exit_split_screen(&mut self, tab: T, from: Pane) -> bool {
+        let first = self.first_pane();
+        if from == first {
+            return false;
+        }
+        let gap = self.tabs(first).len();
+        self.move_tab(tab, from, first, gap)
+    }
+
     /// Takes `tab` out of every pane, as when it goes to another window.
     /// What the last of those panes did (`close_tab`).
     pub fn take(&mut self, tab: T) -> Closed {
@@ -513,6 +553,42 @@ impl<T: Copy + Eq> WindowTabs<T> {
 mod tests {
     use super::*;
     use Direction::*;
+
+    #[test]
+    fn add_to_split_screen_makes_the_pane_on_the_right() {
+        let mut window = WindowTabs::new(1);
+        window.open(2);
+        window.open(3);
+        assert!(window.add_to_split_screen(3, 0));
+        let panes = window.layout().panes();
+        assert_eq!(panes.len(), 2);
+        let right = panes[1];
+        assert_eq!(window.tabs(0), vec![1, 2]);
+        assert_eq!(window.tabs(right), vec![3]);
+        assert_eq!(window.focus(), right);
+        // A second goes into the same pane.
+        assert!(window.add_to_split_screen(2, 0));
+        assert_eq!(window.layout().panes().len(), 2);
+        assert_eq!(window.tabs(right), vec![3, 2], "at the end of its row");
+        assert_eq!(window.showing(right), Some(2));
+        // The first pane's last tab stays.
+        assert!(!window.add_to_split_screen(1, 0));
+        // A tab in the split screen is not added again.
+        assert!(!window.add_to_split_screen(3, right));
+    }
+
+    #[test]
+    fn exit_split_screen_goes_back_and_an_empty_pane_closes() {
+        let mut window = WindowTabs::new(1);
+        window.open(2);
+        assert!(window.add_to_split_screen(2, 0));
+        let right = window.layout().panes()[1];
+        assert!(!window.exit_split_screen(1, 0));
+        assert!(window.exit_split_screen(2, right));
+        assert_eq!(window.layout().panes(), vec![0]);
+        assert_eq!(window.tabs(0), vec![1, 2]);
+        assert_eq!(window.current(), Some(2));
+    }
 
     #[test]
     fn opening_adds_after_the_tab_showing_and_shows_it() {

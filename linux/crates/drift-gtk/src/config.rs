@@ -328,6 +328,7 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
             border-top: 2px solid transparent; color: {subtext}; }}
          box.drift-tab-showing {{ background-color: {raised}; color: {foreground}; }}
          box.drift-tabbar-focused box.drift-tab-showing {{ border-top-color: {focus}; }}
+         label.drift-tab-looked {{ font-style: italic; }}
          button.drift-tab-name {{ padding: 2px 6px; min-height: 0; font-size: 0.9em; color: inherit; }}
          button.drift-tab-close {{ min-width: 18px; min-height: 18px; padding: 0; opacity: 0.6; }}
          button.drift-tab-close:hover {{ opacity: 1; }}

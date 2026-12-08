@@ -38,6 +38,8 @@ pub mod recent;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod side_views;
+pub mod tab_titles;
 pub mod tabs;
 pub mod tasks;
 pub mod theme;

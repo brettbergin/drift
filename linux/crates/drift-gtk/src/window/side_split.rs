@@ -1,22 +1,32 @@
 //! The side and the panes beside it, with a divider between them that
-//! drags. Its width is the window's to keep (`Window::sidebar_width`),
-//! and the session's: the side shows again at the width it had, a new
-//! window starts at the width the last one was dragged to, and a window
-//! brought back at the width it had when drift quit.
+//! drags. Each page down the side (the tree, search, changes, flows, the
+//! outline, a feature's panel) has a width of its own, as on the Mac
+//! (`panelWidths`): it shows at the width it was last dragged to, else at
+//! its usual one (`drift_shell::side_views::usual_width`). The widths are
+//! the window's to keep, and the session's: a new window starts at the
+//! widths the last one was dragged to, and a window brought back at the
+//! widths it had when drift quit.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 
-/// How wide the side is until it is dragged, in pixels.
-const DEFAULT_WIDTH: i32 = 260;
+use drift_shell::side_views;
+
 /// The narrowest it is laid out.
 const MIN_WIDTH: i32 = 160;
 
 thread_local! {
-    /// The width a side was last dragged to, for the next window.
-    static LAST_WIDTH: Cell<i32> = const { Cell::new(DEFAULT_WIDTH) };
+    /// The width each page was last dragged to, for the next window.
+    static LAST_WIDTHS: RefCell<HashMap<String, i32>> = RefCell::new(HashMap::new());
+}
+
+/// How wide `page` is before it is dragged, in whole pixels.
+#[allow(clippy::cast_possible_truncation, reason = "a few hundred pixels")]
+fn usual(page: &str) -> i32 {
+    side_views::usual_width(page) as i32
 }
 
 /// The side and the panes. Cheap to clone.
@@ -24,7 +34,12 @@ thread_local! {
 pub struct SideSplit {
     paned: gtk::Paned,
     side: gtk::Widget,
-    width: Rc<Cell<i32>>,
+    /// The page down the side, by its name.
+    page: Rc<RefCell<String>>,
+    /// The width each page was dragged to.
+    widths: Rc<RefCell<HashMap<String, i32>>>,
+    /// The side is being laid out at a page's width, not dragged.
+    placing: Rc<Cell<bool>>,
 }
 
 impl SideSplit {
@@ -39,24 +54,85 @@ impl SideSplit {
         side.set_visible(false);
         paned.set_start_child(Some(side));
         paned.set_end_child(Some(content));
-        let width = Rc::new(Cell::new(LAST_WIDTH.with(Cell::get)));
-        paned.set_position(width.get());
+        let widths = LAST_WIDTHS.with(|last| last.borrow().clone());
         let split = Self {
             paned,
             side: side.clone().upcast(),
-            width,
+            page: Rc::new(RefCell::new("files".to_owned())),
+            widths: Rc::new(RefCell::new(widths)),
+            placing: Rc::new(Cell::new(false)),
         };
+        split.paned.set_position(split.width());
         let kept = split.clone();
         split.paned.connect_position_notify(move |paned| {
             let position = paned.position();
-            if kept.side.is_visible() && position >= MIN_WIDTH && position != kept.width.get() {
-                kept.width.set(position);
-                LAST_WIDTH.with(|last| last.set(position));
-                // Kept with the session once the dragging settles.
-                crate::session::book();
+            if kept.placing.get()
+                || !kept.side.is_visible()
+                || position < MIN_WIDTH
+                || position == kept.width()
+            {
+                return;
             }
+            let page = kept.page.borrow().clone();
+            kept.widths.borrow_mut().insert(page.clone(), position);
+            LAST_WIDTHS.with(|last| last.borrow_mut().insert(page, position));
+            // Kept with the session once the dragging settles.
+            crate::session::book();
         });
         split
+    }
+
+    /// Lays the side out at `width`, which is no drag.
+    fn place(&self, width: i32) {
+        self.placing.set(true);
+        self.paned.set_position(width);
+        self.placing.set(false);
+    }
+
+    /// The page down the side is `page` now (`Page::name`): the side
+    /// takes its width.
+    pub fn set_page(&self, page: &str) {
+        if *self.page.borrow() == page {
+            return;
+        }
+        self.page.replace(page.to_owned());
+        if self.side.is_visible() {
+            self.place(self.width());
+        }
+    }
+
+    /// How wide `page` shows, in pixels.
+    pub fn width_of(&self, page: &str) -> i32 {
+        self.widths
+            .borrow()
+            .get(page)
+            .copied()
+            .unwrap_or_else(|| usual(page))
+    }
+
+    /// Sets how wide `page` shows, in pixels (no narrower than it can be
+    /// laid out).
+    pub fn set_width_of(&self, page: &str, width: i32) {
+        let width = width.max(MIN_WIDTH);
+        if width == usual(page) {
+            self.widths.borrow_mut().remove(page);
+        } else {
+            self.widths.borrow_mut().insert(page.to_owned(), width);
+        }
+        if *self.page.borrow() == page && self.side.is_visible() {
+            self.place(width);
+        }
+    }
+
+    /// The widths pages were dragged to, by their names, in points: each
+    /// one not at its usual width.
+    pub fn dragged(&self) -> BTreeMap<String, f64> {
+        self.widths
+            .borrow()
+            .iter()
+            .filter(|(page, width)| **width != usual(page))
+            .map(|(page, width)| (page.clone(), f64::from(*width)))
+            .collect()
     }
 
     /// What the window shows.
@@ -69,10 +145,10 @@ impl SideSplit {
         if show == self.side.is_visible() {
             return;
         }
-        let width = self.width.get();
+        let width = self.width();
         self.side.set_visible(show);
         if show {
-            self.paned.set_position(width);
+            self.place(width);
         }
     }
 
@@ -86,17 +162,10 @@ impl SideSplit {
         self.side.connect_visible_notify(move |_| changed());
     }
 
-    /// The side's width in pixels, whether it is showing or not.
+    /// The width of the page down the side, in pixels, whether it is
+    /// showing or not.
     pub fn width(&self) -> i32 {
-        self.width.get()
-    }
-
-    /// Sets the side's width in pixels; it shows at it from now on.
-    pub fn set_width(&self, width: i32) {
-        let width = width.max(MIN_WIDTH);
-        self.width.set(width);
-        if self.side.is_visible() {
-            self.paned.set_position(width);
-        }
+        let page = self.page.borrow().clone();
+        self.width_of(&page)
     }
 }

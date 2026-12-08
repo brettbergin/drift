@@ -133,6 +133,43 @@ pub fn main_menu(catalog: &[Command], offered: impl Fn(&str) -> bool) -> Vec<Men
     menus
 }
 
+/// What an item of the Features menu does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeatureItem {
+    /// Runs a feature's command, by its id.
+    Run(String),
+    /// Shows a feature's panel down the side, by its id.
+    Show(String),
+}
+
+/// The Features menu, as the Mac's `FeaturesMenu`: each command a feature
+/// added (by its id and title), then each panel's Show <title>, in groups
+/// of (title, item). Empty, and so no menu, while features added nothing.
+#[must_use]
+pub fn features_menu(
+    commands: &[(String, String)],
+    panels: &[(String, String)],
+) -> Vec<Vec<(String, FeatureItem)>> {
+    let mut groups = Vec::new();
+    if !commands.is_empty() {
+        groups.push(
+            commands
+                .iter()
+                .map(|(id, title)| (title.clone(), FeatureItem::Run(id.clone())))
+                .collect(),
+        );
+    }
+    if !panels.is_empty() {
+        groups.push(
+            panels
+                .iter()
+                .map(|(id, title)| (format!("Show {title}"), FeatureItem::Show(id.clone())))
+                .collect(),
+        );
+    }
+    groups
+}
+
 /// What is at the place right-clicked, once the caret is there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Here {
@@ -455,5 +492,26 @@ mod tests {
         // A caret selects nothing.
         assert!(!in_selection(&cursors, 5, 1));
         assert!(!in_selection(&json!({}), 0, 0));
+    }
+
+    #[test]
+    fn the_features_menu_has_commands_then_panels() {
+        let commands = vec![("todo.add".to_owned(), "Add a To-Do".to_owned())];
+        let panels = vec![("todo.list".to_owned(), "To-Dos".to_owned())];
+        assert_eq!(
+            features_menu(&commands, &panels),
+            vec![
+                vec![(
+                    "Add a To-Do".to_owned(),
+                    FeatureItem::Run("todo.add".to_owned())
+                )],
+                vec![(
+                    "Show To-Dos".to_owned(),
+                    FeatureItem::Show("todo.list".to_owned())
+                )],
+            ]
+        );
+        assert!(features_menu(&[], &[]).is_empty());
+        assert_eq!(features_menu(&[], &panels).len(), 1);
     }
 }
