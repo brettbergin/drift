@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::navigate::{JUMP_LIMIT, JumpList};
 use crate::panes::{Node, Pane, PaneLayout};
 use crate::pins::Pin;
 
@@ -144,6 +145,30 @@ pub struct Window {
     /// What its search panel asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<Search>,
+    /// Its jump list (Go Back / Go Forward).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jumps: Option<JumpList>,
+}
+
+/// `jumps` with only its places in files that are still there: a
+/// document with no file does not outlive the session. Where the list
+/// was stays on the place it was at, or the next one kept.
+fn restorable_jumps(jumps: &JumpList, is_file: &impl Fn(&Path) -> bool) -> JumpList {
+    let mut at = 0;
+    let mut places = Vec::new();
+    for (index, place) in jumps.places().iter().enumerate() {
+        let kept = place
+            .path
+            .as_deref()
+            .is_some_and(|path| path.starts_with('/') && is_file(Path::new(path)));
+        if kept {
+            if index < jumps.at() {
+                at += 1;
+            }
+            places.push(place.clone());
+        }
+    }
+    JumpList::restored(places, at, JUMP_LIMIT)
 }
 
 fn one_pane() -> Node {
@@ -167,6 +192,7 @@ impl Default for Window {
             tree_open: Vec::new(),
             side_width: None,
             search: None,
+            jumps: None,
         }
     }
 }
@@ -352,6 +378,11 @@ impl Session {
                         is_inside_folder(path) && is_folder(&Path::new(folder).join(path))
                     });
                 }
+                window.jumps = window
+                    .jumps
+                    .as_ref()
+                    .map(|jumps| restorable_jumps(jumps, &is_file))
+                    .filter(|jumps| !jumps.places().is_empty());
                 window.side_width = window
                     .side_width
                     .filter(|width| width.is_finite())
@@ -544,6 +575,49 @@ mod tests {
         assert_eq!(second.tree_open, vec!["src".to_owned()]);
         assert_eq!(second.side_width, Some(SIDE_WIDTHS.0));
         assert_eq!(back.windows[2].tabs, vec![Tab::Draft("kept.txt".into())]);
+    }
+
+    #[test]
+    fn jumps_keep_only_files_that_are_there() {
+        use crate::navigate::JumpPlace;
+        let place = |path: Option<&str>, line| JumpPlace {
+            path: path.map(str::to_owned),
+            doc: 1,
+            line,
+            column: 0,
+            mark: Some(9),
+        };
+        let mut kept = window(&["/a"]);
+        kept.jumps = Some(JumpList::restored(
+            vec![
+                place(Some("/a"), 1),
+                place(None, 2),
+                place(Some("/gone"), 3),
+                place(Some("/a"), 4),
+            ],
+            2,
+            JUMP_LIMIT,
+        ));
+        let mut emptied = window(&["/b"]);
+        emptied.jumps = Some(JumpList::restored(vec![place(None, 1)], 0, JUMP_LIMIT));
+        let session = Session {
+            windows: vec![kept, emptied],
+            ..Session::default()
+        };
+        let text = serde_json::to_string(&session).unwrap();
+        let read: Session = serde_json::from_str(&text).unwrap();
+        let back = read.restorable(
+            |path| path == Path::new("/a") || path == Path::new("/b"),
+            |_| false,
+            |_| false,
+        );
+        let jumps = back.windows[0].jumps.as_ref().unwrap();
+        let lines: Vec<u64> = jumps.places().iter().map(|place| place.line).collect();
+        assert_eq!(lines, vec![1, 4]);
+        // It was at the place in /gone: now at the next one kept.
+        assert_eq!(jumps.at(), 1);
+        assert!(jumps.places().iter().all(|place| place.mark.is_none()));
+        assert_eq!(back.windows[1].jumps, None);
     }
 
     #[test]
