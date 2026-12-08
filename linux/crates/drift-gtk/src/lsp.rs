@@ -176,25 +176,43 @@ fn triggers(doc: u64) -> Option<Triggers> {
 
 /// Runs the `lsp.*` question `name` with `args`, and calls `answered`
 /// with its `result` (or what went wrong) once the server has answered.
-fn ask(
+/// The request's number, if it was asked (`call_off` takes it).
+pub(crate) fn ask(
     engine: &Shared,
     name: &str,
     args: Value,
     answered: impl FnOnce(Result<Value, String>) + 'static,
-) {
+) -> Option<u64> {
     let request = match engine.run(name, args) {
         Ok(started) => started.get("request").and_then(Value::as_u64),
         Err(failure) => {
             answered(Err(failure.message));
-            return;
+            return None;
         }
     };
     let Some(request) = request else {
         answered(Err("the server was not asked".to_owned()));
-        return;
+        return None;
     };
     with(|servers| servers.answers.insert(request, Box::new(answered)));
     poll_soon(engine);
+    Some(request)
+}
+
+/// Calls a request off: its answer, if one comes, is for nobody.
+pub(crate) fn call_off(engine: &Shared, request: u64) {
+    with(|servers| servers.answers.remove(&request));
+    let _ = engine.run("lsp.cancel", json!({ "request": request }));
+}
+
+/// Whether a language server has been shown `doc` and is running.
+pub(crate) fn serves(doc: u64) -> bool {
+    with(|servers| {
+        servers
+            .serving
+            .get(&doc)
+            .is_some_and(|server| servers.live.contains_key(server))
+    })
 }
 
 fn poll_soon(engine: &Shared) {
@@ -374,7 +392,7 @@ fn style(editor: &EditorView) {
 
 /// An editor's popovers: what a server says, the completion list, and
 /// the signature of the call being typed.
-struct Ui {
+pub(crate) struct Ui {
     editor: glib::WeakRef<EditorView>,
     note: gtk::Popover,
     note_label: gtk::Label,
@@ -434,6 +452,8 @@ fn text_label() -> gtk::Label {
 /// server, and puts up what servers say as the pointer rests, keys are
 /// typed, and the caret moves.
 pub fn attach(editor: &EditorView) {
+    crate::navigate::attach(editor);
+    crate::peek::attach(editor);
     style(editor);
     let engine = editor.engine();
     if with(|servers| servers.engine.is_none()) {
@@ -606,7 +626,7 @@ impl Ui {
         self.listing.replace(None);
     }
 
-    fn close_all(&self) {
+    pub(crate) fn close_all(&self) {
         self.complete.popdown();
         self.note.popdown();
         self.signature.popdown();
@@ -625,7 +645,7 @@ impl Ui {
     }
 
     /// Puts `markup` up by the caret.
-    fn say_at_caret(&self, editor: &EditorView, markup: &str) {
+    pub(crate) fn say_at_caret(&self, editor: &EditorView, markup: &str) {
         self.pointed.set(None);
         self.say(&editor.caret_rect(), markup);
     }
@@ -1081,7 +1101,7 @@ fn accept(ui: &Rc<Ui>) {
 // MARK: Commands
 
 /// The file `doc` is, if it has one.
-fn path_of(engine: &Shared, doc: u64) -> Option<String> {
+pub(crate) fn path_of(engine: &Shared, doc: u64) -> Option<String> {
     engine
         .run("doc.info", json!({ "doc": doc }))
         .ok()?
@@ -1153,7 +1173,7 @@ fn apply_now(edit: &Value, confirmed: bool) {
 }
 
 /// The editor of the pane with the keyboard, and its popovers.
-fn focused(window: &Window) -> Option<(EditorView, Rc<Ui>)> {
+pub(crate) fn focused(window: &Window) -> Option<(EditorView, Rc<Ui>)> {
     let editor = window.editor()?;
     let ui = with(|servers| servers.editors.get(&editor.view()).cloned())?;
     Some((editor, ui))
@@ -1161,28 +1181,29 @@ fn focused(window: &Window) -> Option<(EditorView, Rc<Ui>)> {
 
 /// Puts the caret at `line` and `column` of the file at `path`, opening
 /// it as a tab of `window` if it is not the one being looked at.
-fn go_to(window: &Window, path: &str, line: u64, column: u64) {
-    let engine = window.engine();
-    let here = window
-        .editor()
-        .filter(|editor| path_of(&engine, editor.doc()).as_deref() == Some(path));
-    if here.is_none() {
-        window.open_file(Path::new(path));
-    }
-    if let Some(editor) = window.editor() {
-        let _ = editor.command("cursor.set", json!({ "line": line, "column": column }));
-        editor.grab_focus();
-    }
+pub(crate) fn go_to(window: &Window, path: &str, line: u64, column: u64) {
+    // A jump: Back returns from it.
+    window.go_to(Path::new(path), line, column, true);
 }
 
 /// A list over `window` that narrows as you type; `choose` takes the
 /// index of the row chosen in `rows`.
-fn pick(
+pub(crate) fn pick(
     window: &Window,
     placeholder: &'static str,
     rows: Vec<Item>,
     choose: impl Fn(usize) + 'static,
 ) {
+    picker::present(&window.window, ranked(placeholder, rows, choose));
+}
+
+/// A picker's source over `rows`, narrowed and ranked as you type;
+/// `choose` takes the index of the row chosen in `rows`.
+pub(crate) fn ranked(
+    placeholder: &'static str,
+    rows: Vec<Item>,
+    choose: impl Fn(usize) + 'static,
+) -> Source {
     let rows = Rc::new(rows);
     let shown = Rc::new(RefCell::new(Vec::<usize>::new()));
     let all = Rc::clone(&rows);
@@ -1219,21 +1240,18 @@ fn pick(
             pending: false,
         }
     };
-    picker::present(
-        &window.window,
-        Source {
-            placeholder,
-            search: Box::new(search),
-            choose: Box::new(move |row| {
-                if let Some(index) = shown.borrow().get(row) {
-                    choose(*index);
-                }
-            }),
-        },
-    );
+    Source {
+        placeholder,
+        search: Box::new(search),
+        choose: Box::new(move |row| {
+            if let Some(index) = shown.borrow().get(row) {
+                choose(*index);
+            }
+        }),
+    }
 }
 
-fn location_rows(window: &Window, places: &[Location]) -> Vec<Item> {
+pub(crate) fn location_rows(window: &Window, places: &[Location]) -> Vec<Item> {
     let folder = window.folder();
     places
         .iter()
@@ -1277,7 +1295,7 @@ fn go_to_any(window: &Window, ui: &Rc<Ui>, places: Vec<Location>, none: &str) {
 
 /// Asks the server of the focused editor `name` at the caret, and puts
 /// what went wrong up by the caret.
-fn ask_here(
+pub(crate) fn ask_here(
     window: &Window,
     name: &str,
     mut args: Value,
@@ -1305,27 +1323,6 @@ fn definition(window: &Window, name: &'static str, none: &'static str) {
     ask_here(window, name, json!({}), move |window, _, ui, result| {
         go_to_any(window, ui, said::locations(&result), none);
     });
-}
-
-fn references(window: &Window) {
-    ask_here(
-        window,
-        "lsp.references",
-        json!({ "include_declaration": true }),
-        |window, editor, ui, result| {
-            let places = said::locations(&result);
-            if places.is_empty() {
-                ui.say_at_caret(editor, "No references found");
-                return;
-            }
-            let rows = location_rows(window, &places);
-            let this = window.clone();
-            pick(window, "References", rows, move |index| {
-                let place = &places[index];
-                go_to(&this, &place.path, place.span.line, place.span.column);
-            });
-        },
-    );
 }
 
 /// The name at the caret, for the rename field.
@@ -1687,10 +1684,6 @@ pub fn add_actions(window: &Window) {
         }),
     );
     add(
-        "go.definition",
-        Box::new(|window| definition(window, "lsp.definition", "No definition found")),
-    );
-    add(
         "go.implementation",
         Box::new(|window| definition(window, "lsp.implementation", "No implementation found")),
     );
@@ -1698,7 +1691,6 @@ pub fn add_actions(window: &Window) {
         "go.type_definition",
         Box::new(|window| definition(window, "lsp.type_definition", "No type definition found")),
     );
-    add("go.references", Box::new(references));
     add("code.rename", Box::new(rename));
     add("code.quick_fix", Box::new(quick_fix));
     add("code.format", Box::new(format));

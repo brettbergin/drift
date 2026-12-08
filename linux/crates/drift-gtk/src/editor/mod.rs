@@ -115,6 +115,34 @@ impl EditorView {
         Some(viewport.text(first).to_owned())
     }
 
+    /// Shows the name on `line` from `start` to `end` (UTF-16 columns)
+    /// as a link, or none.
+    pub fn set_link(&self, link: Option<(u64, u64, u64)>) {
+        if self.imp().link.replace(link) != link {
+            self.queue_draw();
+        }
+    }
+
+    /// The name shown as a link, if one is.
+    pub fn imp_link(&self) -> Option<(u64, u64, u64)> {
+        self.imp().link.get()
+    }
+
+    /// Lays `peek`, `tall` pixels high, over the lines under the caret's
+    /// line, in place of any other; `None` takes it away. The editor
+    /// becomes its parent.
+    pub fn set_peek(&self, peek: Option<(&gtk::Widget, i32)>) {
+        if let Some((old, _)) = self.imp().peek.take() {
+            old.unparent();
+        }
+        if let Some((peek, tall)) = peek {
+            peek.set_parent(self);
+            self.imp().peek.replace(Some((peek.clone(), tall)));
+        }
+        self.queue_allocate();
+        self.queue_draw();
+    }
+
     /// The document's number in the engine.
     pub fn doc(&self) -> u64 {
         self.with_state(|state| state.doc)

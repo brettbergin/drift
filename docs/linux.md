@@ -200,8 +200,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   - The finder looks through the window's folder; until windows have
     folders (L2) that is the git repository the file is in, or its
     folder. A file it opens is a tab of the window (L3).
-  - Still owed in L4: a menu per area in the header bar, the jump
-    list, breadcrumbs, the outline.
+  - Still owed in L4: a menu per area in the header bar,
+    breadcrumbs, the outline. (The jump list is L8's.)
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
   tabs of the window in front (a blank tab gives its place up, and a
   file open already has its tab shown). Split Right (Ctrl+D) and Split
@@ -264,10 +264,29 @@ Each is usable on its own; screenshots go in the PR that lands it.
   open), Quick Fix (Ctrl+.), Format Document, Next and Previous Problem
   (F8, Shift+F8), Show Problems (Ctrl+Shift+M), Show Language Servers
   and Restart Language Servers are commands; the status line counts the
-  file's errors and warnings. Still owed: Peek Definition, Show Callers
-  (call hierarchy), the fallback to the folder's index of names when no
-  server answers, Ctrl+click to a definition, the jump list (Back), and
-  references in a search panel (L5) in place of a list.
+  file's errors and warnings.
+  Getting around by name (`drift-gtk/src/navigate.rs`, logic in
+  `drift-shell::navigate`, tested there): Go to Definition asks the
+  server and gives it 0.6 s, then goes by the folder's index of names
+  (`symbols.definitions`; one definition is gone to, so is the one in
+  the file being read, several are a list; while the folder is still
+  being read it waits for it). Ctrl+click on a name does the same, and
+  while Ctrl is held the name under the pointer is underlined in the
+  link color with a hand pointer. Peek Definition (`peek.rs`) lays a
+  few lines of the definition, in a read-only editor of its own, under
+  the caret's line: Return goes there, Escape or leaving the line puts
+  it away. Find References lists into the search panel: the server's
+  places, or with no server every place the name is written, whole and
+  as it is. Show Callers (Ctrl+Alt+H) and Show Callees ask the server's
+  call hierarchy. Go to Line (Ctrl+I), Go to Symbol, Go to Symbol in
+  Folder (filling while the folder is read; `:12` in either goes to a
+  line) and Go to Matching Bracket are commands. Back (Ctrl+Alt+-) and
+  Forward go through the window's jump list (the Mac's JumpList: places
+  kept on their text with `mark.set`); a definition, a symbol, a line,
+  a search result opened, a Flow step and a blame line each record a
+  jump (`navigate::record`). `navigate::jumps` and `set_jumps` are for
+  the session to keep. Still owed: the right-click menu's group (the
+  parity thread's).
 - L6, git: mostly done. A window on a folder has two sidebar pages,
   Files and Changes, with a switcher over them (another panel adds a
   page to the same `ViewStack`). Show Changes (Ctrl+Alt+Shift+G) shows

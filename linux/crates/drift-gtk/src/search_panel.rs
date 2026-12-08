@@ -74,6 +74,9 @@ struct Inner {
     last_replace: Cell<Option<u64>>,
     /// Set while the panel fills its own fields, so that is no search.
     filling: Cell<bool>,
+    /// Text the panel put in its field itself, whose search (which the
+    /// field asks for a moment later) is already done or not wanted.
+    quiet: RefCell<Option<String>>,
     /// What the last replace or undo did, said before the summary until
     /// the next search is typed.
     note: RefCell<Option<String>>,
@@ -191,6 +194,7 @@ impl SearchPanel {
                 history: RefCell::new(History::default()),
                 last_replace: Cell::new(None),
                 filling: Cell::new(false),
+                quiet: RefCell::new(None),
                 note: RefCell::new(None),
                 open: RefCell::new(None),
                 written: RefCell::new(None),
@@ -226,6 +230,88 @@ impl SearchPanel {
         self.inner.field.select_region(0, -1);
     }
 
+    /// Find References with no server: looks through the folder for
+    /// `name`, whole and as it is written, with the keyboard in the list
+    /// once there is something in it.
+    pub fn search_word(&self, name: &str) {
+        let inner = &self.inner;
+        inner.filling.set(true);
+        inner.quiet.replace(Some(name.to_owned()));
+        inner.field.set_text(name);
+        inner.case.set_active(true);
+        inner.word.set_active(true);
+        inner.regex.set_active(false);
+        inner.filling.set(false);
+        self.start();
+        self.focus_list_soon();
+    }
+
+    /// Find References while a server is asked: the panel on the name,
+    /// saying who is being asked, until `show_places` has the answer.
+    pub fn show_asking(&self, name: &str, server: &str) {
+        let inner = &self.inner;
+        self.cancel();
+        inner.generation.set(inner.generation.get() + 1);
+        inner.filling.set(true);
+        inner.quiet.replace(Some(name.to_owned()));
+        inner.field.set_text(name);
+        inner.case.set_active(true);
+        inner.word.set_active(true);
+        inner.regex.set_active(false);
+        inner.filling.set(false);
+        inner.results.replace(Results::default());
+        inner.left_out.replace(LeftOut::default());
+        inner.store.remove_all();
+        inner.replace_all.set_sensitive(false);
+        inner.summary.set_text(&format!("Asking {server}..."));
+    }
+
+    /// Find References, as a server answered: every place it says `name`
+    /// is used, by file, each with its line, and the keyboard in the list.
+    /// Replace All is for searches, and stays off.
+    pub fn show_places(&self, server: &str, places: &[drift_shell::lsp::Location]) {
+        let inner = &self.inner;
+        let answer = drift_shell::search::places_answer(places, &inner.root, |path| {
+            std::fs::read_to_string(path).ok()
+        });
+        let mut results = Results::default();
+        results.take(&answer);
+        let rows: Vec<glib::BoxedAnyObject> = results
+            .rows()
+            .into_iter()
+            .map(glib::BoxedAnyObject::new)
+            .collect();
+        let summary = format!("{}, as {server} says", results.summary());
+        inner.results.replace(results);
+        inner.store.remove_all();
+        inner.store.extend_from_slice(&rows);
+        inner.summary.set_text(&summary);
+        inner.replace_all.set_sensitive(false);
+        self.focus_list_soon();
+    }
+
+    /// Puts the keyboard on the first match once the list has one.
+    fn focus_list_soon(&self) {
+        let generation = self.inner.generation.get();
+        let weak = Rc::downgrade(&self.inner);
+        let mut tries = 0;
+        glib::timeout_add_local(POLL, move || {
+            tries += 1;
+            let Some(inner) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if inner.generation.get() != generation || tries > 100 {
+                return glib::ControlFlow::Break;
+            }
+            if inner.store.n_items() < 2 {
+                return glib::ControlFlow::Continue;
+            }
+            // The first match: the row under the first file's.
+            Self { inner }.select(1);
+            glib::ControlFlow::Break
+        });
+    }
+
     /// Calls off whatever search is running.
     pub fn close(&self) {
         self.cancel();
@@ -243,7 +329,16 @@ impl SearchPanel {
             }
         };
         let again = restart.clone();
-        inner.field.connect_search_changed(move |_| again());
+        let weak = Rc::downgrade(inner);
+        inner.field.connect_search_changed(move |field| {
+            let quiet = weak
+                .upgrade()
+                .and_then(|inner| inner.quiet.take())
+                .is_some_and(|quiet| quiet == field.text());
+            if !quiet {
+                again();
+            }
+        });
         for button in [&inner.case, &inner.word, &inner.regex] {
             let again = restart.clone();
             button.connect_toggled(move |_| again());
