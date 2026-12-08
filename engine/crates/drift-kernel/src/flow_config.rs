@@ -19,7 +19,8 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
-use drift_flow::{Bounds, Catalogs, Edit, Look, Project, Rule};
+use drift_flow::{As, Bounds, Catalogs, Edit, Kept, Look, Project, Readers, Rule, RuleEntry};
+use drift_syntax::Languages;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -147,9 +148,20 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     let reviews = match reviews_of(&root) {
         Ok(reviews) => {
             let (fine, fix) = reviews.counts();
-            json!({"fine": fine, "fix": fix, "problem": null})
+            let paths: Vec<Value> = reviews
+                .iter()
+                .map(|(fingerprint, review, title)| {
+                    json!({
+                        "fingerprint": fingerprint,
+                        "title": title,
+                        "verdict": review.verdict,
+                        "note": review.note,
+                    })
+                })
+                .collect();
+            json!({"fine": fine, "fix": fix, "paths": paths, "problem": null})
         }
-        Err(why) => json!({"fine": 0, "fix": 0, "problem": why}),
+        Err(why) => json!({"fine": 0, "fix": 0, "paths": [], "problem": why}),
     };
     if let Some(why) = &problem {
         problems.push(format!("{PROJECT}: {why}"));
@@ -229,6 +241,120 @@ fn flow_config_edit(engine: &mut Engine, args: Value) -> Result<Value, CommandEr
     Ok(json!({"path": path, "changed": changed, "version": version}))
 }
 
+#[derive(Deserialize)]
+struct TryArgs {
+    workspace: u64,
+    #[serde(rename = "as")]
+    what: As,
+    language: String,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    symbols: Vec<String>,
+}
+
+/// What a rule being written is called while it is tried.
+const TRYING: &str = "(trying)";
+/// The most places a try gives, and the most files it reads.
+const MOST_PLACES: usize = 200;
+const MOST_TRIED_FILES: usize = 5000;
+
+/// Finds the places one rule, not yet written, would find in a folder's
+/// files of one language: what a console shows while a query is typed.
+/// The packs' rules are as they are; the folder's own are not read.
+fn flow_config_try(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let TryArgs {
+        workspace,
+        what,
+        language,
+        query,
+        symbols,
+    } = parse(args)?;
+    let folder = engine.workspace(workspace)?;
+    let (root, files) = (folder.root().to_path_buf(), folder.files());
+    let packs = engine.languages.borrow().packs().clone();
+    let empty = |problem: String| json!({"places": [], "truncated": false, "problem": problem});
+    let rule = RuleEntry {
+        name: TRYING.to_string(),
+        kind: "try".to_string(),
+        language: Some(language.clone()),
+        query: query.filter(|query| !query.trim().is_empty()),
+        symbols: symbols
+            .into_iter()
+            .map(|symbol| symbol.trim().to_string())
+            .filter(|symbol| !symbol.is_empty())
+            .collect(),
+        ..RuleEntry::default()
+    };
+    let written = drift_flow::edit(
+        "",
+        &[Edit::Put {
+            what,
+            rule,
+            was: None,
+        }],
+    );
+    let project = match written.and_then(|text| Project::parse(&text)) {
+        Ok(project) => project,
+        Err(why) => return Ok(empty(why)),
+    };
+    let (catalogs, _) = Catalogs::load(&packs);
+    if catalogs.get(&language).is_none() {
+        return Ok(empty(format!("{language} has no catalog")));
+    }
+    let mut readers = Readers::new(catalogs.over(&project));
+    let mut languages = Languages::new(packs);
+    let mut wanted: Vec<(String, String)> = files
+        .iter()
+        .filter(|path| {
+            readers
+                .language_of(&languages, path, || {
+                    drift_syntax::read_start(&root.join(path.as_str()))
+                })
+                .as_deref()
+                == Some(language.as_str())
+        })
+        .map(|path| (path.clone(), language.clone()))
+        .collect();
+    let mut truncated = wanted.len() > MOST_TRIED_FILES;
+    wanted.truncate(MOST_TRIED_FILES);
+    let text_of = |path: &str| fs::read_to_string(root.join(path)).ok();
+    let read = readers.read_all(
+        &mut languages,
+        &wanted,
+        &text_of,
+        &mut Kept::default(),
+        &|| true,
+    );
+    let problem = readers
+        .take_problems()
+        .into_iter()
+        .find(|problem| problem.contains(TRYING));
+    let mut places = Vec::new();
+    for file in &read.files {
+        let sites = match what {
+            As::Source => &file.facts.sources,
+            As::Sink => &file.facts.sinks,
+            As::Mark => &file.facts.marks,
+        };
+        for site in sites.iter().filter(|site| site.rule == TRYING) {
+            if places.len() == MOST_PLACES {
+                truncated = true;
+                break;
+            }
+            places.push(json!({
+                "file": file.path,
+                "line": site.at.line,
+                "column": site.at.column,
+                "end_line": site.at.end_line,
+                "end_column": site.at.end_column,
+                "text": site.text,
+            }));
+        }
+    }
+    Ok(json!({"places": places, "truncated": truncated, "problem": problem}))
+}
+
 fn write(path: &Path, text: &str) -> Result<(), CommandError> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(|error| io_error(&error))?;
@@ -246,5 +372,10 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "flow.config_edit",
         title: "Change Flow Configuration",
         run: flow_config_edit,
+    },
+    CommandSpec {
+        name: "flow.config_try",
+        title: "Try a Flow Rule",
+        run: flow_config_try,
     },
 ];

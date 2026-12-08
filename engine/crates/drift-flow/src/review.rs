@@ -164,6 +164,15 @@ impl Reviews {
         self.by.len()
     }
 
+    /// Each path something has been said of, in the order of the
+    /// fingerprints: its fingerprint, what was said, and what it was
+    /// called.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Review, &str)> {
+        self.by
+            .iter()
+            .map(|(fingerprint, (review, title))| (fingerprint.as_str(), review, title.as_str()))
+    }
+
     /// How many paths have been said to be fine, and how many to need
     /// fixing.
     #[must_use]
