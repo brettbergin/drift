@@ -7,7 +7,10 @@
 
 mod editor;
 mod engine;
+mod keys;
 mod log;
+mod palette;
+mod picker;
 mod screenshot;
 mod window;
 
@@ -82,6 +85,17 @@ impl App {
                 return;
             }
         };
+        // A window showing the file already is brought forward.
+        let showing = self
+            .windows
+            .borrow()
+            .iter()
+            .find(|window| window.path().is_some_and(|shown| same_file(&shown, path)))
+            .cloned();
+        if let Some(window) = showing {
+            window.window.present();
+            return;
+        }
         // A blank window takes the file; otherwise it gets a window of its own.
         let blank = self
             .windows
@@ -127,12 +141,12 @@ fn add_actions(app: &Rc<App>) {
         app.app.add_action(&action);
     };
     let this = Rc::clone(app);
-    action("new", Box::new(move || this.new_document()));
+    action("file.new", Box::new(move || this.new_document()));
     let this = Rc::clone(app);
-    action("open", Box::new(move || this.choose_and_open()));
+    action("file.open", Box::new(move || this.choose_and_open()));
     let this = Rc::clone(app);
     action(
-        "quit",
+        "app.quit",
         Box::new(move || {
             for window in this.windows.borrow().clone() {
                 window.window.close();
@@ -141,7 +155,7 @@ fn add_actions(app: &Rc<App>) {
     );
     let this = Rc::clone(app);
     action(
-        "about",
+        "app.about",
         Box::new(move || {
             let about = adw::AboutDialog::builder()
                 .application_name("drift")
@@ -153,13 +167,26 @@ fn add_actions(app: &Rc<App>) {
             about.present(this.app.active_window().as_ref());
         }),
     );
-    app.app.set_accels_for_action("app.new", &["<Control>n"]);
-    app.app.set_accels_for_action("app.open", &["<Control>o"]);
-    app.app.set_accels_for_action("app.quit", &["<Control>q"]);
-    app.app.set_accels_for_action("win.save", &["<Control>s"]);
-    app.app
-        .set_accels_for_action("win.save-as", &["<Control><Shift>s"]);
-    app.app.set_accels_for_action("win.close", &["<Control>w"]);
+    // A file to open by its path: the file finder's choice.
+    let open_path = gio::SimpleAction::new("open-path", Some(glib::VariantTy::STRING));
+    let this = Rc::clone(app);
+    open_path.connect_activate(move |_, path| {
+        if let Some(path) = path.and_then(glib::Variant::get::<String>) {
+            this.open_path(Path::new(&path));
+        }
+    });
+    app.app.add_action(&open_path);
+    // Every command's key, from keys.toml and the defaults.
+    keys::Keys::install(&app.app);
+}
+
+/// Whether two paths name one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
 }
 
 /// Paints the chrome in the theme's colors, as the Mac's windows are.
@@ -178,6 +205,11 @@ fn style(theme: &ThemeColors) {
          window.drift-window headerbar .subtitle {{ color: {subtext}; }}
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
          drifteditor:focus-visible {{ outline: none; }}
+         .drift-picker {{ background-color: {background}; color: {foreground}; }}
+         .drift-picker-entry {{ margin: 10px; }}
+         .drift-picker-list {{ background: none; }}
+         .drift-picker-row {{ padding: 5px 14px; }}
+         .drift-picker-key {{ font-size: 0.9em; }}
          @define-color accent_bg_color {focus};
          @define-color accent_color {focus};"
     );

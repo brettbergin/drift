@@ -104,7 +104,10 @@ mod tests {
         );
         assert_eq!(find("go.file").title, "Go to File...");
         assert_eq!(find("file.revert").key, None);
-        assert_eq!(find("go.matching_bracket").key.as_deref(), Some("cmd+shift+\\"));
+        assert_eq!(
+            find("go.matching_bracket").key.as_deref(),
+            Some("cmd+shift+\\")
+        );
     }
 
     #[test]

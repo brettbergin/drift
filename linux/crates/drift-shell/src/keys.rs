@@ -370,7 +370,10 @@ impl Keymap {
         // Which command the file gave each Linux key to.
         let mut taken: HashMap<String, String> = HashMap::new();
         let mut problems = Vec::new();
-        for entry in file.map(|text| entries(text, &mut problems)).unwrap_or_default() {
+        for entry in file
+            .map(|text| entries(text, &mut problems))
+            .unwrap_or_default()
+        {
             let mut problem = |message: String| {
                 problems.push(Diagnostic {
                     line: Some(entry.line),
@@ -492,8 +495,14 @@ mod tests {
         assert_eq!(chord("cmd+shift+p").accelerator(), "<Control><Shift>p");
         assert_eq!(chord("ctrl+g").accelerator(), "<Control>g");
         assert_eq!(chord("cmd+ctrl+left").accelerator(), "<Control><Super>Left");
-        assert_eq!(chord("cmd+opt+[").accelerator(), "<Control><Alt>bracketleft");
-        assert_eq!(chord("cmd+shift+\\").accelerator(), "<Control><Shift>backslash");
+        assert_eq!(
+            chord("cmd+opt+[").accelerator(),
+            "<Control><Alt>bracketleft"
+        );
+        assert_eq!(
+            chord("cmd+shift+\\").accelerator(),
+            "<Control><Shift>backslash"
+        );
         assert_eq!(chord("shift+f12").accelerator(), "<Shift>F12");
         assert_eq!(chord("cmd+delete").accelerator(), "<Control>BackSpace");
     }

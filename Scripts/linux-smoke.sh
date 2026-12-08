@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Linux app's smoke run (make linux-smoke, docs/linux.md): start the
 # built app on a file under a virtual display, type into it, save, and
-# check what reached the disk; then write a picture of the window.
+# check what reached the disk; then write a picture of the window; then
+# run a command from the palette and open a file from the finder.
 #
 #   Scripts/linux-smoke.sh BINARY OUT_DIR
 #
@@ -53,4 +54,34 @@ fi
 xdotool key --delay 40 ctrl+z ctrl+z
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke.png" 2>/dev/null || true
+
+# The command palette runs a command by its name.
+xdotool key --delay 40 ctrl+Home ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'toggle comment'
+xdotool key --delay 40 Return
+sleep 0.3
+xdotool key --delay 40 ctrl+s
+sleep 0.5
+if [[ "$(head -n 1 "$file")" != "// fn main() {" ]]; then
+    echo "linux-smoke: the palette did not run Toggle Comment:" >&2
+    head -n 1 "$file" | cat -A >&2
+    exit 1
+fi
+
+# The file finder opens a file of the folder by some of its name.
+printf 'other\n' >"$work/other.txt"
+xdotool key --delay 40 ctrl+p
+sleep 0.5
+xdotool type --delay 30 'othtx'
+sleep 0.5
+xdotool key --delay 40 Return
+for _ in $(seq 25); do
+    xdotool search --name "other.txt" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "other.txt" >/dev/null || {
+    echo "linux-smoke: the file finder did not open other.txt" >&2
+    exit 1
+}
 echo "linux-smoke: typed, saved and read back; picture in $out/linux-smoke.png"
