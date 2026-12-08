@@ -54,6 +54,8 @@ struct Inner {
     find: FindBar,
     /// Who this window is to the engine's marks: its find is its own.
     scope: u64,
+    /// Whether long lines go on over more rows, in every pane.
+    wrap: Cell<bool>,
 }
 
 thread_local! {
@@ -140,6 +142,7 @@ impl Window {
                 current,
                 find,
                 scope,
+                wrap: Cell::new(false),
             }),
         };
         this.add_actions();
@@ -268,6 +271,7 @@ impl Window {
             let editor =
                 EditorView::new(self.engine().clone(), doc, view, self.inner.theme.clone());
             editor.set_scope(self.inner.scope);
+            editor.set_wrap(self.inner.wrap.get());
             let scroller = gtk::ScrolledWindow::new();
             scroller.set_hexpand(true);
             scroller.set_vexpand(true);
@@ -632,6 +636,18 @@ impl Window {
             self.window.add_action(&action);
         }
 
+        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &false.to_variant());
+        let this = self.clone();
+        wrap.connect_activate(move |action, _| {
+            let on = !this.inner.wrap.get();
+            action.set_state(&on.to_variant());
+            this.inner.wrap.set(on);
+            for shown in this.inner.shown.borrow().values() {
+                shown.editor.set_wrap(on);
+            }
+        });
+        self.window.add_action(&wrap);
+
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
@@ -867,6 +883,11 @@ fn main_menu() -> gio::Menu {
     file.append(Some("Close"), Some("win.close"));
     file.append(Some("Close Tab"), Some("win.close-tab"));
     menu.append_section(None, &file);
+    let view_section = gio::Menu::new();
+    view_section.append(Some("Find..."), Some("win.find"));
+    view_section.append(Some("Find and Replace..."), Some("win.find-replace"));
+    view_section.append(Some("Soft Wrap"), Some("win.soft-wrap"));
+    menu.append_section(None, &view_section);
     let panes = gio::Menu::new();
     panes.append(Some("Split Right"), Some("win.split-right"));
     panes.append(Some("Split Down"), Some("win.split-down"));
@@ -903,6 +924,7 @@ pub const KEYS: &[(&str, &[&str])] = &[
     ("win.find-replace", &["<Control>h", "<Control><Alt>f"]),
     ("win.find-next", &["<Control>g", "F3"]),
     ("win.find-previous", &["<Control><Shift>g", "<Shift>F3"]),
+    ("win.soft-wrap", &["<Alt>z", "<Control><Shift><Alt>l"]),
 ];
 
 fn save_alert(heading: &str, body: &str) -> adw::AlertDialog {

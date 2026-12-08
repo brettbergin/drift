@@ -8,3 +8,4 @@ pub mod panes;
 pub mod places;
 pub mod tabs;
 pub mod theme;
+pub mod wrap;
