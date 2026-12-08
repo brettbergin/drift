@@ -112,8 +112,15 @@ Each is usable on its own; screenshots go in the PR that lands it.
   font size keys (Ctrl+= / Ctrl+- / Ctrl+0, every window), and the
   find bar (Ctrl+F; Ctrl+H or Ctrl+Alt+F to replace; Ctrl+G and F3
   for next, with Shift for previous) marking matches for its window
-  alone. Still owed in L1: soft wrap, the space-bar preview's place,
-  every editor command in keys.md.
+  alone.
+- L1, soft wrap: View > Soft Wrap in the menu, Alt+Z (or
+  Ctrl+Shift+Alt+L, the Mac's key with Cmd as Ctrl). Rows are counted
+  from the engine's row estimate in blocks of 32 lines
+  (`drift-shell::wrap`) and laid out exactly within a block, so a
+  scroll finds its place without laying out the lines above it. Up and
+  Down move by rows through wrapped lines; a long line wraps in slices.
+  Still owed in L1: every editor command in keys.md (with L4's key
+  table).
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.

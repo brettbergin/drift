@@ -6,3 +6,4 @@ pub mod columns;
 pub mod folds;
 pub mod places;
 pub mod theme;
+pub mod wrap;
