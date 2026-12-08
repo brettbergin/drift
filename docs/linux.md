@@ -106,6 +106,17 @@ Each is usable on its own; screenshots go in the PR that lands it.
   outdent, toggle comment, select next occurrence, save, save as, and
   a prompt for unsaved changes on close. `make linux-smoke` types into
   it and checks what is saved.
+- L1, first part: folding (click the margin, Ctrl+Alt+[ and ]; the
+  view scrolls by rows through a fold map, `drift-shell::folds`),
+  long lines drawn a screen's worth at a time from `drift_line_slice`,
+  font size keys (Ctrl+= / Ctrl+- / Ctrl+0, every window), and the
+  find bar (Ctrl+F; Ctrl+H or Ctrl+Alt+F to replace; Ctrl+G and F3
+  for next, with Shift for previous) marking matches for its window
+  alone. Still owed in L1: soft wrap, the space-bar preview's place,
+  every editor command in keys.md.
+- Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
+  `go.back` Ctrl+-, which on Linux are find next and smaller text)
+  are settled with the key table in L4.
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
   tabs of the window in front (a blank tab gives its place up). Split
   Right (Ctrl+\) and Split Down (Ctrl+Shift+D) show what was showing

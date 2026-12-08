@@ -3,6 +3,7 @@
 //! shell for another platform could share it.
 
 pub mod columns;
+pub mod folds;
 pub mod panes;
 pub mod places;
 pub mod tabs;

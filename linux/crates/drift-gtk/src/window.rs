@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::editor::EditorView;
 use crate::engine::Shared;
+use crate::findbar::FindBar;
 use drift_shell::panes::{Axis, Direction, Node, Pane};
 use drift_shell::tabs::WindowTabs;
 use drift_shell::theme::ThemeColors;
@@ -48,6 +49,15 @@ struct Inner {
     labels: RefCell<HashMap<(Pane, Doc), gtk::Label>>,
     /// Each pane's tab bar, to mark the pane with the keyboard.
     bars: RefCell<HashMap<Pane, gtk::Box>>,
+    /// The editor with the keyboard, which the find bar finds in.
+    current: Rc<RefCell<Option<EditorView>>>,
+    find: FindBar,
+    /// Who this window is to the engine's marks: its find is its own.
+    scope: u64,
+}
+
+thread_local! {
+    static LAST_SCOPE: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A window and what it shows. Cheap to clone.
@@ -62,6 +72,21 @@ impl Window {
     /// `doc.new`'s answer).
     pub fn new(app: &adw::Application, engine: &Shared, theme: &ThemeColors, doc: &Value) -> Self {
         let (id, view) = ids(doc);
+        let scope = LAST_SCOPE.with(|last| {
+            last.set(last.get() + 1);
+            last.get()
+        });
+        let current: Rc<RefCell<Option<EditorView>>> = Rc::new(RefCell::new(None));
+        let reach = Rc::clone(&current);
+        let find = FindBar::new(
+            Rc::new(move || {
+                reach
+                    .borrow()
+                    .clone()
+                    .expect("a window shows an editor once it is made")
+            }),
+            scope,
+        );
 
         let title = adw::WindowTitle::new("drift", "");
         let header = adw::HeaderBar::new();
@@ -91,6 +116,7 @@ impl Window {
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
         body.set_content(Some(&grid));
+        body.add_bottom_bar(&find.revealer);
         body.add_bottom_bar(&status);
 
         let window = adw::ApplicationWindow::new(app);
@@ -111,6 +137,9 @@ impl Window {
                 first_views: RefCell::new(HashMap::from([(id, view)])),
                 labels: RefCell::new(HashMap::new()),
                 bars: RefCell::new(HashMap::new()),
+                current,
+                find,
+                scope,
             }),
         };
         this.add_actions();
@@ -238,6 +267,7 @@ impl Window {
             };
             let editor =
                 EditorView::new(self.engine().clone(), doc, view, self.inner.theme.clone());
+            editor.set_scope(self.inner.scope);
             let scroller = gtk::ScrolledWindow::new();
             scroller.set_hexpand(true);
             scroller.set_vexpand(true);
@@ -458,6 +488,7 @@ impl Window {
         let Some(editor) = self.editor() else {
             return;
         };
+        self.inner.current.replace(Some(editor.clone()));
         let Some(info) = self.info(editor.doc()) else {
             return;
         };
@@ -588,6 +619,18 @@ impl Window {
                 this.render();
             }),
         );
+
+        for (name, run) in [
+            ("find", (|bar: &FindBar| bar.show(false)) as fn(&FindBar)),
+            ("find-replace", |bar| bar.show(true)),
+            ("find-next", |bar| bar.look(false, false)),
+            ("find-previous", |bar| bar.look(true, false)),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| run(&this.inner.find));
+            self.window.add_action(&action);
+        }
 
         let this = self.clone();
         self.window
@@ -856,6 +899,10 @@ pub const KEYS: &[(&str, &[&str])] = &[
     ("win.next-tab", &["<Control>Page_Down"]),
     ("win.previous-tab", &["<Control>Page_Up"]),
     ("win.zoom", &["<Control><Shift>Return"]),
+    ("win.find", &["<Control>f"]),
+    ("win.find-replace", &["<Control>h", "<Control><Alt>f"]),
+    ("win.find-next", &["<Control>g", "F3"]),
+    ("win.find-previous", &["<Control><Shift>g", "<Shift>F3"]),
 ];
 
 fn save_alert(heading: &str, body: &str) -> adw::AlertDialog {
