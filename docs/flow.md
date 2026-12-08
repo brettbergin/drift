@@ -19,7 +19,18 @@ The Flow menu (docs/keys.md has every command):
   down the side. Any number of paths can be open at once, each with
   its steps under it: source at the top, sink at the bottom, each
   with how it was worked out and its line of code. Click a path's
-  arrow, or press Return or Space on it, to open or close it. Once a folder has been looked through,
+  arrow, or press Return or Space on it, to open or close it. Paths
+  of more than one kind go under a heading for each kind ("Command
+  line to Code evaluation"), with how many it holds: the most trusted
+  kind first, and the most trusted path first in each. A path's row
+  then says where it starts and ends. Click a heading, or press Left
+  and Right on it, to fold it away or unfold it; Left on a closed
+  path goes to its heading. The Group By menu at the top of the panel
+  puts them together instead by **Sink** (what must not be reached,
+  as "SQL execution"), by **File** (the file the path ends in), or
+  not at all (**None**). A look of more than 15 paths starts with
+  every group folded, so it reads as its kinds and their counts; a
+  group keeps how it was through the next look. Once a folder has been looked through,
   it is looked through again by itself when a file under it changes
   or is saved: a second after the last change, once for however much
   changes together, so what is listed is as the folder is. The paths
