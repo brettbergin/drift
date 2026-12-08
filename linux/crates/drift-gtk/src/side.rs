@@ -1,5 +1,5 @@
 //! What is down the left of a window opened on a folder: one page at a
-//! time (the tree, the search panel, and later the changes) with a row
+//! time (the tree, the search panel, the changes) with a row
 //! of buttons at its foot to switch between them, as the Mac's
 //! `SideSwitcherView`. A page is added under its kind; adding one again
 //! puts the new widget in the old one's place.
@@ -16,19 +16,22 @@ pub enum Page {
     Files,
     /// Search in files.
     Search,
+    /// What has changed in the folder's repository.
+    Changes,
     /// What flow found (docs/flow.md).
     Flows,
 }
 
 impl Page {
     /// Every page, in the order the row shows them.
-    pub const ALL: [Self; 3] = [Self::Files, Self::Search, Self::Flows];
+    pub const ALL: [Self; 4] = [Self::Files, Self::Search, Self::Changes, Self::Flows];
 
     /// Its name in the stack.
     fn name(self) -> &'static str {
         match self {
             Self::Files => "files",
             Self::Search => "search",
+            Self::Changes => "changes",
             Self::Flows => "flows",
         }
     }
@@ -38,6 +41,7 @@ impl Page {
         match self {
             Self::Files => "folder-symbolic",
             Self::Search => "system-search-symbolic",
+            Self::Changes => "document-edit-symbolic",
             Self::Flows => "emblem-shared-symbolic",
         }
     }
@@ -47,6 +51,7 @@ impl Page {
         match self {
             Self::Files => "Files (Ctrl+Shift+E)",
             Self::Search => "Search (Ctrl+Shift+F)",
+            Self::Changes => "Changes (Ctrl+Alt+Shift+G)",
             Self::Flows => "Flows",
         }
     }

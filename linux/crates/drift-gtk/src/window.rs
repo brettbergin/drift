@@ -16,9 +16,11 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
+use crate::changes::{Asked, ChangesPanel};
 use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
+use crate::gitview::GitView;
 use crate::preview::{Preview, PreviewView};
 use crate::search_panel::SearchPanel;
 use crate::side::{Page, Side};
@@ -56,8 +58,15 @@ struct Inner {
     sidebar_button: gtk::ToggleButton,
     title: adw::WindowTitle,
     status: gtk::Label,
-    /// What the window last said: flow's looks, a rule broken.
-    said: gtk::Label,
+    /// The left of the status line: git's word (a fetch running, a
+    /// line's blame).
+    git_status: gtk::Label,
+    /// The changes panel, once the window is on a folder.
+    changes: RefCell<Option<ChangesPanel>>,
+    /// The window beside this one where git's longer answers are shown.
+    git_view: RefCell<Option<GitView>>,
+    /// The fetch, pull, or push running, to call off.
+    git_running: Cell<Option<u64>>,
     /// The window's flows: its look, its list, its graph, its rules.
     flows: Rc<crate::flow::Flows>,
     engine: Shared,
@@ -151,13 +160,13 @@ impl Window {
         let status = gtk::Label::new(None);
         status.set_xalign(1.0);
         status.add_css_class("drift-status");
-        let said = gtk::Label::new(None);
-        said.set_xalign(0.0);
-        said.set_hexpand(true);
-        said.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        said.add_css_class("drift-status");
-        let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        status_line.append(&said);
+        let git_status = gtk::Label::new(None);
+        git_status.set_xalign(0.0);
+        git_status.set_hexpand(true);
+        git_status.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        git_status.add_css_class("drift-status");
+        let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        status_line.append(&git_status);
         status_line.append(&status);
 
         // The tree goes beside the panes once the window is on a folder.
@@ -197,7 +206,10 @@ impl Window {
                 sidebar_button,
                 title,
                 status,
-                said,
+                git_status,
+                changes: RefCell::new(None),
+                git_view: RefCell::new(None),
+                git_running: Cell::new(None),
                 flows: Rc::default(),
                 engine: engine.clone(),
                 tabs: RefCell::new(WindowTabs::new(id)),
@@ -1012,7 +1024,11 @@ impl Window {
                 sidebar.close();
             }
             this.inner.flows.close(&this.engine());
+            if let Some(view) = this.inner.git_view.take() {
+                view.destroy();
+            }
         });
+        crate::gitcmds::add_actions(self);
 
         for (command, run) in [
             (
@@ -1061,12 +1077,6 @@ impl Window {
     /// one: what a check made by itself looks through.
     pub(crate) fn workspace_opened(&self) -> Option<(u64, PathBuf)> {
         self.inner.folder.borrow().clone()
-    }
-
-    /// Says `text` in the status line, until something else is said.
-    pub(crate) fn say(&self, text: &str) {
-        self.inner.said.set_text(text);
-        self.inner.said.set_tooltip_text(Some(text));
     }
 
     /// Puts flow's `panel` down the side as its own page, and shows it; or,
@@ -1238,12 +1248,119 @@ impl Window {
         self.inner.side.set(Page::Files, sidebar.widget());
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);
+        let changes = ChangesPanel::new(&self.inner.engine, sidebar.workspace());
+        let this = self.clone();
+        changes.connect(move |asked| match asked {
+            Asked::Changes(path) => this.show_file_changes(path),
+            Asked::Open(path) => this.open_file(&path),
+        });
+        self.inner.side.set(Page::Changes, changes.widget());
+        self.inner.changes.replace(Some(changes));
         // Under Xvfb, libadwaita 1.5 warns of a width that is not one while
         // the sidebar slides in (its animation's progress is not a number
         // for some frames); where it lands is right.
         self.inner.split.set_show_sidebar(true);
         self.inner.sidebar_button.set_visible(true);
         self.update();
+    }
+
+    // MARK: Git
+
+    /// The editor with the keyboard, if a tab is showing.
+    pub(crate) fn front_editor(&self) -> Option<EditorView> {
+        self.editor()
+    }
+
+    /// The file of the tab with the keyboard, if it has one.
+    pub(crate) fn front_path(&self) -> Option<PathBuf> {
+        let doc = self.inner.tabs.borrow().current()?;
+        self.path_of(doc)
+    }
+
+    /// Says `text` at the left of the status line (empty clears it).
+    pub(crate) fn say(&self, text: &str) {
+        self.inner.git_status.set_text(text);
+    }
+
+    /// Says `text` there for a few seconds.
+    pub(crate) fn say_briefly(&self, text: &str) {
+        self.say(text);
+        let label = self.inner.git_status.downgrade();
+        let said = text.to_owned();
+        glib::timeout_add_seconds_local_once(8, move || {
+            if let Some(label) = label.upgrade()
+                && label.text() == said
+            {
+                label.set_text("");
+            }
+        });
+    }
+
+    /// The fetch, pull, or push running, if one is.
+    pub(crate) fn git_running(&self) -> &Cell<Option<u64>> {
+        &self.inner.git_running
+    }
+
+    /// The changes panel, once the window is on a folder.
+    pub(crate) fn changes_panel(&self) -> Option<ChangesPanel> {
+        self.inner.changes.borrow().clone()
+    }
+
+    /// Shows the changes panel in the sidebar, with the keyboard in it; or
+    /// the tree again if it is showing already.
+    pub(crate) fn show_changes(&self) {
+        let Some(panel) = self.changes_panel() else {
+            return;
+        };
+        let split = &self.inner.split;
+        let side = &self.inner.side;
+        if split.shows_sidebar() && side.shown() == Some(Page::Changes) {
+            side.show(Page::Files);
+            return;
+        }
+        side.show(Page::Changes);
+        split.set_show_sidebar(true);
+        panel.refresh();
+        panel.focus();
+    }
+
+    /// The window beside this one where git's longer answers are shown.
+    pub(crate) fn git_view(&self) -> GitView {
+        if let Some(view) = self.inner.git_view.borrow().as_ref() {
+            return view.clone();
+        }
+        let view = GitView::new(&self.window, &self.inner.engine);
+        let this = self.clone();
+        view.connect_goto(move |path, line| this.goto(&path, line));
+        self.inner.git_view.replace(Some(view.clone()));
+        view
+    }
+
+    /// Shows what has changed of the file at `path` (from the top of the
+    /// repository) in the window beside this one.
+    pub(crate) fn show_file_changes(&self, path: String) {
+        let Some((workspace, _)) = self.workspace() else {
+            return;
+        };
+        let root = self
+            .changes_panel()
+            .map(|panel| PathBuf::from(panel.changes().root))
+            .filter(|root| !root.as_os_str().is_empty())
+            .or_else(|| self.folder())
+            .unwrap_or_default();
+        self.git_view().show_changes(workspace, root, path);
+    }
+
+    /// Opens the file at `path` at its line `line` (from 0), and brings
+    /// this window forward.
+    pub(crate) fn goto(&self, path: &Path, line: u64) {
+        self.open_file(path);
+        if let Some(editor) = self.editor() {
+            let _ = editor.command("cursor.set", json!({ "line": line, "column": 0 }));
+            editor.scroll_to_caret();
+            editor.grab_focus();
+        }
+        self.window.present();
     }
 
     /// Find in Files: the search panel where the tree was, with the

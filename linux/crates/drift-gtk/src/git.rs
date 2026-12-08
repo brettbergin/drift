@@ -16,12 +16,15 @@ use serde_json::{Value, json};
 use crate::engine::Shared;
 
 type Answered = Box<dyn FnOnce(Result<Value, Value>)>;
+/// Told how far a fetch, a pull, or a push has got.
+type Progressed = Box<dyn Fn(&Value)>;
 /// Told a workspace may have changed; false once it no longer listens.
 type Changed = Box<dyn Fn() -> bool>;
 
 #[derive(Default)]
 struct Waiting {
     answers: HashMap<u64, Answered>,
+    progress: HashMap<u64, Progressed>,
     listeners: Vec<(u64, Changed)>,
     polling: bool,
 }
@@ -31,25 +34,26 @@ thread_local! {
 }
 
 /// Runs the git command `name` with `args`, and calls `answered` with its
-/// `result` (or its `error`) once git has answered.
+/// `result` (or its `error`) once git has answered. The request's number,
+/// if git took it (to call a fetch, pull, or push off with `git.cancel`).
 pub fn ask(
     engine: &Shared,
     name: &str,
     args: Value,
     answered: impl FnOnce(Result<Value, Value>) + 'static,
-) {
+) -> Option<u64> {
     let request = match engine.run(name, args) {
         Ok(started) => started.get("request").and_then(Value::as_u64),
         Err(failure) => {
             answered(Err(
                 json!({ "code": failure.code, "message": failure.message }),
             ));
-            return;
+            return None;
         }
     };
     let Some(request) = request else {
         answered(Err(json!({ "code": "no_request" })));
-        return;
+        return None;
     };
     WAITING.with(|waiting| {
         waiting
@@ -58,6 +62,27 @@ pub fn ask(
             .insert(request, Box::new(answered));
     });
     poll_soon(engine);
+    Some(request)
+}
+
+/// As [`ask`], and calls `progressed` with each event that says how far
+/// it has got (a fetch, a pull, or a push) until it is answered.
+pub fn ask_watching(
+    engine: &Shared,
+    name: &str,
+    args: Value,
+    progressed: impl Fn(&Value) + 'static,
+    answered: impl FnOnce(Result<Value, Value>) + 'static,
+) -> Option<u64> {
+    let request = ask(engine, name, args, answered)?;
+    WAITING.with(|waiting| {
+        let mut waiting = waiting.borrow_mut();
+        // Answered already (a refusal before it started): nothing to watch.
+        if waiting.answers.contains_key(&request) {
+            waiting.progress.insert(request, Box::new(progressed));
+        }
+    });
+    Some(request)
 }
 
 /// Calls `changed` whenever the repository of `workspace` may have
@@ -109,13 +134,33 @@ fn poll(engine: &Shared) {
             Some("answer") => {
                 let request = event.get("request").and_then(Value::as_u64);
                 let answered = request.and_then(|request| {
-                    WAITING.with(|waiting| waiting.borrow_mut().answers.remove(&request))
+                    WAITING.with(|waiting| {
+                        let mut waiting = waiting.borrow_mut();
+                        waiting.progress.remove(&request);
+                        waiting.answers.remove(&request)
+                    })
                 });
                 if let Some(answered) = answered {
                     match event.get("error") {
                         Some(error) if !error.is_null() => answered(Err(error.clone())),
                         _ => answered(Ok(event.get("result").cloned().unwrap_or(Value::Null))),
                     }
+                }
+            }
+            Some("progress") => {
+                let request = event.get("request").and_then(Value::as_u64);
+                // Taken out while it runs, and put back: it may ask git.
+                let progressed = request.and_then(|request| {
+                    WAITING.with(|waiting| waiting.borrow_mut().progress.remove(&request))
+                });
+                if let (Some(request), Some(progressed)) = (request, progressed) {
+                    progressed(&event);
+                    WAITING.with(|waiting| {
+                        let mut waiting = waiting.borrow_mut();
+                        if waiting.answers.contains_key(&request) {
+                            waiting.progress.insert(request, progressed);
+                        }
+                    });
                 }
             }
             Some("changed") => {

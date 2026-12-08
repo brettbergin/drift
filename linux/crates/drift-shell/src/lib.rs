@@ -9,6 +9,7 @@ pub mod flow;
 pub mod flow_graph;
 pub mod folds;
 pub mod fuzzy;
+pub mod git;
 pub mod history;
 pub mod icons;
 pub mod keys;

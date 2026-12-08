@@ -268,12 +268,48 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (call hierarchy), the fallback to the folder's index of names when no
   server answers, Ctrl+click to a definition, the jump list (Back), and
   references in a search panel (L5) in place of a list.
+- L6, git: mostly done. A window on a folder has two sidebar pages,
+  Files and Changes, with a switcher over them (another panel adds a
+  page to the same `ViewStack`). Show Changes (Ctrl+Alt+Shift+G) shows
+  the changes panel: the branch with Fetch, Pull and Push beside it, a
+  field for the commit's message (Return commits, Alt+Return starts a
+  line), Commit and Amend, then what is in conflict, what is staged and
+  what is not, each file with buttons to stage, unstage or discard it.
+  In the list Space stages or unstages, Delete discards (asking first,
+  as the engine says), Right or a click shows the file's changes and
+  Return opens it. Show File Changes, Show History, Show File History,
+  Blame File and a commit chosen from Show Log or Show Reflog are shown
+  in a window beside this one (`drift-gtk/src/gitview.rs`): a file's
+  changes a hunk at a time, staged and not, each hunk with Stage,
+  Unstage or Discard for the whole hunk or the lines chosen in it; the
+  log of every branch, read a page at a time as its end is scrolled
+  near, with the chosen commit's message and files below (a click on a
+  file shows what the commit did to it); blame in runs of one commit,
+  Return on a line going to it. Branches (switch, new, rename, delete),
+  stashes (stash, with new files, pop, apply, drop) and worktrees
+  (open, new beside the repository, remove, lock, unlock, prune) are
+  pickers from the palette; Take Our Side and Take Their Side settle a
+  conflicted file whole. Fetch, Pull and Push say how far they have got
+  at the left of the status line ("Fetching... Receiving objects 45%"),
+  and Stop Fetch, Pull, or Push calls one off; Push follows a branch of
+  the same name when the branch follows none. Blame Line says the
+  caret's line's commit there. Everything asks git through
+  `git::ask` and the one `git.poll` loop (which now hands progress
+  events to whoever asked, `git::ask_watching`); what git's answers
+  say is read in `drift_shell::git`, with tests. Still owed: the
+  history's graph drawn beside the log, Show Function History, the
+  change marks beside lines with Next/Previous Change and Stage/Discard
+  Change, a conflict shown a place at a time (Take Ours/Theirs by
+  block), Stash Selected Files, tags and submodules, the keyboard
+  inside a file's changes (arrows by hunk, Space and Delete), and
+  blame read again as the text changes.
 - L7: Flow, mostly done (`drift-gtk/src/flow/`, the models in
   `drift-shell::flow`, `flow_graph`, `arch`, `history`, ported from the
   Mac's `Flow`, `FlowList`, `FlowGraph`, `ArchRules` and
   `FunctionHistory`). Flow > in the main menu, or the palette:
   - **Find Flows** looks through the window's folder and lists the
-    paths down the side, as a page of its own beside Files and Search.
+    paths down the side, as a page of its own beside Files, Search and
+    Changes.
     Each open path has its steps under it, source to sink, each with
     how it was worked out and its line. The arrows move, Right and
     Left open and close, Space toggles, Return on a step goes to it,
@@ -294,7 +330,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
     the caret's color; a click on a box goes to the function, on a line
     to the hop; the arrows walk.
   - **When Did This Path Come In?** (`flow.origin`) says the commit,
-    who and when, in the status line and over the list. **Show
+    who and when, in the status line and over the list, and shows the
+    commit as Show History does. **Show
     Function History** (`git.history`) opens the function the caret is
     in a version at a time, along a slider (Left and Right), the lines
     each version wrote marked; Return goes to the function.
@@ -315,5 +352,5 @@ Each is usable on its own; screenshots go in the PR that lands it.
     Branch, Mark This Definition, Remove a Mark, What Flow Looks For
     (the catalog), the Architecture Rules page in Settings, a look again
     when files change on disk (only a save does now), syntax colors in
-    a function's history, and showing an origin's commit (waits on L6's
-    commit view).
+    a function's history, and Space in the history to show a version's
+    commit.

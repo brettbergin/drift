@@ -994,6 +994,15 @@ fn origin(window: &Window) {
             flows.state.borrow_mut().origin_polling = None;
             flows.state.borrow_mut().origin = None;
             panel(&this).set_origin(&origin.said(day));
+            // And the commit, as Show History shows one.
+            let folder = flows.state.borrow().workspace.clone();
+            if let (Some(commit), Some((workspace, root))) = (&origin.commit, folder)
+                && !origin.cancelled
+            {
+                this.git_view()
+                    .show_commit(workspace, root, commit.id.clone());
+                this.say(&origin.said(day));
+            }
             return glib::ControlFlow::Break;
         }
         glib::ControlFlow::Continue
