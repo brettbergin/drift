@@ -1086,6 +1086,13 @@ impl Window {
         {
             action.set_enabled(several);
         }
+        if let Some(action) = self
+            .window
+            .lookup_action(&commands::action_name("code.restart_servers"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(crate::lsp::can_restart());
+        }
 
         crate::session::book();
         let Some(editor) = self.editor() else {
