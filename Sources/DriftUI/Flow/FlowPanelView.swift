@@ -618,6 +618,14 @@ public final class FlowPanelView: NSView {
         group(by: grouping)
     }
 
+    /// Puts the paths together `grouping`'s way, as the settings say,
+    /// without remembering it as chosen here.
+    func adopt(_ grouping: FlowGrouping) {
+        guard grouping != list.flows.grouping else { return }
+        list.flows.setGrouping(grouping)
+        checkGrouping()
+    }
+
     /// Puts the paths together `grouping`'s way, and remembers it.
     func group(by grouping: FlowGrouping) {
         list.flows.setGrouping(grouping)

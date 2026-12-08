@@ -1,0 +1,130 @@
+import AppKit
+import DriftCore
+
+// Flow > Flow Console: a folder's Flow Console in a tab of its own
+// (`FlowConsoleTab`), one for each folder of the window. The tab is a
+// window's tab like any other: what moves, shows, and closes tabs is in
+// EditorWindowController.swift; what is only a console's is here.
+
+extension EditorWindowController {
+    /// The consoles open in this window, in the order of their tabs.
+    public var flowConsoles: [FlowConsoleTab] {
+        strip.compactMap { $0 as? FlowConsoleTab }
+    }
+
+    /// The console the pane with the keyboard shows, if it shows one.
+    public var focusedConsole: FlowConsoleTab? {
+        currentItem as? FlowConsoleTab
+    }
+
+    /// Flow Console: opens the folder's console in a tab, or shows the
+    /// one it has.
+    @objc public func showFlowConsole(_: Any?) {
+        openFlowConsole()
+    }
+
+    /// Opens the console of `folder` (the folder in front, if none is
+    /// said) at `section`, or shows the one it has there. Nil, said,
+    /// in a window on no folder.
+    @discardableResult
+    public func openFlowConsole(in folder: Workspace? = nil, at section: FlowConsole.Section? = nil) -> FlowConsoleTab? {
+        guard let workspace = folder ?? workspace else {
+            say("The Flow Console is a folder's: open a folder first")
+            return nil
+        }
+        if let had = flowConsoles.first(where: { $0.workspace === workspace }) {
+            if let section { had.show(section) }
+            had.reload()
+            select(had)
+            return had
+        }
+        let console = FlowConsoleTab(of: workspace, theme: theme)
+        wire(console)
+        if let section { console.show(section) }
+        console.reload()
+        settlePaneTabs()
+        let after = strip.firstIndex { $0 === currentItem }.map { $0 + 1 } ?? strip.count
+        strip.insert(console, at: after)
+        paneTabs.add(console.id, to: keyPane)
+        show(console, in: keyPane)
+        giveKeyboard(to: keyPane)
+        refresh()
+        onStateChange?()
+        return console
+    }
+
+    private func wire(_ console: FlowConsoleTab) {
+        let root = console.workspace.root
+        console.found = { [weak self, weak console] in
+            guard let self, let console, flowFolder === console.workspace else { return nil }
+            return flowFound
+        }
+        console.checked = { [weak self] in self?.architectureFound(in: root) }
+        console.settings = { [weak self] in (self?.flowAutoLook ?? true, self?.flowGroupingSetting ?? .kind) }
+        console.onChanged = { [weak self] in
+            guard let self else { return }
+            lookAgainForFlows()
+            architectureRulesChanged(in: root)
+        }
+        console.onGo = { [weak self, weak console] file, line in
+            guard let self, let console else { return }
+            goToFlowConsolePlace(file, line: line, in: console.workspace)
+        }
+        console.onSetting = { [weak self] name, value in self?.onSetting?(name, value) }
+        console.onOpenFile = { [weak self] path in
+            guard let self else { return }
+            do {
+                openInPlaceOfBlank(try EditorDocument.open(path: path, in: editorDocument.session))
+            } catch {
+                // A file not there yet is made by the first change.
+                say("\((path as NSString).lastPathComponent) is not there yet: the console makes it with the first change")
+            }
+        }
+        console.onFocus = { [weak self, weak console] in
+            guard let self, let console, let pane = grid.pane(of: console.view) else { return }
+            keyPane = pane
+            refresh()
+        }
+    }
+
+    /// Opens `file` of `folder` with the caret at the start of `line`
+    /// (from 0), in the pane with the keyboard.
+    private func goToFlowConsolePlace(_ file: String, line: Int, in folder: Workspace) {
+        recordJump()
+        do {
+            openInPlaceOfBlank(try EditorDocument.open(path: folder.path(of: file), in: folder.session))
+        } catch {
+            show(error, doing: "open \((file as NSString).lastPathComponent) in")
+            return
+        }
+        goTo(TextPosition(line: UInt64(max(line, 0)), column: 0))
+        window?.makeFirstResponder(editor)
+    }
+
+    /// Closes `console`: the tab beside it shows wherever it was
+    /// showing. Nothing to ask: everything it changed is written.
+    public func close(_ console: FlowConsoleTab) {
+        guard strip.contains(where: { $0 === console }) else { return }
+        letGo(of: console, heir: currentTab)
+        strip.removeAll { $0 === console }
+        console.view.removeFromSuperview()
+        settleEditor()
+        refresh()
+        onStateChange?()
+    }
+
+    /// Reads every console's folder again: its files or its rules may
+    /// have changed, or a look or a check may have ended.
+    public func updateFlowConsoles(in folder: Workspace? = nil) {
+        for console in flowConsoles where folder.map({ $0 === console.workspace }) ?? true {
+            console.reload()
+        }
+    }
+
+    /// Closes the consoles of folders the window is no longer on.
+    func closeFlowConsolesOfGoneFolders() {
+        for console in flowConsoles where !folders.contains(where: { $0 === console.workspace }) {
+            close(console)
+        }
+    }
+}

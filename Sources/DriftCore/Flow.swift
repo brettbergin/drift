@@ -1248,6 +1248,20 @@ extension Workspace {
         )
     }
 
+    /// Says of the path known by `fingerprint` that it is fine, or
+    /// needs fixing; or, given no verdict, takes back what was said.
+    @discardableResult
+    public func reviewFlow(fingerprint: String, title: String, as verdict: Flow.Verdict?, note: String = "") throws(EngineError) -> Flow.Reviewed {
+        struct Arguments: Encodable {
+            var workspace: UInt64
+            var fingerprint: String
+            var verdict: Flow.Verdict?
+            var note: String
+            var title: String
+        }
+        return try session.run(.flowReview, Arguments(workspace: id, fingerprint: fingerprint, verdict: verdict, note: note, title: title))
+    }
+
     /// The names that are marked in the folder's own rules.
     public func flowMarks() -> [FlowRules.Mark] {
         FlowRules.marks(in: flowRules())

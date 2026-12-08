@@ -292,6 +292,7 @@ public enum MainMenu {
             ShellCommand("flow.mark_definition_sink", "Mark This Definition as a Sink", #selector(EditorWindowController.markDefinitionAsFlowSink(_:))),
             ShellCommand("flow.remove_mark", "Remove a Mark...", #selector(EditorWindowController.removeFlowMark(_:))),
             ShellCommand("flow.catalog", "What Flow Looks For...", #selector(EditorWindowController.showFlowCatalog(_:))),
+            ShellCommand("flow.console", "Flow Console", #selector(EditorWindowController.showFlowConsole(_:)), "cmd+opt+shift+f"),
             nil,
             ShellCommand("flow.check_rules", "Check Architecture Rules", #selector(EditorWindowController.checkArchitectureRules(_:))),
             ShellCommand("flow.mark_check", "Mark as a Check...", #selector(EditorWindowController.markAsArchitectureCheck(_:))),

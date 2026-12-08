@@ -360,7 +360,7 @@ panel kinds, list and text.
 - **Settings window:** drift > Settings... (Cmd+,) and File >
   Settings.... A side of kinds (General, Editor, Appearance, Syntax
   Colors, Keys, Git, Languages, Extensions, Updates, Project,
-  Architecture Rules) and the settings of the chosen one beside it. Changes are a draft
+  Flow) and the settings of the chosen one beside it. Changes are a draft
   (`SettingsDraft`) until Apply, which writes them into the TOML files
   in place (`TOMLEdit`), keeping comments and every other line; the
   folder watcher then applies them as it does a hand edit. What the

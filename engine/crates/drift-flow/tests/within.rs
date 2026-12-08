@@ -107,3 +107,23 @@ func handle(r *http.Request) {
 ";
     assert_eq!(ends(&[("main.go", app)]), ["4 to 6"]);
 }
+
+#[test]
+fn a_quote_in_a_pattern_between_slashes_opens_no_string() {
+    // juice-shop's search, cut short: the quotes in the pattern are
+    // not the start of a string that swallows the rest of the file.
+    let app = "\
+const injectionChars = /\"|'|;|and|or|;|#/i;
+
+function search(req, res) {
+  let criteria = req.query.q;
+  if (criteria.match(injectionChars)) {
+    return;
+  }
+  const half = criteria.length / 2;
+  models.sequelize.query(`SELECT * FROM Products WHERE name LIKE '%${criteria}%'`);
+  models.sequelize.query('SELECT 1');
+}
+";
+    assert_eq!(ends(&[("search.js", app)]), ["4 to 9"]);
+}

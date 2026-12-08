@@ -107,6 +107,7 @@ extension EditorWindowController {
         redrawEditors()
         refresh()
         onArchitectureChecked?()
+        updateFlowConsoles()
         if archListWhenDone {
             archListWhenDone = false
             listBrokenRules(progress)

@@ -108,6 +108,7 @@ extension EditorWindowController {
         flowPanel.show(progress)
         guard !progress.cancelled else { return }
         flowFound = progress
+        updateFlowConsoles(in: flowFolder)
         flowCanvas?.graph = FlowGraph(flowPanel.list.flows.paths)
         updateFlowMarks()
         // What is wrong with the rules matters more than a count that
@@ -142,7 +143,7 @@ extension EditorWindowController {
     /// through again in a moment, once for however much changes
     /// together. What is listed is then as the folder is.
     func flowsMayHaveChanged(at now: Date = Date()) {
-        guard flowFolder != nil, flowLook != nil else { return }
+        guard flowAutoLook, flowFolder != nil, flowLook != nil else { return }
         flowRefresh.changed(at: now)
         scheduleFlowRefresh()
     }

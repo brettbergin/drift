@@ -383,6 +383,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             useControlSocket()
         }
         control?.requiresToken = settings.controlRequiresToken
+        if settings.flowAutoLook != before.flowAutoLook || settings.flowGroupBy != before.flowGroupBy {
+            for editor in editors {
+                editor.flowAutoLook = settings.flowAutoLook
+                editor.flowGroupingSetting = settings.flowGroupBy
+                editor.updateFlowConsoles()
+            }
+        }
         if settings.usesGit != before.usesGit {
             for editor in editors { editor.usesGit = usesGit && settings.usesGit }
         }
@@ -718,18 +725,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             controller.onApply = { [weak self] written in self?.settingsApplied(written) }
             controller.onOpenFile = { [weak self] file in self?.openSettingsFile(file) }
             controller.onCheckForUpdates = { [weak self] in self?.checkForUpdates(nil) }
-            // What a folder's architecture rules can name, and how
-            // they stand, are what the windows on it know.
-            controller.flowCatalog = { [weak self] folder in
-                self?.editors.lazy.compactMap { $0.flowCatalog(of: folder) }.first
-            }
-            controller.architectureFound = { [weak self] folder in
-                self?.editors.lazy.compactMap { $0.architectureFound(in: folder) }.first
-            }
+            controller.onOpenFlowConsole = { [weak self] folder, section in self?.openFlowConsole(of: folder, at: section) }
             settingsWindow = controller
         }
         settingsWindow?.showWindow(nil)
         settingsWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Opens the Flow Console of `folder` at `section`, in the window
+    /// on it in front; or, with none on it, says so.
+    private func openFlowConsole(of folder: String, at section: FlowConsole.Section) {
+        let window = (frontEditor().map { [$0] } ?? []) + editors
+        guard let editor = window.first(where: { $0.folders.contains { $0.root == folder } }),
+              let workspace = editor.folders.first(where: { $0.root == folder })
+        else { return }
+        editor.window?.makeKeyAndOrderFront(nil)
+        editor.openFlowConsole(in: workspace, at: section)
+    }
+
+    /// Sets the setting called `name` in config.toml, as the Settings
+    /// window would on Apply, and takes it in now. The rest of the file
+    /// stays as it is written.
+    private func setSetting(_ name: String, to value: TOMLValue) {
+        var draft = SettingsDraft()
+        draft.set(name, to: value, in: .config)
+        do {
+            let written = try SettingsStore(location: DriftConfigLocation.locate()).apply(draft)
+            settingsApplied(written)
+            if let window = settingsWindow { window.update(context: window.context) }
+        } catch {
+            DriftLog.problem("A setting could not be written", detail: "\(name): \(error)", category: "settings")
+        }
     }
 
     /// The Settings window wrote these files: what they say is taken
@@ -1133,6 +1159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         controller.usesLanguageServers = settings.languageServers && knowsWhereToolsAre
         controller.getServer = { [weak self] missing in self?.getServer(missing) ?? false }
         controller.usesGit = usesGit && settings.usesGit
+        controller.flowAutoLook = settings.flowAutoLook
+        controller.flowGroupingSetting = settings.flowGroupBy
+        controller.onSetting = { [weak self] name, value in self?.setSetting(name, to: value) }
         controller.control = control
         controller.onClose = { [weak self] closed in
             guard let self else { return }
@@ -1143,7 +1172,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             scheduleSessionSave()
         }
         controller.onStateChange = { [weak self] in self?.scheduleSessionSave() }
-        controller.onArchitectureChecked = { [weak self] in self?.settingsWindow?.architectureChecked() }
         controller.histories = searchHistories
         // What one window picks out in the text, or pins, every window
         // on the same engine shows.

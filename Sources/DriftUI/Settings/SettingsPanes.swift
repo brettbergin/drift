@@ -419,6 +419,34 @@ extension SettingsWindowController {
 
     /// The folders of the window in front, on the one whose settings
     /// are shown; choosing another shows its.
+    /// The Flow category, under its settings: each folder's own rules
+    /// are in its Flow Console.
+    func flowViews() -> [NSView] {
+        var views: [NSView] = [
+            heading("Each folder's own"),
+            note(
+                "What Flow looks for in a folder, what the folder requires of its paths, what has been said of them, "
+                    + "and how far a look goes are in the folder's Flow Console, kept in its .drift/flow.toml."
+            ),
+        ]
+        guard let folder = projectFolder else {
+            let none = note("No folder is open in the window in front. Open a folder, and its Flow Console is here.")
+            register(none, as: "flow.none")
+            return views + [none]
+        }
+        views += [
+            folderChooser(named: "flow.folder"),
+            row([
+                button("Open Flow Console", named: "flow.console") { [weak self] in self?.onOpenFlowConsole?(folder, .overview) },
+                button("Sources & Sinks", named: "flow.console.rules") { [weak self] in self?.onOpenFlowConsole?(folder, .rules) },
+                button("Requirements", named: "flow.console.requirements") { [weak self] in
+                    self?.onOpenFlowConsole?(folder, .requirements)
+                },
+            ]),
+        ]
+        return views
+    }
+
     func folderChooser(named name: String) -> NSView {
         let chooser = NSPopUpButton()
         for path in context.folders {
@@ -463,46 +491,18 @@ extension SettingsWindowController {
             servers,
         ]
 
-        // Flow: .drift/flow.toml.
-        let flowFile = SettingsFile.projectFlow(folder: folder)
-        let flow = document(flowFile)
-        let tests = keep(SettingsAction { [weak self] sender in
-            guard let box = sender as? NSButton else { return }
-            self?.change("tests", to: box.state == .on ? .boolean(true) : nil, in: flowFile)
-        })
-        let testsBox = NSButton(
-            checkboxWithTitle: "Look through test files too", target: tests, action: #selector(SettingsAction.fire(_:))
-        )
-        testsBox.state = flow["tests"] == .boolean(true) ? .on : .off
-        register(testsBox, as: "project.flow.tests")
-
-        var disabled: [String] = []
-        if case let .array(values)? = flow["disable"] {
-            disabled = values.compactMap { if case let .string(name) = $0 { name } else { nil } }
-        }
-        let off = NSTextField(string: disabled.joined(separator: ", "))
-        off.placeholderString = "Template rendering, Shell commands"
-        off.widthAnchor.constraint(equalToConstant: 380).isActive = true
-        let typed = keep(SettingsAction { [weak self] sender in
-            guard let field = sender as? NSTextField else { return }
-            let names = field.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            self?.change("disable", to: names.isEmpty ? nil : .array(names.map(TOMLValue.string)), in: flowFile)
-        })
-        off.target = typed
-        off.action = #selector(SettingsAction.fire(_:))
-        register(off, as: "project.flow.disable")
-
+        // Flow: the folder's Flow Console.
         let drift = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(".drift", isDirectory: true)
         views += [
             heading("Flow in this folder"),
-            testsBox,
-            row([NSTextField(labelWithString: "Rules switched off:"), off]),
             note(
-                "Kept in the folder's .drift/flow.toml, with the folder's own sources and sinks, which the Flow menu "
-                    + "marks and takes back. Rules are named as the flow list names them, with commas between."
+                "What Flow looks for in this folder, what it requires of its paths, what has been said of them, and how far "
+                    + "a look goes are in the folder's Flow Console (Flow > Flow Console), kept in its .drift/flow.toml."
             ),
             row([
+                button("Open Flow Console", named: "project.flow_console") { [weak self] in
+                    self?.onOpenFlowConsole?(folder, .overview)
+                },
                 button("Open flow.toml", named: "project.open_flow") { [weak self] in
                     self?.onOpenFile?(drift.appendingPathComponent("flow.toml"))
                 },
@@ -513,14 +513,6 @@ extension SettingsWindowController {
                     self?.onOpenFile?(drift.appendingPathComponent("servers.toml"))
                 },
             ]),
-        ]
-        views += [
-            heading("Architecture rules in this folder"),
-            note(
-                "What the folder requires of its paths, its marks and its requirements, is kept in the same flow.toml "
-                    + "and has a category of its own."
-            ),
-            button("Show Architecture Rules", named: "project.architecture") { [weak self] in self?.select(.architecture) },
         ]
         return views
     }

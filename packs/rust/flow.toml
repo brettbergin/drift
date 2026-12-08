@@ -91,11 +91,16 @@ symbols = [
   "diesel::sql_query", "*.execute", "*.execute_batch", "*.prepare",
   "*.query_row", "*.query_map", "*.batch_execute", "*.simple_query",
 ]
+# The query is what must not be reached; the values handed beside it
+# are kept apart from it by the database.
+argument = 0
 
 [[sink]]
 name = "Command execution"
 kind = "command"
 symbols = ["Command::new", "*::Command::new"]
+# What it runs is handed to what it makes: `.arg(host)`.
+builds = true
 
 [[sink]]
 name = "File path"

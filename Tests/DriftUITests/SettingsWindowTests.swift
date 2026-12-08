@@ -80,7 +80,7 @@ struct SettingsWindowTests {
         }
         #expect(titles == [
             "General", "Editor", "Appearance", "Syntax Colors", "Keys", "Git", "Languages", "Extensions", "Updates", "Project",
-            "Architecture Rules",
+            "Flow",
         ])
         #expect(controller.selected == .general)
         #expect(controller.sidebar.selectedRow == 0)
@@ -599,7 +599,7 @@ struct SettingsWindowTests {
         let controller = fixture.controller!
         controller.select(.project)
         #expect(controller.control("project.none") != nil)
-        #expect(controller.control("project.flow.tests") == nil)
+        #expect(controller.control("project.flow_console") == nil)
         #expect(controller.projectFolder == nil)
     }
 
@@ -617,23 +617,19 @@ struct SettingsWindowTests {
         #expect(controller.projectFolder == app)
         #expect((controller.control("project.folder") as? NSPopUpButton)?.numberOfItems == 2)
 
-        let tests = try #require(controller.control("project.flow.tests") as? NSButton)
-        #expect(tests.state == .off)
-        tests.performClick(nil)
-        let off = try #require(controller.control("project.flow.disable") as? NSTextField)
-        #expect(off.stringValue == "Template rendering")
-        off.stringValue = "Template rendering,  Shell commands"
-        _ = off.sendAction(off.action, to: off.target)
+        // What Flow looks for is the folder's Flow Console's.
+        var consoles: [(String, FlowConsole.Section)] = []
+        controller.onOpenFlowConsole = { consoles.append(($0, $1)) }
+        (controller.control("project.flow_console") as? NSButton)?.performClick(nil)
+        #expect(consoles.map(\.0) == [app])
+        #expect(consoles.map(\.1) == [.overview])
         let servers = try #require(controller.entryViews["project.servers"])
         #expect(servers.add(name: "pyright.settings.python.venvPath", value: "\".venv\""))
         #expect(!FileManager.default.fileExists(atPath: app + "/.drift/servers.toml"))
 
         controller.apply()
-        #expect(Set(fixture.applied.flatMap(\.self)) == [.projectFlow(folder: app), .projectServers(folder: app)])
-        #expect(
-            try String(contentsOfFile: app + "/.drift/flow.toml", encoding: .utf8)
-                == "disable = [\"Template rendering\", \"Shell commands\"]\ntests = true\n\n[[sink]]\nname = \"Our own shell\"\nkind = \"command\"\nsymbols = [\"run_shell\"]\n"
-        )
+        #expect(Set(fixture.applied.flatMap(\.self)) == [.projectServers(folder: app)])
+        #expect(try String(contentsOfFile: app + "/.drift/flow.toml", encoding: .utf8) == rules)
         #expect(
             try String(contentsOfFile: app + "/.drift/servers.toml", encoding: .utf8)
                 == "[servers.pyright.settings.python]\nvenvPath = \".venv\"\n"
@@ -643,7 +639,6 @@ struct SettingsWindowTests {
         // The other folder has files of its own.
         controller.selectProject(lib)
         #expect(controller.projectFolder == lib)
-        #expect((controller.control("project.flow.tests") as? NSButton)?.state == .off)
         #expect(controller.entryViews["project.servers"]?.rows.isEmpty == true)
         (controller.control("project.open_flow") as? NSButton)?.performClick(nil)
         #expect(fixture.opened.map(\.path) == [lib + "/.drift/flow.toml"])
