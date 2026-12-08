@@ -1,7 +1,7 @@
 //! The command palette (`go.command_palette`) and the file finder
 //! (`go.file`), each a picker over a window.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -131,21 +131,24 @@ fn file_item(path: &str, positions: &[u64]) -> Item {
 }
 
 /// The files of the window's folder, narrowed by what is typed, to open
-/// one.
+/// one. A window of several folders looks through them all, ranked
+/// together, each file's folder after its own folders.
 pub fn file_finder(window: &Window) {
-    let Some((workspace, root)) = window.workspace() else {
+    let folders = window.finder_folders();
+    if folders.is_empty() {
         return;
-    };
+    }
     let engine = window.engine();
-    let shown = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let shown = Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
     let listed = Rc::clone(&shown);
     let search = move |query: &str| {
-        let answer = engine
-            .run(
-                "workspace.find",
-                json!({ "workspace": workspace, "query": query, "limit": FILES_SHOWN }),
-            )
-            .unwrap_or(Value::Null);
+        let args = if let [(workspace, _, _)] = folders.as_slice() {
+            json!({ "workspace": workspace, "query": query, "limit": FILES_SHOWN })
+        } else {
+            let workspaces: Vec<u64> = folders.iter().map(|(id, _, _)| *id).collect();
+            json!({ "workspaces": workspaces, "query": query, "limit": FILES_SHOWN })
+        };
+        let answer = engine.run("workspace.find", args).unwrap_or(Value::Null);
         let matches = answer
             .get("matches")
             .and_then(Value::as_array)
@@ -156,13 +159,25 @@ pub fn file_finder(window: &Window) {
             .iter()
             .filter_map(|found| {
                 let path = found.get("path")?.as_str()?;
+                let folder = match found.get("workspace").and_then(Value::as_u64) {
+                    Some(id) => folders.iter().find(|(each, _, _)| *each == id)?,
+                    None => folders.first()?,
+                };
                 let positions: Vec<u64> = found
                     .get("positions")
                     .and_then(Value::as_array)
                     .map(|all| all.iter().filter_map(Value::as_u64).collect())
                     .unwrap_or_default();
-                paths.push(path.to_owned());
-                Some(file_item(path, &positions))
+                paths.push(folder.1.join(Path::new(path)));
+                let mut item = file_item(path, &positions);
+                if folders.len() > 1 {
+                    item.detail = if item.detail.is_empty() {
+                        folder.2.clone()
+                    } else {
+                        format!("{}  -  {}", item.detail, folder.2)
+                    };
+                }
+                Some(item)
             })
             .collect();
         listed.replace(paths);
@@ -176,8 +191,7 @@ pub fn file_finder(window: &Window) {
     };
     let gtk_window = window.window.clone();
     let choose = move |row: usize| {
-        if let Some(path) = shown.borrow().get(row) {
-            let whole = root.join(Path::new(path));
+        if let Some(whole) = shown.borrow().get(row) {
             let _ = WidgetExt::activate_action(
                 &gtk_window,
                 "app.open-path",

@@ -16,7 +16,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
-use crate::changes::{Asked, ChangesPanel};
+use crate::changes::ChangesPanel;
 use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
@@ -26,6 +26,11 @@ use crate::search_panel::SearchPanel;
 use crate::side::{Page, Side};
 use crate::sidebar::Sidebar;
 use crate::{keys, palette};
+use side_split::SideSplit;
+
+mod folders;
+mod side_split;
+mod tree_commands;
 use drift_shell::commands;
 use drift_shell::markdown::{self, Placement, Toggle};
 use drift_shell::panes::{Axis, Direction, Node, Pane};
@@ -122,7 +127,7 @@ struct Shown {
 
 struct Inner {
     grid: gtk::Box,
-    split: adw::OverlaySplitView,
+    split: SideSplit,
     /// The folder's tree, once the window is on a folder.
     sidebar: RefCell<Option<Sidebar>>,
     /// The search panel of that folder.
@@ -276,23 +281,17 @@ impl Window {
         status_line.append(&status);
 
         // The tree goes beside the panes once the window is on a folder.
-        let split = adw::OverlaySplitView::new();
-        split.set_content(Some(&grid));
-        split.set_show_sidebar(false);
-        split.set_min_sidebar_width(180.0);
-        split.set_max_sidebar_width(420.0);
-        split.set_sidebar_width_fraction(0.22);
         let side = Side::new();
-        split.set_sidebar(Some(side.widget()));
-        split
-            .bind_property("show-sidebar", &sidebar_button, "active")
+        let split = SideSplit::new(side.widget(), &grid);
+        side.widget()
+            .bind_property("visible", &sidebar_button, "active")
             .bidirectional()
             .sync_create()
             .build();
 
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
-        body.set_content(Some(&split));
+        body.set_content(Some(split.widget()));
         body.add_bottom_bar(&find.revealer);
         body.add_bottom_bar(&status_line);
 
@@ -413,6 +412,12 @@ impl Window {
             .unwrap_or(false)
     }
 
+    /// Draws the names of the tabs and the title again: what a document's
+    /// file being moved, in this window or another, changes.
+    pub fn refresh_names(&self) {
+        self.update();
+    }
+
     /// Whether the tab showing is an empty, untouched new document, which
     /// a file opened next can take the place of.
     pub fn is_blank(&self) -> bool {
@@ -478,6 +483,12 @@ impl Window {
         inner.grid.append(&widget);
         self.update();
         self.grab_focus();
+        // The tree follows the file in front.
+        if let Some(sidebar) = inner.sidebar.borrow().clone()
+            && let Some(path) = self.front_path()
+        {
+            sidebar.follow(&path);
+        }
         crate::session::book();
     }
 
@@ -922,15 +933,24 @@ impl Window {
             .and_then(|path| Path::new(path).parent());
         // Inside the window's folder, the file's place in it; else its
         // folder from home.
-        let folder = match (parent, self.inner.sidebar.borrow().as_ref()) {
-            (Some(parent), Some(sidebar)) => match parent.strip_prefix(sidebar.root()) {
-                Ok(rest) if rest.as_os_str().is_empty() => sidebar.name().to_owned(),
-                Ok(rest) => format!("{}/{}", sidebar.name(), rest.display()),
-                Err(_) => home_relative(parent),
-            },
-            (Some(parent), None) => home_relative(parent),
-            (None, Some(sidebar)) => sidebar.name().to_owned(),
-            (None, None) => String::new(),
+        let folders = self.search_folders();
+        let folder = match parent {
+            Some(parent) => folders
+                .iter()
+                .find_map(|(_, root, name)| {
+                    let rest = parent.strip_prefix(root).ok()?;
+                    Some(if rest.as_os_str().is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{name}/{}", rest.display())
+                    })
+                })
+                .unwrap_or_else(|| home_relative(parent)),
+            None => folders
+                .iter()
+                .map(|(_, _, name)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
         };
         let title = &self.inner.title;
         title.set_title(&if dirty {
@@ -949,6 +969,7 @@ impl Window {
         {
             action.set_enabled(has_folder);
         }
+        self.enable_folder_actions();
         let on_folder = self.inner.search.borrow().is_some();
         for name in ["find.in-files", "view.files"] {
             if let Some(action) = self
@@ -1217,6 +1238,10 @@ impl Window {
             }),
         );
         add("find.in_files", Box::new(Self::find_in_files));
+        add("file.add_folder", Box::new(Self::choose_folder_to_add));
+        add("file.remove_folder", Box::new(Self::remove_folder_chosen));
+        add("file.close_folder", Box::new(Self::close_folder));
+        self.add_tree_actions();
         add("view.files", Box::new(Self::show_files));
         let this = self.clone();
         self.window.connect_destroy(move |_| {
@@ -2013,9 +2038,7 @@ impl Window {
     pub(crate) fn connect_side_changed(&self, changed: impl Fn() + Clone + 'static) {
         let again = changed.clone();
         self.inner.side.connect_changed(changed);
-        self.inner
-            .split
-            .connect_show_sidebar_notify(move |_| again());
+        self.inner.split.connect_show_sidebar_notify(again);
     }
 
     /// The window's documents, each with its file if it has one.
@@ -2171,7 +2194,8 @@ impl Window {
         if let Some(old) = self.inner.sidebar.replace(Some(sidebar.clone())) {
             old.close();
         }
-        let search = SearchPanel::new(&self.inner.engine, sidebar.workspace(), sidebar.root());
+        crate::recents::note(&sidebar.root());
+        let search = SearchPanel::new_across(&self.inner.engine, self.search_folders());
         let this = self.clone();
         search.connect_open(move |path, hit, focus| this.show_match(path, hit, focus));
         let this = self.clone();
@@ -2179,20 +2203,15 @@ impl Window {
         self.inner.search.replace(Some(search.clone()));
         self.inner
             .folder
-            .replace(Some((sidebar.workspace(), sidebar.root().to_path_buf())));
+            .replace(Some((sidebar.workspace(), sidebar.root())));
         let this = self.clone();
         sidebar.connect_open(move |path| this.open_file(path));
+        let this = self.clone();
+        sidebar.connect_reorder(move |from, to| this.move_folder(from, to));
         self.inner.side.set(Page::Files, sidebar.widget());
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);
-        let changes = ChangesPanel::new(&self.inner.engine, sidebar.workspace());
-        let this = self.clone();
-        changes.connect(move |asked| match asked {
-            Asked::Changes(path) => this.show_file_changes(path),
-            Asked::Open(path) => this.open_file(&path),
-        });
-        self.inner.side.set(Page::Changes, changes.widget());
-        self.inner.changes.replace(Some(changes));
+        self.set_changes_panel(sidebar.workspace());
         // Under Xvfb, libadwaita 1.5 warns of a width that is not one while
         // the sidebar slides in (its animation's progress is not a number
         // for some frames); where it lands is right.
@@ -2419,7 +2438,10 @@ impl Window {
             .engine()
             .run("doc.open", json!({ "path": path.to_string_lossy() }))
         {
-            Ok(doc) => self.show(&doc),
+            Ok(doc) => {
+                crate::recents::note(path);
+                self.show(&doc);
+            }
             Err(failure) => {
                 crate::log::problem("a file could not be opened", &failure.message);
                 let alert = adw::AlertDialog::new(
@@ -2813,11 +2835,23 @@ fn main_menu() -> gio::Menu {
     file.append(Some("New Tab"), Some("win.file.new-tab"));
     file.append(Some("Open..."), Some("app.file.open"));
     file.append(Some("Open Folder..."), Some("app.file.open-folder"));
+    file.append(Some("Open Recent..."), Some("win.file.open-recent"));
     file.append(Some("Save"), Some("win.file.save"));
     file.append(Some("Save As..."), Some("win.file.save-as"));
+    file.append(Some("Revert to Saved"), Some("win.file.revert"));
     file.append(Some("Close"), Some("win.file.close"));
     file.append(Some("Close Tab"), Some("win.file.close-tab"));
     menu.append_section(None, &file);
+    let folders = gio::Menu::new();
+    folders.append(Some("Add Folder to Window..."), Some("win.file.add-folder"));
+    folders.append(
+        Some("Remove Folder from Window"),
+        Some("win.file.remove-folder"),
+    );
+    folders.append(Some("Close Folder"), Some("win.file.close-folder"));
+    folders.append(Some("New File in Folder"), Some("win.tree.new-file"));
+    folders.append(Some("New Folder"), Some("win.tree.new-folder"));
+    menu.append_section(None, &folders);
     let go = gio::Menu::new();
     go.append(Some("Command Palette..."), Some("win.go.command-palette"));
     go.append(Some("Go to File..."), Some("win.go.file"));
@@ -2843,6 +2877,7 @@ fn main_menu() -> gio::Menu {
     let app_section = gio::Menu::new();
     app_section.append(Some("Settings..."), Some("app.app.settings"));
     app_section.append(Some("About drift"), Some("app.app.about"));
+    app_section.append(Some("Third-Party Notices"), Some("app.app.notices"));
     app_section.append(Some("Quit"), Some("app.app.quit"));
     menu.append_section(None, &app_section);
     menu

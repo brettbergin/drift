@@ -1,19 +1,27 @@
-//! The folder tree down the left of a window opened on a folder.
+//! The folder tree down the left of a window opened on a folder, or on
+//! several.
 //!
 //! Its rows are the engine's (`workspace.children`), a folder's read when
 //! it is first opened and again when something in it changes on disk;
 //! each has its picture from `icons/` (`drift_shell::icons`) and, if git
 //! says it has changed, a dot in the change's color
 //! (`drift_shell::tree::Marks`), as on the Mac.
+//!
+//! A row is known by its path in the tree. A tree of one folder has no
+//! top row, and a row's path is from the folder. With several, each
+//! folder has a top row whose path is its place among the window's
+//! folders (`0`, `1`), and a row's path is that place, a slash, and its
+//! path from the folder (`drift_shell::window_folders`, the Mac's
+//! scheme). Top rows can be dragged into another order.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
-use gtk::{gdk, gdk_pixbuf, gio, glib};
+use gtk::{gdk, gdk_pixbuf, gio, glib, graphene};
 use serde_json::{Value, json};
 
 use crate::engine::Shared;
@@ -21,12 +29,41 @@ use crate::{git, log};
 use drift_shell::icons::FileIcons;
 use drift_shell::theme::{Rgb, ThemeColors};
 use drift_shell::tree::{self, Entry, Kind, Marks};
+use drift_shell::window_folders;
 
 /// Called with a file's whole path when its row is clicked.
 type OpenFile = Box<dyn Fn(&Path)>;
+/// Called with a top row's place and the place it was dropped on.
+type Reorder = Box<dyn Fn(usize, usize)>;
 
 /// How big a row's picture is drawn, in points.
 const ICON: i32 = 16;
+
+/// What a drag of a top row carries, before its place.
+const DRAGGED: &str = "drift-tree-folder:";
+
+thread_local! {
+    static ICON_FOLDER: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
+}
+
+/// Says where the file pictures are (`icons/`), for trees made from now
+/// on without being told.
+pub fn set_icon_folder(folder: &Path) {
+    ICON_FOLDER.with(|kept| kept.replace(folder.to_path_buf()));
+}
+
+/// Where the file pictures are, as `set_icon_folder` said.
+pub fn icon_folder() -> PathBuf {
+    ICON_FOLDER.with(|kept| kept.borrow().clone())
+}
+
+/// One of the tree's folders.
+struct Folder {
+    workspace: u64,
+    root: PathBuf,
+    name: String,
+    marks: Marks,
+}
 
 /// A folder's tree. Cheap to clone.
 #[derive(Clone)]
@@ -36,25 +73,28 @@ pub struct Sidebar {
 
 struct Inner {
     engine: Shared,
-    workspace: u64,
-    root: PathBuf,
-    name: String,
     icons: Option<FileIcons>,
     icon_folder: PathBuf,
     light: bool,
     pictures: RefCell<HashMap<String, Option<gdk::Texture>>>,
-    /// Each folder read so far, by its path from the root ("" for the root).
+    folders: RefCell<Vec<Folder>>,
+    /// Each folder read so far, by its path in the tree ("" for the top).
     stores: RefCell<HashMap<String, gio::ListStore>>,
     monitors: RefCell<HashMap<String, gio::FileMonitor>>,
-    marks: RefCell<Marks>,
     rows: RefCell<Vec<Rc<Row>>>,
     model: RefCell<Option<gtk::TreeListModel>>,
+    selection: RefCell<Option<gtk::MultiSelection>>,
     /// Whether a look at what changed is waiting to run.
     refreshing: Cell<bool>,
     open: RefCell<Option<OpenFile>>,
+    reorder: RefCell<Option<Reorder>>,
+    /// When a row was last clicked, so that the activation of the same
+    /// click (a double click's) does not act twice.
+    clicked: Cell<Option<Instant>>,
     /// The widget the window shows.
-    widget: gtk::ScrolledWindow,
+    widget: gtk::Box,
     list: gtk::ListView,
+    menu: gtk::PopoverMenu,
 }
 
 /// The widgets of one row, which the list recycles from entry to entry.
@@ -78,18 +118,7 @@ impl Sidebar {
         icon_folder: &Path,
         path: &Path,
     ) -> Result<Self, String> {
-        let opened = engine
-            .run("workspace.open", json!({ "path": path.to_string_lossy() }))
-            .map_err(|failure| failure.message)?;
-        let workspace = opened.get("id").and_then(Value::as_u64).unwrap_or(0);
-        let root = opened
-            .get("root")
-            .and_then(Value::as_str)
-            .map_or_else(|| path.to_path_buf(), PathBuf::from);
-        let name = opened
-            .get("name")
-            .and_then(Value::as_str)
-            .map_or_else(|| root.display().to_string(), str::to_owned);
+        let folder = open_folder(engine, path)?;
         let icons = match FileIcons::read(icon_folder) {
             Ok(icons) => Some(icons),
             Err(error) => {
@@ -99,50 +128,63 @@ impl Sidebar {
         };
 
         let list = gtk::ListView::new(None::<gtk::NoSelection>, None::<gtk::ListItemFactory>);
-        list.set_single_click_activate(true);
         list.add_css_class("drift-tree");
-        let widget = gtk::ScrolledWindow::new();
-        widget.set_hscrollbar_policy(gtk::PolicyType::Never);
-        widget.set_vexpand(true);
-        widget.set_child(Some(&list));
-        widget.add_css_class("drift-sidebar");
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+        scroller.set_vexpand(true);
+        scroller.set_child(Some(&list));
+        scroller.add_css_class("drift-sidebar");
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        widget.append(&scroller);
+        // Not the list's child: the list takes its children out each
+        // time its rows are made again.
+        let menu = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        menu.set_parent(&widget);
+        menu.set_has_arrow(false);
+        menu.set_halign(gtk::Align::Start);
 
         let sidebar = Self {
             inner: Rc::new(Inner {
                 engine: engine.clone(),
-                workspace,
-                root,
-                name,
                 icons,
                 icon_folder: icon_folder.to_path_buf(),
                 light: is_light(theme.background),
                 pictures: RefCell::new(HashMap::new()),
+                folders: RefCell::new(Vec::new()),
                 stores: RefCell::new(HashMap::new()),
                 monitors: RefCell::new(HashMap::new()),
-                marks: RefCell::new(Marks::default()),
                 rows: RefCell::new(Vec::new()),
                 model: RefCell::new(None),
+                selection: RefCell::new(None),
                 refreshing: Cell::new(false),
                 open: RefCell::new(None),
+                reorder: RefCell::new(None),
+                clicked: Cell::new(None),
                 widget,
                 list,
+                menu,
             }),
         };
-        sidebar.build();
-        sidebar.ask_status();
+        sidebar.set_up_list();
+        // The menu takes the pointer while it is up, so the row it was
+        // asked for never hears the button come up, nor the pointer
+        // leave: no row stays pressed or lit up after.
         let weak = Rc::downgrade(&sidebar.inner);
-        git::listen(workspace, move || {
-            let Some(inner) = weak.upgrade() else {
-                return false;
-            };
-            Self { inner }.ask_status();
-            true
+        sidebar.inner.menu.connect_closed(move |_| {
+            let Some(inner) = weak.upgrade() else { return };
+            for row in inner.rows.borrow().iter() {
+                if let Some(item) = row.expander.parent() {
+                    item.unset_state_flags(gtk::StateFlags::ACTIVE | gtk::StateFlags::PRELIGHT);
+                }
+            }
         });
+        sidebar.adopt(folder);
+        sidebar.rebuild(&[]);
         Ok(sidebar)
     }
 
     /// What the window shows.
-    pub fn widget(&self) -> &gtk::ScrolledWindow {
+    pub fn widget(&self) -> &gtk::Box {
         &self.inner.widget
     }
 
@@ -151,19 +193,34 @@ impl Sidebar {
         self.inner.list.grab_focus();
     }
 
-    /// The folder's name.
-    pub fn name(&self) -> &str {
-        &self.inner.name
-    }
-
-    /// The folder's number in the engine.
+    /// The first folder's number in the engine.
     pub fn workspace(&self) -> u64 {
-        self.inner.workspace
+        self.inner
+            .folders
+            .borrow()
+            .first()
+            .map_or(0, |folder| folder.workspace)
     }
 
-    /// The folder, by its whole path.
-    pub fn root(&self) -> &Path {
-        &self.inner.root
+    /// The first folder, by its whole path.
+    pub fn root(&self) -> PathBuf {
+        self.inner
+            .folders
+            .borrow()
+            .first()
+            .map(|folder| folder.root.clone())
+            .unwrap_or_default()
+    }
+
+    /// Every folder of the tree, in order: its number in the engine, its
+    /// whole path, and its name.
+    pub fn folders(&self) -> Vec<(u64, PathBuf, String)> {
+        self.inner
+            .folders
+            .borrow()
+            .iter()
+            .map(|folder| (folder.workspace, folder.root.clone(), folder.name.clone()))
+            .collect()
     }
 
     /// Calls `open` with a file's whole path when its row is clicked.
@@ -171,32 +228,347 @@ impl Sidebar {
         self.inner.open.replace(Some(Box::new(open)));
     }
 
-    /// Lets go of the folder: the engine's workspace and the watching.
+    /// Calls `reorder` with the place of a top row dragged onto another
+    /// and that other's place.
+    pub fn connect_reorder(&self, reorder: impl Fn(usize, usize) + 'static) {
+        self.inner.reorder.replace(Some(Box::new(reorder)));
+    }
+
+    /// Lets go of every folder: the engine's workspaces and the watching.
     pub fn close(&self) {
         for (_, monitor) in self.inner.monitors.borrow_mut().drain() {
             monitor.cancel();
         }
-        let _ = self.inner.engine.run(
-            "workspace.close",
-            json!({ "workspace": self.inner.workspace }),
-        );
+        let folders: Vec<u64> = self
+            .inner
+            .folders
+            .borrow_mut()
+            .drain(..)
+            .map(|folder| folder.workspace)
+            .collect();
+        for workspace in folders {
+            let _ = self
+                .inner
+                .engine
+                .run("workspace.close", json!({ "workspace": workspace }));
+        }
     }
 
-    fn build(&self) {
-        let root_store = self.store("");
-        let weak = Rc::downgrade(&self.inner);
-        let model = gtk::TreeListModel::new(root_store, false, false, move |item| {
-            let inner = weak.upgrade()?;
-            let entry = entry_of(item)?;
-            (entry.kind == Kind::Folder)
-                .then(|| Self { inner }.store(&entry.path).upcast::<gio::ListModel>())
-        });
-        let selection = gtk::SingleSelection::new(Some(model.clone()));
-        selection.set_autoselect(false);
-        selection.set_can_unselect(true);
-        self.inner.list.set_model(Some(&selection));
-        self.inner.model.replace(Some(model));
+    // MARK: Several folders
 
+    /// Adds the folder at `path` below the others, its top row open and
+    /// the rest of the tree as it was. Its place.
+    ///
+    /// # Errors
+    /// The engine's message, when the folder cannot be opened.
+    pub fn add(&self, path: &Path) -> Result<usize, String> {
+        let folder = open_folder(&self.inner.engine, path)?;
+        let mut open = self.open_by_folder();
+        open.push(vec![String::new()]);
+        self.adopt(folder);
+        self.rebuild(&window_folders::open_in_tree(&open));
+        Ok(open.len() - 1)
+    }
+
+    /// Takes the folder at `index` out of the tree, and lets go of it in
+    /// the engine. The last one stays: a window's last folder goes with
+    /// the whole tree (`close`).
+    pub fn remove(&self, index: usize) {
+        if index >= self.inner.folders.borrow().len() || self.inner.folders.borrow().len() < 2 {
+            return;
+        }
+        let mut open = self.open_by_folder();
+        open.remove(index);
+        let gone = self.inner.folders.borrow_mut().remove(index);
+        let _ = self
+            .inner
+            .engine
+            .run("workspace.close", json!({ "workspace": gone.workspace }));
+        if open.len() == 1 {
+            // A tree of one has no top row, and is open.
+            open[0].retain(|path| !path.is_empty());
+        }
+        self.rebuild(&window_folders::open_in_tree(&open));
+    }
+
+    /// Puts the folder at place `from` at place `to`. What is open in
+    /// each stays open.
+    pub fn move_folder(&self, from: usize, to: usize) {
+        let count = self.inner.folders.borrow().len();
+        if from >= count || from == to {
+            return;
+        }
+        let places = window_folders::moving(&(0..count).collect::<Vec<_>>(), from, to);
+        let open = self.open_by_folder();
+        let open: Vec<Vec<String>> = places.iter().map(|place| open[*place].clone()).collect();
+        {
+            let mut folders = self.inner.folders.borrow_mut();
+            let mut taken: Vec<Option<Folder>> = folders.drain(..).map(Some).collect();
+            for place in &places {
+                if let Some(folder) = taken[*place].take() {
+                    folders.push(folder);
+                }
+            }
+        }
+        self.rebuild(&window_folders::open_in_tree(&open));
+    }
+
+    /// Takes in a folder opened in the engine, and listens to git for it.
+    fn adopt(&self, (workspace, root, name): (u64, PathBuf, String)) {
+        self.inner.folders.borrow_mut().push(Folder {
+            workspace,
+            root,
+            name,
+            marks: Marks::default(),
+        });
+        let weak = Rc::downgrade(&self.inner);
+        git::listen(workspace, move || {
+            let Some(inner) = weak.upgrade() else {
+                return false;
+            };
+            let sidebar = Self { inner };
+            let mine = sidebar
+                .inner
+                .folders
+                .borrow()
+                .iter()
+                .any(|folder| folder.workspace == workspace);
+            if mine {
+                sidebar.ask_status_of(workspace);
+            }
+            mine
+        });
+        self.ask_status_of(workspace);
+    }
+
+    /// Whether the tree has top rows: whether it is of several folders.
+    fn several(&self) -> bool {
+        self.inner.folders.borrow().len() > 1
+    }
+
+    // MARK: Paths
+
+    /// Which folder the row at `tree_path` is of, and its path from that
+    /// folder. The empty path is the only folder's own in a tree of one,
+    /// and no row's in a tree of several.
+    pub fn spot(&self, tree_path: &str) -> Option<(usize, String)> {
+        if !self.several() {
+            return (!self.inner.folders.borrow().is_empty()).then(|| (0, tree_path.to_owned()));
+        }
+        window_folders::split(tree_path)
+            .filter(|(folder, _)| *folder < self.inner.folders.borrow().len())
+    }
+
+    /// The tree's path of `relative`, a path from the folder at `folder`.
+    pub fn tree_path(&self, folder: usize, relative: &str) -> String {
+        if self.several() {
+            window_folders::tree_path(folder, relative)
+        } else {
+            relative.to_owned()
+        }
+    }
+
+    /// The whole path of the row at `tree_path`.
+    pub fn whole(&self, tree_path: &str) -> Option<PathBuf> {
+        let (folder, relative) = self.spot(tree_path)?;
+        let root = self.inner.folders.borrow().get(folder)?.root.clone();
+        Some(if relative.is_empty() {
+            root
+        } else {
+            root.join(relative)
+        })
+    }
+
+    /// The tree's path of what is at `whole`, if it is in one of the
+    /// tree's folders.
+    pub fn tree_path_of(&self, whole: &Path) -> Option<String> {
+        let found = self
+            .inner
+            .folders
+            .borrow()
+            .iter()
+            .enumerate()
+            .find_map(|(index, folder)| {
+                let rest = whole.strip_prefix(&folder.root).ok()?;
+                Some((index, rest.to_string_lossy().into_owned()))
+            });
+        let (folder, relative) = found?;
+        Some(self.tree_path(folder, &relative))
+    }
+
+    /// Whether the row at `tree_path` is a folder's top row.
+    pub fn is_top_row(&self, tree_path: &str) -> bool {
+        self.several() && !tree_path.is_empty() && !tree_path.contains('/')
+    }
+
+    // MARK: Selection
+
+    /// The entries of the rows selected, in the tree's order.
+    pub fn selected(&self) -> Vec<Entry> {
+        let Some(selection) = self.inner.selection.borrow().clone() else {
+            return Vec::new();
+        };
+        let set = selection.selection();
+        let mut entries = Vec::new();
+        for index in 0..set.size() {
+            let position = set.nth(index as u32);
+            if let Some(entry) = self.entry_at(position) {
+                entries.push(entry);
+            }
+        }
+        entries
+    }
+
+    /// The folder something new goes in, by its path in the tree: the
+    /// selected row's own folder if it is one, the folder a file's row is
+    /// in, and the top (the empty path) with nothing selected.
+    pub fn folder_for_new(&self) -> String {
+        match self.selected().first() {
+            Some(entry) if entry.kind == Kind::Folder => entry.path.clone(),
+            Some(entry) => drift_shell::tree_files::folder_of(&entry.path).to_owned(),
+            None => String::new(),
+        }
+    }
+
+    fn entry_at(&self, position: u32) -> Option<Entry> {
+        let model = self.inner.model.borrow().clone()?;
+        let row = model.item(position).and_downcast::<gtk::TreeListRow>()?;
+        row.item().as_ref().and_then(entry_of)
+    }
+
+    /// Where the row at `tree_path` is in the list as it is drawn now.
+    fn position_of(&self, tree_path: &str) -> Option<u32> {
+        let model = self.inner.model.borrow().clone()?;
+        (0..model.n_items()).find(|position| {
+            self.entry_at(*position)
+                .is_some_and(|entry| entry.path == tree_path)
+        })
+    }
+
+    /// Opens the folders down to the row at `tree_path`, selects it alone
+    /// and scrolls it into sight. Whether it is there.
+    pub fn reveal(&self, tree_path: &str) -> bool {
+        let steps: Vec<&str> = tree_path.split('/').collect();
+        for depth in 1..steps.len() {
+            let above = steps[..depth].join("/");
+            if let Some(position) = self.position_of(&above)
+                && let Some(row) = self
+                    .inner
+                    .model
+                    .borrow()
+                    .as_ref()
+                    .and_then(|model| model.item(position))
+                    .and_downcast::<gtk::TreeListRow>()
+            {
+                row.set_expanded(true);
+            }
+        }
+        let Some(position) = self.position_of(tree_path) else {
+            return false;
+        };
+        self.select(&[tree_path.to_owned()]);
+        self.inner.list.scroll_to(
+            position,
+            gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
+            None,
+        );
+        true
+    }
+
+    /// Selects the rows at `tree_paths` that are in sight, and only them.
+    pub fn select(&self, tree_paths: &[String]) {
+        let Some(selection) = self.inner.selection.borrow().clone() else {
+            return;
+        };
+        selection.unselect_all();
+        for path in tree_paths {
+            if let Some(position) = self.position_of(path) {
+                selection.select_item(position, false);
+            }
+        }
+    }
+
+    /// Selects the row of the file at `whole` if it is in sight, without
+    /// opening any folder for it: the tree follows the tab in front.
+    pub fn follow(&self, whole: &Path) {
+        let Some(path) = self.tree_path_of(whole) else {
+            return;
+        };
+        let selected = self.selected();
+        if selected.len() == 1 && selected[0].path == path {
+            return;
+        }
+        if self.position_of(&path).is_some() {
+            self.select(&[path]);
+        }
+    }
+
+    // MARK: What is open
+
+    /// The paths in the tree of the folders open in it, in its order.
+    pub fn open_paths(&self) -> Vec<String> {
+        let Some(model) = self.inner.model.borrow().clone() else {
+            return Vec::new();
+        };
+        (0..model.n_items())
+            .filter_map(|position| {
+                let row = model.item(position).and_downcast::<gtk::TreeListRow>()?;
+                if !row.is_expanded() {
+                    return None;
+                }
+                row.item()
+                    .as_ref()
+                    .and_then(entry_of)
+                    .map(|entry| entry.path)
+            })
+            .collect()
+    }
+
+    /// What is open in each folder, by paths from it; a folder's empty
+    /// path for its top row open (always, in a tree of one).
+    pub fn open_by_folder(&self) -> Vec<Vec<String>> {
+        window_folders::open_by_folder(&self.open_paths(), self.inner.folders.borrow().len())
+    }
+
+    /// Opens the folders at these paths in the tree (paths from each
+    /// folder, as `open_by_folder` gives them), and closes the others.
+    #[allow(
+        dead_code,
+        reason = "session restore (docs/linux.md) reads and sets it"
+    )]
+    pub fn set_open_by_folder(&self, open: &[Vec<String>]) {
+        let mut open = open.to_vec();
+        open.resize(self.inner.folders.borrow().len(), Vec::new());
+        if open.len() == 1 {
+            open[0].retain(|path| !path.is_empty());
+        }
+        self.rebuild(&window_folders::open_in_tree(&open));
+    }
+
+    /// Opens the rows at `tree_paths`, in order, each read as it opens.
+    fn expand(&self, tree_paths: &[String]) {
+        let wanted: HashSet<&str> = tree_paths.iter().map(String::as_str).collect();
+        let Some(model) = self.inner.model.borrow().clone() else {
+            return;
+        };
+        let mut position = 0;
+        // Each row opened puts its rows after it, which are looked at in
+        // turn.
+        while position < model.n_items() {
+            if let Some(row) = model.item(position).and_downcast::<gtk::TreeListRow>()
+                && let Some(entry) = row.item().as_ref().and_then(entry_of)
+                && entry.kind == Kind::Folder
+                && wanted.contains(entry.path.as_str())
+            {
+                row.set_expanded(true);
+            }
+            position += 1;
+        }
+    }
+
+    // MARK: Building
+
+    fn set_up_list(&self) {
         let factory = gtk::SignalListItemFactory::new();
         let weak = Rc::downgrade(&self.inner);
         factory.connect_setup(move |_, item| {
@@ -206,6 +578,10 @@ impl Sidebar {
             };
             let row = Rc::new(Row::new());
             item.set_child(Some(&row.expander));
+            Self {
+                inner: Rc::clone(&inner),
+            }
+            .listen_to_row(&row);
             inner.rows.borrow_mut().push(row);
         });
         let weak = Rc::downgrade(&self.inner);
@@ -254,9 +630,19 @@ impl Sidebar {
         });
         self.inner.list.set_factory(Some(&factory));
 
+        // Return, or a double click: a file opens, a folder opens or
+        // closes. A single click does the same (`listen_to_row`), and the
+        // activation of its own double click is not taken twice.
         let weak = Rc::downgrade(&self.inner);
         self.inner.list.connect_activate(move |_, position| {
             let Some(inner) = weak.upgrade() else { return };
+            let just_clicked = inner
+                .clicked
+                .get()
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+            if just_clicked {
+                return;
+            }
             let Some(list_row) = inner
                 .model
                 .borrow()
@@ -266,19 +652,214 @@ impl Sidebar {
             else {
                 return;
             };
-            let Some(entry) = list_row.item().as_ref().and_then(entry_of) else {
+            Self { inner }.take(&list_row);
+        });
+
+        // A right click below the rows: a new file or folder at the top.
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_SECONDARY);
+        let weak = Rc::downgrade(&self.inner);
+        click.connect_pressed(move |gesture, _, x, y| {
+            let Some(inner) = weak.upgrade() else { return };
+            let sidebar = Self { inner };
+            if let Some(selection) = sidebar.inner.selection.borrow().as_ref() {
+                selection.unselect_all();
+            }
+            let at = gesture.widget().and_then(|widget| {
+                widget.compute_point(
+                    &sidebar.inner.widget,
+                    &graphene::Point::new(x as f32, y as f32),
+                )
+            });
+            sidebar.pop_menu(None, at);
+        });
+        self.inner.list.add_controller(click);
+    }
+
+    /// The clicks a row takes: the first button opens a file or opens
+    /// and closes a folder; the second offers what can be done there.
+    /// A top row is dragged to put its folder in another place.
+    fn listen_to_row(&self, row: &Rc<Row>) {
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        let weak = Rc::downgrade(&self.inner);
+        let weak_row = Rc::downgrade(row);
+        click.connect_released(move |gesture, presses, _, _| {
+            let (Some(inner), Some(row)) = (weak.upgrade(), weak_row.upgrade()) else {
                 return;
             };
-            match entry.kind {
-                Kind::Folder => list_row.set_expanded(!list_row.is_expanded()),
-                Kind::File => {
-                    let path = inner.root.join(&entry.path);
-                    if let Some(open) = inner.open.borrow().as_ref() {
-                        open(&path);
-                    }
-                }
+            let held = gesture.current_event_state();
+            if presses != 1
+                || held.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK)
+            {
+                return;
+            }
+            inner.clicked.set(Some(Instant::now()));
+            let list_row = row.expanded.borrow().as_ref().map(|(row, _)| row.clone());
+            if let Some(list_row) = list_row {
+                Self { inner }.take(&list_row);
             }
         });
+        row.expander.add_controller(click);
+
+        let menu = gtk::GestureClick::new();
+        menu.set_button(gdk::BUTTON_SECONDARY);
+        let weak = Rc::downgrade(&self.inner);
+        let weak_row = Rc::downgrade(row);
+        menu.connect_pressed(move |gesture, _, x, y| {
+            let (Some(inner), Some(row)) = (weak.upgrade(), weak_row.upgrade()) else {
+                return;
+            };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            let Some(entry) = row.entry.borrow().clone() else {
+                return;
+            };
+            let sidebar = Self { inner };
+            // On one of several selected rows they stay selected, and what
+            // is offered is for all of them.
+            let selected = sidebar.selected();
+            if !selected.iter().any(|each| each.path == entry.path) {
+                sidebar.select(std::slice::from_ref(&entry.path));
+            }
+            let at = row.expander.compute_point(
+                &sidebar.inner.widget,
+                &graphene::Point::new(x as f32, y as f32),
+            );
+            sidebar.pop_menu(Some(&entry), at);
+        });
+        row.expander.add_controller(menu);
+
+        // A top row drags to another top row's place.
+        let drag = gtk::DragSource::new();
+        drag.set_actions(gdk::DragAction::MOVE);
+        let weak = Rc::downgrade(&self.inner);
+        let weak_row = Rc::downgrade(row);
+        drag.connect_prepare(move |_, _, _| {
+            let (Some(inner), Some(row)) = (weak.upgrade(), weak_row.upgrade()) else {
+                return None;
+            };
+            let entry = row.entry.borrow().clone()?;
+            let sidebar = Self { inner };
+            if !sidebar.is_top_row(&entry.path) {
+                return None;
+            }
+            Some(gdk::ContentProvider::for_value(
+                &format!("{DRAGGED}{}", entry.path).to_value(),
+            ))
+        });
+        row.expander.add_controller(drag);
+        let drop = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
+        let weak = Rc::downgrade(&self.inner);
+        let weak_row = Rc::downgrade(row);
+        drop.connect_drop(move |_, value, _, _| {
+            let (Some(inner), Some(row)) = (weak.upgrade(), weak_row.upgrade()) else {
+                return false;
+            };
+            let Some(from) = value
+                .get::<String>()
+                .ok()
+                .and_then(|text| text.strip_prefix(DRAGGED).map(str::to_owned))
+                .and_then(|path| window_folders::split(&path))
+                .map(|(folder, _)| folder)
+            else {
+                return false;
+            };
+            let Some(entry) = row.entry.borrow().clone() else {
+                return false;
+            };
+            let Some((to, _)) = window_folders::split(&entry.path) else {
+                return false;
+            };
+            let sidebar = Self { inner };
+            if let Some(reorder) = sidebar.inner.reorder.borrow().as_ref() {
+                reorder(from, to);
+            }
+            true
+        });
+        row.expander.add_controller(drop);
+    }
+
+    /// What a row does when it is taken: a file opens; a folder opens or
+    /// closes.
+    fn take(&self, list_row: &gtk::TreeListRow) {
+        let Some(entry) = list_row.item().as_ref().and_then(entry_of) else {
+            return;
+        };
+        match entry.kind {
+            Kind::Folder => list_row.set_expanded(!list_row.is_expanded()),
+            Kind::File => {
+                if let Some(path) = self.whole(&entry.path)
+                    && let Some(open) = self.inner.open.borrow().as_ref()
+                {
+                    open(&path);
+                }
+            }
+        }
+    }
+
+    /// Shows what can be done at a row (`entry`), or below the rows, at
+    /// `at` in the sidebar: a new file or folder there and what can be
+    /// done to the row; on a folder's top row, Remove Folder from Window
+    /// in place of renaming, copying and throwing it away. With several
+    /// selected there is no Rename, which is for one.
+    fn pop_menu(&self, entry: Option<&Entry>, at: Option<graphene::Point>) {
+        let menu = gio::Menu::new();
+        let new = gio::Menu::new();
+        new.append(Some("New File"), Some("win.tree.new-file"));
+        new.append(Some("New Folder"), Some("win.tree.new-folder"));
+        menu.append_section(None, &new);
+        let several = self.selected().len() > 1;
+        match entry {
+            Some(entry) if !several && self.is_top_row(&entry.path) => {
+                let top = gio::Menu::new();
+                top.append(Some("Reveal in File Manager"), Some("win.tree.reveal"));
+                top.append(
+                    Some("Remove Folder from Window"),
+                    Some("win.file.remove-folder"),
+                );
+                menu.append_section(None, &top);
+            }
+            Some(_) => {
+                let change = gio::Menu::new();
+                if !several {
+                    change.append(Some("Rename..."), Some("win.tree.rename"));
+                }
+                change.append(Some("Duplicate"), Some("win.tree.duplicate"));
+                change.append(Some("Move to Trash"), Some("win.tree.trash"));
+                menu.append_section(None, &change);
+                let show = gio::Menu::new();
+                show.append(Some("Reveal in File Manager"), Some("win.tree.reveal"));
+                menu.append_section(None, &show);
+            }
+            None => {}
+        }
+        let popover = &self.inner.menu;
+        popover.set_menu_model(Some(&menu));
+        let (x, y) = at.map_or((0, 0), |point| (point.x() as i32, point.y() as i32));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+        popover.popup();
+    }
+
+    /// Makes the tree again for the folders, with the rows at
+    /// `open_paths` open: what a change of folders does.
+    fn rebuild(&self, open_paths: &[String]) {
+        for (_, monitor) in self.inner.monitors.borrow_mut().drain() {
+            monitor.cancel();
+        }
+        self.inner.stores.borrow_mut().clear();
+        let root_store = self.store("");
+        let weak = Rc::downgrade(&self.inner);
+        let model = gtk::TreeListModel::new(root_store, false, false, move |item| {
+            let inner = weak.upgrade()?;
+            let entry = entry_of(item)?;
+            (entry.kind == Kind::Folder)
+                .then(|| Self { inner }.store(&entry.path).upcast::<gio::ListModel>())
+        });
+        let selection = gtk::MultiSelection::new(Some(model.clone()));
+        self.inner.list.set_model(Some(&selection));
+        self.inner.model.replace(Some(model));
+        self.inner.selection.replace(Some(selection));
+        self.expand(open_paths);
     }
 
     /// A row as its entry, the marks and whether it is open say.
@@ -290,7 +871,24 @@ impl Sidebar {
             .borrow()
             .as_ref()
             .is_some_and(|(list_row, _)| list_row.is_expanded());
-        row.name.set_text(&entry.name);
+        let top = self.is_top_row(&entry.path);
+        if top {
+            let labels = window_folders::labels(&self.roots());
+            let label = window_folders::split(&entry.path)
+                .and_then(|(folder, _)| labels.get(folder).cloned());
+            match label.and_then(|label| label.parent.map(|parent| (label.name, parent))) {
+                Some((name, parent)) => row.name.set_markup(&format!(
+                    "<b>{}</b>  <span alpha=\"55%\">{}</span>",
+                    glib::markup_escape_text(&name),
+                    glib::markup_escape_text(&parent)
+                )),
+                None => row
+                    .name
+                    .set_markup(&format!("<b>{}</b>", glib::markup_escape_text(&entry.name))),
+            }
+        } else {
+            row.name.set_text(&entry.name);
+        }
         row.picture
             .set_paintable(self.picture(entry, open).as_ref());
         let folder = entry.kind == Kind::Folder;
@@ -301,7 +899,7 @@ impl Sidebar {
         for class in ["added", "modified", "deleted"] {
             row.mark.remove_css_class(&format!("drift-mark-{class}"));
         }
-        match self.inner.marks.borrow().mark(&entry.path, folder) {
+        match self.mark(&entry.path, folder) {
             Some(mark) => {
                 row.mark.add_css_class(match mark {
                     tree::Mark::Added => "drift-mark-added",
@@ -312,6 +910,28 @@ impl Sidebar {
             }
             None => row.mark.set_visible(false),
         }
+    }
+
+    /// The mark of the row at `tree_path`: a top row's is its folder's
+    /// as a whole.
+    fn mark(&self, tree_path: &str, folder: bool) -> Option<tree::Mark> {
+        let (index, relative) = self.spot(tree_path)?;
+        let folders = self.inner.folders.borrow();
+        let marks = &folders.get(index)?.marks;
+        if relative.is_empty() {
+            marks.whole()
+        } else {
+            marks.mark(&relative, folder)
+        }
+    }
+
+    fn roots(&self) -> Vec<PathBuf> {
+        self.inner
+            .folders
+            .borrow()
+            .iter()
+            .map(|folder| folder.root.clone())
+            .collect()
     }
 
     fn draw_all(&self) {
@@ -343,8 +963,8 @@ impl Sidebar {
         texture
     }
 
-    /// The rows of the folder at `folder`, read the first time it is asked
-    /// for, and watched from then on.
+    /// The rows of the folder at `folder` (a path in the tree), read the
+    /// first time it is asked for, and watched from then on.
     fn store(&self, folder: &str) -> gio::ListStore {
         if let Some(store) = self.inner.stores.borrow().get(folder) {
             return store.clone();
@@ -359,15 +979,38 @@ impl Sidebar {
         store
     }
 
-    /// Reads the folder at `folder` again into its rows, keeping the rows
-    /// of entries still there (and so whether they are open).
-    fn read(&self, folder: &str) {
-        let Some(store) = self.inner.stores.borrow().get(folder).cloned() else {
-            return;
+    /// What is in the folder at `folder`, a path in the tree, with paths
+    /// in the tree: a tree of several's top rows for the empty path.
+    fn entries(&self, folder: &str) -> Vec<Entry> {
+        if self.several() && folder.is_empty() {
+            let labels = window_folders::labels(&self.roots());
+            return labels
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| Entry {
+                    name: label.name,
+                    path: index.to_string(),
+                    kind: Kind::Folder,
+                    ignored: false,
+                    language: None,
+                })
+                .collect();
+        }
+        let Some((index, relative)) = self.spot(folder) else {
+            return Vec::new();
         };
-        let mut args = json!({ "workspace": self.inner.workspace });
-        if !folder.is_empty() {
-            args["folder"] = json!(folder);
+        let Some(workspace) = self
+            .inner
+            .folders
+            .borrow()
+            .get(index)
+            .map(|folder| folder.workspace)
+        else {
+            return Vec::new();
+        };
+        let mut args = json!({ "workspace": workspace });
+        if !relative.is_empty() {
+            args["folder"] = json!(relative);
         }
         let entries = match self.inner.engine.run("workspace.children", args) {
             Ok(answer) => tree::entries(&answer),
@@ -376,6 +1019,25 @@ impl Sidebar {
                 Vec::new()
             }
         };
+        if !self.several() {
+            return entries;
+        }
+        entries
+            .into_iter()
+            .map(|mut entry| {
+                entry.path = window_folders::tree_path(index, &entry.path);
+                entry
+            })
+            .collect()
+    }
+
+    /// Reads the folder at `folder` again into its rows, keeping the rows
+    /// of entries still there (and so whether they are open).
+    fn read(&self, folder: &str) {
+        let Some(store) = self.inner.stores.borrow().get(folder).cloned() else {
+            return;
+        };
+        let entries = self.entries(folder);
         let path_at = |index: u32| {
             store
                 .item(index)
@@ -411,21 +1073,23 @@ impl Sidebar {
 
     /// Reads a folder again when something in it changes on disk.
     fn watch(&self, folder: &str) {
-        let file = gio::File::for_path(self.inner.root.join(folder));
-        let Ok(monitor) =
-            file.monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        if self.several() && folder.is_empty() {
+            return;
+        }
+        let Some(whole) = self.whole(folder) else {
+            return;
+        };
+        let Ok(monitor) = gio::File::for_path(whole)
+            .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
         else {
             return;
         };
         let weak = Rc::downgrade(&self.inner);
-        let folder_path = folder.to_owned();
-        monitor.connect_changed(move |_, _, _, event| {
+        monitor.connect_changed(move |_, _, _, _| {
             // A file's text changing moves no row, but may change git's
             // marks; anything else may move rows too.
-            let _ = event;
             let Some(inner) = weak.upgrade() else { return };
-            let sidebar = Self { inner };
-            sidebar.changed(&folder_path);
+            Self { inner }.changed();
         });
         self.inner
             .monitors
@@ -433,48 +1097,97 @@ impl Sidebar {
             .insert(folder.to_owned(), monitor);
     }
 
-    /// Something in `folder` changed on disk: a moment later, once a burst
-    /// of changes is over, its rows are read again and git is asked again.
-    fn changed(&self, folder: &str) {
-        // Every folder read so far is read again, not only `folder`: only
-        // those are read, and it is cheap next to keeping count of which.
-        let _ = folder;
+    /// Something changed on disk: a moment later, once a burst of changes
+    /// is over, the rows are read again and git is asked again.
+    fn changed(&self) {
         if self.inner.refreshing.replace(true) {
             return;
         }
         let weak = Rc::downgrade(&self.inner);
         glib::timeout_add_local_once(Duration::from_millis(250), move || {
             let Some(inner) = weak.upgrade() else { return };
-            inner.refreshing.set(false);
-            let sidebar = Self { inner };
-            let _ = sidebar.inner.engine.run(
-                "workspace.refresh",
-                json!({ "workspace": sidebar.inner.workspace }),
-            );
-            let folders: Vec<String> = sidebar.inner.stores.borrow().keys().cloned().collect();
-            for folder in folders {
-                sidebar.read(&folder);
-            }
-            sidebar.ask_status();
+            Self { inner }.reload();
         });
     }
 
-    /// Asks git how the repository stands, and marks the rows by it.
-    fn ask_status(&self) {
+    /// Reads every folder read so far again now, and asks git again:
+    /// after the tree's own commands, which should show at once.
+    pub fn reload(&self) {
+        self.inner.refreshing.set(false);
+        let workspaces: Vec<u64> = self
+            .inner
+            .folders
+            .borrow()
+            .iter()
+            .map(|folder| folder.workspace)
+            .collect();
+        for workspace in &workspaces {
+            let _ = self
+                .inner
+                .engine
+                .run("workspace.refresh", json!({ "workspace": workspace }));
+        }
+        // Every folder read so far is read again: only those are read,
+        // and it is cheap next to keeping count of which changed.
+        let selected: Vec<String> = self
+            .selected()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        let mut folders: Vec<String> = self.inner.stores.borrow().keys().cloned().collect();
+        folders.sort();
+        for folder in folders {
+            self.read(&folder);
+        }
+        self.select(&selected);
+        for workspace in workspaces {
+            self.ask_status_of(workspace);
+        }
+    }
+
+    /// Asks git how the repository of the folder `workspace` stands, and
+    /// marks its rows by it.
+    fn ask_status_of(&self, workspace: u64) {
         let weak = Rc::downgrade(&self.inner);
         git::ask(
             &self.inner.engine,
             "git.status",
-            json!({ "workspace": self.inner.workspace }),
+            json!({ "workspace": workspace }),
             move |answer| {
                 let Some(inner) = weak.upgrade() else { return };
                 let status = answer.unwrap_or(Value::Null);
-                let marks = Marks::new(&status, &inner.root.to_string_lossy());
-                inner.marks.replace(marks);
+                {
+                    let mut folders = inner.folders.borrow_mut();
+                    let Some(folder) = folders
+                        .iter_mut()
+                        .find(|folder| folder.workspace == workspace)
+                    else {
+                        return;
+                    };
+                    folder.marks = Marks::new(&status, &folder.root.to_string_lossy());
+                }
                 Self { inner }.draw_all();
             },
         );
     }
+}
+
+/// Opens the folder at `path` in the engine: its number, its whole path
+/// and its name.
+fn open_folder(engine: &Shared, path: &Path) -> Result<(u64, PathBuf, String), String> {
+    let opened = engine
+        .run("workspace.open", json!({ "path": path.to_string_lossy() }))
+        .map_err(|failure| failure.message)?;
+    let workspace = opened.get("id").and_then(Value::as_u64).unwrap_or(0);
+    let root = opened
+        .get("root")
+        .and_then(Value::as_str)
+        .map_or_else(|| path.to_path_buf(), PathBuf::from);
+    let name = opened
+        .get("name")
+        .and_then(Value::as_str)
+        .map_or_else(|| root.display().to_string(), str::to_owned);
+    Ok((workspace, root, name))
 }
 
 impl Row {
@@ -515,6 +1228,12 @@ impl Inner {
             .iter()
             .find(|row| row.expander.upcast_ref::<gtk::Widget>() == &child)
             .cloned()
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.menu.unparent();
     }
 }
 

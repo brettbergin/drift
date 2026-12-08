@@ -163,7 +163,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.
-- L2: mostly done. Open Folder... (Ctrl+Alt+Shift+O; Ctrl+Shift+O is
+- L2: done. Open Folder... (Ctrl+Alt+Shift+O; Ctrl+Shift+O is
   Go to Symbol, as on the Mac) or a folder on the
   command line puts the window on a folder, with its tree down the left
   in a sidebar (Ctrl+B shows and hides it): the engine's
@@ -171,11 +171,66 @@ Each is usable on its own; screenshots go in the PR that lands it.
   its picture from `icons/` by the Mac's lookup (`drift_shell::icons`),
   and a dot in green, blue or red where git says it was added, changed
   or deleted (`drift_shell::tree::Marks`, the Mac's `TreeMarks`). A click
-  on a file opens it as a tab of the window, or shows its tab. The open
-  folders are watched (GIO file monitors) and read again, and git asked
-  again, a moment after something in them changes. Still owed: the
-  sidebar's width remembered, and the tree's own commands (new, rename,
-  trash, reveal).
+  on a file opens it as a tab of the window, or shows its tab, and the
+  tree selects the file in front. The open folders are watched (GIO file
+  monitors) and read again, and git asked again, a moment after something
+  in them changes. The divider beside the sidebar drags; the sidebar
+  shows again at its width, and a new window starts at the last width
+  dragged to (kept in memory until session restore keeps it:
+  `Window::sidebar_width` and `set_sidebar_width`).
+  - **The tree's commands** are the Mac's, on a right-click of a row (on
+    the empty part below the rows, New File and New Folder there) and in
+    the palette: New File in Folder and New Folder make `untitled` (or
+    `untitled 2`) beside what is selected and ask its name, a file named
+    opening; Rename File... asks for a name with the stem selected, and
+    a document open on the file keeps its tab, its unsaved text and its
+    undo (`doc.moved`; other windows' tabs follow too); Duplicate copies
+    each row selected beside itself as `name copy.ext`, then `name copy
+    2.ext`, a folder whole, and selects the copies; Move to Trash asks
+    first, once for several rows, saying how many open documents have
+    unsaved changes (those stay open; the others' tabs close), and uses
+    the system Trash (`gio::File::trash`); Reveal in File Manager asks the
+    file manager to show the rows (`org.freedesktop.FileManager1`
+    ShowItems over D-Bus), or opens the folder they are in where nothing
+    answers. Something in the way of a rename is asked about, and goes to
+    the Trash on a yes. The checks and the disk work are
+    `drift_shell::tree_files`, the Mac's `TreeFiles` ported with its
+    tests; nothing is made or renamed outside the folder, and nothing is
+    written over.
+  - **Several folders in one window**, as on the Mac: Add Folder to
+    Window... (or `drift --add <folder>` from a terminal, which reaches
+    the drift already running and adds to the window in front) puts
+    another folder below the others; the tree then has a bold top row
+    for each, with its parent's name beside it where two have the same
+    name, which drags onto another top row to change the order. A folder
+    the window has, or one inside one, is shown and selected instead;
+    one that holds a folder of the window is refused, saying why. Remove
+    Folder from Window takes one out (the selected top row's, or one
+    chosen from a list; also on a top row's right-click); Close Folder
+    lets go of them all, leaving the window and its tabs, unsaved text
+    and all. The file finder (`workspace.find` with `workspaces`) and
+    Find in Files (`search.start` with `workspaces`) look through every
+    folder, each result naming its folder; Replace All replaces in each
+    folder, and one Undo puts them all back. Git's changes panel and
+    Flow work on the first folder, as the Mac's work on the one in
+    front. The paths and labels are `drift_shell::window_folders` (the
+    Mac's `WindowFolders`). For session restore a window gives and takes
+    `folders()`, `expanded_folders()` and `set_expanded_folders()`
+    (`drift-gtk/src/window/folders.rs`).
+  - **Revert to Saved** reads the file again, asking first when that
+    loses changes; **Open Recent...** is a picker of the folders and
+    files opened lately, kept as the Mac keeps them (`recents.json`, two
+    lists of whole paths) in drift's state folder (beside
+    `DRIFT_SESSION_FILE` when that is set, else `$XDG_STATE_HOME/drift`
+    or `~/.local/state/drift`; `drift_shell::recent`); **Settings...**
+    from File is the same window as from the app; **Third-Party
+    Notices** shows `THIRD_PARTY_NOTICES.txt` (installed into
+    `share/drift` by `make linux-install`); **Minimize** and **Zoom**
+    (maximize, again to restore) are window commands.
+  - Not yet: dragging files within the tree or in from elsewhere (move
+    and copy in), renaming in place in the row (a small prompt asks),
+    and the question before Open Folder replaces a window's several
+    folders.
 - L4, first part: the command palette (Ctrl+Shift+P), the file finder
   (Ctrl+P), and `keys.toml`.
   - **A command is an action named after it.** `file.save_as` is the
@@ -201,9 +256,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
     the editor keeps only keys that are no command's (Ctrl+Y, Ctrl+L,
     Ctrl+[ and ], the keypad's font keys). F3 and Alt+Z are gone with
     the hand-set accelerators: one key a command, as on the Mac.
-  - The finder looks through the window's folder; until windows have
-    folders (L2) that is the git repository the file is in, or its
-    folder. A file it opens is a tab of the window (L3).
+  - The finder looks through the window's folders (all of them, with
+    several); a window on no folder looks through the git repository its
+    file is in, or the file's folder. A file it opens is a tab of the
+    window (L3).
   - Still owed in L4: a menu per area in the header bar,
     breadcrumbs, the outline. (The jump list is L8's.)
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
@@ -288,7 +344,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   in every file in a color of its own, eight at once, each with a chip
   at the left of the status line that lets go of it on a click; Clear
   Pins lets go of all (`drift-shell::pins`). Pins are kept with the
-  session. Still owed: a window of several folders (L2 opens one).
+  session.
+  A window of several folders searches them all (L2 above).
 - L8: language servers, mostly done. A document is shown to its
   language's server as its editor is made (`lsp.open`; the server is
   the one its pack names, found on `PATH`), and `config.toml`'s

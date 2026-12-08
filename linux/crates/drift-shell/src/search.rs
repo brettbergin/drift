@@ -334,10 +334,11 @@ impl Results {
 /// `search.poll` answer, for the search panel to list: the places by
 /// file in the order given, each with its whole line (`read` reads a
 /// file; one it cannot read shows the server's text). Paths are from
-/// `root`, or whole for files outside it.
+/// the one folder of `roots`; with several, from the folder they are in
+/// as `window_folders::tree_path` names it; whole for files outside them.
 pub fn places_answer(
     places: &[crate::lsp::Location],
-    root: &std::path::Path,
+    roots: &[std::path::PathBuf],
     read: impl Fn(&str) -> Option<String>,
 ) -> Value {
     let mut files: Vec<(String, Vec<Value>)> = Vec::new();
@@ -369,12 +370,7 @@ pub fn places_answer(
             "text": text,
             "text_column": text_column,
         });
-        let shown = std::path::Path::new(&place.path)
-            .strip_prefix(root)
-            .map_or_else(
-                |_| place.path.clone(),
-                |path| path.to_string_lossy().into_owned(),
-            );
+        let shown = shown_place(&place.path, roots);
         match files.iter_mut().find(|(path, _)| *path == shown) {
             Some((_, hits)) => hits.push(hit),
             None => files.push((shown, vec![hit])),
@@ -393,6 +389,24 @@ pub fn places_answer(
         "matches": matches,
         "files": files,
     })
+}
+
+/// A file a server named, as the results name it: from its folder of
+/// `roots` (with the folder's place before it when there are several),
+/// or whole.
+fn shown_place(path: &str, roots: &[std::path::PathBuf]) -> String {
+    let whole = std::path::Path::new(path);
+    for (place, root) in roots.iter().enumerate() {
+        if let Ok(relative) = whole.strip_prefix(root) {
+            let relative = relative.to_string_lossy();
+            return if roots.len() > 1 {
+                crate::window_folders::tree_path(place, &relative)
+            } else {
+                relative.into_owned()
+            };
+        }
+    }
+    path.to_owned()
 }
 
 /// How far a search has got, from a `search.poll` answer.
@@ -850,7 +864,7 @@ mod tests {
             place("/r/src/a.rs", 0, 0, 3),
             place("/lib/b.rs", 0, 2, 5),
         ];
-        let answer = places_answer(&places, std::path::Path::new("/r"), |path| {
+        let answer = places_answer(&places, &["/r".into()], |path| {
             (path == "/r/src/a.rs").then(|| "run\n    run()\n".to_owned())
         });
         let mut results = Results::default();
@@ -865,6 +879,26 @@ mod tests {
         // A file that cannot be read shows what the server said.
         assert_eq!(results.files[1].hits[0].text, "run()");
         assert_eq!(results.summary(), "3 results in 2 files");
+    }
+
+    #[test]
+    fn places_of_several_folders_are_named_by_their_folder() {
+        let place = |path: &str| crate::lsp::Location {
+            path: path.to_owned(),
+            span: crate::lsp::Span {
+                line: 0,
+                column: 0,
+                end_line: 0,
+                end_column: 3,
+            },
+            text: None,
+        };
+        let places = [place("/b/x.rs"), place("/a/y.rs"), place("/c/z.rs")];
+        let answer = places_answer(&places, &["/a".into(), "/b".into()], |_| None);
+        let mut results = Results::default();
+        results.take(&answer);
+        let paths: Vec<&str> = results.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["1/x.rs", "0/y.rs", "/c/z.rs"]);
     }
 
     fn answer() -> Value {
