@@ -1417,6 +1417,9 @@ pub fn style(theme: &ThemeColors) -> String {
             min-height: 52px; }}
          .drift-changes {{ background: none; }}
          .drift-changes row {{ padding: 2px 4px; border-radius: 5px; min-height: 0; }}
+         row.drift-repository {{ margin-top: 6px; }}
+         .drift-repository-title {{ font-weight: bold; opacity: 0.7; }}
+         row.drift-repository-chosen .drift-repository-title {{ opacity: 1; }}
          .drift-git-letter {{ font-family: monospace; font-weight: bold; min-width: 1em; }}
          button.drift-git-row-button {{ min-width: 22px; min-height: 22px; padding: 0; }}
          label.drift-git-status {{ padding: 3px 14px; font-size: 0.85em; }}

@@ -29,7 +29,13 @@ pub fn track(window: &Window, doc: u64) {
     if !window.has_folder() && !path.ancestors().any(|above| above.join(".git").exists()) {
         return;
     }
-    let Some((workspace, _)) = window.workspace() else {
+    // In a window of several folders, through the folder the file is in.
+    let folders = window.git_folders();
+    let roots: Vec<_> = folders.iter().map(|(_, root)| root.clone()).collect();
+    let Some(workspace) = drift_shell::window_folders::holding(&path, &roots)
+        .map(|at| folders[at].0)
+        .or_else(|| window.workspace().map(|(workspace, _)| workspace))
+    else {
         return;
     };
     window.tracked().borrow_mut().insert(doc);
@@ -62,10 +68,12 @@ pub fn edited(window: &Window, doc: u64) {
     }
 }
 
-/// Listens, once a window, for its repository changing (to track its
-/// documents again) and for lines being marked (to draw them).
+/// Listens, once a folder of a window, for its repository changing (to
+/// track the window's documents again) and for lines being marked (to draw
+/// them).
 fn listen(window: &Window, workspace: u64) {
-    if window.git_listening().replace(Some(workspace)) == Some(workspace) {
+    let first = window.git_listening().borrow().is_empty();
+    if !window.git_listening().borrow_mut().insert(workspace) {
         return;
     }
     let weak = window.downgrade();
@@ -73,20 +81,17 @@ fn listen(window: &Window, workspace: u64) {
         let Some(window) = weak.upgrade() else {
             return false;
         };
-        if window.git_listening().get() != Some(workspace) {
-            return false;
-        }
         track_all(&window);
         true
     });
+    if !first {
+        return;
+    }
     let weak = window.downgrade();
     git::listen_lines(move |doc| {
         let Some(window) = weak.upgrade() else {
             return false;
         };
-        if window.git_listening().get() != Some(workspace) {
-            return false;
-        }
         if window.tracked().borrow().contains(&doc) {
             window.redraw();
         }

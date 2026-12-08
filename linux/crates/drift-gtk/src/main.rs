@@ -53,6 +53,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
+use drift_shell::open_route::{self, Route};
 use drift_shell::places;
 use engine::Shared;
 use window::Window;
@@ -131,9 +132,18 @@ impl App {
                 return true;
             }
         }
-        // A tab of the window in front, in place of a blank tab showing
-        // there; a window of its own if there is none.
-        let window = self.front().or_else(|| windows.last().cloned());
+        // A tab of the window whose folder holds it (the Mac's
+        // `OpenRoute`), else of the window in front, in place of a blank
+        // tab showing there; a window of its own if there is none.
+        let homes: Vec<Vec<PathBuf>> = windows.iter().map(Window::folders).collect();
+        let wanted = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let home = open_route::home(&wanted, &homes);
+        let front = self.front().or_else(|| windows.last().cloned());
+        let window = match open_route::route(false, false, home.is_some(), front.is_some()) {
+            Route::FolderWindow => home.map(|at| windows[at].clone()),
+            Route::FrontWindow => front,
+            Route::WhereItIs | Route::OwnWindow => None,
+        };
         match window {
             Some(window) => {
                 window.show(&doc);

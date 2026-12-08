@@ -14,7 +14,6 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
-use crate::changes::Section;
 use crate::gitui::{self, Prompt, item};
 use crate::window::Window;
 use crate::{git, log};
@@ -132,17 +131,18 @@ pub(crate) fn front_file(window: &Window, root: &str) -> Option<String> {
 }
 
 /// The file a command acts on: the one selected in the changes panel, if
-/// its list has the keyboard, else the one in front.
-fn target(window: &Window, then: impl FnOnce(u64, Changes, Option<Section>, String) + 'static) {
-    let selected = window.changes_panel().and_then(|panel| panel.selected());
+/// its list has the keyboard, in its repository; else the one in front,
+/// in the repository of the folder in front. With the folder git is asked
+/// through, the repository's top, and the file's path from there.
+fn target(window: &Window, then: impl FnOnce(u64, String, String) + 'static) {
+    if let Some(selected) = window.changes_panel().and_then(|panel| panel.selected()) {
+        then(selected.workspace, selected.root, selected.file.path);
+        return;
+    }
     let this = window.clone();
     repo(window, move |workspace, changes| {
-        if let Some((section, file)) = selected {
-            then(workspace, changes, Some(section), file.path);
-            return;
-        }
         match front_file(&this, &changes.root) {
-            Some(path) => then(workspace, changes, None, path),
+            Some(path) => then(workspace, changes.root, path),
             None => this.say_briefly("The file in front is not in the repository."),
         }
     });
@@ -170,7 +170,7 @@ fn on_file(window: &Window, name: &'static str) {
     {
         saved_first(window);
     }
-    target(window, move |workspace, _, _, path| {
+    target(window, move |workspace, _, path| {
         gitui::act(
             &this.window,
             &this.engine(),
@@ -196,7 +196,7 @@ fn on_repo(window: &Window, name: &'static str) {
 
 fn resolve(window: &Window, side: &'static str) {
     let this = window.clone();
-    target(window, move |workspace, _, _, path| {
+    target(window, move |workspace, _, path| {
         gitui::act(
             &this.window,
             &this.engine(),
@@ -209,9 +209,9 @@ fn resolve(window: &Window, side: &'static str) {
 
 fn file_changes(window: &Window) {
     let this = window.clone();
-    target(window, move |workspace, changes, _, path| {
+    target(window, move |workspace, root, path| {
         this.git_view()
-            .show_changes(workspace, PathBuf::from(changes.root), path);
+            .show_changes(workspace, PathBuf::from(root), path);
     });
 }
 
