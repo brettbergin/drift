@@ -77,6 +77,9 @@ pub struct EditorView {
 pub(crate) struct Tints {
     revision: Option<u64>,
     lines: std::collections::HashMap<u64, (StepKind, bool)>,
+    /// Features' marks (docs/extending.md), by line: every owner's but
+    /// flow's.
+    features: std::collections::BTreeMap<u64, drift_shell::features::Mark>,
 }
 
 impl Default for EditorView {
@@ -1079,6 +1082,7 @@ impl EditorView {
         let mut tints = self.tints.borrow_mut();
         tints.revision = listed.get("revision").and_then(serde_json::Value::as_u64);
         tints.lines.clear();
+        tints.features = drift_shell::features::marks_by_line(&listed, crate::flow::OWNER);
         for mark in listed
             .get("marks")
             .and_then(serde_json::Value::as_array)
@@ -1103,6 +1107,11 @@ impl EditorView {
             let entry = tints.lines.entry(line).or_insert((kind, now));
             entry.1 |= now;
         }
+    }
+
+    /// A feature's mark of `line`, if it has one.
+    pub(crate) fn feature_mark(&self, line: u64) -> Option<drift_shell::features::Mark> {
+        self.tints.borrow().features.get(&line).cloned()
     }
 
     /// Flow's step on `line`, if its open path passes through it.
@@ -1531,6 +1540,23 @@ impl EditorView {
                 fill(
                     snapshot,
                     step_color(theme, kind),
+                    3.0,
+                    top,
+                    size,
+                    metrics.line_height,
+                );
+                snapshot.pop();
+            } else if let Some(mark) = self.feature_mark(line.number) {
+                // A feature's dot, in the first row of the line.
+                let size = 6.0;
+                let bounds = gtk::gsk::RoundedRect::from_rect(
+                    rect(3.0, top + (metrics.line_height - size) / 2.0, size, size),
+                    (size / 2.0) as f32,
+                );
+                snapshot.push_rounded_clip(&bounds);
+                fill(
+                    snapshot,
+                    drift_shell::theme::Rgb::parse(mark.drawn()).unwrap_or(theme.foreground),
                     3.0,
                     top,
                     size,

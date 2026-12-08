@@ -69,6 +69,21 @@ impl EditorView {
             wrap: false,
         }));
         editor.refresh_caret();
+        // A feature's mark says its note when the pointer rests on it.
+        editor.set_has_tooltip(true);
+        editor.connect_query_tooltip(|editor, x, y, _, tooltip| {
+            let imp = editor.imp();
+            let Some(line) = imp.gutter_line_at(f64::from(x), f64::from(y)) else {
+                return false;
+            };
+            match imp.feature_mark(line) {
+                Some(mark) if !mark.note.is_empty() => {
+                    tooltip.set_text(Some(&mark.note));
+                    true
+                }
+                _ => false,
+            }
+        });
         editor
     }
 

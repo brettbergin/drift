@@ -26,13 +26,21 @@ whole of what a feature can ask of drift.
 import json
 import os
 import socket
+import sys
 
 
 def socket_path():
-    """Where drift listens: where DRIFT_SOCKET says, or its usual place."""
-    return os.environ.get("DRIFT_SOCKET") or os.path.expanduser(
-        "~/Library/Application Support/drift/ctl.sock"
-    )
+    """Where drift listens: where DRIFT_SOCKET says, or its usual place:
+    on a Mac in drift's Application Support folder, on Linux in your
+    runtime folder ($XDG_RUNTIME_DIR/drift), or else drift's state folder."""
+    if os.environ.get("DRIFT_SOCKET"):
+        return os.environ["DRIFT_SOCKET"]
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/drift/ctl.sock")
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(os.environ["XDG_RUNTIME_DIR"], "drift", "ctl.sock")
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(state, "drift", "ctl.sock")
 
 
 class Drift:

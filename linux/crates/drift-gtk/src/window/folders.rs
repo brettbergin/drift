@@ -317,7 +317,8 @@ impl Window {
         self.inner.changes.replace(None);
         self.inner.outline.replace(None);
         self.inner.flows.close(&self.engine());
-        for page in Page::ALL {
+        // A feature's panel is shown on a folder or not.
+        for page in Page::ALL.into_iter().filter(|page| *page != Page::Feature) {
             self.inner.side.remove(page);
         }
         sidebar.close();

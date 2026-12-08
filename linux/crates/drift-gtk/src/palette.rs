@@ -31,12 +31,48 @@ fn runnable(window: &Window, command: &str) -> Option<gtk::gio::Action> {
 
 /// Every command that `window` can run, to pick one and run it.
 pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
-    let offered: Vec<(Command, gtk::gio::Action)> = keys
+    type Run = Rc<dyn Fn()>;
+    let mut offered: Vec<(Command, String, Run)> = keys
         .catalog()
         .iter()
         .filter(|command| command.id != "go.command_palette")
-        .filter_map(|command| runnable(window, &command.id).map(|action| (command.clone(), action)))
+        .filter_map(|command| {
+            runnable(window, &command.id).map(|action| {
+                let run: Run = Rc::new(move || action.activate(None));
+                (command.clone(), commands::group_title(&command.id), run)
+            })
+        })
         .collect();
+    // What features added (docs/extending.md): their commands, and a
+    // command to show each panel, as the Mac's Features menu has them.
+    let features = crate::control::features();
+    for command in features.commands() {
+        let id = command.id.clone();
+        let run: Run = Rc::new(move || crate::control::invoke(&id));
+        offered.push((
+            Command {
+                id: command.id,
+                title: command.title,
+                key: None,
+            },
+            "Features".to_owned(),
+            run,
+        ));
+    }
+    for panel in features.panels() {
+        let id = panel.id.clone();
+        let shown = window.clone();
+        let run: Run = Rc::new(move || shown.show_feature_panel(&id, true));
+        offered.push((
+            Command {
+                id: panel.id,
+                title: format!("Show {}", panel.title),
+                key: None,
+            },
+            "Features".to_owned(),
+            run,
+        ));
+    }
     let offered = Rc::new(offered);
     let shown = Rc::new(std::cell::RefCell::new(Vec::<usize>::new()));
 
@@ -47,7 +83,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
         let mut ranked: Vec<(i64, usize, Item)> = all
             .iter()
             .enumerate()
-            .filter_map(|(index, (command, _))| {
+            .filter_map(|(index, (command, group, _))| {
                 let title = fuzzy::matches(query, &command.title);
                 // A command's name finds it too: `save_as`.
                 let by_name = fuzzy::matches(query, &command.id);
@@ -60,7 +96,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
                 let item = Item {
                     title: command.title.clone(),
                     title_marks: title.map(|found| found.positions).unwrap_or_default(),
-                    detail: commands::group_title(&command.id),
+                    detail: group.clone(),
                     detail_marks: Vec::new(),
                     key: keys.label(&command.id),
                 };
@@ -78,12 +114,13 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
         }
     };
     let choose = move |row: usize| {
-        if let Some((_, action)) = shown
+        let run = shown
             .borrow()
             .get(row)
             .and_then(|index| offered.get(*index))
-        {
-            action.activate(None);
+            .map(|(_, _, run)| Rc::clone(run));
+        if let Some(run) = run {
+            run();
         }
     };
     picker::present(

@@ -13,6 +13,10 @@
 # Then a Markdown file's preview: Ctrl+Shift+V opens it beside the file, it
 # shows what is typed before it is saved, and what it shows is copied back.
 #
+# Last, the control socket: `drift ctl` asks the drift that is running, a
+# feature made by `make feature` adds a command that `drift ctl` runs and
+# marks a saved file, and `drift --wait` returns once its file's tab closes.
+#
 # Needs Xvfb, xdotool and dbus-launch (Debian/Ubuntu: xvfb xdotool dbus-x11).
 # Nothing here touches the person's own display or settings: the app runs
 # on a display of its own with a settings folder of its own.
@@ -22,7 +26,7 @@ binary=$(realpath "$1")
 out=$(realpath -m "$2")
 mkdir -p "$out"
 work=$(mktemp -d)
-trap 'kill "${app:-0}" "${bus:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill "${feature:-0}" "${app:-0}" "${bus:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 export DRIFT_CONFIG_DIR="$work/config" XDG_STATE_HOME="$work/state" GTK_A11Y=none
@@ -424,3 +428,80 @@ xdotool search --name "^untitled" >/dev/null || {
     exit 1
 }
 echo "linux-smoke: a split window with an untitled document was quit and came back; picture in $out/linux-smoke-session.png"
+
+# The control socket (docs/extending.md). drift listens beside its session
+# here (DRIFT_SESSION_FILE), where `drift ctl` finds it.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+rm -rf "$work/state"
+dbus-launch --exit-with-session "$binary" "$file" >"$out/smoke-ctl.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    [[ -S "$work/state/ctl.sock" ]] && xdotool search --name "hello.rs" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+"$binary" ctl app.windows >"$work/windows.json" || {
+    echo "linux-smoke: drift ctl app.windows failed" >&2
+    exit 1
+}
+grep -q "\"path\": \"$file\"" "$work/windows.json" || {
+    echo "linux-smoke: app.windows did not list hello.rs:" >&2
+    cat "$work/windows.json" >&2
+    exit 1
+}
+doc=$(grep -o '"doc": [0-9]*' "$work/windows.json" | head -1 | grep -o '[0-9]*$')
+status=0
+"$binary" ctl no.such_command 2>/dev/null || status=$?
+[[ $status == 1 ]] || { echo "linux-smoke: drift ctl did not refuse a command there is not ($status)" >&2; exit 1; }
+
+# A feature made by `make feature`, run by hand: its command is run from
+# outside and answered once the feature says it is done, and a file saved
+# is marked in its margin.
+if command -v python3 >/dev/null; then
+    "$(dirname "$0")/feature.sh" smoketodo "$work/features" >/dev/null
+    DRIFT_SOCKET="$work/state/ctl.sock" python3 "$work/features/smoketodo/smoketodo.py" \
+        >"$out/smoke-feature.log" 2>&1 &
+    feature=$!
+    for _ in $(seq 50); do
+        "$binary" ctl app.commands 2>/dev/null | grep -q '"smoketodo.add"' && break
+        sleep 0.2
+    done
+    timeout 20 "$binary" ctl app.run '{"command": "smoketodo.add", "timeout": 10}' >/dev/null || {
+        echo "linux-smoke: the feature's command was not run" >&2
+        exit 1
+    }
+    "$binary" ctl app.run '{"command": "file.save"}' >/dev/null
+    for _ in $(seq 25); do
+        "$binary" ctl marks.list "{\"doc\": $doc}" | grep -q '"owner": "smoketodo"' && break
+        sleep 0.2
+    done
+    "$binary" ctl marks.list "{\"doc\": $doc}" | grep -q '"owner": "smoketodo"' || {
+        echo "linux-smoke: the feature did not mark the file saved" >&2
+        exit 1
+    }
+    sleep 0.3
+    import -window root -crop 1100x760+0+0 "$out/linux-smoke-feature.png" 2>/dev/null || true
+    echo "linux-smoke: a feature's command ran from drift ctl and its mark showed; picture in $out/linux-smoke-feature.png"
+fi
+
+# drift --wait: git's editor. It opens the file in the drift running, and
+# returns once its tab is closed.
+printf 'a message\n' >"$work/COMMIT_EDITMSG"
+rm -f "$work/waited"
+( status=0; timeout 60 "$binary" --wait "$work/COMMIT_EDITMSG" || status=$?; echo "$status" >"$work/waited" ) &
+for _ in $(seq 50); do
+    "$binary" ctl app.windows | grep -q COMMIT_EDITMSG && break
+    sleep 0.2
+done
+sleep 0.5
+[[ ! -e "$work/waited" ]] || { echo "linux-smoke: drift --wait returned with its tab open" >&2; exit 1; }
+"$binary" ctl app.run '{"command": "file.close"}' >/dev/null
+for _ in $(seq 50); do
+    [[ -s "$work/waited" ]] && break
+    sleep 0.2
+done
+[[ "$(cat "$work/waited" 2>/dev/null)" == 0 ]] || {
+    echo "linux-smoke: drift --wait did not return once its tab closed: $(cat "$work/waited" 2>/dev/null)" >&2
+    exit 1
+}
+echo "linux-smoke: drift ctl listed the windows, and drift --wait returned when its tab closed"

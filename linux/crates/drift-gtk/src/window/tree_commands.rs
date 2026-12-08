@@ -557,6 +557,11 @@ impl Window {
             let _ = editor.command("view.state", json!({}));
         }
         self.update();
+        crate::control::reloaded(
+            doc,
+            self.path_of(doc)
+                .map(|path| path.to_string_lossy().into_owned()),
+        );
     }
 }
 

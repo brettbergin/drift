@@ -10,9 +10,12 @@
 
 mod changes;
 mod config;
+mod control;
 mod crumbs;
 mod editor;
 mod engine;
+mod feature_panel;
+mod feature_runner;
 mod findbar;
 mod flow;
 mod git;
@@ -98,7 +101,7 @@ impl App {
         }
     }
 
-    fn open_path(self: &Rc<Self>, path: &Path) {
+    fn open_path(self: &Rc<Self>, path: &Path) -> bool {
         let doc = match self
             .engine
             .run("doc.open", json!({ "path": path.to_string_lossy() }))
@@ -112,7 +115,7 @@ impl App {
                 );
                 alert.add_response("ok", "OK");
                 alert.present(self.app.active_window().as_ref());
-                return;
+                return false;
             }
         };
         recents::note(path);
@@ -125,7 +128,7 @@ impl App {
                     let _ = self.engine.run("doc.close", json!({ "doc": opened }));
                 }
                 window.window.present();
-                return;
+                return true;
             }
         }
         // A tab of the window in front, in place of a blank tab showing
@@ -140,6 +143,7 @@ impl App {
                 self.open_window(&doc);
             }
         }
+        true
     }
 
     /// Brings back what was open when drift last ran, the first time it is
@@ -213,17 +217,49 @@ impl App {
 
     /// Adds the folder at `path` to the window in front (`drift --add`),
     /// as Add Folder to Window does; with no window, one on the folder.
-    fn add_folder(self: &Rc<Self>, path: &Path) {
+    fn add_folder(self: &Rc<Self>, path: &Path) -> bool {
         let window = self
             .front()
             .or_else(|| self.windows.borrow().last().cloned());
         match window {
             Some(window) => {
-                window.add_folder(path);
+                let added = window.add_folder(path);
                 window.window.present();
+                added
             }
-            None => self.open_folder(path),
+            None => {
+                self.open_folder(path);
+                true
+            }
         }
+    }
+
+    /// Listens on the control socket (docs/extending.md), if the settings
+    /// say to, and starts the features drift starts.
+    fn listen(self: &Rc<Self>) {
+        let opening = Rc::downgrade(self);
+        let adding = Rc::downgrade(self);
+        control::start(
+            &self.engine,
+            &self.app,
+            control::Hooks {
+                open: Box::new(move |path| {
+                    let Some(app) = opening.upgrade() else {
+                        return false;
+                    };
+                    app.restore();
+                    if path.is_dir() {
+                        app.open_folder(path);
+                        true
+                    } else {
+                        app.open_path(path)
+                    }
+                }),
+                add_folder: Box::new(move |path| {
+                    adding.upgrade().is_some_and(|app| app.add_folder(path))
+                }),
+            },
+        );
     }
 
     /// Opens what the command line names: folders first, so that a file
@@ -423,7 +459,51 @@ fn same_file(a: &Path, b: &Path) -> bool {
         )
 }
 
+/// `drift ctl ...` and `drift --wait FILE...`, which talk to the drift
+/// that is running over its socket and never start GTK here: what to exit
+/// with, if the command line is one of them.
+fn command_line() -> Option<i32> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let env = |name: &str| std::env::var(name).ok();
+    let outcome = if arguments.first().map(String::as_str) == Some("ctl") {
+        drift_shell::ctl::run(&arguments[1..], env)
+    } else if arguments
+        .iter()
+        .any(|word| word == "--wait" || word == "-w")
+    {
+        let files: Vec<String> = arguments
+            .iter()
+            .filter(|word| *word != "--wait" && *word != "-w")
+            .cloned()
+            .collect();
+        if let Some(option) = files.iter().find(|word| word.starts_with('-')) {
+            eprintln!("drift: {option} and --wait do not go together");
+            return Some(64);
+        }
+        let cwd = std::env::current_dir().unwrap_or_default();
+        // A drift of its own when none is listening: it opens nothing
+        // itself, and the files are asked of it once it listens.
+        let start = || {
+            std::process::Command::new(std::env::current_exe()?)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map(|_| ())
+        };
+        drift_shell::ctl::wait(&files, &cwd, env, &start)
+    } else {
+        return None;
+    };
+    print!("{}", outcome.output);
+    eprint!("{}", outcome.complaint);
+    Some(outcome.status)
+}
+
 fn main() -> glib::ExitCode {
+    if let Some(status) = command_line() {
+        return glib::ExitCode::from(u8::try_from(status).unwrap_or(1));
+    }
     let app = adw::Application::new(
         Some(APP_ID),
         gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::HANDLES_COMMAND_LINE,
@@ -465,6 +545,13 @@ fn main() -> glib::ExitCode {
         });
         add_actions(&shared);
         session::start(&shared.engine);
+        shared.listen();
+        let again = Rc::downgrade(&shared);
+        control::set_restart(move || {
+            if let Some(app) = again.upgrade() {
+                app.listen();
+            }
+        });
         // A tab taken out to a window of its own: one like any other.
         let maker = Rc::downgrade(&shared);
         window::set_window_maker(move |folder| {
@@ -484,6 +571,8 @@ fn main() -> glib::ExitCode {
         });
         started.replace(Some(shared));
     });
+
+    app.connect_shutdown(|_| control::stop());
 
     let activated = Rc::clone(&state);
     app.connect_activate(move |_| {

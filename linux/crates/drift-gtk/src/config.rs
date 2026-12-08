@@ -183,6 +183,7 @@ pub fn reload() {
     });
     apply();
     crate::lsp::settings_changed();
+    crate::control::settings_changed();
 }
 
 /// Whether the system is in dark mode. Without a system preference (no

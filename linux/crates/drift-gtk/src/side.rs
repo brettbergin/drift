@@ -22,16 +22,19 @@ pub enum Page {
     Flows,
     /// What the document in front defines.
     Outline,
+    /// A feature's panel (docs/extending.md).
+    Feature,
 }
 
 impl Page {
     /// Every page, in the order the row shows them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Files,
         Self::Search,
         Self::Changes,
         Self::Outline,
         Self::Flows,
+        Self::Feature,
     ];
 
     /// Its name in the stack.
@@ -42,6 +45,7 @@ impl Page {
             Self::Changes => "changes",
             Self::Flows => "flows",
             Self::Outline => "outline",
+            Self::Feature => "feature",
         }
     }
 
@@ -53,6 +57,7 @@ impl Page {
             Self::Changes => "document-edit-symbolic",
             Self::Flows => "emblem-shared-symbolic",
             Self::Outline => "view-list-symbolic",
+            Self::Feature => "application-x-addon-symbolic",
         }
     }
 
@@ -64,6 +69,7 @@ impl Page {
             Self::Changes => "Changes (Ctrl+Alt+Shift+G)",
             Self::Flows => "Flows",
             Self::Outline => "Outline",
+            Self::Feature => "Feature",
         }
     }
 }
