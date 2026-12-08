@@ -270,6 +270,7 @@ fn css(theme: &ThemeColors) -> String {
     let subtext = hex(theme.color(Accent::Subtext.source()));
     let rule = hex(theme.foreground.mixed(theme.background, 0.85));
     let focus = hex(theme.color(Accent::Focus.source()));
+    let raised = hex(theme.foreground.mixed(theme.background, 0.93));
     format!(
         "window.drift-window, window.drift-window headerbar, window.drift-window .bottom-bar {{
             background-color: {background}; color: {foreground}; box-shadow: none; }}
@@ -278,6 +279,19 @@ fn css(theme: &ThemeColors) -> String {
          window.drift-window headerbar .subtitle {{ color: {subtext}; }}
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
          drifteditor:focus-visible {{ outline: none; }}
+         box.drift-tabbar {{ border-bottom: 1px solid {rule}; min-height: 30px; }}
+         box.drift-tab {{ padding: 0 2px 0 4px; border-right: 1px solid {rule};
+            border-top: 2px solid transparent; color: {subtext}; }}
+         box.drift-tab-showing {{ background-color: {raised}; color: {foreground}; }}
+         box.drift-tabbar-focused box.drift-tab-showing {{ border-top-color: {focus}; }}
+         button.drift-tab-name {{ padding: 2px 6px; min-height: 0; font-size: 0.9em; color: inherit; }}
+         button.drift-tab-close {{ min-width: 18px; min-height: 18px; padding: 0; opacity: 0.6; }}
+         button.drift-tab-close:hover {{ opacity: 1; }}
+         .drift-picker {{ background-color: {background}; color: {foreground}; }}
+         .drift-picker-entry {{ margin: 10px; }}
+         .drift-picker-list {{ background: none; }}
+         .drift-picker-row {{ padding: 5px 14px; }}
+         .drift-picker-key {{ font-size: 0.9em; }}
          @define-color accent_bg_color {focus};
          @define-color accent_color {focus};"
     )

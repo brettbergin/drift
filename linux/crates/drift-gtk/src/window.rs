@@ -9,7 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
+use crate::{keys, palette};
+use drift_shell::commands;
 use drift_shell::panes::{Axis, Direction, Node, Pane};
 use drift_shell::tabs::WindowTabs;
 use drift_shell::theme::ThemeColors;
@@ -55,6 +57,11 @@ struct Inner {
     scope: u64,
     /// Whether long lines go on over more rows, in every pane.
     wrap: Cell<bool>,
+    /// The folder the file finder looks through, opened in the engine:
+    /// its number and its path. Until windows have folders of their own
+    /// (L2), it is the repository the first file with a path is in, or
+    /// that file's folder.
+    folder: RefCell<Option<(u64, PathBuf)>>,
 }
 
 thread_local! {
@@ -94,11 +101,11 @@ impl Window {
         header.set_title_widget(Some(&title));
         let open = gtk::Button::from_icon_name("document-open-symbolic");
         open.set_tooltip_text(Some("Open a File (Ctrl+O)"));
-        open.set_action_name(Some("app.open"));
+        open.set_action_name(Some("app.file.open"));
         header.pack_start(&open);
         let split = gtk::Button::from_icon_name("view-dual-symbolic");
-        split.set_tooltip_text(Some("Split Right (Ctrl+\\)"));
-        split.set_action_name(Some("win.split-right"));
+        split.set_tooltip_text(Some("Split Right"));
+        split.set_action_name(Some("win.pane.split-right"));
         header.pack_start(&split);
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
@@ -141,6 +148,7 @@ impl Window {
                 find,
                 scope,
                 wrap: Cell::new(false),
+                folder: RefCell::new(None),
             }),
         };
         this.add_actions();
@@ -150,8 +158,9 @@ impl Window {
 
     // MARK: What is showing
 
-    fn engine(&self) -> &Shared {
-        &self.inner.engine
+    /// The engine.
+    pub fn engine(&self) -> Shared {
+        self.inner.engine.clone()
     }
 
     /// The editor of the pane with the keyboard.
@@ -515,6 +524,15 @@ impl Window {
         });
         title.set_subtitle(&folder);
         self.window.set_title(Some(&format!("{name} - drift")));
+        let has_folder =
+            self.inner.folder.borrow().is_some() || info.get("path").is_some_and(Value::is_string);
+        if let Some(action) = self
+            .window
+            .lookup_action("go.file")
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(has_folder);
+        }
         let (line, column) = editor.caret();
         let language = info
             .get("language_title")
@@ -545,20 +563,24 @@ impl Window {
 
     // MARK: Commands
 
+    /// The window's commands, each an action named after it
+    /// (`commands::action_name`), which the palette offers and
+    /// `keys.toml` gives keys.
     fn add_actions(&self) {
         let window = &self.window;
-        let add = |name: &str, run: Box<dyn Fn(&Self)>| {
-            let action = gio::SimpleAction::new(name, None);
+        let add = |command: &str, run: Box<dyn Fn(&Self)>| {
+            let action = gio::SimpleAction::new(&commands::action_name(command), None);
             let this = self.clone();
             action.connect_activate(move |_, _| run(&this));
             window.add_action(&action);
         };
-        add("save", Box::new(|this| this.save(false)));
-        add("save-as", Box::new(|this| this.save(true)));
-        add("new-tab", Box::new(Self::new_tab));
-        add("close", Box::new(Self::close));
+        add("file.save", Box::new(|this| this.save(false)));
+        add("file.save_as", Box::new(|this| this.save(true)));
+        add("file.new_tab", Box::new(Self::new_tab));
+        add("file.close", Box::new(Self::close));
+        add("file.close_window", Box::new(|this| this.window.close()));
         add(
-            "close-tab",
+            "file.close_tab",
             Box::new(|this| {
                 let (pane, doc) = {
                     let tabs = this.inner.tabs.borrow();
@@ -569,16 +591,22 @@ impl Window {
                 }
             }),
         );
-        add("split-right", Box::new(|this| this.split(Direction::Right)));
-        add("split-down", Box::new(|this| this.split(Direction::Down)));
-        for (name, direction) in [
-            ("focus-left", Direction::Left),
-            ("focus-right", Direction::Right),
-            ("focus-up", Direction::Up),
-            ("focus-down", Direction::Down),
+        add(
+            "pane.split_right",
+            Box::new(|this| this.split(Direction::Right)),
+        );
+        add(
+            "pane.split_down",
+            Box::new(|this| this.split(Direction::Down)),
+        );
+        for (command, direction) in [
+            ("pane.focus_left", Direction::Left),
+            ("pane.focus_right", Direction::Right),
+            ("pane.focus_up", Direction::Up),
+            ("pane.focus_down", Direction::Down),
         ] {
             add(
-                name,
+                command,
                 Box::new(move |this| {
                     let moved = this
                         .inner
@@ -596,41 +624,137 @@ impl Window {
             );
         }
         add(
-            "next-tab",
+            "tab.next",
             Box::new(|this| {
                 this.inner.tabs.borrow_mut().step(1);
                 this.render();
             }),
         );
         add(
-            "previous-tab",
+            "tab.previous",
             Box::new(|this| {
                 this.inner.tabs.borrow_mut().step(-1);
                 this.render();
             }),
         );
         add(
-            "zoom",
+            "pane.zoom",
             Box::new(|this| {
                 this.inner.tabs.borrow_mut().toggle_zoom();
                 this.render();
             }),
         );
         add(
-            "equalize",
+            "pane.equalize",
             Box::new(|this| {
                 this.inner.tabs.borrow_mut().equalize();
                 this.render();
             }),
         );
 
-        for (name, run) in [
-            ("find", (|bar: &FindBar| bar.show(false)) as fn(&FindBar)),
-            ("find-replace", |bar| bar.show(true)),
-            ("find-next", |bar| bar.look(false, false)),
-            ("find-previous", |bar| bar.look(true, false)),
+        // What a text field does with the keyboard in it (the find bar's,
+        // a picker's), since a window's keys come before its widgets'.
+        for (command, field) in [
+            ("edit.undo", "text.undo"),
+            ("edit.redo", "text.redo"),
+            ("edit.select_all", "selection.select-all"),
+            ("edit.cut", "clipboard.cut"),
+            ("edit.copy", "clipboard.copy"),
+            ("edit.paste", "clipboard.paste"),
         ] {
-            let action = gio::SimpleAction::new(name, None);
+            add(
+                command,
+                Box::new(move |this| {
+                    if let Some(focus) = this.field() {
+                        let _ = focus.activate_action(field, None);
+                        return;
+                    }
+                    let Some(editor) = this.editor() else {
+                        return;
+                    };
+                    match command {
+                        "edit.cut" => editor.cut(),
+                        "edit.copy" => {
+                            editor.copy();
+                        }
+                        "edit.paste" => editor.paste(),
+                        "edit.select_all" => {
+                            let _ = editor.command("cursor.select_all", json!({}));
+                        }
+                        _ => {
+                            let _ = editor.command(command, json!({}));
+                        }
+                    }
+                }),
+            );
+        }
+        // What the editor does, run in the pane with the keyboard.
+        for (command, engine) in [
+            ("edit.toggle_comment", "edit.toggle_comment"),
+            (
+                "selection.select_next_occurrence",
+                "cursor.select_next_occurrence",
+            ),
+            ("view.fold", "fold.at"),
+            ("view.unfold", "fold.open"),
+            ("view.fold_all", "fold.all"),
+            ("view.unfold_all", "fold.none"),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    if let Some(editor) = this.editor() {
+                        let _ = editor.command(engine, json!({}));
+                    }
+                }),
+            );
+        }
+        for (command, points) in [
+            ("view.increase_font_size", Some(1.0)),
+            ("view.decrease_font_size", Some(-1.0)),
+            ("view.reset_font_size", None),
+        ] {
+            add(
+                command,
+                Box::new(move |_| {
+                    crate::editor::font_size(points);
+                }),
+            );
+        }
+        for (command, direction) in [
+            ("selection.add_cursor_above", -1),
+            ("selection.add_cursor_below", 1),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    if let Some(editor) = this.editor() {
+                        let _ = editor
+                            .command("cursor.add_vertically", json!({ "direction": direction }));
+                    }
+                }),
+            );
+        }
+        add(
+            "go.command_palette",
+            Box::new(|this| {
+                if let Some(keys) = keys::shared() {
+                    palette::command_palette(this, &keys);
+                }
+            }),
+        );
+        add("go.file", Box::new(palette::file_finder));
+
+        for (command, run) in [
+            (
+                "find.show",
+                (|bar: &FindBar| bar.show(false)) as fn(&FindBar),
+            ),
+            ("find.replace", |bar| bar.show(true)),
+            ("find.next", |bar| bar.look(false, false)),
+            ("find.previous", |bar| bar.look(true, false)),
+        ] {
+            let action = gio::SimpleAction::new(&commands::action_name(command), None);
             let this = self.clone();
             action.connect_activate(move |_, _| run(&this.inner.find));
             self.window.add_action(&action);
@@ -640,7 +764,7 @@ impl Window {
         // action then switches this window alone, every pane of it.
         let wraps = crate::config::loaded().settings.soft_wrap;
         self.inner.wrap.set(wraps);
-        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &wraps.to_variant());
+        let wrap = gio::SimpleAction::new_stateful("view.soft-wrap", None, &wraps.to_variant());
         let this = self.clone();
         wrap.connect_activate(move |action, _| {
             let on = !this.inner.wrap.get();
@@ -655,6 +779,63 @@ impl Window {
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
+    }
+
+    /// The text field that has the keyboard, if one has it.
+    fn field(&self) -> Option<gtk::Widget> {
+        GtkWindowExt::focus(&self.window).filter(|focus| focus.is::<gtk::Text>())
+    }
+
+    /// The file `doc` is, if it has one.
+    fn path_of(&self, doc: Doc) -> Option<PathBuf> {
+        self.info(doc)
+            .and_then(|info| info.get("path").and_then(Value::as_str).map(PathBuf::from))
+    }
+
+    /// Shows the tab on the file `matches` takes, if the window has one, in
+    /// the first pane that holds it. Its document.
+    pub fn reveal(&self, matches: impl Fn(&Path) -> bool) -> Option<Doc> {
+        let order: Vec<Doc> = self.inner.tabs.borrow().order().to_vec();
+        let doc = order
+            .into_iter()
+            .find(|doc| self.path_of(*doc).is_some_and(|path| matches(&path)))?;
+        let pane = *self.inner.tabs.borrow().holders(doc).first()?;
+        self.inner.tabs.borrow_mut().select(pane, doc);
+        self.render();
+        Some(doc)
+    }
+
+    /// The folder the file finder looks through, opened in the engine if
+    /// it is not yet: its number and its path. `None` while no tab is on
+    /// a file.
+    pub fn workspace(&self) -> Option<(u64, PathBuf)> {
+        if let Some(open) = self.inner.folder.borrow().clone() {
+            return Some(open);
+        }
+        let order: Vec<Doc> = self.inner.tabs.borrow().order().to_vec();
+        let current = self.inner.tabs.borrow().current();
+        let path = current
+            .into_iter()
+            .chain(order)
+            .find_map(|doc| self.path_of(doc))?;
+        let folder = drift_shell::places::project_folder(&path)?;
+        let opened = self
+            .engine()
+            .run(
+                "workspace.open",
+                json!({ "path": folder.to_string_lossy() }),
+            )
+            .map_err(|failure| {
+                crate::log::problem("a folder could not be opened", &failure.message);
+            })
+            .ok()?;
+        let id = opened.get("id").and_then(Value::as_u64)?;
+        let root = opened
+            .get("root")
+            .and_then(Value::as_str)
+            .map_or(folder, PathBuf::from);
+        self.inner.folder.replace(Some((id, root.clone())));
+        Some((id, root))
     }
 
     fn new_tab(&self) {
@@ -879,58 +1060,38 @@ impl Window {
 fn main_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let file = gio::Menu::new();
-    file.append(Some("New Window"), Some("app.new"));
-    file.append(Some("New Tab"), Some("win.new-tab"));
-    file.append(Some("Open..."), Some("app.open"));
-    file.append(Some("Save"), Some("win.save"));
-    file.append(Some("Save As..."), Some("win.save-as"));
-    file.append(Some("Close"), Some("win.close"));
-    file.append(Some("Close Tab"), Some("win.close-tab"));
+    file.append(Some("New Window"), Some("app.file.new"));
+    file.append(Some("New Tab"), Some("win.file.new-tab"));
+    file.append(Some("Open..."), Some("app.file.open"));
+    file.append(Some("Save"), Some("win.file.save"));
+    file.append(Some("Save As..."), Some("win.file.save-as"));
+    file.append(Some("Close"), Some("win.file.close"));
+    file.append(Some("Close Tab"), Some("win.file.close-tab"));
     menu.append_section(None, &file);
+    let go = gio::Menu::new();
+    go.append(Some("Command Palette..."), Some("win.go.command-palette"));
+    go.append(Some("Go to File..."), Some("win.go.file"));
+    menu.append_section(None, &go);
     let view_section = gio::Menu::new();
-    view_section.append(Some("Find..."), Some("win.find"));
-    view_section.append(Some("Find and Replace..."), Some("win.find-replace"));
-    view_section.append(Some("Soft Wrap"), Some("win.soft-wrap"));
+    view_section.append(Some("Find..."), Some("win.find.show"));
+    view_section.append(Some("Find and Replace..."), Some("win.find.replace"));
+    view_section.append(Some("Soft Wrap"), Some("win.view.soft-wrap"));
     menu.append_section(None, &view_section);
     let panes = gio::Menu::new();
-    panes.append(Some("Split Right"), Some("win.split-right"));
-    panes.append(Some("Split Down"), Some("win.split-down"));
-    panes.append(Some("Zoom Pane"), Some("win.zoom"));
-    panes.append(Some("Equalize Panes"), Some("win.equalize"));
-    panes.append(Some("Show Next Tab"), Some("win.next-tab"));
-    panes.append(Some("Show Previous Tab"), Some("win.previous-tab"));
+    panes.append(Some("Split Right"), Some("win.pane.split-right"));
+    panes.append(Some("Split Down"), Some("win.pane.split-down"));
+    panes.append(Some("Zoom Pane"), Some("win.pane.zoom"));
+    panes.append(Some("Equalize Panes"), Some("win.pane.equalize"));
+    panes.append(Some("Show Next Tab"), Some("win.tab.next"));
+    panes.append(Some("Show Previous Tab"), Some("win.tab.previous"));
     menu.append_section(None, &panes);
     let app_section = gio::Menu::new();
-    app_section.append(Some("Settings..."), Some("app.settings"));
-    app_section.append(Some("About drift"), Some("app.about"));
-    app_section.append(Some("Quit"), Some("app.quit"));
+    app_section.append(Some("Settings..."), Some("app.app.settings"));
+    app_section.append(Some("About drift"), Some("app.app.about"));
+    app_section.append(Some("Quit"), Some("app.app.quit"));
     menu.append_section(None, &app_section);
     menu
 }
-
-/// The keys of the window's commands: the Mac's with Ctrl for Cmd, except
-/// where the editor already has the key (Ctrl+D is Select Next Occurrence
-/// here), where the usual Linux key is taken instead.
-pub const KEYS: &[(&str, &[&str])] = &[
-    ("win.save", &["<Control>s"]),
-    ("win.save-as", &["<Control><Shift>s"]),
-    ("win.new-tab", &["<Control>t"]),
-    ("win.close", &["<Control>w"]),
-    ("win.split-right", &["<Control>backslash"]),
-    ("win.split-down", &["<Control><Shift>d"]),
-    ("win.focus-left", &["<Control><Alt>Left"]),
-    ("win.focus-right", &["<Control><Alt>Right"]),
-    ("win.focus-up", &["<Control><Alt>Up"]),
-    ("win.focus-down", &["<Control><Alt>Down"]),
-    ("win.next-tab", &["<Control>Page_Down"]),
-    ("win.previous-tab", &["<Control>Page_Up"]),
-    ("win.zoom", &["<Control><Shift>Return"]),
-    ("win.find", &["<Control>f"]),
-    ("win.find-replace", &["<Control>h", "<Control><Alt>f"]),
-    ("win.find-next", &["<Control>g", "F3"]),
-    ("win.find-previous", &["<Control><Shift>g", "<Shift>F3"]),
-    ("win.soft-wrap", &["<Alt>z", "<Control><Shift><Alt>l"]),
-];
 
 fn save_alert(heading: &str, body: &str) -> adw::AlertDialog {
     let alert = adw::AlertDialog::new(Some(heading), Some(body));

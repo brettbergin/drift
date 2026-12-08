@@ -9,7 +9,10 @@ mod config;
 mod editor;
 mod engine;
 mod findbar;
+mod keys;
 mod log;
+mod palette;
+mod picker;
 mod screenshot;
 mod settings_window;
 mod window;
@@ -83,17 +86,26 @@ impl App {
                 return;
             }
         };
+        // A tab on the file already is shown, and its window brought forward.
+        let windows = self.windows.borrow().clone();
+        for window in &windows {
+            if let Some(shown) = window.reveal(|shown| same_file(shown, path)) {
+                let opened = doc.get("id").and_then(Value::as_u64);
+                if opened.is_some_and(|opened| opened != shown) {
+                    let _ = self.engine.run("doc.close", json!({ "doc": opened }));
+                }
+                window.window.present();
+                return;
+            }
+        }
         // A tab of the window in front, in place of a blank tab showing
         // there; a window of its own if there is none.
         let front = self.app.active_window();
-        let window = {
-            let windows = self.windows.borrow();
-            windows
-                .iter()
-                .find(|window| front.as_ref() == Some(window.window.upcast_ref()))
-                .or_else(|| windows.last())
-                .cloned()
-        };
+        let window = windows
+            .iter()
+            .find(|window| front.as_ref() == Some(window.window.upcast_ref()))
+            .or_else(|| windows.last())
+            .cloned();
         match window {
             Some(window) => {
                 window.show(&doc);
@@ -132,12 +144,12 @@ fn add_actions(app: &Rc<App>) {
         app.app.add_action(&action);
     };
     let this = Rc::clone(app);
-    action("new", Box::new(move || this.new_document()));
+    action("file.new", Box::new(move || this.new_document()));
     let this = Rc::clone(app);
-    action("open", Box::new(move || this.choose_and_open()));
+    action("file.open", Box::new(move || this.choose_and_open()));
     let this = Rc::clone(app);
     action(
-        "quit",
+        "app.quit",
         Box::new(move || {
             for window in this.windows.borrow().clone() {
                 window.window.close();
@@ -146,12 +158,12 @@ fn add_actions(app: &Rc<App>) {
     );
     let this = Rc::clone(app);
     action(
-        "settings",
+        "app.settings",
         Box::new(move || settings_window::present(this.app.active_window().as_ref())),
     );
     let this = Rc::clone(app);
     action(
-        "about",
+        "app.about",
         Box::new(move || {
             let about = adw::AboutDialog::builder()
                 .application_name("drift")
@@ -163,14 +175,26 @@ fn add_actions(app: &Rc<App>) {
             about.present(this.app.active_window().as_ref());
         }),
     );
-    app.app.set_accels_for_action("app.new", &["<Control>n"]);
-    app.app.set_accels_for_action("app.open", &["<Control>o"]);
-    app.app.set_accels_for_action("app.quit", &["<Control>q"]);
-    app.app
-        .set_accels_for_action("app.settings", &["<Control>comma"]);
-    for (action, keys) in window::KEYS {
-        app.app.set_accels_for_action(action, keys);
-    }
+    // A file to open by its path: the file finder's choice.
+    let open_path = gio::SimpleAction::new("open-path", Some(glib::VariantTy::STRING));
+    let this = Rc::clone(app);
+    open_path.connect_activate(move |_, path| {
+        if let Some(path) = path.and_then(glib::Variant::get::<String>) {
+            this.open_path(Path::new(&path));
+        }
+    });
+    app.app.add_action(&open_path);
+    // Every command's key, from keys.toml and the defaults.
+    keys::Keys::install(&app.app);
+}
+
+/// Whether two paths name one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
 }
 
 fn main() -> glib::ExitCode {
