@@ -311,6 +311,7 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case lspApply = "lsp.apply"
     case lspCallHierarchy = "lsp.call_hierarchy"
     case lspCancel = "lsp.cancel"
+    case lspClose = "lsp.close"
     case lspCodeActions = "lsp.code_actions"
     case lspCompletion = "lsp.completion"
     case lspConfigure = "lsp.configure"

@@ -1781,6 +1781,19 @@ Call a Request Off: Calls a request off. There will be no answer.
 |---|---|---|---|
 | `request` | number | yes | The request, by the number its command answered with. |
 
+### `lsp.close`
+
+Stop Showing a Document to Its Server: Stops showing a document to its server, as closing it would, while it stays open: for one put in another language, before `lsp.open` shows it to its new language's server. The server keeps running with what else it was shown.
+
+- Access: `run`
+- Changes: everything
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `doc` | number |  | The document, by its number. Its first view is acted through unless `view` is given. |
+| `view` | number |  | A view of a document, by its number: the cursors acted on are that view's. |
+
 ### `lsp.code_actions`
 
 What Can Be Done Here: Asks the document's server what can be done at a place: fixes and refactorings.
