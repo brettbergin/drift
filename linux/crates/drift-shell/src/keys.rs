@@ -237,6 +237,12 @@ pub const LINUX_DEFAULTS: &[(&str, Option<&str>)] = &[
     // Open Folder has no key on the Mac. Ctrl+Shift+O is Go to Symbol's
     // (cmd+shift+o) and Ctrl+Alt+O Go to Symbol in Folder's (cmd+opt+o).
     ("file.open_folder", Some("ctrl+opt+shift+o")),
+    // cmd+ctrl+arrows would be Ctrl+Super+arrows, which desktops keep for
+    // moving windows between workspaces.
+    ("pane.divider_left", Some("ctrl+opt+shift+left")),
+    ("pane.divider_right", Some("ctrl+opt+shift+right")),
+    ("pane.divider_up", Some("ctrl+opt+shift+up")),
+    ("pane.divider_down", Some("ctrl+opt+shift+down")),
 ];
 
 /// The default key of `command` on Linux, as text.

@@ -11,7 +11,8 @@
 pub type Pane = usize;
 
 /// How a split divides its space.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Axis {
     /// Side by side: the first part on the left.
     Horizontal,
@@ -47,8 +48,10 @@ impl Direction {
     }
 }
 
-/// A part of the tree: a pane, or a split of two parts.
-#[derive(Debug, Clone, PartialEq)]
+/// A part of the tree: a pane, or a split of two parts. Kept in a session
+/// as `{"pane": 0}` or `{"split": {"axis", "ratio", "first", "second"}}`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Node {
     /// One pane.
     Pane(Pane),
@@ -197,6 +200,64 @@ impl Node {
                 first.place(lead, report);
                 second.place(rest, report);
             }
+        }
+    }
+
+    /// From here to the leaf for `pane`: 0 for a first part, 1 for a
+    /// second.
+    fn path_to(&self, pane: Pane) -> Option<Vec<usize>> {
+        match self {
+            Self::Pane(own) => (*own == pane).then(Vec::new),
+            Self::Split { first, second, .. } => {
+                for (step, part) in [(0, first), (1, second)] {
+                    if let Some(mut rest) = part.path_to(pane) {
+                        rest.insert(0, step);
+                        return Some(rest);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// The part at `path` and where it is in `frame`.
+    fn frame_of(&self, path: &[usize], frame: Rect) -> Option<(&Self, Rect)> {
+        let Some((&step, rest)) = path.split_first() else {
+            return Some((self, frame));
+        };
+        let Self::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } = self
+        else {
+            return None;
+        };
+        let part = match (axis, step) {
+            (Axis::Horizontal, 0) => Rect {
+                width: frame.width * ratio,
+                ..frame
+            },
+            (Axis::Horizontal, _) => Rect {
+                x: frame.x + frame.width * ratio,
+                width: frame.width * (1.0 - ratio),
+                ..frame
+            },
+            (Axis::Vertical, 0) => Rect {
+                height: frame.height * ratio,
+                ..frame
+            },
+            (Axis::Vertical, _) => Rect {
+                y: frame.y + frame.height * ratio,
+                height: frame.height * (1.0 - ratio),
+                ..frame
+            },
+        };
+        match step {
+            0 => first.frame_of(rest, part),
+            1 => second.frame_of(rest, part),
+            _ => None,
         }
     }
 
@@ -364,6 +425,103 @@ impl PaneLayout {
         self.root.equalize();
     }
 
+    /// A divider stops when a pane would get narrower or shorter than
+    /// this, in points (or than half of what there is to share, if that is
+    /// less).
+    pub const MINIMUM_PANE_SIZE: f64 = 80.0;
+
+    /// Moves the nearest divider that lies across `direction` by `points`
+    /// in that direction, in a grid `width` by `height` points: the divider
+    /// of the innermost split of that kind that `pane` is in, whichever
+    /// side of it the pane is on. False if there is no such pane or no
+    /// such divider. Move Divider Left, Right, Up and Down.
+    pub fn resize(
+        &mut self,
+        pane: Pane,
+        direction: Direction,
+        points: f64,
+        width: f64,
+        height: f64,
+    ) -> bool {
+        let Some(path) = self.root.path_to(pane) else {
+            return false;
+        };
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        for depth in (0..path.len()).rev() {
+            let split = &path[..depth];
+            let Some((Node::Split { axis, ratio, .. }, frame)) = self.root.frame_of(split, whole)
+            else {
+                continue;
+            };
+            if *axis != direction.axis() {
+                continue;
+            }
+            let usable = match axis {
+                Axis::Horizontal => frame.width,
+                Axis::Vertical => frame.height,
+            };
+            if usable <= 0.0 || !usable.is_finite() {
+                return false;
+            }
+            let moved = if direction.is_forward() {
+                points
+            } else {
+                -points
+            };
+            let least = Self::MINIMUM_PANE_SIZE.min(usable / 2.0);
+            let lead = (usable * ratio + moved).clamp(least, usable - least);
+            let share = lead / usable;
+            if let Some(Node::Split { ratio, .. }) = self.root.at_mut(split) {
+                *ratio = share;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// A layout of the tree `root`, as a session kept it: `None` if it
+    /// names a pane twice, has a ratio that is not a number between 0 and
+    /// 1, or more panes than a window can hold. Ratios are kept inside, as
+    /// `set_ratio` keeps them.
+    pub fn from_root(mut root: Node) -> Option<Self> {
+        let panes = root.panes();
+        let mut seen = std::collections::BTreeSet::new();
+        if panes.len() > Self::MAXIMUM_PANES || !panes.iter().all(|pane| seen.insert(*pane)) {
+            return None;
+        }
+        fn mend(node: &mut Node) -> bool {
+            match node {
+                Node::Pane(_) => true,
+                Node::Split {
+                    ratio,
+                    first,
+                    second,
+                    ..
+                } => {
+                    if !ratio.is_finite() || *ratio <= 0.0 || *ratio >= 1.0 {
+                        return false;
+                    }
+                    *ratio = ratio.clamp(0.05, 0.95);
+                    mend(first) && mend(second)
+                }
+            }
+        }
+        if !mend(&mut root) {
+            return None;
+        }
+        let next = panes.iter().max().map_or(0, |most| most + 1);
+        Some(Self {
+            root,
+            next,
+            zoomed: None,
+        })
+    }
+
     /// The pane across `pane`'s edge in `direction`: of those that share
     /// the edge, the one that shares most of it, and the first in reading
     /// order when they share it equally. `None` at the edge of the window.
@@ -522,5 +680,54 @@ mod tests {
             panic!("a split")
         };
         assert!((ratio - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_divider_moves_by_key_and_stops_short_of_squeezing_a_pane() {
+        let mut layout = PaneLayout::new();
+        let right = layout.split(0, Right).unwrap();
+        assert!(layout.resize(0, Right, 100.0, 1000.0, 600.0));
+        assert!(matches!(layout.root(), Node::Split { ratio, .. } if (*ratio - 0.6).abs() < 1e-9));
+        // From the right pane it is the same divider.
+        assert!(layout.resize(right, Left, 200.0, 1000.0, 600.0));
+        assert!(matches!(layout.root(), Node::Split { ratio, .. } if (*ratio - 0.4).abs() < 1e-9));
+        assert!(layout.resize(0, Left, 10_000.0, 1000.0, 600.0));
+        assert!(matches!(layout.root(), Node::Split { ratio, .. } if (*ratio - 0.08).abs() < 1e-9));
+        // No divider lies across up and down.
+        assert!(!layout.resize(0, Up, 10.0, 1000.0, 600.0));
+    }
+
+    #[test]
+    fn the_innermost_divider_of_the_kind_moves() {
+        let mut layout = PaneLayout::new();
+        let right = layout.split(0, Right).unwrap();
+        let below = layout.split(right, Down).unwrap();
+        assert!(layout.resize(below, Up, 60.0, 1000.0, 600.0));
+        let Node::Split { ratio, second, .. } = layout.root() else {
+            panic!()
+        };
+        assert!((*ratio - 0.5).abs() < 1e-9);
+        assert!(matches!(**second, Node::Split { ratio, .. } if (ratio - 0.4).abs() < 1e-9));
+    }
+
+    #[test]
+    fn a_layout_comes_back_from_a_session_or_not_at_all() {
+        let mut layout = PaneLayout::new();
+        let right = layout.split(0, Right).unwrap();
+        layout.split(right, Down);
+        let kept = serde_json::to_value(layout.root()).unwrap();
+        let root: Node = serde_json::from_value(kept).unwrap();
+        let back = PaneLayout::from_root(root).unwrap();
+        assert_eq!(back.panes(), layout.panes());
+        let mut again = back.clone();
+        assert_eq!(again.split(0, Down), Some(3));
+        let twice: Node = serde_json::from_value(serde_json::json!({"split": {
+            "axis": "horizontal", "ratio": 0.5, "first": {"pane": 1}, "second": {"pane": 1}}}))
+        .unwrap();
+        assert!(PaneLayout::from_root(twice).is_none());
+        let nonsense: Node = serde_json::from_value(serde_json::json!({"split": {
+            "axis": "vertical", "ratio": 7.0, "first": {"pane": 0}, "second": {"pane": 1}}}))
+        .unwrap();
+        assert!(PaneLayout::from_root(nonsense).is_none());
     }
 }

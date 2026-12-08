@@ -29,11 +29,86 @@ use crate::{keys, palette};
 use drift_shell::commands;
 use drift_shell::markdown::{self, Placement, Toggle};
 use drift_shell::panes::{Axis, Direction, Node, Pane};
+use drift_shell::pins;
+use drift_shell::session;
 use drift_shell::tabs::WindowTabs;
 use drift_shell::theme::ThemeColors;
 
 /// A document: the engine's number for it.
-type Doc = u64;
+pub(crate) type Doc = u64;
+
+/// A tab being dragged: the window it is of (by its scope), the pane it
+/// was picked up from, and the tab. What a tab bar or a pane takes in.
+#[derive(Clone, Copy, Debug, glib::Boxed)]
+#[boxed_type(name = "DriftTabDrag")]
+pub(crate) struct TabDrag {
+    scope: u64,
+    pane: Pane,
+    tab: Doc,
+}
+
+/// Where a dragged tab is let go of.
+#[derive(Clone, Copy, Debug)]
+enum Spot {
+    /// In a gap of a pane's row of tabs: 0 is before the first.
+    Gap(usize),
+    /// At a pane's edge: a pane is made there for it.
+    Edge(Direction),
+}
+
+/// A document on its way from one window to another: its first view, the
+/// view the pane it was dragged from had (its carets and folds), how far
+/// that was scrolled, and whether it was its Markdown preview that was
+/// dragged.
+struct Carried {
+    doc: Doc,
+    first: u64,
+    view: Option<u64>,
+    scroll: f64,
+    preview: bool,
+}
+
+/// Makes a window of its own for a tab (Move Tab to New Window): a window
+/// on a new blank document, on the folder given if there is one.
+type WindowMaker = Rc<dyn Fn(Option<&Path>) -> Option<Window>>;
+
+/// A window as the list of every window keeps it: its scope, and it.
+type Kept = (
+    u64,
+    std::rc::Weak<Inner>,
+    glib::WeakRef<adw::ApplicationWindow>,
+);
+
+thread_local! {
+    /// Every window, by its scope, so that a tab dragged out of one can be
+    /// taken by another.
+    static WINDOWS: RefCell<Vec<Kept>> =
+        const { RefCell::new(Vec::new()) };
+    static MAKER: RefCell<Option<WindowMaker>> = const { RefCell::new(None) };
+}
+
+/// Says how a window of its own is made for a tab: the app's way, which
+/// keeps its list of windows.
+pub fn set_window_maker(maker: impl Fn(Option<&Path>) -> Option<Window> + 'static) {
+    MAKER.with(|kept| kept.replace(Some(Rc::new(maker))));
+}
+
+/// The window whose scope is `scope`, if it is still open.
+fn by_scope(scope: u64) -> Option<Window> {
+    WINDOWS.with(|windows| {
+        windows.borrow().iter().find_map(|(kept, inner, window)| {
+            (*kept == scope).then(|| {
+                Some(Window {
+                    window: window.upgrade()?,
+                    inner: inner.upgrade()?,
+                })
+            })?
+        })
+    })
+}
+
+/// How far a key moves a divider, in points: the Mac's step.
+const DIVIDER_STEP: f64 = 10.0;
 
 /// Panes and the tabs they hold.
 type Views = Vec<(Pane, Doc)>;
@@ -61,6 +136,8 @@ struct Inner {
     /// The left of the status line: git's word (a fetch running, a
     /// line's blame).
     git_status: gtk::Label,
+    /// The pins' chips, at the very left of the status line.
+    pins: gtk::Box,
     /// The changes panel, once the window is on a folder.
     changes: RefCell<Option<ChangesPanel>>,
     /// The window beside this one where git's longer answers are shown.
@@ -76,6 +153,9 @@ struct Inner {
     /// Each document's first view, which `doc.open` made and which goes
     /// only with the document.
     first_views: RefCell<HashMap<Doc, u64>>,
+    /// A view a document brought with it from another window, for the
+    /// pane it is let go of in to take: its carets and folds come with it.
+    spare_views: RefCell<HashMap<Doc, u64>>,
     /// The window's Markdown previews, by their tabs' numbers
     /// (`markdown::FIRST_NUMBER` on): each of one document's.
     previews: RefCell<HashMap<Doc, Rc<Preview>>>,
@@ -92,15 +172,38 @@ struct Inner {
     scope: u64,
     /// Whether long lines go on over more rows, in every pane.
     wrap: Cell<bool>,
+    /// The window was closed: it is no longer one of the session's.
+    closed: Cell<bool>,
     /// The folder the file finder looks through, opened in the engine:
     /// its number and its path. Until windows have folders of their own
     /// (L2), it is the repository the first file with a path is in, or
     /// that file's folder.
     folder: RefCell<Option<(u64, PathBuf)>>,
+    /// The documents git marks the lines of (`gitmarks`).
+    tracked: RefCell<std::collections::HashSet<Doc>>,
+    /// The folder whose repository the window listens to for marks.
+    git_listening: Cell<Option<u64>>,
 }
 
 thread_local! {
     static LAST_SCOPE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A window, not kept alive by being held.
+#[derive(Clone)]
+pub struct WeakWindow {
+    window: glib::WeakRef<adw::ApplicationWindow>,
+    inner: std::rc::Weak<Inner>,
+}
+
+impl WeakWindow {
+    /// The window, if it is still there.
+    pub fn upgrade(&self) -> Option<Window> {
+        Some(Window {
+            window: self.window.upgrade()?,
+            inner: self.inner.upgrade()?,
+        })
+    }
 }
 
 /// A window and what it shows. Cheap to clone.
@@ -110,32 +213,7 @@ pub struct Window {
     inner: Rc<Inner>,
 }
 
-/// A window held without keeping it: for what outlives it, such as a
-/// watch of its folder.
-pub(crate) struct WeakWindow {
-    window: glib::WeakRef<adw::ApplicationWindow>,
-    inner: std::rc::Weak<Inner>,
-}
-
-impl WeakWindow {
-    /// The window, if it is still there.
-    pub(crate) fn upgrade(&self) -> Option<Window> {
-        Some(Window {
-            window: self.window.upgrade()?,
-            inner: self.inner.upgrade()?,
-        })
-    }
-}
-
 impl Window {
-    /// The window, held without keeping it.
-    pub(crate) fn downgrade(&self) -> WeakWindow {
-        WeakWindow {
-            window: self.window.downgrade(),
-            inner: Rc::downgrade(&self.inner),
-        }
-    }
-
     /// A window on a document already open in the engine (`doc.open` or
     /// `doc.new`'s answer).
     pub fn new(app: &adw::Application, engine: &Shared, _theme: &ThemeColors, doc: &Value) -> Self {
@@ -190,7 +268,10 @@ impl Window {
         git_status.set_hexpand(true);
         git_status.set_ellipsize(gtk::pango::EllipsizeMode::End);
         git_status.add_css_class("drift-status");
+        let pins = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        pins.add_css_class("drift-pins");
         let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        status_line.append(&pins);
         status_line.append(&git_status);
         status_line.append(&status);
 
@@ -232,6 +313,7 @@ impl Window {
                 title,
                 status,
                 git_status,
+                pins,
                 changes: RefCell::new(None),
                 git_view: RefCell::new(None),
                 git_running: Cell::new(None),
@@ -240,6 +322,7 @@ impl Window {
                 tabs: RefCell::new(WindowTabs::new(id)),
                 shown: RefCell::new(HashMap::new()),
                 first_views: RefCell::new(HashMap::from([(id, view)])),
+                spare_views: RefCell::new(HashMap::new()),
                 previews: RefCell::new(HashMap::new()),
                 preview_views: RefCell::new(HashMap::new()),
                 labels: RefCell::new(HashMap::new()),
@@ -248,12 +331,21 @@ impl Window {
                 find,
                 scope,
                 wrap: Cell::new(false),
+                closed: Cell::new(false),
                 folder: RefCell::new(None),
+                tracked: RefCell::default(),
+                git_listening: Cell::new(None),
             }),
         };
         this.add_actions();
         crate::flow::install(&this);
+        WINDOWS.with(|windows| {
+            let mut windows = windows.borrow_mut();
+            windows.retain(|(_, inner, _)| inner.strong_count() > 0);
+            windows.push((scope, Rc::downgrade(&this.inner), this.window.downgrade()));
+        });
         this.render();
+        this.show_pins();
         this
     }
 
@@ -386,6 +478,7 @@ impl Window {
         inner.grid.append(&widget);
         self.update();
         self.grab_focus();
+        crate::session::book();
     }
 
     /// Gives the keyboard to what the pane with it shows.
@@ -453,7 +546,10 @@ impl Window {
             scroller.set_hexpand(true);
             scroller.set_vexpand(true);
             scroller.set_child(Some(&editor));
-            self.watch(&editor, pane);
+            self.watch(&editor);
+            if !self.inner.tracked.borrow().contains(&doc) {
+                crate::gitmarks::track(self, doc);
+            }
             // Its previews follow where it is scrolled to.
             let this = self.clone();
             let scrolled = editor.clone();
@@ -537,6 +633,9 @@ impl Window {
     /// or another opened from it, with its cursors where those of the view
     /// it came from are.
     fn free_view(&self, doc: Doc) -> Option<u64> {
+        if let Some(spare) = self.inner.spare_views.borrow_mut().remove(&doc) {
+            return Some(spare);
+        }
         let first = *self.inner.first_views.borrow().get(&doc)?;
         let used = self
             .inner
@@ -567,7 +666,7 @@ impl Window {
         }
     }
 
-    fn watch(&self, editor: &EditorView, pane: Pane) {
+    fn watch(&self, editor: &EditorView) {
         let this = self.clone();
         editor.connect_changed(move |changed| {
             // Other panes on the same document draw what changed, and its
@@ -591,10 +690,26 @@ impl Window {
             }
             this.update();
             crate::flow::edited(&this);
+            crate::gitmarks::edited(&this, doc);
+            if let Some(view) = this.inner.git_view.borrow().as_ref() {
+                view.edited(doc);
+            }
         });
+        // The pane it is in now: a tab dragged to another pane takes its
+        // editor along.
         let focus = gtk::EventControllerFocus::new();
         let this = self.clone();
+        let me = editor.downgrade();
         focus.connect_enter(move |_| {
+            let Some(me) = me.upgrade() else { return };
+            let pane = this
+                .inner
+                .shown
+                .borrow()
+                .iter()
+                .find(|(_, shown)| shown.editor == me)
+                .map(|((pane, _), _)| *pane);
+            let Some(pane) = pane else { return };
             let moved = this.inner.tabs.borrow().focus() != pane;
             if moved && this.inner.tabs.borrow_mut().set_focus(pane) {
                 this.update();
@@ -617,6 +732,7 @@ impl Window {
                     Axis::Vertical => gtk::Orientation::Vertical,
                 };
                 let paned = gtk::Paned::new(orientation);
+                paned.add_css_class("drift-panes");
                 paned.set_wide_handle(false);
                 paned.set_shrink_start_child(false);
                 paned.set_shrink_end_child(false);
@@ -680,6 +796,8 @@ impl Window {
         for doc in tabs {
             bar.append(&self.tab_widget(pane, doc, Some(doc) == showing));
         }
+        self.take_drops_on_bar(&strip, &bar, pane);
+        self.take_drops_at_edges(&column, &strip, pane);
         self.inner.bars.borrow_mut().insert(pane, bar);
 
         if let Some(doc) = showing
@@ -720,6 +838,7 @@ impl Window {
         close.connect_clicked(move |_| this.close_tab(pane, doc));
         tab.append(&pick);
         tab.append(&close);
+        self.drag_from(&tab, pane, doc);
         self.inner.labels.borrow_mut().insert((pane, doc), label);
         tab.upcast()
     }
@@ -759,6 +878,32 @@ impl Window {
             });
         }
 
+        // Panes without the keyboard fade, while the window is split.
+        let split = {
+            let tabs = self.inner.tabs.borrow();
+            tabs.layout().panes().len() > 1 && tabs.layout().zoomed().is_none()
+        };
+        for ((pane, _), shown) in self.inner.shown.borrow().iter() {
+            shown.editor.set_faded(split && *pane != focus);
+        }
+        let opacity = crate::config::unfocused_pane_opacity();
+        for ((pane, _), view) in self.inner.preview_views.borrow().iter() {
+            view.scroller.set_opacity(if split && *pane != focus {
+                opacity
+            } else {
+                1.0
+            });
+        }
+        let several = self.document_count() > 1;
+        if let Some(action) = self
+            .window
+            .lookup_action(&commands::action_name("tab.to_new_window"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(several);
+        }
+
+        crate::session::book();
         let Some(editor) = self.editor() else {
             return;
         };
@@ -921,6 +1066,38 @@ impl Window {
                 this.render();
             }),
         );
+        for (command, direction) in [
+            ("pane.divider_left", Direction::Left),
+            ("pane.divider_right", Direction::Right),
+            ("pane.divider_up", Direction::Up),
+            ("pane.divider_down", Direction::Down),
+        ] {
+            add(command, Box::new(move |this| this.move_divider(direction)));
+        }
+        add("pin.add", Box::new(Self::pin));
+        add(
+            "pin.clear",
+            Box::new(|this| {
+                let engine = this.engine();
+                let listed = engine.run("highlight.list", json!({}));
+                for pin in listed.map(|listed| pins::read(&listed)).unwrap_or_default() {
+                    let _ = engine.run("highlight.clear", json!({ "slot": pin.slot }));
+                }
+                pins_changed();
+            }),
+        );
+        add(
+            "tab.to_new_window",
+            Box::new(|this| {
+                let (pane, tab) = {
+                    let tabs = this.inner.tabs.borrow();
+                    (tabs.focus(), tabs.current())
+                };
+                if let Some(tab) = tab {
+                    this.to_new_window(pane, tab);
+                }
+            }),
+        );
         add(
             "pane.zoom",
             Box::new(|this| {
@@ -1042,6 +1219,8 @@ impl Window {
         add("view.files", Box::new(Self::show_files));
         let this = self.clone();
         self.window.connect_destroy(move |_| {
+            this.inner.closed.set(true);
+            crate::session::book();
             if let Some(search) = this.inner.search.take() {
                 search.close();
             }
@@ -1089,6 +1268,699 @@ impl Window {
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
+        for property in ["default-width", "default-height", "maximized"] {
+            self.window
+                .connect_notify_local(Some(property), |_, _| crate::session::book());
+        }
+    }
+
+    // MARK: The session
+
+    /// What the window is, as a session keeps it. A document that was never
+    /// saved is kept as the draft `draft_of` names for it, or left out if
+    /// it names none (an empty one); a Markdown preview is not kept.
+    pub(crate) fn session_state(
+        &self,
+        draft_of: &mut dyn FnMut(Doc) -> Option<String>,
+    ) -> session::Window {
+        let tabs = self.inner.tabs.borrow().clone();
+        let mut kept = Vec::new();
+        let mut index: HashMap<Doc, usize> = HashMap::new();
+        for &doc in tabs.order() {
+            if markdown::is_preview_number(doc) {
+                continue;
+            }
+            let tab = match self.path_of(doc) {
+                Some(path) => session::Tab::Path(path.to_string_lossy().into_owned()),
+                None => match draft_of(doc) {
+                    Some(name) => session::Tab::Draft(name),
+                    None => continue,
+                },
+            };
+            index.insert(doc, kept.len());
+            kept.push(tab);
+        }
+        let shown = self.inner.shown.borrow();
+        let panes = tabs
+            .layout()
+            .panes()
+            .into_iter()
+            .map(|pane| {
+                let held: Vec<Doc> = tabs.tabs(pane);
+                let showing = tabs
+                    .showing(pane)
+                    .map(|tab| self.document_of(tab))
+                    .and_then(|doc| index.get(&doc).copied())
+                    .unwrap_or(0);
+                let places = held
+                    .iter()
+                    .filter_map(|doc| {
+                        let tab = *index.get(doc)?;
+                        let shown = shown.get(&(pane, *doc))?;
+                        Some(place_of(&shown.editor, &shown.scroller, tab))
+                    })
+                    .collect();
+                session::PaneState {
+                    pane,
+                    tabs: held
+                        .iter()
+                        .filter_map(|doc| index.get(doc).copied())
+                        .collect(),
+                    showing,
+                    places,
+                }
+            })
+            .collect();
+        let search = self.inner.search.borrow().as_ref().map(SearchPanel::fields);
+        let folder = self.folder();
+        session::Window {
+            tabs: kept,
+            layout: tabs.layout().root().clone(),
+            panes,
+            focus: tabs.focus(),
+            width: self.window.default_width(),
+            height: self.window.default_height(),
+            maximized: self.window.is_maximized(),
+            wrap: self.inner.wrap.get(),
+            side: folder
+                .as_ref()
+                .and_then(|_| self.inner.side.shown())
+                .map(|page| page.name().to_owned()),
+            side_shown: folder.is_some() && self.inner.split.shows_sidebar(),
+            folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
+            tree_open: Vec::new(),
+            side_width: None,
+            search: search.filter(|search| !search.pattern.is_empty()),
+        }
+    }
+
+    /// What the search panel looked for, oldest first.
+    pub(crate) fn search_history(&self) -> Vec<String> {
+        self.inner
+            .search
+            .borrow()
+            .as_ref()
+            .map(SearchPanel::history)
+            .unwrap_or_default()
+    }
+
+    /// Puts the window back as `saved` kept it. `docs` are its tabs'
+    /// documents, opened, by their place in `saved.tabs` (`None` for one
+    /// that could not be); the window was made on the first of them.
+    /// `icons` is the folder of the tree's pictures.
+    pub(crate) fn bring_back(
+        &self,
+        saved: &session::Window,
+        docs: &[Option<Value>],
+        icons: &Path,
+        history: &[String],
+    ) {
+        if saved.width > 0 && saved.height > 0 {
+            self.window.set_default_size(saved.width, saved.height);
+        }
+        if saved.maximized {
+            self.window.maximize();
+        }
+        if saved.wrap != self.inner.wrap.get() {
+            gio::prelude::ActionGroupExt::activate_action(
+                &self.window,
+                &commands::action_name("view.soft_wrap"),
+                None,
+            );
+        }
+        let by_index: HashMap<usize, Doc> = docs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, doc)| {
+                let doc = doc.as_ref()?;
+                let (id, view) = ids(doc);
+                self.inner.first_views.borrow_mut().insert(id, view);
+                Some((index, id))
+            })
+            .collect();
+        let order: Vec<Doc> = (0..docs.len())
+            .filter_map(|index| by_index.get(&index).copied())
+            .collect();
+        let held = saved
+            .panes
+            .iter()
+            .map(|pane| {
+                let tabs = pane
+                    .tabs
+                    .iter()
+                    .filter_map(|tab| by_index.get(tab).copied())
+                    .collect();
+                (pane.pane, tabs)
+            })
+            .collect();
+        let showing = saved
+            .panes
+            .iter()
+            .filter_map(|pane| Some((pane.pane, *by_index.get(&pane.showing)?)))
+            .collect();
+        if let Some(tabs) =
+            WindowTabs::restored(saved.pane_layout(), order, held, showing, saved.focus)
+        {
+            self.inner.tabs.replace(tabs);
+        }
+        self.render();
+        // Where each pane was in each document.
+        let mut scrolls = Vec::new();
+        for state in &saved.panes {
+            for place in &state.places {
+                let Some(doc) = by_index.get(&place.tab) else {
+                    continue;
+                };
+                let shown = self.inner.shown.borrow();
+                let Some(shown) = shown.get(&(state.pane, *doc)) else {
+                    continue;
+                };
+                let editor = &shown.editor;
+                for line in &place.folds {
+                    let _ = editor.command("fold.toggle", json!({ "line": line }));
+                }
+                let _ = editor.command(
+                    "cursor.set",
+                    json!({ "line": place.caret.line, "column": place.caret.column }),
+                );
+                scrolls.push((shown.scroller.vadjustment(), place.scroll));
+            }
+        }
+        // Once the panes have their sizes.
+        glib::idle_add_local_once(move || {
+            for (adjustment, value) in scrolls {
+                adjustment.set_value(value);
+            }
+        });
+        if let Some(folder) = &saved.folder {
+            self.open_folder(Path::new(folder), icons);
+            if let Some(search) = self.inner.search.borrow().as_ref() {
+                search.set_history(history);
+                if let Some(fields) = &saved.search {
+                    search.set_fields(fields);
+                }
+            }
+            if let Some(page) = Page::ALL
+                .into_iter()
+                .find(|page| Some(page.name()) == saved.side.as_deref())
+                && self.inner.side.has(page)
+            {
+                self.inner.side.show(page);
+            }
+            self.inner.split.set_show_sidebar(saved.side_shown);
+        }
+        self.update();
+    }
+
+    // MARK: Pins
+
+    /// Pin Selection: what is selected on one line, as it is written; or,
+    /// with the keyboard in the find bar or the search panel, what that is
+    /// looking for. With nothing selected, whichever of the two is up.
+    /// Nothing with nothing to pin, or when all eight are taken.
+    fn pin(&self) {
+        let focus = GtkWindowExt::focus(&self.window);
+        let find = self.inner.find.looking_for();
+        let search = self
+            .inner
+            .search
+            .borrow()
+            .as_ref()
+            .filter(|panel| panel.widget().is_mapped())
+            .and_then(SearchPanel::looking_for);
+        let in_find = focus
+            .as_ref()
+            .is_some_and(|focus| self.inner.find.holds(focus));
+        let in_search = focus.as_ref().is_some_and(|focus| {
+            self.inner
+                .search
+                .borrow()
+                .as_ref()
+                .is_some_and(|panel| panel.holds(focus))
+        });
+        let selected = self
+            .editor()
+            .map(|editor| editor.selected_text())
+            .filter(|text| !text.is_empty() && !text.contains('\n'))
+            .map(|text| pins::Query::text(&text));
+        let query = match (in_find, in_search) {
+            (true, _) if find.is_some() => find,
+            (_, true) if search.is_some() => search,
+            _ => selected.or(find).or(search),
+        };
+        let Some(query) = query else {
+            self.window.error_bell();
+            return;
+        };
+        let engine = self.engine();
+        let pinned = engine
+            .run("highlight.list", json!({}))
+            .map(|listed| pins::read(&listed))
+            .unwrap_or_default();
+        let Some(slot) = pins::slot_for(&pinned, &query) else {
+            self.window.error_bell();
+            return;
+        };
+        // A pattern that is not one is not pinned.
+        if engine.run("highlight.set", query.args(slot)).is_err() {
+            self.window.error_bell();
+        }
+        pins_changed();
+    }
+
+    /// Draws the pins' chips again, from what the engine has pinned.
+    fn show_pins(&self) {
+        let row = &self.inner.pins;
+        while let Some(chip) = row.first_child() {
+            row.remove(&chip);
+        }
+        let pinned = self
+            .engine()
+            .run("highlight.list", json!({}))
+            .map(|listed| pins::read(&listed))
+            .unwrap_or_default();
+        row.set_visible(!pinned.is_empty());
+        for pin in pinned {
+            let chip = gtk::Button::with_label(&pins::chip_text(&pin.query.pattern));
+            chip.add_css_class("drift-pin");
+            chip.add_css_class(&format!("drift-pin-{}", pin.slot));
+            chip.set_tooltip_text(Some(&format!(
+                "Pinned: {}\nClick to let go of it.",
+                pin.query.pattern
+            )));
+            let engine = self.engine();
+            let slot = pin.slot;
+            chip.connect_clicked(move |_| {
+                let _ = engine.run("highlight.clear", json!({ "slot": slot }));
+                pins_changed();
+            });
+            row.append(&chip);
+        }
+    }
+
+    // MARK: Dragging tabs
+
+    /// How many documents the window has: a Markdown preview counts as its
+    /// file.
+    fn document_count(&self) -> usize {
+        let order: Vec<Doc> = self.inner.tabs.borrow().order().to_vec();
+        let mut docs: Vec<Doc> = order.iter().map(|tab| self.document_of(*tab)).collect();
+        docs.sort_unstable();
+        docs.dedup();
+        docs.len()
+    }
+
+    /// Lets `tab`, the widget of `doc` in `pane`'s bar, be dragged: along
+    /// the bar, to another pane's bar or edge, to another window's, or out
+    /// of every window, where it becomes a window of its own.
+    fn drag_from(&self, tab: &gtk::Box, pane: Pane, doc: Doc) {
+        let source = gtk::DragSource::new();
+        source.set_actions(gtk::gdk::DragAction::MOVE);
+        // Before the name's button, which would take the press as a click.
+        source.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let scope = self.inner.scope;
+        source.connect_prepare(move |_, _, _| {
+            Some(gtk::gdk::ContentProvider::for_value(
+                &TabDrag {
+                    scope,
+                    pane,
+                    tab: doc,
+                }
+                .to_value(),
+            ))
+        });
+        let picture = tab.downgrade();
+        source.connect_drag_begin(move |source, _| {
+            if let Some(tab) = picture.upgrade() {
+                source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&tab))), 12, 12);
+            }
+        });
+        // Let go of where nothing takes it: a window of its own, as on the
+        // Mac. After the drag is over, since the bar it came from is drawn
+        // again.
+        source.connect_drag_cancel(move |_, _, reason| {
+            if reason == gtk::gdk::DragCancelReason::NoTarget {
+                glib::idle_add_local_once(move || {
+                    if let Some(window) = by_scope(scope) {
+                        window.to_new_window(pane, doc);
+                    }
+                });
+                return true;
+            }
+            false
+        });
+        tab.add_controller(source);
+    }
+
+    /// Takes tabs let go of over `pane`'s bar (`strip` scrolls `bar`), in
+    /// the gap between the tabs nearest the pointer.
+    fn take_drops_on_bar(&self, strip: &gtk::ScrolledWindow, bar: &gtk::Box, pane: Pane) {
+        let target = gtk::DropTarget::new(TabDrag::static_type(), gtk::gdk::DragAction::MOVE);
+        let mark = bar.downgrade();
+        let scroll = strip.hadjustment();
+        let gap_at = move |x: f64| -> Option<(usize, gtk::Box)> {
+            let bar = mark.upgrade()?;
+            let x = x + scroll.value();
+            let tabs: Vec<gtk::Widget> = children(bar.upcast_ref());
+            let gap = tabs
+                .iter()
+                .filter(|tab| {
+                    tab.compute_bounds(&bar)
+                        .is_some_and(|bounds| f64::from(bounds.x() + bounds.width() / 2.0) < x)
+                })
+                .count();
+            Some((gap, bar))
+        };
+        let show = gap_at.clone();
+        target.connect_motion(move |_, x, _| {
+            if let Some((gap, bar)) = show(x) {
+                mark_gap(&bar, Some(gap));
+            }
+            gtk::gdk::DragAction::MOVE
+        });
+        let clear = bar.downgrade();
+        target.connect_leave(move |_| {
+            if let Some(bar) = clear.upgrade() {
+                mark_gap(&bar, None);
+            }
+        });
+        let this = self.clone();
+        target.connect_drop(move |_, value, x, _| {
+            let Ok(drag) = value.get::<TabDrag>() else {
+                return false;
+            };
+            let Some((gap, bar)) = gap_at(x) else {
+                return false;
+            };
+            mark_gap(&bar, None);
+            let this = this.clone();
+            // After the drag is over: the bars are drawn again.
+            glib::idle_add_local_once(move || this.take_drop(drag, pane, Spot::Gap(gap)));
+            true
+        });
+        strip.add_controller(target);
+    }
+
+    /// Takes tabs let go of near an edge of `pane` (`column`, under its bar
+    /// `strip`): a pane is made on that side for the tab. Over the middle
+    /// of a pane nothing takes it, and it becomes a window of its own, as
+    /// on the Mac.
+    fn take_drops_at_edges(&self, column: &gtk::Box, strip: &gtk::ScrolledWindow, pane: Pane) {
+        let target = gtk::DropTarget::new(TabDrag::static_type(), gtk::gdk::DragAction::MOVE);
+        target.set_preload(true);
+        let bar = strip.downgrade();
+        let area = column.downgrade();
+        let this = self.clone();
+        let edge_at = move |value: Option<&glib::Value>, x: f64, y: f64| -> Option<Direction> {
+            let column = area.upgrade()?;
+            let top = bar.upgrade().map_or(0.0, |bar| f64::from(bar.height()));
+            let width = f64::from(column.width());
+            let height = f64::from(column.height()) - top;
+            let y = y - top;
+            if y < 0.0 || width <= 0.0 || height <= 0.0 {
+                return None;
+            }
+            let near = [
+                (x / width, Direction::Left),
+                ((width - x) / width, Direction::Right),
+                (y / height, Direction::Up),
+                ((height - y) / height, Direction::Down),
+            ]
+            .into_iter()
+            .filter(|(share, _)| *share < 0.25)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?
+            .1;
+            // A pane's only tab cannot be split off from its own pane.
+            if let Some(drag) = value.and_then(|value| value.get::<TabDrag>().ok())
+                && drag.scope == this.inner.scope
+                && drag.pane == pane
+                && this.inner.tabs.borrow().tabs(pane).len() < 2
+            {
+                return None;
+            }
+            Some(near)
+        };
+        let show = edge_at.clone();
+        let marked = column.downgrade();
+        target.connect_motion(move |target, x, y| {
+            let edge = show(target.value().as_ref(), x, y);
+            if let Some(column) = marked.upgrade() {
+                mark_edge(&column, edge);
+            }
+            if edge.is_some() {
+                gtk::gdk::DragAction::MOVE
+            } else {
+                gtk::gdk::DragAction::empty()
+            }
+        });
+        let cleared = column.downgrade();
+        target.connect_leave(move |_| {
+            if let Some(column) = cleared.upgrade() {
+                mark_edge(&column, None);
+            }
+        });
+        let this = self.clone();
+        let dropped = column.downgrade();
+        target.connect_drop(move |_, value, x, y| {
+            if let Some(column) = dropped.upgrade() {
+                mark_edge(&column, None);
+            }
+            let Some(edge) = edge_at(Some(value), x, y) else {
+                return false;
+            };
+            let Ok(drag) = value.get::<TabDrag>() else {
+                return false;
+            };
+            let this = this.clone();
+            glib::idle_add_local_once(move || this.take_drop(drag, pane, Spot::Edge(edge)));
+            true
+        });
+        column.add_controller(target);
+    }
+
+    /// Puts the dragged tab where it was let go of: in this window, or
+    /// brought from the window it was in.
+    fn take_drop(&self, drag: TabDrag, pane: Pane, spot: Spot) {
+        if drag.scope == self.inner.scope {
+            self.move_here(drag.pane, drag.tab, pane, spot);
+            return;
+        }
+        let Some(source) = by_scope(drag.scope) else {
+            return;
+        };
+        if !self.inner.tabs.borrow().layout().contains(pane) {
+            return;
+        }
+        if let Some(carried) = source.hand_over(drag.pane, drag.tab) {
+            self.adopt(carried, pane, spot);
+            self.window.present();
+        }
+    }
+
+    /// Moves `tab` from the pane `from` to `pane` of this window, its
+    /// editor with it.
+    fn move_here(&self, from: Pane, tab: Doc, pane: Pane, spot: Spot) {
+        let to = {
+            let mut tabs = self.inner.tabs.borrow_mut();
+            match spot {
+                Spot::Gap(gap) => {
+                    let had = tabs.holders(tab).contains(&pane);
+                    if !tabs.move_tab(tab, from, pane, gap) {
+                        return;
+                    }
+                    (!had && from != pane).then_some(pane)
+                }
+                Spot::Edge(direction) => match tabs.split_move(tab, from, pane, direction) {
+                    Some(new) => Some(new),
+                    None => return,
+                },
+            }
+        };
+        if let Some(to) = to {
+            // The editor goes with the tab, carets, folds, scroll and all.
+            let mut shown = self.inner.shown.borrow_mut();
+            if !shown.contains_key(&(to, tab))
+                && let Some(moving) = shown.remove(&(from, tab))
+            {
+                shown.insert((to, tab), moving);
+            }
+        }
+        self.render();
+    }
+
+    /// Lets go of `tab` (in `pane`), which another window is taking: its
+    /// document leaves this window, with the view `pane` had of it. A
+    /// Markdown preview takes its file along. The window closes if it has
+    /// nothing left.
+    fn hand_over(&self, pane: Pane, tab: Doc) -> Option<Carried> {
+        let preview = markdown::is_preview_number(tab);
+        let doc = self.document_of(tab);
+        let first = *self.inner.first_views.borrow().get(&doc)?;
+        // The view the tab was dragged from, or for a preview its file's.
+        let (view, scroll) = {
+            let tabs = self.inner.tabs.borrow();
+            let shown = self.inner.shown.borrow();
+            let mut holders = tabs.holders(doc);
+            holders.sort_by_key(|holder| (*holder != pane, tabs.showing(*holder) != Some(doc)));
+            holders
+                .into_iter()
+                .find_map(|holder| shown.get(&(holder, doc)))
+                .map_or((None, 0.0), |shown| {
+                    (Some(shown.view), shown.scroller.vadjustment().value())
+                })
+        };
+        // Its previews close here.
+        let previews: Vec<Doc> = self
+            .inner
+            .previews
+            .borrow()
+            .values()
+            .filter(|preview| preview.source == doc)
+            .map(|preview| preview.id)
+            .collect();
+        for preview in previews {
+            self.inner.tabs.borrow_mut().take(preview);
+            self.drop_preview(preview);
+        }
+        let closed = self.inner.tabs.borrow_mut().take(doc);
+        let gone: Vec<(Pane, Doc)> = self
+            .inner
+            .shown
+            .borrow()
+            .keys()
+            .filter(|(_, shown)| *shown == doc)
+            .copied()
+            .collect();
+        for key in gone {
+            if let Some(shown) = self.inner.shown.borrow_mut().remove(&key) {
+                detach(&shown.scroller);
+                if shown.view != first && Some(shown.view) != view {
+                    let _ = self
+                        .engine()
+                        .run("view.close", json!({ "view": shown.view }));
+                }
+            }
+        }
+        self.inner.first_views.borrow_mut().remove(&doc);
+        self.inner.spare_views.borrow_mut().remove(&doc);
+        if closed.window_empty || self.inner.tabs.borrow().order().is_empty() {
+            self.inner.shown.borrow_mut().clear();
+            self.window.destroy();
+        } else {
+            self.render();
+        }
+        Some(Carried {
+            doc,
+            first,
+            view,
+            scroll,
+            preview,
+        })
+    }
+
+    /// Takes in a document another window let go of (`hand_over`), where
+    /// it was let go of: in gap `spot` of `pane`'s row, or at its edge.
+    fn adopt(&self, carried: Carried, pane: Pane, spot: Spot) {
+        let doc = carried.doc;
+        self.inner
+            .first_views
+            .borrow_mut()
+            .insert(doc, carried.first);
+        if let Some(view) = carried.view.filter(|view| *view != carried.first) {
+            self.inner.spare_views.borrow_mut().insert(doc, view);
+        }
+        {
+            let mut tabs = self.inner.tabs.borrow_mut();
+            match spot {
+                Spot::Gap(gap) => {
+                    tabs.insert(doc, pane, gap);
+                }
+                Spot::Edge(direction) => {
+                    tabs.insert(doc, pane, 0);
+                    tabs.split_move(doc, pane, pane, direction);
+                }
+            }
+        }
+        self.render();
+        // Scrolled where it was, once it has its size.
+        let this = self.clone();
+        glib::idle_add_local_once(move || {
+            let tabs = this.inner.tabs.borrow();
+            let shown = this.inner.shown.borrow();
+            if let Some(shown) = tabs
+                .holders(doc)
+                .into_iter()
+                .find_map(|holder| shown.get(&(holder, doc)))
+            {
+                shown.scroller.vadjustment().set_value(carried.scroll);
+            }
+        });
+        if carried.preview
+            && let Some(preview) = self.open_preview(doc)
+        {
+            let holder = self.inner.tabs.borrow().holders(preview).first().copied();
+            if let Some(holder) = holder
+                && self.inner.tabs.borrow_mut().select(holder, preview)
+            {
+                self.render();
+            }
+        }
+        crate::flow::opened(self);
+    }
+
+    /// Move Tab to New Window: `tab` (in `pane`) becomes a window of its
+    /// own, on the same folder, as big as this one, with its unsaved text,
+    /// undo, carets and scroll. Nothing while the window has one document:
+    /// it has a window of its own already.
+    fn to_new_window(&self, pane: Pane, tab: Doc) {
+        if self.document_count() < 2 {
+            return;
+        }
+        let Some(maker) = MAKER.with(|maker| maker.borrow().clone()) else {
+            return;
+        };
+        let folder = self.folder();
+        let Some(fresh) = maker(folder.as_deref()) else {
+            return;
+        };
+        fresh
+            .window
+            .set_default_size(self.window.width(), self.window.height());
+        if fresh.inner.wrap.get() != self.inner.wrap.get() {
+            gio::prelude::ActionGroupExt::activate_action(
+                &fresh.window,
+                &commands::action_name("view.soft_wrap"),
+                None,
+            );
+        }
+        let blank = fresh.inner.tabs.borrow().current();
+        let Some(carried) = self.hand_over(pane, tab) else {
+            fresh.window.destroy();
+            return;
+        };
+        fresh.adopt(carried, 0, Spot::Gap(0));
+        if let Some(blank) = blank {
+            let holders = fresh.inner.tabs.borrow().holders(blank);
+            for holder in holders {
+                fresh.close_tab_now(holder, blank);
+            }
+        }
+        fresh.window.present();
+    }
+
+    /// Move Divider Left, Right, Up, Down: the nearest divider across that
+    /// way from the pane with the keyboard, by the Mac's step.
+    fn move_divider(&self, direction: Direction) {
+        let width = f64::from(self.inner.grid.width());
+        let height = f64::from(self.inner.grid.height());
+        let moved = self
+            .inner
+            .tabs
+            .borrow_mut()
+            .resize(direction, DIVIDER_STEP, width, height);
+        if moved {
+            self.render();
+        }
     }
 
     // MARK: What Flow asks of a window
@@ -1152,6 +2024,38 @@ impl Window {
 
     /// Draws every editor of the window again.
     pub(crate) fn redraw(&self) {
+        self.redraw_editors();
+    }
+
+    /// A handle that does not keep the window alive.
+    pub(crate) fn downgrade(&self) -> WeakWindow {
+        WeakWindow {
+            window: self.window.downgrade(),
+            inner: Rc::downgrade(&self.inner),
+        }
+    }
+
+    /// The documents git marks the lines of.
+    pub(crate) fn tracked(&self) -> &RefCell<std::collections::HashSet<Doc>> {
+        &self.inner.tracked
+    }
+
+    /// The folder whose repository the window listens to for marks.
+    pub(crate) fn git_listening(&self) -> &Cell<Option<u64>> {
+        &self.inner.git_listening
+    }
+
+    /// The file `doc` is, if it is one.
+    pub(crate) fn path(&self, doc: Doc) -> Option<PathBuf> {
+        self.path_of(doc)
+    }
+
+    /// Whether the window has a folder open in the engine already.
+    pub(crate) fn has_folder(&self) -> bool {
+        self.inner.folder.borrow().is_some()
+    }
+
+    fn redraw_editors(&self) {
         for shown in self.inner.shown.borrow().values() {
             shown.editor.queue_draw();
         }
@@ -1357,6 +2261,18 @@ impl Window {
         let view = GitView::new(&self.window, &self.inner.engine);
         let this = self.clone();
         view.connect_goto(move |path, line| this.goto(&path, line));
+        let this = self.clone();
+        view.connect_save_first(move |path| {
+            let open = this
+                .documents()
+                .into_iter()
+                .find(|(_, each)| each.as_deref() == Some(path));
+            if let Some((doc, _)) = open
+                && this.dirty(doc)
+            {
+                this.save_to(doc, None);
+            }
+        });
         self.inner.git_view.replace(Some(view.clone()));
         view
     }
@@ -1558,6 +2474,7 @@ impl Window {
         } else if closed.left_window {
             self.drop_doc_views(doc);
             self.inner.first_views.borrow_mut().remove(&doc);
+            self.inner.tracked.borrow_mut().remove(&doc);
             let _ = self.engine().run("doc.close", json!({ "doc": doc }));
             // Its previews close with it.
             let previews: Vec<Doc> = self
@@ -1792,6 +2709,14 @@ impl Window {
     }
 
     fn close_request(&self) -> glib::Propagation {
+        // The last window closing is drift quitting: the session keeps it.
+        let last = all().iter().all(|window| window.window == self.window);
+        let was_quitting = crate::session::quitting();
+        if last {
+            crate::session::set_quitting(true);
+        }
+        // Quitting keeps a document never saved in its draft: no question.
+        let quitting = crate::session::quitting();
         let dirty: Vec<Doc> = self
             .inner
             .tabs
@@ -1799,7 +2724,10 @@ impl Window {
             .order()
             .iter()
             .copied()
-            .filter(|doc| self.dirty(*doc))
+            .filter(|doc| {
+                self.dirty(*doc)
+                    && !(quitting && self.path_of(*doc).is_none() && crate::session::is_kept(*doc))
+            })
             .collect();
         if dirty.is_empty() {
             self.close_everything();
@@ -1820,6 +2748,8 @@ impl Window {
                 this.window.destroy();
             }
             "save" => this.save_all_then_close(dirty.clone()),
+            // Called off: not quitting after all.
+            _ if !was_quitting => crate::session::set_quitting(false),
             _ => {}
         });
         alert.present(Some(&self.window));
@@ -1939,4 +2869,105 @@ fn home_relative(folder: &Path) -> String {
         };
     }
     folder.display().to_string()
+}
+
+/// The children of `widget`, in order.
+fn children(widget: &gtk::Widget) -> Vec<gtk::Widget> {
+    let mut all = Vec::new();
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        all.push(widget);
+    }
+    all
+}
+
+/// Marks where in `bar` a dragged tab would go: before the tab at `gap`, or
+/// after the last; `None` clears it.
+fn mark_gap(bar: &gtk::Box, gap: Option<usize>) {
+    let tabs = children(bar.upcast_ref());
+    for tab in &tabs {
+        tab.remove_css_class("drift-tab-drop-before");
+        tab.remove_css_class("drift-tab-drop-after");
+    }
+    let Some(gap) = gap else { return };
+    match tabs.get(gap) {
+        Some(tab) => tab.add_css_class("drift-tab-drop-before"),
+        None => {
+            if let Some(last) = tabs.last() {
+                last.add_css_class("drift-tab-drop-after");
+            }
+        }
+    }
+}
+
+/// Marks the edge of a pane a dragged tab would make a pane at.
+fn mark_edge(column: &gtk::Box, edge: Option<Direction>) {
+    for (direction, class) in [
+        (Direction::Left, "drift-pane-drop-left"),
+        (Direction::Right, "drift-pane-drop-right"),
+        (Direction::Up, "drift-pane-drop-up"),
+        (Direction::Down, "drift-pane-drop-down"),
+    ] {
+        if edge == Some(direction) {
+            column.add_css_class(class);
+        } else {
+            column.remove_css_class(class);
+        }
+    }
+}
+
+/// Every window that is open, oldest first.
+pub(crate) fn all() -> Vec<Window> {
+    WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .iter()
+            .filter(|(_, inner, _)| inner.upgrade().is_some_and(|inner| !inner.closed.get()))
+            .filter_map(|(_, inner, window)| {
+                Some(Window {
+                    window: window.upgrade()?,
+                    inner: inner.upgrade()?,
+                })
+            })
+            .collect()
+    })
+}
+
+/// Pins are every window's: each draws its chips and its panes again.
+pub(crate) fn pins_changed() {
+    for window in all() {
+        window.show_pins();
+        window.redraw();
+    }
+    crate::session::book();
+}
+
+/// Where `editor` is in its document, as a session keeps it for tab
+/// `tab`: its caret, how far `scroller` is scrolled, and the lines with
+/// something folded under them.
+fn place_of(editor: &EditorView, scroller: &gtk::ScrolledWindow, tab: usize) -> session::Place {
+    let (line, column) = editor.caret();
+    let folds = editor
+        .command("view.state", json!({}))
+        .ok()
+        .and_then(|state| {
+            state.get("hidden").and_then(Value::as_array).map(|hidden| {
+                hidden
+                    .iter()
+                    .filter_map(|stretch| stretch.get(0).and_then(Value::as_u64))
+                    .filter_map(|first| first.checked_sub(1))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    session::Place {
+        tab,
+        caret: session::Caret {
+            line,
+            column: u64::from(column),
+        },
+        scroll: scroller.vadjustment().value(),
+        folds,
+    }
 }

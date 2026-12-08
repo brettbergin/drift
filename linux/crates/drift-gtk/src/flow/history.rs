@@ -90,7 +90,7 @@ pub fn show(window: &Window) {
             } else {
                 format!("{} has {count} versions", history.name)
             });
-            present(&this, history, path, symbol.start, (workspace, root));
+            present(&this, history, path, symbol.start);
         },
     );
 }
@@ -247,13 +247,7 @@ impl Shown {
     }
 }
 
-fn present(
-    window: &Window,
-    history: FunctionHistory,
-    path: PathBuf,
-    at: Spot,
-    folder: (u64, PathBuf),
-) {
+fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
     let colors = colors(window, &history);
     let versions = history.versions().len();
     let name = history.name.clone();
@@ -366,7 +360,23 @@ fn present(
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let stepped = Rc::clone(&shown);
     let closing = shown_window.clone();
-    let showing = window.clone();
+    let commit_of = {
+        let this = window.clone();
+        let shown = Rc::clone(&shown);
+        move || {
+            let id = shown
+                .history
+                .borrow()
+                .shown()
+                .and_then(|version| version.commit.as_ref().map(|commit| commit.id.clone()));
+            match (id, this.workspace()) {
+                (Some(id), Some((workspace, root))) => {
+                    this.git_view().show_commit(workspace, root, id);
+                }
+                _ => this.say_briefly("This version is the text now, in no commit."),
+            }
+        }
+    };
     keys.connect_key_pressed(move |_, key, _, _| {
         let delta = match key {
             gdk::Key::Left => -1,
@@ -379,21 +389,9 @@ fn present(
                 closing.close();
                 return glib::Propagation::Stop;
             }
+            // Space shows the version's commit.
             gdk::Key::space => {
-                // The version's commit, as Show History shows one.
-                let commit = stepped
-                    .history
-                    .borrow()
-                    .shown()
-                    .and_then(|version| version.commit.as_ref())
-                    .map(|commit| commit.id.clone());
-                match commit {
-                    Some(commit) => {
-                        let (workspace, root) = folder.clone();
-                        showing.git_view().show_commit(workspace, root, commit);
-                    }
-                    None => showing.say("This version is not committed yet"),
-                }
+                commit_of();
                 return glib::Propagation::Stop;
             }
             _ => return glib::Propagation::Proceed,
