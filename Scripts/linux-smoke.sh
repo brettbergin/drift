@@ -33,6 +33,11 @@ export DRIFT_CONFIG_DIR="$work/config" XDG_STATE_HOME="$work/state" GTK_A11Y=non
 # The session is kept here, and forgotten before each start but the one
 # that brings it back.
 export DRIFT_SESSION_FILE="$work/state/session.json"
+# GTK tries Wayland first, and finds the person's own session through
+# $XDG_RUNTIME_DIR/wayland-0 even with WAYLAND_DISPLAY unset (as over
+# ssh): the window would open on their desktop, not on this display.
+unset WAYLAND_DISPLAY
+export GDK_BACKEND=x11
 display=":$((90 + RANDOM % 100))"
 Xvfb "$display" -screen 0 1280x860x24 -nolisten tcp >/dev/null 2>&1 &
 xvfb=$!
@@ -319,11 +324,11 @@ for _ in $(seq 25); do
     kill -0 "$app" 2>/dev/null || break
     sleep 0.2
 done
-grep -q "\"$second\"" "$work/state/session.json" && grep -q '"side_width"' "$work/state/session.json" || {
+if ! grep -q "\"$second\"" "$work/state/session.json" || ! grep -q '"side_width"' "$work/state/session.json"; then
     echo "linux-smoke: the session did not keep the window's folders:" >&2
     cat "$work/state/session.json" >&2 || true
     exit 1
-}
+fi
 touch "$work/before-restart"
 sleep 1
 "$binary" >>"$out/smoke-tree.log" 2>&1 &
