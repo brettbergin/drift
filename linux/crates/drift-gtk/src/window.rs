@@ -1352,6 +1352,7 @@ impl Window {
             tree_open: Vec::new(),
             side_width: None,
             search: search.filter(|search| !search.pattern.is_empty()),
+            jumps: Some(crate::navigate::jumps(self)).filter(|jumps| !jumps.places().is_empty()),
         }
     }
 
@@ -1469,6 +1470,9 @@ impl Window {
                 self.inner.side.show(page);
             }
             self.inner.split.set_show_sidebar(saved.side_shown);
+        }
+        if let Some(jumps) = &saved.jumps {
+            crate::navigate::set_jumps(self, jumps);
         }
         self.update();
     }

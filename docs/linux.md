@@ -246,7 +246,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   and showed and where it was in each (caret, scroll, folds), the pane
   with the keyboard, soft wrap, its folder, what was down its side and
   whether the side showed, what its search panel asked for (looked for
-  again), what the search panels had looked for, and the pins. A
+  again), what the search panels had looked for, the pins, and the
+  window's jump list (its places in files still there). A
   document never saved comes back with it: its text is kept in a draft
   beside the session (`drafts/`), written when it changes and at most
   twice a second, so Quit (Ctrl+Q) and closing the last window ask
@@ -255,7 +256,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   last window closing is drift quitting, so it comes back too.
   Still owed: several folders a window and the tree's open folders and
   width in the session (with the parity thread's several-folder
-  windows), and the jump list (with L4's).
+  windows).
 - L10, first part: the app's icon (`linux/data/icons`), desktop file
   and AppStream metadata (both validate), `make linux-install`
   (PREFIX, ~/.local by default; the app finds its packs, grammars and

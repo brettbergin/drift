@@ -72,14 +72,12 @@ fn with<R>(window: &Window, f: impl FnOnce(&mut Nav) -> R) -> R {
 
 /// The window's jump list as it stands, its places where their text is
 /// now: for the session to keep.
-#[allow(dead_code, reason = "the session restore (tabs thread) keeps it")]
 pub(crate) fn jumps(window: &Window) -> JumpList {
     follow_edits(window);
     with(window, |nav| nav.jumps.clone())
 }
 
 /// Gives the window the jump list `jumps`, kept from before.
-#[allow(dead_code, reason = "the session restore (tabs thread) keeps it")]
 pub(crate) fn set_jumps(window: &Window, jumps: &JumpList) {
     let jumps = JumpList::restored(jumps.places().to_vec(), jumps.at(), nav::JUMP_LIMIT);
     let old: Vec<(u64, u64)> = with(window, |nav| {
