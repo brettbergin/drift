@@ -18,7 +18,7 @@ use std::collections::{HashMap, VecDeque};
 use serde::Serialize;
 
 use crate::review::fingerprint;
-use crate::{Call, Facts, Function, Place, Review, Site};
+use crate::{Call, Facts, Function, Place, Review, Site, indent, shown};
 
 /// A file, read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,6 +84,9 @@ pub struct End {
     pub at: Place,
     /// Its line, to show.
     pub text: String,
+    /// How much space was taken from the start of its line to show it,
+    /// in UTF-16 units: where `text` starts on the line.
+    pub indent: u32,
 }
 
 /// What a hop is.
@@ -165,6 +168,9 @@ pub struct Hop {
     /// Its line, to show. Empty until it is filled in ([`Found::show`]):
     /// only the lines of the hops that are found are ever wanted.
     pub text: String,
+    /// How much space was taken from the start of its line to show it,
+    /// in UTF-16 units: where `text` starts on the line.
+    pub indent: u32,
     /// The function the hop is from: empty for one with no name, None
     /// for the top of a file.
     pub from: Option<String>,
@@ -248,11 +254,13 @@ impl Found {
     }
 
     /// Fills in the line of every hop, asking `line` for line `1` of
-    /// file `0` (counted from 0), already made fit to show.
+    /// file `0` (counted from 0), as it is in the file: it is made fit
+    /// to show here.
     pub fn show(&mut self, mut line: impl FnMut(&str, u32) -> Option<String>) {
         for hop in self.paths.iter_mut().flat_map(|path| &mut path.hops) {
             if let Some(text) = line(&hop.file, hop.at.line) {
-                hop.text = text;
+                hop.text = shown(&text);
+                hop.indent = indent(&text);
             }
         }
     }
@@ -815,6 +823,7 @@ impl<'a> Map<'a> {
             function_at: self.function(node).map(|function| function.at),
             at: site.at,
             text: site.text.clone(),
+            indent: site.indent,
         }
     }
 }
@@ -911,6 +920,18 @@ pub(crate) fn paths_guarded(
     search(&kept, bounds, known, guarded)
 }
 
+/// Whether what `source` brings in can be what `sink`, in the same
+/// function, is handed: the sink holds the source, or names what its
+/// data was put in (`crate::link`). Where either was not worked out,
+/// it can.
+fn reaches(source: &Site, sink: &Site) -> bool {
+    let (Some(carried), Some((bytes, names))) = (&source.carried, &sink.handed) else {
+        return true;
+    };
+    (bytes.start <= source.bytes.start && source.bytes.end <= bytes.end)
+        || names.iter().any(|name| carried.contains(name))
+}
+
 /// The paths through `files`, as [`paths_with`] finds them, every
 /// place in them a source or a sink.
 fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Found {
@@ -971,6 +992,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                         && site.bytes.end <= source.bytes.end;
                     if site.bytes.end <= since
                         || inside_the_source
+                        || (at == 0 && !reaches(source, site))
                         || *count >= bounds.each
                         || passes(node, site.bytes.end)
                     {
@@ -1047,6 +1069,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                     file: files[written_in].path.clone(),
                     at,
                     text: String::new(),
+                    indent: 0,
                     from: map.name(from),
                     to: map.name(to),
                     to_file: files[to.file].path.clone(),

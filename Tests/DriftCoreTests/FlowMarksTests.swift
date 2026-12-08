@@ -121,4 +121,57 @@ struct FlowMarksTests {
         #expect(shown.kinds == [5: .source])
         #expect(shown.selected == 5)
     }
+
+    /// A source and a sink on one line, apart on it: `eval(` at 4 to
+    /// 9, what is typed at 9 to 20, and a call between them on it.
+    private var apart: Flow.Path {
+        var source = end("Typed", "run.py", 3), sink = end("Command", "run.py", 3)
+        source.at = Flow.Place(line: 3, column: 9, endLine: 3, endColumn: 20)
+        sink.at = Flow.Place(line: 3, column: 4, endLine: 3, endColumn: 21)
+        var call = hop("run.py", 3)
+        call.at = Flow.Place(line: 3, column: 4, endLine: 3, endColumn: 21)
+        return Flow.Path(source: source, hops: [call], sink: sink, confidence: 1)
+    }
+
+    private func span(
+        _ line: UInt64, _ column: UInt64, _ end: UInt64?, _ kind: Flow.StepKind, selected: Bool = false
+    ) -> FlowMarks.Span {
+        FlowMarks.Span(line: line, column: column, endColumn: end, kind: kind, selected: selected)
+    }
+
+    @Test("Each step's own text is a span on its line, and the one selected moves with the list along a line it shares")
+    func spans() {
+        var list = FlowList()
+        list.update([apart])
+        // The call and the sink are on the same text: one span, the
+        // call's.
+        #expect(FlowMarks.spans(of: list, in: "run.py") == [span(3, 9, 20, .source), span(3, 4, 21, .hop)])
+        list.select(path: 0, step: 0)
+        #expect(FlowMarks.spans(of: list, in: "run.py") == [span(3, 9, 20, .source, selected: true), span(3, 4, 21, .hop)])
+        list.select(path: 0, step: 2)
+        #expect(FlowMarks.spans(of: list, in: "run.py") == [span(3, 9, 20, .source), span(3, 4, 21, .hop, selected: true)])
+        #expect(FlowMarks.spans(of: list, in: "other.py").isEmpty)
+        // A step that goes on past its line goes to the end of it.
+        var long = apart
+        long.source.at = Flow.Place(line: 3, column: 9, endLine: 5, endColumn: 1)
+        list.update([long])
+        #expect(FlowMarks.spans(of: list, in: "run.py").first == span(3, 9, nil, .source))
+    }
+
+    @Test("A span is shown on the line its line's mark is on now, with its columns, the selected one last; one with no mark is not")
+    func spansShown() {
+        let spans = [span(3, 9, 20, .source, selected: true), span(3, 4, 21, .hop), span(8, 0, 2, .sink)]
+        let placed = [FlowMarks.Placed(line: 5, was: 3, kind: .source)]
+        #expect(FlowMarks.shown(spans, placed: placed) == [span(5, 4, 21, .hop), span(5, 9, 20, .source, selected: true)])
+    }
+
+    @Test("A span is drawn only where it still fits its line")
+    func spanFits() {
+        #expect(span(3, 4, 9, .sink).columns(on: 30) == 4..<9)
+        #expect(span(3, 4, 9, .sink).columns(on: 9) == 4..<9)
+        #expect(span(3, 4, 9, .sink).columns(on: 8) == nil, "an edit has made the line shorter")
+        #expect(span(3, 4, nil, .sink).columns(on: 12) == 4..<12, "to the end of the line")
+        #expect(span(3, 4, nil, .sink).columns(on: 4) == nil)
+        #expect(span(3, 4, 4, .sink).columns(on: 12) == nil, "nothing to box")
+    }
 }

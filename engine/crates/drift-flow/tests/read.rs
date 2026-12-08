@@ -180,6 +180,13 @@ fn a_line_is_made_fit_to_show_the_same_way_wherever_it_is_from() {
         "return run(q)"
     );
     assert_eq!(drift_flow::shown(""), "");
+    assert_eq!(drift_flow::indent("\t  return run(q)  \r\n"), 3);
+    assert_eq!(
+        drift_flow::indent("\u{3000}x"),
+        1,
+        "counted as an editor counts"
+    );
+    assert_eq!(drift_flow::indent("x"), 0);
     let long = "x".repeat(400);
     let cut = drift_flow::shown(&long);
     assert_eq!(cut.chars().count(), 160);

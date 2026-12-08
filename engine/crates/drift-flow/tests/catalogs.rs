@@ -367,3 +367,25 @@ deploy() {
         ]
     );
 }
+
+#[test]
+fn in_bash_the_scripts_own_path_is_no_source() {
+    let (sources, sinks) = found_by_the_pack(
+        "bash",
+        "#!/bin/bash
+source \"$(dirname \"$0\")/utils.sh\"
+. \"${0%/*}/lib.sh\"
+echo \"usage: $0 name\"
+eval \"$10\"
+",
+    );
+    assert_eq!(sources, ["5 Command line"]);
+    assert_eq!(
+        sinks,
+        [
+            "2 Code evaluation",
+            "3 Code evaluation",
+            "5 Code evaluation"
+        ]
+    );
+}

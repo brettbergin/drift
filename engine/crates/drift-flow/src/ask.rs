@@ -17,7 +17,7 @@
 //!   down its calls, to the functions written inside it, and back to
 //!   its callers, as any source does.
 
-use crate::{File, Place, Site};
+use crate::{File, Place, Site, indent, shown};
 
 /// What is asked of one function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +69,8 @@ pub fn function_named(file: &File, name: &str, line: u32) -> Option<usize> {
 
 /// Makes function `function` of `files[file]` the only sink of all the
 /// files, or the only source, as `what` asks, and says which function
-/// it is. `text` is its line, to show. Both must be there.
+/// it is. `text` is its line, as it is in the file. Both must be
+/// there.
 ///
 /// # Panics
 ///
@@ -86,8 +87,11 @@ pub fn ask(files: &mut [File], file: usize, function: usize, what: Asked, text: 
         kind: HERE.to_string(),
         bytes,
         at: asked.at,
-        text: text.to_string(),
+        text: shown(text),
+        indent: indent(text),
         defined: None,
+        carried: None,
+        handed: None,
     };
     match what {
         Asked::Reaches => {

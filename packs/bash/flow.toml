@@ -19,14 +19,15 @@ name = "Command line"
 kind = "argv"
 # `$1`, `${2}`, `$@`, `$*`. In a function these are what it was
 # handed, which is most often the script's own; they are taken as a
-# source there too.
+# source there too. `$0` is not: it is the script's own path, which
+# `source "$(dirname "$0")/lib.sh"` loads a file beside.
 query = '''
 (simple_expansion
   [(variable_name) (special_variable_name)] @name
-  (#match? @name "^([0-9]+|@|\\*)$")) @source
+  (#match? @name "^([1-9][0-9]*|@|\\*)$")) @source
 (expansion
   [(variable_name) (special_variable_name)] @name
-  (#match? @name "^([0-9]+|@|\\*)$")) @source
+  (#match? @name "^([1-9][0-9]*|@|\\*)$")) @source
 '''
 
 [[source]]

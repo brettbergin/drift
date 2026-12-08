@@ -305,6 +305,24 @@ public final class FlowListView: NSView {
         }
     }
 
+    /// A step's line of code as its row shows it: the step's own text
+    /// in it bold, in the color of what the step is, so that the steps
+    /// of a path on one line are told apart; the rest dimmed.
+    func code(of step: Flow.Step) -> NSAttributedString {
+        let cutAtItsEnd = NSMutableParagraphStyle()
+        cutAtItsEnd.lineBreakMode = .byTruncatingTail
+        let code = NSMutableAttributedString(string: step.text, attributes: [
+            .font: theme.mono(11), .foregroundColor: theme.text.withAlphaComponent(0.62), .paragraphStyle: cutAtItsEnd,
+        ])
+        if let span = step.shownSpan {
+            code.addAttributes(
+                [.font: theme.mono(11, weight: .bold), .foregroundColor: Self.color(for: step.kind, in: theme)],
+                range: NSRange(location: span.lowerBound, length: span.count)
+            )
+        }
+        return code
+    }
+
     override public func draw(_ dirty: NSRect) {
         let focused = window?.firstResponder === self
         let cutAtItsEnd = NSMutableParagraphStyle()
@@ -395,7 +413,7 @@ public final class FlowListView: NSView {
                 place.draw(in: CGRect(x: right - shared.detail, y: frame.minY + 4 * scale, width: shared.detail, height: height))
                 let detail = text(step.detail, 11, theme.statusText)
                 detail.draw(in: CGRect(x: start, y: frame.minY + 3 * scale + lineStep, width: right - start, height: height))
-                let code = text(step.text, 11, theme.text.withAlphaComponent(0.62))
+                let code = code(of: step)
                 code.draw(in: CGRect(x: start, y: frame.minY + 3 * scale + 2 * lineStep, width: right - start, height: height))
             }
         }

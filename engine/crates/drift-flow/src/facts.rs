@@ -8,6 +8,7 @@ use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
 use serde::Serialize;
 
+use crate::link::{self, Statements};
 use crate::{Catalog, Defined, Rule, names};
 
 /// Where something is in a file. Lines count from 0, and columns are in
@@ -85,10 +86,21 @@ pub struct Site {
     /// The line it starts on, to show: without the space the line
     /// starts with, and cut short if it is long.
     pub text: String,
+    /// How much space was taken from the start of the line to show
+    /// it, in UTF-16 units: where `text` starts on the line.
+    pub indent: u32,
     /// The function a call has to be to for this to be one, if the
     /// rule is tied to one ([`crate::Rule::defined`]). A look keeps the
     /// place only where the call is worked out to be to it.
     pub defined: Option<Defined>,
+    /// For a source: the names in its function that its data is put
+    /// in after it, roughly worked out (`crate::link`). None where
+    /// that was not worked out: a sink in its function is then taken
+    /// to be reached by it.
+    pub carried: Option<Vec<String>>,
+    /// For a sink: what it is handed, as bytes of the file, and the
+    /// names written there. None where that was not worked out.
+    pub handed: Option<(Range<usize>, Vec<String>)>,
 }
 
 /// What a catalog finds in one file. Everything is in the order of the
@@ -270,9 +282,22 @@ pub fn shown(line: &str) -> String {
     cut
 }
 
+/// How much space [`shown`] takes from the start of `line`, in UTF-16
+/// units: where what it shows starts on the line.
+#[must_use]
+pub fn indent(line: &str) -> u32 {
+    let space = &line[..line.len() - line.trim_start().len()];
+    u32::try_from(space.encode_utf16().count()).unwrap_or(u32::MAX)
+}
+
 /// Line `line` of `text`, to show.
 fn line_shown(text: &Rope, line: u32) -> String {
     shown(&text.slice_to_string(text.line_range(line as usize)))
+}
+
+/// How much space is taken from line `line` of `text` to show it.
+fn line_indent(text: &Rope, line: u32) -> u32 {
+    indent(&text.slice_to_string(text.line_range(line as usize)))
 }
 
 impl Reader {
@@ -360,7 +385,10 @@ impl Reader {
                     bytes,
                     at,
                     text: line_shown(text, at.line),
+                    indent: line_indent(text, at.line),
                     defined: finder.rule.defined.clone(),
+                    carried: None,
+                    handed: None,
                 };
                 let mut places: Vec<Site> = Vec::new();
                 if let Some((pattern, capture)) = &finder.query {
@@ -394,8 +422,26 @@ impl Reader {
             found.sort_by_key(|(which, site)| (site.bytes.start, Reverse(site.bytes.end), *which));
             found.into_iter().map(|(_, site)| site).collect()
         };
-        let (sources, sinks) = (sites(&self.sources), sites(&self.sinks));
+        let (mut sources, mut sinks) = (sites(&self.sources), sites(&self.sinks));
         let marks = sites(&self.marks);
+        if !sources.is_empty() && !sinks.is_empty() {
+            let written = text.slice_to_string(0..text.len_bytes());
+            let statements = Statements::of(&written);
+            for source in &mut sources {
+                let within = functions
+                    .iter()
+                    .filter(|function| {
+                        function.bytes.start <= source.bytes.start
+                            && source.bytes.end <= function.bytes.end
+                    })
+                    .min_by_key(|function| function.bytes.len())
+                    .map_or(0..written.len(), |function| function.bytes.clone());
+                source.carried = Some(link::carried(&written, &statements, &within, &source.bytes));
+            }
+            for sink in &mut sinks {
+                sink.handed = Some(link::handed(&written, &statements, &sink.bytes));
+            }
+        }
         Facts {
             functions,
             calls,
