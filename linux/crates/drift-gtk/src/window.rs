@@ -29,6 +29,8 @@ use crate::{keys, palette};
 use drift_shell::commands;
 use drift_shell::markdown::{self, Placement, Toggle};
 use drift_shell::panes::{Axis, Direction, Node, Pane};
+use drift_shell::pins;
+use drift_shell::session;
 use drift_shell::tabs::WindowTabs;
 use drift_shell::theme::ThemeColors;
 
@@ -134,6 +136,8 @@ struct Inner {
     /// The left of the status line: git's word (a fetch running, a
     /// line's blame).
     git_status: gtk::Label,
+    /// The pins' chips, at the very left of the status line.
+    pins: gtk::Box,
     /// The changes panel, once the window is on a folder.
     changes: RefCell<Option<ChangesPanel>>,
     /// The window beside this one where git's longer answers are shown.
@@ -168,6 +172,8 @@ struct Inner {
     scope: u64,
     /// Whether long lines go on over more rows, in every pane.
     wrap: Cell<bool>,
+    /// The window was closed: it is no longer one of the session's.
+    closed: Cell<bool>,
     /// The folder the file finder looks through, opened in the engine:
     /// its number and its path. Until windows have folders of their own
     /// (L2), it is the repository the first file with a path is in, or
@@ -241,7 +247,10 @@ impl Window {
         git_status.set_hexpand(true);
         git_status.set_ellipsize(gtk::pango::EllipsizeMode::End);
         git_status.add_css_class("drift-status");
+        let pins = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        pins.add_css_class("drift-pins");
         let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        status_line.append(&pins);
         status_line.append(&git_status);
         status_line.append(&status);
 
@@ -283,6 +292,7 @@ impl Window {
                 title,
                 status,
                 git_status,
+                pins,
                 changes: RefCell::new(None),
                 git_view: RefCell::new(None),
                 git_running: Cell::new(None),
@@ -300,6 +310,7 @@ impl Window {
                 find,
                 scope,
                 wrap: Cell::new(false),
+                closed: Cell::new(false),
                 folder: RefCell::new(None),
             }),
         };
@@ -311,6 +322,7 @@ impl Window {
             windows.push((scope, Rc::downgrade(&this.inner), this.window.downgrade()));
         });
         this.render();
+        this.show_pins();
         this
     }
 
@@ -443,6 +455,7 @@ impl Window {
         inner.grid.append(&widget);
         self.update();
         self.grab_focus();
+        crate::session::book();
     }
 
     /// Gives the keyboard to what the pane with it shows.
@@ -860,6 +873,7 @@ impl Window {
             action.set_enabled(several);
         }
 
+        crate::session::book();
         let Some(editor) = self.editor() else {
             return;
         };
@@ -1030,6 +1044,18 @@ impl Window {
         ] {
             add(command, Box::new(move |this| this.move_divider(direction)));
         }
+        add("pin.add", Box::new(Self::pin));
+        add(
+            "pin.clear",
+            Box::new(|this| {
+                let engine = this.engine();
+                let listed = engine.run("highlight.list", json!({}));
+                for pin in listed.map(|listed| pins::read(&listed)).unwrap_or_default() {
+                    let _ = engine.run("highlight.clear", json!({ "slot": pin.slot }));
+                }
+                pins_changed();
+            }),
+        );
         add(
             "tab.to_new_window",
             Box::new(|this| {
@@ -1163,6 +1189,8 @@ impl Window {
         add("view.files", Box::new(Self::show_files));
         let this = self.clone();
         self.window.connect_destroy(move |_| {
+            this.inner.closed.set(true);
+            crate::session::book();
             if let Some(search) = this.inner.search.take() {
                 search.close();
             }
@@ -1210,6 +1238,294 @@ impl Window {
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
+        for property in ["default-width", "default-height", "maximized"] {
+            self.window
+                .connect_notify_local(Some(property), |_, _| crate::session::book());
+        }
+    }
+
+    // MARK: The session
+
+    /// What the window is, as a session keeps it. A document that was never
+    /// saved is kept as the draft `draft_of` names for it, or left out if
+    /// it names none (an empty one); a Markdown preview is not kept.
+    pub(crate) fn session_state(
+        &self,
+        draft_of: &mut dyn FnMut(Doc) -> Option<String>,
+    ) -> session::Window {
+        let tabs = self.inner.tabs.borrow().clone();
+        let mut kept = Vec::new();
+        let mut index: HashMap<Doc, usize> = HashMap::new();
+        for &doc in tabs.order() {
+            if markdown::is_preview_number(doc) {
+                continue;
+            }
+            let tab = match self.path_of(doc) {
+                Some(path) => session::Tab::Path(path.to_string_lossy().into_owned()),
+                None => match draft_of(doc) {
+                    Some(name) => session::Tab::Draft(name),
+                    None => continue,
+                },
+            };
+            index.insert(doc, kept.len());
+            kept.push(tab);
+        }
+        let shown = self.inner.shown.borrow();
+        let panes = tabs
+            .layout()
+            .panes()
+            .into_iter()
+            .map(|pane| {
+                let held: Vec<Doc> = tabs.tabs(pane);
+                let showing = tabs
+                    .showing(pane)
+                    .map(|tab| self.document_of(tab))
+                    .and_then(|doc| index.get(&doc).copied())
+                    .unwrap_or(0);
+                let places = held
+                    .iter()
+                    .filter_map(|doc| {
+                        let tab = *index.get(doc)?;
+                        let shown = shown.get(&(pane, *doc))?;
+                        Some(place_of(&shown.editor, &shown.scroller, tab))
+                    })
+                    .collect();
+                session::PaneState {
+                    pane,
+                    tabs: held
+                        .iter()
+                        .filter_map(|doc| index.get(doc).copied())
+                        .collect(),
+                    showing,
+                    places,
+                }
+            })
+            .collect();
+        let search = self.inner.search.borrow().as_ref().map(SearchPanel::fields);
+        let folder = self.folder();
+        session::Window {
+            tabs: kept,
+            layout: tabs.layout().root().clone(),
+            panes,
+            focus: tabs.focus(),
+            width: self.window.default_width(),
+            height: self.window.default_height(),
+            maximized: self.window.is_maximized(),
+            wrap: self.inner.wrap.get(),
+            side: folder
+                .as_ref()
+                .and_then(|_| self.inner.side.shown())
+                .map(|page| page.name().to_owned()),
+            side_shown: folder.is_some() && self.inner.split.shows_sidebar(),
+            folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
+            tree_open: Vec::new(),
+            side_width: None,
+            search: search.filter(|search| !search.pattern.is_empty()),
+        }
+    }
+
+    /// What the search panel looked for, oldest first.
+    pub(crate) fn search_history(&self) -> Vec<String> {
+        self.inner
+            .search
+            .borrow()
+            .as_ref()
+            .map(SearchPanel::history)
+            .unwrap_or_default()
+    }
+
+    /// Puts the window back as `saved` kept it. `docs` are its tabs'
+    /// documents, opened, by their place in `saved.tabs` (`None` for one
+    /// that could not be); the window was made on the first of them.
+    /// `icons` is the folder of the tree's pictures.
+    pub(crate) fn bring_back(
+        &self,
+        saved: &session::Window,
+        docs: &[Option<Value>],
+        icons: &Path,
+        history: &[String],
+    ) {
+        if saved.width > 0 && saved.height > 0 {
+            self.window.set_default_size(saved.width, saved.height);
+        }
+        if saved.maximized {
+            self.window.maximize();
+        }
+        if saved.wrap != self.inner.wrap.get() {
+            gio::prelude::ActionGroupExt::activate_action(
+                &self.window,
+                &commands::action_name("view.soft_wrap"),
+                None,
+            );
+        }
+        let by_index: HashMap<usize, Doc> = docs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, doc)| {
+                let doc = doc.as_ref()?;
+                let (id, view) = ids(doc);
+                self.inner.first_views.borrow_mut().insert(id, view);
+                Some((index, id))
+            })
+            .collect();
+        let order: Vec<Doc> = (0..docs.len())
+            .filter_map(|index| by_index.get(&index).copied())
+            .collect();
+        let held = saved
+            .panes
+            .iter()
+            .map(|pane| {
+                let tabs = pane
+                    .tabs
+                    .iter()
+                    .filter_map(|tab| by_index.get(tab).copied())
+                    .collect();
+                (pane.pane, tabs)
+            })
+            .collect();
+        let showing = saved
+            .panes
+            .iter()
+            .filter_map(|pane| Some((pane.pane, *by_index.get(&pane.showing)?)))
+            .collect();
+        if let Some(tabs) =
+            WindowTabs::restored(saved.pane_layout(), order, held, showing, saved.focus)
+        {
+            self.inner.tabs.replace(tabs);
+        }
+        self.render();
+        // Where each pane was in each document.
+        let mut scrolls = Vec::new();
+        for state in &saved.panes {
+            for place in &state.places {
+                let Some(doc) = by_index.get(&place.tab) else {
+                    continue;
+                };
+                let shown = self.inner.shown.borrow();
+                let Some(shown) = shown.get(&(state.pane, *doc)) else {
+                    continue;
+                };
+                let editor = &shown.editor;
+                for line in &place.folds {
+                    let _ = editor.command("fold.toggle", json!({ "line": line }));
+                }
+                let _ = editor.command(
+                    "cursor.set",
+                    json!({ "line": place.caret.line, "column": place.caret.column }),
+                );
+                scrolls.push((shown.scroller.vadjustment(), place.scroll));
+            }
+        }
+        // Once the panes have their sizes.
+        glib::idle_add_local_once(move || {
+            for (adjustment, value) in scrolls {
+                adjustment.set_value(value);
+            }
+        });
+        if let Some(folder) = &saved.folder {
+            self.open_folder(Path::new(folder), icons);
+            if let Some(search) = self.inner.search.borrow().as_ref() {
+                search.set_history(history);
+                if let Some(fields) = &saved.search {
+                    search.set_fields(fields);
+                }
+            }
+            if let Some(page) = Page::ALL
+                .into_iter()
+                .find(|page| Some(page.name()) == saved.side.as_deref())
+                && self.inner.side.has(page)
+            {
+                self.inner.side.show(page);
+            }
+            self.inner.split.set_show_sidebar(saved.side_shown);
+        }
+        self.update();
+    }
+
+    // MARK: Pins
+
+    /// Pin Selection: what is selected on one line, as it is written; or,
+    /// with the keyboard in the find bar or the search panel, what that is
+    /// looking for. With nothing selected, whichever of the two is up.
+    /// Nothing with nothing to pin, or when all eight are taken.
+    fn pin(&self) {
+        let focus = GtkWindowExt::focus(&self.window);
+        let find = self.inner.find.looking_for();
+        let search = self
+            .inner
+            .search
+            .borrow()
+            .as_ref()
+            .filter(|panel| panel.widget().is_mapped())
+            .and_then(SearchPanel::looking_for);
+        let in_find = focus
+            .as_ref()
+            .is_some_and(|focus| self.inner.find.holds(focus));
+        let in_search = focus.as_ref().is_some_and(|focus| {
+            self.inner
+                .search
+                .borrow()
+                .as_ref()
+                .is_some_and(|panel| panel.holds(focus))
+        });
+        let selected = self
+            .editor()
+            .map(|editor| editor.selected_text())
+            .filter(|text| !text.is_empty() && !text.contains('\n'))
+            .map(|text| pins::Query::text(&text));
+        let query = match (in_find, in_search) {
+            (true, _) if find.is_some() => find,
+            (_, true) if search.is_some() => search,
+            _ => selected.or(find).or(search),
+        };
+        let Some(query) = query else {
+            self.window.error_bell();
+            return;
+        };
+        let engine = self.engine();
+        let pinned = engine
+            .run("highlight.list", json!({}))
+            .map(|listed| pins::read(&listed))
+            .unwrap_or_default();
+        let Some(slot) = pins::slot_for(&pinned, &query) else {
+            self.window.error_bell();
+            return;
+        };
+        // A pattern that is not one is not pinned.
+        if engine.run("highlight.set", query.args(slot)).is_err() {
+            self.window.error_bell();
+        }
+        pins_changed();
+    }
+
+    /// Draws the pins' chips again, from what the engine has pinned.
+    fn show_pins(&self) {
+        let row = &self.inner.pins;
+        while let Some(chip) = row.first_child() {
+            row.remove(&chip);
+        }
+        let pinned = self
+            .engine()
+            .run("highlight.list", json!({}))
+            .map(|listed| pins::read(&listed))
+            .unwrap_or_default();
+        row.set_visible(!pinned.is_empty());
+        for pin in pinned {
+            let chip = gtk::Button::with_label(&pins::chip_text(&pin.query.pattern));
+            chip.add_css_class("drift-pin");
+            chip.add_css_class(&format!("drift-pin-{}", pin.slot));
+            chip.set_tooltip_text(Some(&format!(
+                "Pinned: {}\nClick to let go of it.",
+                pin.query.pattern
+            )));
+            let engine = self.engine();
+            let slot = pin.slot;
+            chip.connect_clicked(move |_| {
+                let _ = engine.run("highlight.clear", json!({ "slot": slot }));
+                pins_changed();
+            });
+            row.append(&chip);
+        }
     }
 
     // MARK: Dragging tabs
@@ -2318,6 +2634,14 @@ impl Window {
     }
 
     fn close_request(&self) -> glib::Propagation {
+        // The last window closing is drift quitting: the session keeps it.
+        let last = all().iter().all(|window| window.window == self.window);
+        let was_quitting = crate::session::quitting();
+        if last {
+            crate::session::set_quitting(true);
+        }
+        // Quitting keeps a document never saved in its draft: no question.
+        let quitting = crate::session::quitting();
         let dirty: Vec<Doc> = self
             .inner
             .tabs
@@ -2325,7 +2649,10 @@ impl Window {
             .order()
             .iter()
             .copied()
-            .filter(|doc| self.dirty(*doc))
+            .filter(|doc| {
+                self.dirty(*doc)
+                    && !(quitting && self.path_of(*doc).is_none() && crate::session::is_kept(*doc))
+            })
             .collect();
         if dirty.is_empty() {
             self.close_everything();
@@ -2346,6 +2673,8 @@ impl Window {
                 this.window.destroy();
             }
             "save" => this.save_all_then_close(dirty.clone()),
+            // Called off: not quitting after all.
+            _ if !was_quitting => crate::session::set_quitting(false),
             _ => {}
         });
         alert.present(Some(&self.window));
@@ -2510,5 +2839,60 @@ fn mark_edge(column: &gtk::Box, edge: Option<Direction>) {
         } else {
             column.remove_css_class(class);
         }
+    }
+}
+
+/// Every window that is open, oldest first.
+pub(crate) fn all() -> Vec<Window> {
+    WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .iter()
+            .filter(|(_, inner, _)| inner.upgrade().is_some_and(|inner| !inner.closed.get()))
+            .filter_map(|(_, inner, window)| {
+                Some(Window {
+                    window: window.upgrade()?,
+                    inner: inner.upgrade()?,
+                })
+            })
+            .collect()
+    })
+}
+
+/// Pins are every window's: each draws its chips and its panes again.
+pub(crate) fn pins_changed() {
+    for window in all() {
+        window.show_pins();
+        window.redraw();
+    }
+    crate::session::book();
+}
+
+/// Where `editor` is in its document, as a session keeps it for tab
+/// `tab`: its caret, how far `scroller` is scrolled, and the lines with
+/// something folded under them.
+fn place_of(editor: &EditorView, scroller: &gtk::ScrolledWindow, tab: usize) -> session::Place {
+    let (line, column) = editor.caret();
+    let folds = editor
+        .command("view.state", json!({}))
+        .ok()
+        .and_then(|state| {
+            state.get("hidden").and_then(Value::as_array).map(|hidden| {
+                hidden
+                    .iter()
+                    .filter_map(|stretch| stretch.get(0).and_then(Value::as_u64))
+                    .filter_map(|first| first.checked_sub(1))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    session::Place {
+        tab,
+        caret: session::Caret {
+            line,
+            column: u64::from(column),
+        },
+        scroll: scroller.vadjustment().value(),
+        folds,
     }
 }

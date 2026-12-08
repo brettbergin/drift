@@ -327,6 +327,10 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          button.drift-tab-name {{ padding: 2px 6px; min-height: 0; font-size: 0.9em; color: inherit; }}
          button.drift-tab-close {{ min-width: 18px; min-height: 18px; padding: 0; opacity: 0.6; }}
          button.drift-tab-close:hover {{ opacity: 1; }}
+         box.drift-pins {{ padding-left: 8px; }}
+         button.drift-pin {{ min-height: 0; padding: 0 6px; margin: 2px 0; border-radius: 4px;
+            font-family: monospace; font-size: 0.8em; color: {foreground}; }}
+         {pin_colors}
          .drift-picker {{ background-color: {background}; color: {foreground}; }}
          .drift-picker-entry {{ margin: 10px; }}
          .drift-picker-list {{ background: none; }}
@@ -337,6 +341,16 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          {sidebar}
          {git}
          {flow}",
+        pin_colors = (1..=drift_shell::pins::SLOTS)
+            .map(|slot| {
+                let color = theme.palette[drift_shell::pins::palette_index(slot)];
+                format!(
+                    "button.drift-pin-{slot} {{ background: alpha({}, 0.45); }}",
+                    color.written()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
         sidebar = crate::sidebar::style(theme),
         git = crate::gitview::style(theme),
         flow = crate::flow::style(theme),

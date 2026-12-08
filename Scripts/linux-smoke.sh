@@ -22,6 +22,9 @@ trap 'kill "${app:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 export DRIFT_CONFIG_DIR="$work/config" GTK_A11Y=none
+# The session is kept here, and forgotten before each start but the one
+# that brings it back.
+export DRIFT_SESSION_FILE="$work/state/session.json"
 display=":$((90 + RANDOM % 100))"
 Xvfb "$display" -screen 0 1280x860x24 -nolisten tcp >/dev/null 2>&1 &
 xvfb=$!
@@ -30,6 +33,7 @@ sleep 1
 
 file="$work/hello.rs"
 printf 'fn main() {\n    println!("hi");\n}\n' >"$file"
+rm -rf "$work/state"
 dbus-launch --exit-with-session "$binary" "$file" >"$out/smoke.log" 2>&1 &
 app=$!
 
@@ -143,6 +147,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git -C "$folder" init -q
 git -C "$folder" add src/lib.rs
 git -C "$folder" -c user.name=smoke -c user.email=smoke@example.com commit -qm first
+rm -rf "$work/state"
 dbus-launch --exit-with-session "$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
@@ -203,6 +208,7 @@ kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
 readme="$work/readme.md"
 printf '# Title\n\nSome **bold** text.\n' >"$readme"
+rm -rf "$work/state"
 dbus-launch --exit-with-session "$binary" "$readme" >"$out/smoke-preview.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
@@ -227,3 +233,53 @@ if [[ "$(cat "$readme")" != "$expected" ]]; then
     exit 1
 fi
 echo "linux-smoke: a Markdown preview opened beside its file and showed its unsaved text; picture in $out/linux-smoke-preview.png"
+
+# The session: a window split on two files, with an untitled document
+# typed in, is quit with Ctrl+Q (which asks nothing about the untitled
+# one) and comes back when drift starts with nothing named.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+rm -rf "$work/state"
+dbus-launch --exit-with-session "$binary" "$file" "$work/other.txt" >"$out/smoke-session.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name "other.txt" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+sleep 0.5
+xdotool key --delay 60 ctrl+d ctrl+t
+sleep 0.3
+xdotool type --delay 30 'kept in a draft'
+sleep 1
+xdotool key --delay 60 ctrl+q
+for _ in $(seq 25); do
+    kill -0 "$app" 2>/dev/null || break
+    sleep 0.2
+done
+if xdotool search --name " - drift" >/dev/null 2>&1; then
+    echo "linux-smoke: Ctrl+Q did not quit" >&2
+    exit 1
+fi
+dbus-launch --exit-with-session "$binary" >>"$out/smoke-session.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name "^untitled" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+sleep 0.8
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-session.png" 2>/dev/null || true
+if [[ ! -s "$work/state/session.json" ]] || ! grep -q '"draft"' "$work/state/session.json" \
+    || ! grep -q 'other.txt' "$work/state/session.json"; then
+    echo "linux-smoke: the session did not keep the window:" >&2
+    cat "$work/state/session.json" >&2 || true
+    exit 1
+fi
+if ! grep -rqx 'kept in a draft' "$work/state/drafts"; then
+    echo "linux-smoke: the untitled document's draft was not kept" >&2
+    exit 1
+fi
+xdotool search --name "^untitled" >/dev/null || {
+    echo "linux-smoke: the untitled document did not come back" >&2
+    exit 1
+}
+echo "linux-smoke: a split window with an untitled document was quit and came back; picture in $out/linux-smoke-session.png"

@@ -584,6 +584,17 @@ impl History {
     /// The most kept; past it, the oldest go.
     pub const MOST: usize = 50;
 
+    /// A history of `entries`, oldest first, as a session kept it: each
+    /// once, the newest [`Self::MOST`], nothing empty.
+    #[must_use]
+    pub fn of(entries: &[String]) -> Self {
+        let mut history = Self::default();
+        for entry in entries {
+            history.add(entry);
+        }
+        history
+    }
+
     /// What was looked for, oldest first.
     #[must_use]
     pub fn entries(&self) -> &[String] {
