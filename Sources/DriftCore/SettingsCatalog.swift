@@ -10,7 +10,7 @@ import Foundation
 /// (`SettingsWindowController`), from the same files.
 public struct SettingsCategory: Equatable, Sendable {
     public enum ID: String, CaseIterable, Sendable {
-        case general, editor, appearance, syntax, keys, git, languages, extensions, updates, project, architecture
+        case general, editor, appearance, syntax, keys, git, languages, extensions, updates, project, flow
     }
 
     public let id: ID
@@ -144,10 +144,16 @@ public enum SettingsCatalog {
             id: .project, title: "Project", symbol: "folder",
             summary: "The settings a folder keeps for itself, in its .drift folder.", fields: []
         ),
-        SettingsCategory(
-            id: .architecture, title: "Architecture Rules", symbol: "checkmark.shield",
-            summary: "What a folder requires of its paths by calls, kept in its .drift/flow.toml.", fields: []
-        ),
+        SettingsCategory(id: .flow, title: "Flow", symbol: "arrow.triangle.branch", summary: "How Flow looks, in every folder.", fields: [
+            field(
+                "flow.auto_look", "Look again when the folder changes", .toggle,
+                "A look that has been made is made again by itself when the folder's files or its rules change."
+            ),
+            field(
+                "flow.group_by", "Group the list of flows by", .choice(FlowGrouping.allCases.map { SettingsField.Choice(value: $0.rawValue, title: $0.name) }),
+                "How a window's list of flows is grouped when it opens. The list's own Group By still changes one window."
+            ),
+        ]),
     ]
 
     public static func category(_ id: SettingsCategory.ID) -> SettingsCategory {

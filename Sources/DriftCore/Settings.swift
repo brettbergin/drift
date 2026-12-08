@@ -62,6 +62,8 @@ public struct Settings: Equatable, Sendable {
             standard: "0.7"
         ),
         Setting(name: "appearance.divider_color", summary: "the color of the line between panes", standard: "\"\""),
+        Setting(name: "flow.auto_look", summary: "whether flow looks again by itself when the folder changes", standard: "true"),
+        Setting(name: "flow.group_by", summary: "how a window's list of flows is grouped at first", standard: "\"kind\""),
     ]
 
     /// How often drift may be told to ask for a release, in minutes:
@@ -133,6 +135,13 @@ public struct Settings: Equatable, Sendable {
     /// `appearance.divider_color`; nil (`""`) is a line that suits the
     /// theme.
     public var dividerColor: RGBColor?
+    /// `flow.auto_look`: whether a look for flows that has been made
+    /// is made again by itself when the folder's files or its rules
+    /// change. Off, the list stays as it was until Find Flows.
+    public var flowAutoLook = true
+    /// `flow.group_by`: how a window's list of flows is grouped when
+    /// it opens. The list's own Group By still changes one window.
+    public var flowGroupBy = FlowGrouping.kind
 
     /// The look these settings ask for, with each theme's colors as
     /// `themes` gives them for its name. A theme there is none of is
@@ -299,6 +308,19 @@ public struct Settings: Equatable, Sendable {
                     problems.append(Diagnostic(
                         line: entry.line, message: "appearance.divider_color is a color in quotes, as in \"#585b70\", or \"\""
                     ))
+                }
+            case "flow.auto_look":
+                if case let .boolean(value) = entry.value {
+                    flowAutoLook = value
+                } else {
+                    problems.append(Diagnostic(line: entry.line, message: "flow.auto_look is true or false, without quotes"))
+                }
+            case "flow.group_by":
+                if case let .string(name) = entry.value, let grouping = FlowGrouping(rawValue: name) {
+                    flowGroupBy = grouping
+                } else {
+                    let names = FlowGrouping.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+                    problems.append(Diagnostic(line: entry.line, message: "flow.group_by is one of \(names)"))
                 }
             case let path where path.hasPrefix("servers."):
                 // `servers.<name>.command`, or anything under

@@ -69,6 +69,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     func shownID(in pane: PaneLayout.Pane) -> DocumentID? {
         guard let view = grid.view(for: pane) else { return nil }
         if let shown = view as? EditorView { return shown.document.id }
+        if let console = flowConsoles.first(where: { $0.view === view }) { return console.id }
         return markdownPreviews.first { $0.view === view }?.id
     }
 
@@ -169,7 +170,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// EditorWindowController+Folders.swift).
     public internal(set) var folders: [Workspace] = [] {
         // Find in Files looks through all of them (docs/workspaces.md).
-        didSet { search.folders = folders }
+        didSet {
+            search.folders = folders
+            // A console of a folder the window is no longer on goes.
+            if !flowConsoles.isEmpty { closeFlowConsolesOfGoneFolders() }
+        }
     }
     /// The folder in front: that of the file in front, or else the
     /// first. What works on one folder (git, flows) works on this one;
@@ -277,6 +282,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     weak var flowFolder: Workspace?
     /// What the last look that finished found. Nil until one has.
     public internal(set) var flowFound: Flow.Progress?
+    /// `flow.auto_look`: whether a look is made again by itself when
+    /// the folder changes.
+    public var flowAutoLook = true
+    /// `flow.group_by`: how the list of flows is grouped when the
+    /// window opens, and again whenever the setting changes.
+    public var flowGroupingSetting = FlowGrouping.kind {
+        didSet { flowPanel.adopt(flowGroupingSetting) }
+    }
+    /// Asked to set a setting of config.toml: the Flow Console's own.
+    public var onSetting: ((String, TOMLValue) -> Void)?
     /// How many looks this window has started.
     var flowLooks = 0
     /// The commit looks are compared with, by its name (`HEAD`, or a
@@ -709,6 +724,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         // And what flow found may no longer be what there is to find.
         flowsMayHaveChanged()
         architectureMayHaveChanged()
+        // A console says what the folder's rules say now.
+        updateFlowConsoles()
     }
 
     /// Asks what kind of project the folder is, and asks again shortly
@@ -1212,6 +1229,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 preview.view.theme = newValue
                 preview.drawn = nil
             }
+            for console in flowConsoles { console.view.theme = newValue }
             grid.dividerColor = newValue.divider
             status.textColor = newValue.statusText
             versionField.textColor = newValue.statusText
@@ -1328,7 +1346,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func select(_ tab: any PaneTab) {
         guard strip.contains(where: { $0 === tab }) else { return }
         var pane = keyPane
-        if tab is MarkdownPreviewTab, let holder = paneTabs.panes(holding: tab.id).first { pane = holder }
+        if tab is MarkdownPreviewTab || tab is FlowConsoleTab, let holder = paneTabs.panes(holding: tab.id).first { pane = holder }
         closeAssist()
         paneTabs.add(tab.id, to: pane)
         show(tab, in: pane)
@@ -1378,6 +1396,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         if let preview = item as? MarkdownPreviewTab {
             grid.replace(pane, with: preview.view)
             draw(preview)
+            if hadKeyboard { giveKeyboard(to: pane) }
+            updateFading()
+            return
+        }
+        if let console = item as? FlowConsoleTab {
+            grid.replace(pane, with: console.view)
             if hadKeyboard { giveKeyboard(to: pane) }
             updateFading()
             return
@@ -1447,6 +1471,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     public func close(item tab: any PaneTab) -> Bool {
         if let preview = tab as? MarkdownPreviewTab {
             close(preview)
+            return true
+        }
+        if let console = tab as? FlowConsoleTab {
+            close(console)
             return true
         }
         guard let tab = tab as? WindowTab else { return false }
@@ -1549,6 +1577,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         } else if let preview = markdownPreviews.first(where: { $0.view === view }) {
             followSource(of: preview)
             window?.makeFirstResponder(preview.view.textView)
+        } else if let console = flowConsoles.first(where: { $0.view === view }) {
+            window?.makeFirstResponder(console.view.sidebar)
         }
     }
 
@@ -1568,6 +1598,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             let source = preview.source
             move(source, to: other, at: gap)
             if let there = other.markdownPreview(of: source) { other.select(there) }
+        } else if let console = tab as? FlowConsoleTab {
+            // A console is of a folder: the other window opens its own,
+            // if it is on that folder.
+            guard let folder = other.folders.first(where: { $0.root == console.workspace.root }) else {
+                NSSound.beep()
+                return
+            }
+            close(console)
+            other.openFlowConsole(in: folder, at: console.section)
         } else if let tab = tab as? WindowTab {
             move(tab, to: other, at: gap)
         }
@@ -1756,7 +1795,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// `tab` goes from every pane: one that shows it shows the tab
     /// beside it among its own instead, and one left with none closes,
     /// while there is another; the last shows `heir`.
-    private func letGo(of tab: any PaneTab, heir: WindowTab) {
+    func letGo(of tab: any PaneTab, heir: WindowTab) {
         for pane in grid.arrangement.panes {
             guard grid.arrangement.contains(pane) else { continue }
             let mine = paneTabs.tabs(in: pane, order: strip.map(\.id))
@@ -1815,6 +1854,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 draw(preview)
             }
             view = preview.view
+        } else if let console = tab as? FlowConsoleTab {
+            if let target {
+                show(console, in: target)
+            } else {
+                guard let added = grid.split(source, toward: .right, adding: console.view) else { return nil }
+                paneTabs.add(console.id, to: added)
+            }
+            view = console.view
         } else if let tab = tab as? WindowTab {
             if let target {
                 if let moving {
@@ -2018,7 +2065,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return hasChangedLines
         case #selector(checkArchitectureRules(_:)), #selector(markAsArchitectureCheck(_:)):
             return workspace != nil
-        case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)),
+        case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)), #selector(showFlowConsole(_:)),
              #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),
              #selector(markDefinitionAsFlowSource(_:)), #selector(markDefinitionAsFlowSink(_:)):
             // Flows are looked for in a folder, by its rules.

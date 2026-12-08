@@ -60,6 +60,8 @@ numbers, booleans, and arrays.
 | `appearance.cursor` | The cursor's shape: `"bar"`, `"block"`, `"underline"`, or `"block_hollow"`. | `"bar"` |
 | `appearance.unfocused_pane_opacity` | How opaque a pane without the keyboard is, from 0.15 to 1. | `0.7` |
 | `appearance.divider_color` | The color of the line between panes, as `"#rrggbb"`. Empty, drift picks one from the theme. | `""` |
+| `flow.auto_look` | Whether a look for flows that has been made is made again by itself when the folder's files or its rules change, the Flow Console's changes among them. With `false` the list stays as it was until Flow > Find Flows. | `true` |
+| `flow.group_by` | How a window's list of flows is grouped when it opens: `"kind"` (the rule at each end), `"sink"`, `"file"` (the file the path ends in), or `"none"`. The list's own Group By still changes one window. | `"kind"` |
 
 ## Themes
 
