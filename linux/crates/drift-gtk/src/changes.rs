@@ -453,9 +453,12 @@ impl ChangesPanel {
                 if inner.folders.borrow().get(place).map(|(each, _)| *each) != Some(workspace) {
                     return;
                 }
-                let changes = Changes::new(&answer.unwrap_or(Value::Null));
+                // With git turned off nothing is known of the folder: once
+                // on, the list waits for git again (`show`).
+                let changes =
+                    (git::enabled()).then(|| Changes::new(&answer.unwrap_or(Value::Null)));
                 if let Some(status) = inner.statuses.borrow_mut().get_mut(place) {
-                    *status = Some(changes);
+                    *status = changes;
                 }
                 Self { inner }.show();
             },
@@ -584,7 +587,14 @@ impl ChangesPanel {
         {
             let statuses = inner.statuses.borrow();
             let mut model = inner.model.borrow_mut();
-            if statuses.len() > 1 {
+            // In a window of several, the list waits until git has said
+            // how every folder stands, so that the repository chosen at
+            // first is the folder in front's, not the one that answered
+            // first (as after git is turned on again).
+            let waiting = git::enabled() && statuses.iter().any(Option::is_none);
+            if statuses.len() <= 1 {
+                model.update_one(statuses.first().cloned().flatten().unwrap_or_default());
+            } else if !waiting {
                 let found = git_folders::repositories(&statuses);
                 let front = statuses
                     .get(inner.front.get())
@@ -593,8 +603,6 @@ impl ChangesPanel {
                     .filter(|status| status.repository)
                     .map(|status| status.root);
                 model.update(found, front.as_deref());
-            } else {
-                model.update_one(statuses.first().cloned().flatten().unwrap_or_default());
             }
         }
         inner.list.remove_all();
