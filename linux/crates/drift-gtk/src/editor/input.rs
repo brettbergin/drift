@@ -99,8 +99,8 @@ fn press(editor: &EditorView, key: gdk::Key, modifiers: gdk::ModifierType) -> bo
             let _ = editor.command("cursor.add_vertically", json!({ "direction": 1 }));
             true
         }
-        gdk::Key::Up | gdk::Key::KP_Up => motion("up"),
-        gdk::Key::Down | gdk::Key::KP_Down => motion("down"),
+        gdk::Key::Up | gdk::Key::KP_Up => editor.imp().move_by_row(-1, shift) || motion("up"),
+        gdk::Key::Down | gdk::Key::KP_Down => editor.imp().move_by_row(1, shift) || motion("down"),
         gdk::Key::Home | gdk::Key::KP_Home => motion(if control {
             "document_start"
         } else {

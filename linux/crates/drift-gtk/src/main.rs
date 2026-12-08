@@ -163,6 +163,8 @@ fn add_actions(app: &Rc<App>) {
     app.app.set_accels_for_action("win.close", &["<Control>w"]);
     app.app.set_accels_for_action("win.find", &["<Control>f"]);
     app.app
+        .set_accels_for_action("win.soft-wrap", &["<Alt>z", "<Control><Shift><Alt>l"]);
+    app.app
         .set_accels_for_action("win.find-replace", &["<Control>h", "<Control><Alt>f"]);
     app.app
         .set_accels_for_action("win.find-next", &["<Control>g", "F3"]);
