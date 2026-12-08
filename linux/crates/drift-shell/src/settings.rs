@@ -57,6 +57,8 @@ pub const ALL: &[Setting] = &[
     setting("appearance.cursor", "\"bar\""),
     setting("appearance.unfocused_pane_opacity", "0.7"),
     setting("appearance.divider_color", "\"\""),
+    setting("flow.auto_look", "true"),
+    setting("flow.group_by", "\"kind\""),
 ];
 
 /// The smallest and largest text, in points (the Mac's `FontSize`).
@@ -135,6 +137,10 @@ pub struct Settings {
     pub unfocused_pane_opacity: f64,
     /// `appearance.divider_color`; `None` is a line that suits the theme.
     pub divider_color: Option<theme::Rgb>,
+    /// `flow.auto_look`: a look made is made again when the folder changes.
+    pub auto_look: bool,
+    /// `flow.group_by`: how a window's list of flows starts grouped.
+    pub group_by: crate::flow::Grouping,
     /// What the file says of language servers, each line by its whole name.
     pub servers: BTreeMap<String, Value>,
     /// What is wrong with the file, in the order of its lines.
@@ -163,6 +169,8 @@ impl Default for Settings {
             cursor: Cursor::Bar,
             unfocused_pane_opacity: 0.7,
             divider_color: None,
+            auto_look: true,
+            group_by: crate::flow::Grouping::Kind,
             servers: BTreeMap::new(),
             diagnostics: Vec::new(),
         }
@@ -189,6 +197,7 @@ impl Settings {
                 "control.socket" => Some(&mut settings.control_socket),
                 "control.require_token" => Some(&mut settings.control_requires_token),
                 "git.enabled" => Some(&mut settings.uses_git),
+                "flow.auto_look" => Some(&mut settings.auto_look),
                 _ => None,
             };
             if let Some(flag) = flag {
@@ -289,6 +298,15 @@ impl Settings {
                             .collect();
                         wrong(format!("appearance.cursor is one of {}", names.join(", ")));
                     }
+                },
+                "flow.group_by" => match &entry.value {
+                    Value::String(name) if crate::flow::Grouping::named(name).is_some() => {
+                        settings.group_by = crate::flow::Grouping::named(name)
+                            .unwrap_or(crate::flow::Grouping::Kind);
+                    }
+                    _ => wrong(
+                        "flow.group_by is one of \"kind\", \"sink\", \"file\", \"none\"".to_owned(),
+                    ),
                 },
                 "appearance.unfocused_pane_opacity" => match number {
                     Some(value) if (0.15..=1.0).contains(&value) => {
@@ -827,6 +845,31 @@ pub const CATEGORIES: &[Category] = &[
                 "Require a token",
                 FieldKind::Toggle,
                 "A program must give a token before anything else it sends is done.",
+            ),
+        ],
+    },
+    Category {
+        id: "flow",
+        title: "Flow",
+        icon: "network-workgroup-symbolic",
+        summary: "How Flow looks, in every folder.",
+        fields: &[
+            field(
+                "flow.auto_look",
+                "Look again when the folder changes",
+                FieldKind::Toggle,
+                "A look that has been made is made again by itself when the folder's files or its rules change.",
+            ),
+            field(
+                "flow.group_by",
+                "Group the list of flows by",
+                FieldKind::Choice(&[
+                    ("kind", "Kind"),
+                    ("sink", "Sink"),
+                    ("file", "File"),
+                    ("none", "None"),
+                ]),
+                "How a window's list of flows is grouped when it opens. The list's own Group By still changes one window.",
             ),
         ],
     },

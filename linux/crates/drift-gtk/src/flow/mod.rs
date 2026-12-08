@@ -219,22 +219,20 @@ pub fn install(window: &Window) {
     });
     window.window.add_action(&action);
     // How the list puts its paths together: by kind, by file, or not.
+    // It starts as Settings > Flow says.
+    let first = crate::config::loaded().settings.group_by;
+    window.flows().state.borrow_mut().list.set_grouping(first);
     let action = gio::SimpleAction::new_stateful(
         "flow-group",
         Some(glib::VariantTy::STRING),
-        &"kind".to_variant(),
+        &first.key_name().to_variant(),
     );
     let this = window.clone();
     action.connect_activate(move |action, wanted| {
         let Some(wanted) = wanted.and_then(glib::Variant::get::<String>) else {
             return;
         };
-        let grouping = match wanted.as_str() {
-            "sink" => Grouping::Sink,
-            "file" => Grouping::File,
-            "none" => Grouping::None,
-            _ => Grouping::Kind,
-        };
+        let grouping = Grouping::named(&wanted).unwrap_or(Grouping::Kind);
         action.set_state(&wanted.to_variant());
         list_do(&this, |list| list.set_grouping(grouping));
     });
@@ -336,6 +334,12 @@ fn find(window: &Window, ask: Option<Value>) {
     window.set_side(Some(panel.widget()));
     poll_soon(window);
     enable(window);
+}
+
+/// Whether a look is made again by itself when the folder changes
+/// (`flow.auto_look`).
+pub(super) fn auto_look() -> bool {
+    crate::config::loaded().settings.auto_look
 }
 
 /// Looks again as the last look did: by the rules, or about the same
@@ -916,7 +920,7 @@ pub fn folder_in_front(window: &Window) {
 pub fn saved(window: &Window) {
     book_check(window, Duration::ZERO);
     let flows = window.flows();
-    if flows.state.borrow().progress.is_none() {
+    if flows.state.borrow().progress.is_none() || !auto_look() {
         return;
     }
     if let Some(source) = flows.state.borrow_mut().again.take() {

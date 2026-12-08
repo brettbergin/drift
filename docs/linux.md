@@ -915,6 +915,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   stands and the paths that break it. Reviews with those the last look
   did not find. Look: the `[look]` bounds and test files. The tab is
   not kept in the session.
+  Settings > Flow has `flow.auto_look` and `flow.group_by`, as on the
+  Mac, and opens the console of the window it was opened over.
 
 ## Parity gaps (audit of 2026-12-08)
 
