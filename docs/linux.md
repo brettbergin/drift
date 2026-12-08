@@ -121,6 +121,25 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Down move by rows through wrapped lines; a long line wraps in slices.
   Still owed in L1: the rest of the editor commands in keys.md, each
   an action as L4 below says.
+- L9, settings: `config.toml`, `theme.toml` and `themes/` are read
+  from the settings folder (`DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`
+  or `~/.config/drift`) at start and again the moment one is saved
+  (`drift-shell::settings`, `toml`, `toml_edit`, the Mac's reader and
+  in-place writer ported line for line). The theme follows the
+  system's dark and light mode (`appearance.theme_dark` and
+  `theme_light`); without a system preference it is light mode's, and
+  libadwaita's own chrome takes that theme's side. The font, its size,
+  line height, padding, the cursor's shape and `editor.soft_wrap` are
+  taken in; theme.toml's colors and slants paint the roles. A mistake
+  is said on standard error with its file and line, and on the
+  Settings window's General page. The Settings window (Ctrl+, or the
+  menu) has the Mac's pages (Editor, Appearance, Syntax Colors, Git,
+  Languages, Extensions, Updates) and writes the same files only on
+  Apply (Ctrl+Enter), keeping their comments. Still owed in L9:
+  `background_opacity`, `unfocused_pane_opacity` and `divider_color`
+  are written but not yet drawn (they wait on L3's panes), the Keys
+  page (with L4's key table), the Project and Architecture Rules
+  pages, and the Markdown preview tab.
 - L4, first part: the command palette (Ctrl+Shift+P), the file finder
   (Ctrl+P), and `keys.toml`.
   - **A command is an action named after it.** `file.save_as` is the

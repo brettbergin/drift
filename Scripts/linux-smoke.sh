@@ -55,6 +55,18 @@ xdotool key --delay 40 ctrl+z ctrl+z
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke.png" 2>/dev/null || true
 
+# Settings are read live (docs/config.md): a theme named in config.toml
+# while the window is open repaints it. GitHub Light's background is white.
+mkdir -p "$DRIFT_CONFIG_DIR"
+printf '[appearance]\ntheme_light = "GitHub Light"\ntheme_dark = "GitHub Light"\n' \
+    >"$DRIFT_CONFIG_DIR/config.toml"
+sleep 1
+pixel=$(import -window root -crop 1x1+600+400 txt:- 2>/dev/null | tail -1)
+if [[ "$pixel" != *"#FFFFFF"* ]]; then
+    echo "linux-smoke: config.toml was not taken in live: $pixel" >&2
+    exit 1
+fi
+
 # The command palette runs a command by its name.
 xdotool key --delay 40 ctrl+Home ctrl+shift+p
 sleep 0.5
@@ -84,4 +96,4 @@ xdotool search --name "other.txt" >/dev/null || {
     echo "linux-smoke: the file finder did not open other.txt" >&2
     exit 1
 }
-echo "linux-smoke: typed, saved and read back; picture in $out/linux-smoke.png"
+echo "linux-smoke: typed, saved and read back, settings taken in live, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"

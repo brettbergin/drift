@@ -5,6 +5,7 @@
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
 
+mod config;
 mod editor;
 mod engine;
 mod findbar;
@@ -13,6 +14,7 @@ mod log;
 mod palette;
 mod picker;
 mod screenshot;
+mod settings_window;
 mod window;
 
 use std::cell::RefCell;
@@ -20,11 +22,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 use serde_json::{Value, json};
 
 use drift_shell::places;
-use drift_shell::theme::{self, Accent, ThemeColors};
 use engine::Shared;
 use window::Window;
 
@@ -39,13 +40,12 @@ fn source_root() -> PathBuf {
 struct App {
     app: adw::Application,
     engine: Shared,
-    theme: ThemeColors,
     windows: RefCell<Vec<Window>>,
 }
 
 impl App {
     fn open_window(self: &Rc<Self>, doc: &Value) -> Window {
-        let window = Window::new(&self.app, &self.engine, &self.theme, doc);
+        let window = Window::new(&self.app, &self.engine, &config::colors(), doc);
         let weak = Rc::downgrade(self);
         let gtk_window = window.window.clone();
         window.window.connect_destroy(move |_| {
@@ -156,6 +156,11 @@ fn add_actions(app: &Rc<App>) {
     );
     let this = Rc::clone(app);
     action(
+        "app.settings",
+        Box::new(move || settings_window::present(this.app.active_window().as_ref())),
+    );
+    let this = Rc::clone(app);
+    action(
         "app.about",
         Box::new(move || {
             let about = adw::AboutDialog::builder()
@@ -190,41 +195,6 @@ fn same_file(a: &Path, b: &Path) -> bool {
         )
 }
 
-/// Paints the chrome in the theme's colors, as the Mac's windows are.
-fn style(theme: &ThemeColors) {
-    let hex = |color: theme::Rgb| format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b);
-    let background = hex(theme.background);
-    let foreground = hex(theme.foreground);
-    let subtext = hex(theme.color(Accent::Subtext.source()));
-    let rule = hex(theme.foreground.mixed(theme.background, 0.85));
-    let focus = hex(theme.color(Accent::Focus.source()));
-    let css = format!(
-        "window.drift-window, window.drift-window headerbar, window.drift-window .bottom-bar {{
-            background-color: {background}; color: {foreground}; box-shadow: none; }}
-         window.drift-window headerbar {{ border-bottom: 1px solid {rule}; }}
-         window.drift-window .bottom-bar {{ border-top: 1px solid {rule}; }}
-         window.drift-window headerbar .subtitle {{ color: {subtext}; }}
-         label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
-         drifteditor:focus-visible {{ outline: none; }}
-         .drift-picker {{ background-color: {background}; color: {foreground}; }}
-         .drift-picker-entry {{ margin: 10px; }}
-         .drift-picker-list {{ background: none; }}
-         .drift-picker-row {{ padding: 5px 14px; }}
-         .drift-picker-key {{ font-size: 0.9em; }}
-         @define-color accent_bg_color {focus};
-         @define-color accent_color {focus};"
-    );
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&css);
-    if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    }
-}
-
 fn main() -> glib::ExitCode {
     let app = adw::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_OPEN);
     let state: Rc<RefCell<Option<Rc<App>>>> = Rc::new(RefCell::new(None));
@@ -236,15 +206,10 @@ fn main() -> glib::ExitCode {
             std::env::current_exe().ok().as_deref(),
             &source_root(),
         );
-        let theme = theme::named(theme::STANDARD).expect("drift's own theme is built in");
-        if theme.background.r < 0x80 {
-            adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-        }
-        style(&theme);
+        config::start();
         let shared = Rc::new(App {
             app: app.clone(),
             engine: Shared::new(&resources),
-            theme,
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);

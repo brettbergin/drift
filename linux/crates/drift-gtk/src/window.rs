@@ -27,7 +27,6 @@ pub struct Window {
     title: adw::WindowTitle,
     status: gtk::Label,
     engine: Shared,
-    theme: ThemeColors,
     /// The folder the file finder looks through, opened in the engine:
     /// its number and its path. Until windows have folders of their own
     /// (L2), it is the repository the file is in, or the file's folder.
@@ -81,6 +80,7 @@ impl Window {
         view_section.append(Some("Soft Wrap"), Some("win.view.soft-wrap"));
         menu.append_section(None, &view_section);
         let app_section = gio::Menu::new();
+        app_section.append(Some("Settings..."), Some("app.app.settings"));
         app_section.append(Some("About drift"), Some("app.app.about"));
         app_section.append(Some("Quit"), Some("app.app.quit"));
         menu.append_section(None, &app_section);
@@ -117,7 +117,6 @@ impl Window {
             title,
             status,
             engine: engine.clone(),
-            theme: theme.clone(),
             folder: Rc::new(RefCell::new(None)),
             find,
             scope,
@@ -320,7 +319,13 @@ impl Window {
         find("find.next", Box::new(|bar| bar.look(false, false)));
         find("find.previous", Box::new(|bar| bar.look(true, false)));
 
-        let wrap = gio::SimpleAction::new_stateful("view.soft-wrap", None, &false.to_variant());
+        // A window starts as editor.soft_wrap says (docs/config.md); the
+        // action then switches this window alone.
+        let wraps = crate::config::loaded().settings.soft_wrap;
+        let wrap = gio::SimpleAction::new_stateful("view.soft-wrap", None, &wraps.to_variant());
+        if wraps {
+            self.editor().set_wrap(true);
+        }
         let this = self.clone();
         wrap.connect_activate(move |action, _| {
             let on = !action
@@ -408,7 +413,7 @@ impl Window {
         let old = self.editor().doc();
         let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
-        let editor = EditorView::new(self.engine.clone(), id, view, self.theme.clone());
+        let editor = EditorView::new(self.engine.clone(), id, view, crate::config::colors());
         editor.set_scope(self.scope);
         editor.set_wrap(self.editor().wraps());
         self.scroller.set_child(Some(&editor));
