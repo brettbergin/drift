@@ -183,8 +183,8 @@ fn write_rules(root: &Path, text: &str) -> std::io::Result<()> {
 
 /// What a change to the rules leads to: a look again, if one has been
 /// made, and the architecture rules checked again.
-fn rules_changed(window: &Window) {
-    if window.flows().state.borrow().progress.is_some() {
+pub(super) fn rules_changed(window: &Window) {
+    if window.flows().state.borrow().progress.is_some() && super::auto_look() {
         look_again(window);
     }
     book_check(window, Duration::ZERO);
@@ -547,7 +547,9 @@ pub(super) fn schedule(window: &Window) {
         flows.state.borrow_mut().refresh_timer = None;
         let looking = flows.state.borrow().polling.is_some();
         let take = flows.state.borrow_mut().refresh.take(now_ms(), looking);
-        if take {
+        if !take {
+            schedule(&this);
+        } else if super::auto_look() {
             // The folder's list of files first: a new file is looked in.
             if let Some((workspace, _)) = flows.state.borrow().workspace.clone() {
                 let _ = this
@@ -555,8 +557,6 @@ pub(super) fn schedule(window: &Window) {
                     .run("workspace.refresh", json!({ "workspace": workspace }));
             }
             look_again(&this);
-        } else {
-            schedule(&this);
         }
     });
     flows.state.borrow_mut().refresh_timer = Some(source);

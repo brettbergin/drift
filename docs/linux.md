@@ -899,6 +899,25 @@ Each is usable on its own; screenshots go in the PR that lands it.
     flows 9 s first and 4.8 s again or after one change (4.6 s, 2.3 s
     and 2.3 s). The first run writes about 1.4 GB under `build/bench`.
 
+- Flow Console: done (`drift-gtk/src/flow/console.rs`, the model in
+  `drift-shell::flow_console`), the Mac's twin. Flow > Flow Console
+  (Ctrl+Alt+Shift+C: the Mac's Cmd+Opt+Shift+F is Format Document's
+  here) opens a tab of the window's folder, one to a window, with
+  Overview, Sources & Sinks, Requirements, Reviews and Look down its
+  side. It reads `flow.config` and writes only through
+  `flow.config_edit`, with the version it read, so a change made by
+  hand meanwhile is never written over; it watches `.drift` and draws
+  again after each look and check. Sources & Sinks: every rule by
+  language, switched on or off, with how many paths of the last look
+  it starts or ends; a pack's rule copied into the folder to override
+  it; the folder's own changed, taken out, added, and tried first
+  (`flow.config_try`). Requirements as sentences, each with how it
+  stands and the paths that break it. Reviews with those the last look
+  did not find. Look: the `[look]` bounds and test files. The tab is
+  not kept in the session.
+  Settings > Flow has `flow.auto_look` and `flow.group_by`, as on the
+  Mac, and opens the console of the window it was opened over.
+
 ## Parity gaps (audit of 2026-12-08)
 
 What the Mac app does that drift for Linux does not yet, from

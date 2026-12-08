@@ -568,6 +568,23 @@ impl Grouping {
         Grouping::None,
     ];
 
+    /// The way `flow.group_by` names: `"kind"`, `"sink"`, `"file"`, `"none"`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.key_name() == name)
+    }
+
+    /// Its name in `flow.group_by` and the Group By action.
+    #[must_use]
+    pub fn key_name(self) -> &'static str {
+        match self {
+            Self::Kind => "kind",
+            Self::Sink => "sink",
+            Self::File => "file",
+            Self::None => "none",
+        }
+    }
+
     /// What a menu calls it.
     pub fn name(self) -> &'static str {
         match self {

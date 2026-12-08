@@ -265,6 +265,7 @@ fn build(store: Store, rules: Rc<Rules>, front: Option<Window>) -> (adw::Window,
                 page.add(&more::entries_group(&ui, more::List::servers()));
             }
             "extensions" => page.add(&more::entries_group(&ui, more::List::features())),
+            "flow" => page.add(&console_group()),
             _ => {}
         }
         stack.add_named(&page, Some(category.id));
@@ -786,4 +787,28 @@ fn rgb_of(color: &gdk::RGBA) -> Rgb {
 fn rgba_of(color: Rgb) -> gdk::RGBA {
     let (r, g, b) = color.fractions();
     gdk::RGBA::new(r, g, b, 1.0)
+}
+
+/// The Flow page's way to the folder's own settings: the Flow Console of
+/// the window this one was opened over.
+fn console_group() -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title("In each folder");
+    group.set_description(Some(
+        "What Flow looks for in a folder, what the folder requires of its paths, and how far a look goes are kept in its .drift/flow.toml, and set in its Flow Console.",
+    ));
+    let open = gtk::Button::with_label("Open Flow Console");
+    open.set_halign(gtk::Align::Start);
+    open.connect_clicked(|button| {
+        let over = button
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+            .and_then(|window| window.transient_for());
+        if let Some(over) = over {
+            let _ = WidgetExt::activate_action(&over, "win.flow.console", None);
+            over.present();
+        }
+    });
+    group.add(&open);
+    group
 }
