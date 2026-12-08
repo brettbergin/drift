@@ -15,6 +15,7 @@ mod keys;
 mod log;
 mod palette;
 mod picker;
+mod preview;
 mod screenshot;
 mod settings_window;
 mod sidebar;

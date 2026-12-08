@@ -8,6 +8,7 @@ pub mod folds;
 pub mod fuzzy;
 pub mod icons;
 pub mod keys;
+pub mod markdown;
 pub mod panes;
 pub mod places;
 pub mod settings;

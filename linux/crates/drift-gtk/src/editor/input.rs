@@ -275,6 +275,7 @@ pub(crate) fn font_size(points: Option<f64>) -> bool {
             queue_draw_all(window.upcast_ref());
         }
     }
+    crate::preview::redraw_all();
     true
 }
 

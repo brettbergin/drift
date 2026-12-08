@@ -238,6 +238,12 @@ impl EditorView {
             });
     }
 
+    /// The line at the top of the view, from 0, and how far through it
+    /// the view is scrolled.
+    pub fn top_line(&self) -> f64 {
+        self.imp().top_line()
+    }
+
     /// Scrolls so the primary caret is in sight.
     pub fn scroll_to_caret(&self) {
         self.imp().scroll_to_caret();
