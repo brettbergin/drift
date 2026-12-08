@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Linux app's smoke run (make linux-smoke, docs/linux.md): start the
 # built app on a file under a virtual display, type into it, save, and
-# check what reached the disk; then write a picture of the window.
+# check what reached the disk; then write a picture of the window; then
+# run a command from the palette and open a file from the finder.
 #
 #   Scripts/linux-smoke.sh BINARY OUT_DIR
 #
@@ -65,7 +66,37 @@ if [[ "$pixel" != *"#FFFFFF"* ]]; then
     echo "linux-smoke: config.toml was not taken in live: $pixel" >&2
     exit 1
 fi
-echo "linux-smoke: typed, saved and read back, and settings taken in live; picture in $out/linux-smoke.png"
+
+# The command palette runs a command by its name.
+xdotool key --delay 40 ctrl+Home ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'toggle comment'
+xdotool key --delay 40 Return
+sleep 0.3
+xdotool key --delay 40 ctrl+s
+sleep 0.5
+if [[ "$(head -n 1 "$file")" != "// fn main() {" ]]; then
+    echo "linux-smoke: the palette did not run Toggle Comment:" >&2
+    head -n 1 "$file" | cat -A >&2
+    exit 1
+fi
+
+# The file finder opens a file of the folder by some of its name.
+printf 'other\n' >"$work/other.txt"
+xdotool key --delay 40 ctrl+p
+sleep 0.5
+xdotool type --delay 30 'othtx'
+sleep 0.5
+xdotool key --delay 40 Return
+for _ in $(seq 25); do
+    xdotool search --name "other.txt" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "other.txt" >/dev/null || {
+    echo "linux-smoke: the file finder did not open other.txt" >&2
+    exit 1
+}
+echo "linux-smoke: typed, saved and read back, settings taken in live, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"
 
 # The folder tree: a folder named on the command line opens with its tree,
 # and a click on a file's row opens the file in the window.

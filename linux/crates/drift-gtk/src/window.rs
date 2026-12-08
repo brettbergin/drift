@@ -15,6 +15,8 @@ use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
 use crate::sidebar::Sidebar;
+use crate::{keys, palette};
+use drift_shell::commands;
 use drift_shell::theme::ThemeColors;
 
 /// A window and what it shows.
@@ -29,6 +31,10 @@ pub struct Window {
     sidebar: Rc<RefCell<Option<Sidebar>>>,
     sidebar_button: gtk::ToggleButton,
     engine: Shared,
+    /// The folder the file finder looks through, opened in the engine:
+    /// its number and its path. Until windows have folders of their own
+    /// (L2), it is the repository the file is in, or the file's folder.
+    folder: Rc<RefCell<Option<(u64, PathBuf)>>>,
     find: FindBar,
     /// Who this window is to the engine's marks: its find is its own.
     scope: u64,
@@ -59,7 +65,7 @@ impl Window {
         header.set_title_widget(Some(&title));
         let open = gtk::Button::from_icon_name("document-open-symbolic");
         open.set_tooltip_text(Some("Open a File (Ctrl+O)"));
-        open.set_action_name(Some("app.open"));
+        open.set_action_name(Some("app.file.open"));
         header.pack_start(&open);
         let sidebar_button = gtk::ToggleButton::new();
         sidebar_button.set_icon_name("sidebar-show-symbolic");
@@ -68,21 +74,25 @@ impl Window {
         header.pack_start(&sidebar_button);
         let menu = gio::Menu::new();
         let file = gio::Menu::new();
-        file.append(Some("New Window"), Some("app.new"));
-        file.append(Some("Open..."), Some("app.open"));
-        file.append(Some("Open Folder..."), Some("app.open-folder"));
-        file.append(Some("Save"), Some("win.save"));
-        file.append(Some("Save As..."), Some("win.save-as"));
+        file.append(Some("New Window"), Some("app.file.new"));
+        file.append(Some("Open..."), Some("app.file.open"));
+        file.append(Some("Open Folder..."), Some("app.file.open-folder"));
+        file.append(Some("Save"), Some("win.file.save"));
+        file.append(Some("Save As..."), Some("win.file.save-as"));
         menu.append_section(None, &file);
+        let go = gio::Menu::new();
+        go.append(Some("Command Palette..."), Some("win.go.command-palette"));
+        go.append(Some("Go to File..."), Some("win.go.file"));
+        menu.append_section(None, &go);
         let view_section = gio::Menu::new();
-        view_section.append(Some("Find..."), Some("win.find"));
-        view_section.append(Some("Find and Replace..."), Some("win.find-replace"));
-        view_section.append(Some("Soft Wrap"), Some("win.soft-wrap"));
+        view_section.append(Some("Find..."), Some("win.find.show"));
+        view_section.append(Some("Find and Replace..."), Some("win.find.replace"));
+        view_section.append(Some("Soft Wrap"), Some("win.view.soft-wrap"));
         menu.append_section(None, &view_section);
         let app_section = gio::Menu::new();
-        app_section.append(Some("Settings..."), Some("app.settings"));
-        app_section.append(Some("About drift"), Some("app.about"));
-        app_section.append(Some("Quit"), Some("app.quit"));
+        app_section.append(Some("Settings..."), Some("app.app.settings"));
+        app_section.append(Some("About drift"), Some("app.app.about"));
+        app_section.append(Some("Quit"), Some("app.app.quit"));
         menu.append_section(None, &app_section);
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
@@ -133,6 +143,7 @@ impl Window {
             sidebar: Rc::new(RefCell::new(None)),
             sidebar_button,
             engine: engine.clone(),
+            folder: Rc::new(RefCell::new(None)),
             find,
             scope,
         };
@@ -186,6 +197,14 @@ impl Window {
         });
         self.title.set_subtitle(&folder);
         self.window.set_title(Some(&format!("{name} - drift")));
+        let has_folder = info.get("path").is_some_and(Value::is_string);
+        if let Some(action) = self
+            .window
+            .lookup_action("go.file")
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(has_folder);
+        }
         let (line, column) = editor.caret();
         let language = info
             .get("language_title")
@@ -214,49 +233,146 @@ impl Window {
         ));
     }
 
+    /// The window's commands, each an action named after it
+    /// (`commands::action_name`), which the palette offers and
+    /// `keys.toml` gives keys.
     fn add_actions(&self) {
-        let save = gio::SimpleAction::new("save", None);
-        let this = self.clone();
-        save.connect_activate(move |_, _| this.save(false));
-        self.window.add_action(&save);
-        let save_as = gio::SimpleAction::new("save-as", None);
-        let this = self.clone();
-        save_as.connect_activate(move |_, _| this.save(true));
-        self.window.add_action(&save_as);
-        let sidebar = gio::SimpleAction::new("sidebar", None);
-        let this = self.clone();
-        sidebar.connect_activate(move |_, _| {
-            if this.sidebar.borrow().is_some() {
-                this.split.set_show_sidebar(!this.split.shows_sidebar());
-            }
-        });
-        self.window.add_action(&sidebar);
+        let add = |command: &str, run: Box<dyn Fn(&Self)>| {
+            let action = gio::SimpleAction::new(&commands::action_name(command), None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| run(&this));
+            self.window.add_action(&action);
+        };
+        add("file.save", Box::new(|this| this.save(false)));
+        add("file.save_as", Box::new(|this| this.save(true)));
+        add("file.close", Box::new(|this| this.window.close()));
+        add("file.close_window", Box::new(|this| this.window.close()));
+        // What a text field does with the keyboard in it (the find bar's,
+        // a picker's), since a window's keys come before its widgets'.
+        for (command, field) in [
+            ("edit.undo", "text.undo"),
+            ("edit.redo", "text.redo"),
+            ("edit.select_all", "selection.select-all"),
+            ("edit.cut", "clipboard.cut"),
+            ("edit.copy", "clipboard.copy"),
+            ("edit.paste", "clipboard.paste"),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    if let Some(focus) = this.field() {
+                        let _ = focus.activate_action(field, None);
+                        return;
+                    }
+                    let editor = this.editor();
+                    match command {
+                        "edit.cut" => editor.cut(),
+                        "edit.copy" => {
+                            editor.copy();
+                        }
+                        "edit.paste" => editor.paste(),
+                        "edit.select_all" => {
+                            let _ = editor.command("cursor.select_all", json!({}));
+                        }
+                        _ => {
+                            let _ = editor.command(command, json!({}));
+                        }
+                    }
+                }),
+            );
+        }
+        // What the editor does, run in it.
+        for (command, engine) in [
+            ("edit.toggle_comment", "edit.toggle_comment"),
+            (
+                "selection.select_next_occurrence",
+                "cursor.select_next_occurrence",
+            ),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    let _ = this.editor().command(engine, json!({}));
+                }),
+            );
+        }
+        for (command, engine) in [
+            ("view.fold", "fold.at"),
+            ("view.unfold", "fold.open"),
+            ("view.fold_all", "fold.all"),
+            ("view.unfold_all", "fold.none"),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    let _ = this.editor().command(engine, json!({}));
+                }),
+            );
+        }
+        for (command, points) in [
+            ("view.increase_font_size", Some(1.0)),
+            ("view.decrease_font_size", Some(-1.0)),
+            ("view.reset_font_size", None),
+        ] {
+            add(
+                command,
+                Box::new(move |_| {
+                    crate::editor::font_size(points);
+                }),
+            );
+        }
+        for (command, direction) in [
+            ("selection.add_cursor_above", -1),
+            ("selection.add_cursor_below", 1),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    let _ = this
+                        .editor()
+                        .command("cursor.add_vertically", json!({ "direction": direction }));
+                }),
+            );
+        }
+        add(
+            "go.command_palette",
+            Box::new(|this| {
+                if let Some(keys) = keys::shared() {
+                    palette::command_palette(this, &keys);
+                }
+            }),
+        );
+        add("go.file", Box::new(palette::file_finder));
+        add(
+            "view.sidebar",
+            Box::new(|this| {
+                if this.sidebar.borrow().is_some() {
+                    this.split.set_show_sidebar(!this.split.shows_sidebar());
+                }
+            }),
+        );
         let this = self.clone();
         self.window.connect_destroy(move |_| {
             if let Some(sidebar) = this.sidebar.take() {
                 sidebar.close();
             }
         });
-        let close = gio::SimpleAction::new("close", None);
-        let this = self.clone();
-        close.connect_activate(move |_, _| this.window.close());
-        self.window.add_action(&close);
 
         let find = |name: &str, run: Box<dyn Fn(&FindBar)>| {
-            let action = gio::SimpleAction::new(name, None);
+            let action = gio::SimpleAction::new(&commands::action_name(name), None);
             let bar = self.find.clone();
             action.connect_activate(move |_, _| run(&bar));
             self.window.add_action(&action);
         };
-        find("find", Box::new(|bar| bar.show(false)));
-        find("find-replace", Box::new(|bar| bar.show(true)));
-        find("find-next", Box::new(|bar| bar.look(false, false)));
-        find("find-previous", Box::new(|bar| bar.look(true, false)));
+        find("find.show", Box::new(|bar| bar.show(false)));
+        find("find.replace", Box::new(|bar| bar.show(true)));
+        find("find.next", Box::new(|bar| bar.look(false, false)));
+        find("find.previous", Box::new(|bar| bar.look(true, false)));
 
         // A window starts as editor.soft_wrap says (docs/config.md); the
         // action then switches this window alone.
         let wraps = crate::config::loaded().settings.soft_wrap;
-        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &wraps.to_variant());
+        let wrap = gio::SimpleAction::new_stateful("view.soft-wrap", None, &wraps.to_variant());
         if wraps {
             self.editor().set_wrap(true);
         }
@@ -274,6 +390,51 @@ impl Window {
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
+    }
+
+    /// The text field that has the keyboard, if one has it.
+    fn field(&self) -> Option<gtk::Widget> {
+        GtkWindowExt::focus(&self.window).filter(|focus| focus.is::<gtk::Text>())
+    }
+
+    /// The engine.
+    pub fn engine(&self) -> Shared {
+        self.engine.clone()
+    }
+
+    /// The file shown, if it has one.
+    pub fn path(&self) -> Option<PathBuf> {
+        self.engine
+            .run("doc.info", json!({ "doc": self.editor().doc() }))
+            .ok()
+            .and_then(|info| info.get("path").and_then(Value::as_str).map(PathBuf::from))
+    }
+
+    /// The folder the file finder looks through, opened in the engine if
+    /// it is not yet: its number and its path. `None` for a document that
+    /// is in no folder.
+    pub fn workspace(&self) -> Option<(u64, PathBuf)> {
+        if let Some(open) = self.folder.borrow().clone() {
+            return Some(open);
+        }
+        let folder = drift_shell::places::project_folder(&self.path()?)?;
+        let opened = self
+            .engine
+            .run(
+                "workspace.open",
+                json!({ "path": folder.to_string_lossy() }),
+            )
+            .map_err(|failure| {
+                crate::log::problem("a folder could not be opened", &failure.message);
+            })
+            .ok()?;
+        let id = opened.get("id").and_then(Value::as_u64)?;
+        let root = opened
+            .get("root")
+            .and_then(Value::as_str)
+            .map_or(folder, PathBuf::from);
+        self.folder.replace(Some((id, root.clone())));
+        Some((id, root))
     }
 
     /// Whether the document has changes that are not saved.
@@ -309,6 +470,11 @@ impl Window {
         self.editor.replace(editor.clone());
         self.watch(&editor);
         let _ = self.engine.run("doc.close", json!({ "doc": old }));
+        // A window on a folder keeps it; else the finder's folder is the
+        // new file's.
+        if self.sidebar.borrow().is_none() {
+            self.folder.replace(None);
+        }
         self.update();
         editor.grab_focus();
     }
@@ -331,6 +497,8 @@ impl Window {
         if let Some(old) = self.sidebar.replace(Some(sidebar.clone())) {
             old.close();
         }
+        self.folder
+            .replace(Some((sidebar.workspace(), sidebar.root().to_path_buf())));
         let this = self.clone();
         sidebar.connect_open(move |path| this.open_file(path));
         self.split.set_sidebar(Some(sidebar.widget()));

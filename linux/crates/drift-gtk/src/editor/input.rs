@@ -143,44 +143,22 @@ fn press(editor: &EditorView, key: gdk::Key, modifiers: gdk::ModifierType) -> bo
             let _ = editor.command("cursor.keep_primary", json!({}));
             true
         }
-        gdk::Key::bracketleft if control && alt => {
-            let _ = editor.command("fold.at", json!({}));
-            true
-        }
-        gdk::Key::bracketright if control && alt => {
-            let _ = editor.command("fold.open", json!({}));
-            true
-        }
         _ if control && !alt => control_key(editor, key, shift),
         _ => false,
     }
 }
 
-/// The editor's own Ctrl keys. Opening, saving and closing are the
-/// window's (its actions and their accelerators).
+/// The editor's own Ctrl keys, which are no command's. What is a command
+/// (undo, the clipboard, comments, the font size, folds) is the window's
+/// action, with the key keys.toml gives it.
 fn control_key(editor: &EditorView, key: gdk::Key, shift: bool) -> bool {
     let run = |name: &str| {
         let _ = editor.command(name, json!({}));
         true
     };
     match key.to_lower() {
-        gdk::Key::z if shift => run("edit.redo"),
-        gdk::Key::z => run("edit.undo"),
-        gdk::Key::y => run("edit.redo"),
-        gdk::Key::a => run("cursor.select_all"),
-        gdk::Key::c => {
-            editor.copy();
-            true
-        }
-        gdk::Key::x => {
-            editor.cut();
-            true
-        }
-        gdk::Key::v => {
-            editor.paste();
-            true
-        }
-        gdk::Key::d => run("cursor.select_next_occurrence"),
+        // Linux's other key for Redo.
+        gdk::Key::y if !shift => run("edit.redo"),
         gdk::Key::l => {
             let (line, column) = editor.caret();
             let _ = editor.command(
@@ -189,12 +167,12 @@ fn control_key(editor: &EditorView, key: gdk::Key, shift: bool) -> bool {
             );
             true
         }
-        gdk::Key::slash => run("edit.toggle_comment"),
         gdk::Key::bracketright => run("edit.indent"),
         gdk::Key::bracketleft => run("edit.outdent"),
-        gdk::Key::equal | gdk::Key::plus | gdk::Key::KP_Add => font_size(Some(1.0)),
-        gdk::Key::minus | gdk::Key::KP_Subtract => font_size(Some(-1.0)),
-        gdk::Key::_0 | gdk::Key::KP_0 => font_size(None),
+        // The keypad's, beside the font size commands' keys.
+        gdk::Key::KP_Add => font_size(Some(1.0)),
+        gdk::Key::KP_Subtract => font_size(Some(-1.0)),
+        gdk::Key::KP_0 => font_size(None),
         _ => false,
     }
 }
@@ -289,7 +267,7 @@ fn attach_mouse(editor: &EditorView) {
 }
 
 /// Every editor in every window draws at the new size.
-fn font_size(points: Option<f64>) -> bool {
+pub(crate) fn font_size(points: Option<f64>) -> bool {
     super::metrics::change_font_size(points);
     for window in gtk::Window::list_toplevels() {
         if let Ok(window) = window.downcast::<gtk::Window>() {

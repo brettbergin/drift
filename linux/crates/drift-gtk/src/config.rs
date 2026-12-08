@@ -278,6 +278,11 @@ fn css(theme: &ThemeColors) -> String {
          window.drift-window headerbar .subtitle {{ color: {subtext}; }}
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
          drifteditor:focus-visible {{ outline: none; }}
+         .drift-picker {{ background-color: {background}; color: {foreground}; }}
+         .drift-picker-entry {{ margin: 10px; }}
+         .drift-picker-list {{ background: none; }}
+         .drift-picker-row {{ padding: 5px 14px; }}
+         .drift-picker-key {{ font-size: 0.9em; }}
          @define-color accent_bg_color {focus};
          @define-color accent_color {focus};
          {sidebar}",

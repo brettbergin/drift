@@ -151,6 +151,11 @@ impl Sidebar {
         &self.inner.name
     }
 
+    /// The folder's number in the engine.
+    pub fn workspace(&self) -> u64 {
+        self.inner.workspace
+    }
+
     /// The folder, by its whole path.
     pub fn root(&self) -> &Path {
         &self.inner.root
