@@ -1,0 +1,222 @@
+//! The command palette (`go.command_palette`) and the file finder
+//! (`go.file`), each a picker over a window.
+
+use std::path::Path;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use serde_json::{Value, json};
+
+use crate::keys::{self, Keys};
+use crate::picker::{self, Found, Item, Source};
+use crate::window::Window;
+use drift_shell::commands::{self, Command};
+use drift_shell::fuzzy;
+
+/// The most files the finder lists.
+const FILES_SHOWN: usize = 60;
+
+/// The action a command is in `window`, if it can run there now.
+fn runnable(window: &Window, command: &str) -> Option<gtk::gio::Action> {
+    let detailed = keys::detailed_action(command);
+    let (group, name) = detailed.split_once('.')?;
+    let action = if group == "app" {
+        window.window.application()?.lookup_action(name)
+    } else {
+        window.window.lookup_action(name)
+    }?;
+    action.is_enabled().then_some(action)
+}
+
+/// Every command that `window` can run, to pick one and run it.
+pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
+    let offered: Vec<(Command, gtk::gio::Action)> = keys
+        .catalog()
+        .iter()
+        .filter(|command| command.id != "go.command_palette")
+        .filter_map(|command| runnable(window, &command.id).map(|action| (command.clone(), action)))
+        .collect();
+    let offered = Rc::new(offered);
+    let shown = Rc::new(std::cell::RefCell::new(Vec::<usize>::new()));
+
+    let keys = Rc::clone(keys);
+    let all = Rc::clone(&offered);
+    let listed = Rc::clone(&shown);
+    let search = move |query: &str| {
+        let mut ranked: Vec<(i64, usize, Item)> = all
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (command, _))| {
+                let title = fuzzy::matches(query, &command.title);
+                // A command's name finds it too: `save_as`.
+                let by_name = fuzzy::matches(query, &command.id);
+                let score = match (&title, &by_name) {
+                    (Some(title), Some(name)) => title.score.max(name.score - 1),
+                    (Some(title), None) => title.score,
+                    (None, Some(name)) => name.score - 1,
+                    (None, None) => return None,
+                };
+                let item = Item {
+                    title: command.title.clone(),
+                    title_marks: title.map(|found| found.positions).unwrap_or_default(),
+                    detail: commands::group_title(&command.id),
+                    detail_marks: Vec::new(),
+                    key: keys.label(&command.id),
+                };
+                Some((score, index, item))
+            })
+            .collect();
+        if !query.is_empty() {
+            // Best first; of equals, the table's order.
+            ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
+        listed.replace(ranked.iter().map(|(_, index, _)| *index).collect());
+        Found {
+            items: ranked.into_iter().map(|(_, _, item)| item).collect(),
+            pending: false,
+        }
+    };
+    let choose = move |row: usize| {
+        if let Some((_, action)) = shown
+            .borrow()
+            .get(row)
+            .and_then(|index| offered.get(*index))
+        {
+            action.activate(None);
+        }
+    };
+    picker::present(
+        &window.window,
+        Source {
+            placeholder: "Run a command",
+            search: Box::new(search),
+            choose: Box::new(choose),
+        },
+    );
+}
+
+/// The characters of `path` at `positions`, which count UTF-16 units.
+fn characters_at(path: &str, positions: &[u64]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut unit = 0u64;
+    for (index, character) in path.chars().enumerate() {
+        if positions.contains(&unit) {
+            found.push(index);
+        }
+        unit += character.len_utf16() as u64;
+    }
+    found
+}
+
+/// `path`'s rows in the finder: its name, then its folder, each with the
+/// characters that fit marked.
+fn file_item(path: &str, positions: &[u64]) -> Item {
+    let marks = characters_at(path, positions);
+    let (folder, name) = match path.rfind('/') {
+        Some(slash) => (&path[..slash], &path[slash + 1..]),
+        None => ("", path),
+    };
+    let split = folder.chars().count() + usize::from(!folder.is_empty());
+    Item {
+        title: name.to_owned(),
+        title_marks: marks
+            .iter()
+            .filter(|mark| **mark >= split)
+            .map(|mark| mark - split)
+            .collect(),
+        detail: folder.to_owned(),
+        detail_marks: marks.into_iter().filter(|mark| *mark < split).collect(),
+        key: String::new(),
+    }
+}
+
+/// The files of the window's folder, narrowed by what is typed, to open
+/// one.
+pub fn file_finder(window: &Window) {
+    let Some((workspace, root)) = window.workspace() else {
+        return;
+    };
+    let engine = window.engine();
+    let shown = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let listed = Rc::clone(&shown);
+    let search = move |query: &str| {
+        let answer = engine
+            .run(
+                "workspace.find",
+                json!({ "workspace": workspace, "query": query, "limit": FILES_SHOWN }),
+            )
+            .unwrap_or(Value::Null);
+        let matches = answer
+            .get("matches")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut paths = Vec::new();
+        let items = matches
+            .iter()
+            .filter_map(|found| {
+                let path = found.get("path")?.as_str()?;
+                let positions: Vec<u64> = found
+                    .get("positions")
+                    .and_then(Value::as_array)
+                    .map(|all| all.iter().filter_map(Value::as_u64).collect())
+                    .unwrap_or_default();
+                paths.push(path.to_owned());
+                Some(file_item(path, &positions))
+            })
+            .collect();
+        listed.replace(paths);
+        Found {
+            items,
+            pending: answer
+                .get("indexing")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        }
+    };
+    let gtk_window = window.window.clone();
+    let choose = move |row: usize| {
+        if let Some(path) = shown.borrow().get(row) {
+            let whole = root.join(Path::new(path));
+            let _ = WidgetExt::activate_action(
+                &gtk_window,
+                "app.open-path",
+                Some(&whole.to_string_lossy().to_variant()),
+            );
+        }
+    };
+    picker::present(
+        &window.window,
+        Source {
+            placeholder: "Go to a file",
+            search: Box::new(search),
+            choose: Box::new(choose),
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_its_name_then_its_folder() {
+        let item = file_item("src/main.rs", &[0, 4, 5]);
+        assert_eq!(item.title, "main.rs");
+        assert_eq!(item.title_marks, vec![0, 1]);
+        assert_eq!(item.detail, "src");
+        assert_eq!(item.detail_marks, vec![0]);
+        let item = file_item("README.md", &[0]);
+        assert_eq!(
+            (item.title.as_str(), item.detail.as_str()),
+            ("README.md", "")
+        );
+        assert_eq!(item.title_marks, vec![0]);
+    }
+
+    #[test]
+    fn positions_count_utf16_units() {
+        // The emoji is two units, one character.
+        assert_eq!(characters_at("\u{1f600}ab", &[2, 3]), vec![1, 2]);
+    }
+}

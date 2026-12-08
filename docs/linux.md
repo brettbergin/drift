@@ -119,8 +119,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (`drift-shell::wrap`) and laid out exactly within a block, so a
   scroll finds its place without laying out the lines above it. Up and
   Down move by rows through wrapped lines; a long line wraps in slices.
-  Still owed in L1: every editor command in keys.md (with L4's key
-  table).
+  Still owed in L1: the rest of the editor commands in keys.md, each
+  an action as L4 below says.
 - L9, settings: `config.toml`, `theme.toml` and `themes/` are read
   from the settings folder (`DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`
   or `~/.config/drift`) at start and again the moment one is saved
@@ -140,6 +140,33 @@ Each is usable on its own; screenshots go in the PR that lands it.
   are written but not yet drawn (they wait on L3's panes), the Keys
   page (with L4's key table), the Project and Architecture Rules
   pages, and the Markdown preview tab.
-- Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
-  `go.back` Ctrl+-, which on Linux are find next and smaller text)
-  are settled with the key table in L4.
+- L4, first part: the command palette (Ctrl+Shift+P), the file finder
+  (Ctrl+P), and `keys.toml`.
+  - **A command is an action named after it.** `file.save_as` is the
+    `gio` action `file.save-as` (actions take no `_`), in the app's
+    group (`app.`) for `app.*`, `file.new` and `file.open`, in the
+    window's (`win.`) for the rest (`drift-gtk/src/keys.rs`). The
+    commands, titles and Mac keys come from the table in docs/keys.md
+    (`drift-shell::commands`), so a slice that adds a command adds
+    only the action: the palette offers it while it is enabled, and it
+    gets its key. Do not set accelerators by hand.
+  - **Keys.** `keys.toml` is read as on the Mac (`drift-shell::keys`)
+    and again when it is saved; a mistake is reported with its line.
+    `cmd` is Ctrl, `ctrl` is Ctrl too, both together are Ctrl+Super,
+    and `opt` is Alt. The Mac's defaults that would share a key here
+    have Linux defaults of their own (`LINUX_DEFAULTS`): Go to Line is
+    Ctrl+I, Back Ctrl+Alt+-, Show Callers Ctrl+Alt+H, Format Document
+    Ctrl+Alt+Shift+F, Show Changes Ctrl+Alt+Shift+G, Replace Ctrl+H,
+    Soft Wrap Ctrl+Alt+Shift+L; Hide and Hide Others have none. A test
+    holds every default to one command a key.
+  - A window's keys come before its widgets' (GTK runs application
+    accelerators in the capture phase), so the edit commands act on a
+    text field when one has the keyboard (the find bar, a picker), and
+    the editor keeps only keys that are no command's (Ctrl+Y, Ctrl+L,
+    Ctrl+[ and ], the keypad's font keys). F3 and Alt+Z are gone with
+    the hand-set accelerators: one key a command, as on the Mac.
+  - The finder looks through the window's folder; until windows have
+    folders (L2) that is the git repository the file is in, or its
+    folder. A file it opens gets a window until there are tabs (L3).
+  - Still owed in L4: a menu per area in the header bar, the jump
+    list, breadcrumbs, the outline.

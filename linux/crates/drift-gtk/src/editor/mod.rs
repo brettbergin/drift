@@ -6,6 +6,8 @@
 
 mod imp;
 mod input;
+
+pub(crate) use input::font_size;
 pub(crate) mod metrics;
 
 use std::cell::RefCell;
