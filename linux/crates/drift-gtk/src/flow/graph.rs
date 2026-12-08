@@ -390,7 +390,9 @@ mod imp {
             let obj = self.obj();
             let text = |words: &str, size: i32, color: gdk::RGBA, top: f64, start: bool| {
                 let layout = obj.create_pango_layout(Some(words));
-                let mut font = pango::FontDescription::from_string("monospace");
+                let mut font = pango::FontDescription::from_string(
+                    &crate::editor::metrics::look().font_family,
+                );
                 font.set_size(size * pango::SCALE);
                 layout.set_font_description(Some(&font));
                 layout.set_width(((frame.width - 24.0) * f64::from(pango::SCALE)) as i32);

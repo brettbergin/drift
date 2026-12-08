@@ -31,6 +31,7 @@ use drift_shell::lsp::{
     self as said, CodeAction, CompletionItem, Completions, Diagnostic, Hover, Location,
     SignatureHelp, Triggers, Typed,
 };
+use drift_shell::server_supply::{self, Provide, ServerSupply};
 
 /// How often the engine is asked what has happened, while a server lives.
 const POLL_MS: u64 = 50;
@@ -59,6 +60,10 @@ struct Servers {
     missing: HashSet<String>,
     /// Each editor's popovers, by its view.
     editors: HashMap<u64, Rc<Ui>>,
+    /// The servers drift gets itself, and where.
+    supply: Option<ServerSupply>,
+    /// What is being got, by package.
+    getting: HashSet<Provide>,
 }
 
 thread_local! {
@@ -80,10 +85,18 @@ pub fn configure(engine: &Shared) {
         return;
     };
     let file = dir.join("config.toml");
-    if let Err(failure) = engine.run(
-        "lsp.configure",
-        json!({ "settings": file.to_string_lossy() }),
-    ) {
+    // Where servers are looked for: the search path, then what drift got
+    // itself, so that one you installed is used first.
+    let mut args = json!({ "settings": file.to_string_lossy() });
+    if let Some(bin) = with(|servers| servers.supply.as_ref().map(ServerSupply::bin)) {
+        let mut path: Vec<String> =
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .collect();
+        path.push(bin.to_string_lossy().into_owned());
+        args["path"] = json!(path);
+    }
+    if let Err(failure) = engine.run("lsp.configure", args) {
         crate::log::problem("language servers could not be configured", &failure.message);
     }
 }
@@ -96,11 +109,31 @@ pub fn settings_changed() {
         return;
     };
     configure(&engine);
+    if !wanted() {
+        // Every server is let go, as the Mac's `useLanguageServers` does.
+        if let Err(failure) = engine.run("lsp.stop", json!({})) {
+            crate::log::problem("language servers could not be stopped", &failure.message);
+        }
+        with(|servers| {
+            servers.serving.clear();
+            servers.live.clear();
+        });
+        redraw(None);
+        return;
+    }
     reopen_all();
+}
+
+/// Whether documents are shown to servers: `languages.servers`.
+fn wanted() -> bool {
+    crate::config::loaded().settings.language_servers
 }
 
 /// Shows the document of `editor` to its server, if it has one.
 fn open(editor: &EditorView) {
+    if !wanted() {
+        return;
+    }
     let engine = editor.engine();
     let doc = editor.doc();
     let answer = match engine.run("lsp.open", json!({ "view": editor.view() })) {
@@ -142,8 +175,97 @@ fn open(editor: &EditorView) {
             crate::log::note(&format!(
                 "language server {name} is not installed; to get it: {install}"
             ));
+            let said = if get_server(missing) {
+                format!(
+                    "Getting {name}, which drift does once. Its files are served when it is ready."
+                )
+            } else if install.is_empty() {
+                format!("{name} is not installed")
+            } else {
+                format!("{name} is not installed. To get it: {install}")
+            };
+            if let Some(window) = window_of(editor) {
+                window.say_briefly(&said);
+            }
         }
     }
+}
+
+/// Where the servers drift gets itself go, and its lockfile: told once,
+/// at the start, before any document is shown to a server.
+pub fn set_supply(supply: ServerSupply) {
+    with(|servers| servers.supply = Some(supply));
+}
+
+/// Where the programs of the servers drift got itself are.
+pub fn supply_bin() -> Option<std::path::PathBuf> {
+    with(|servers| servers.supply.as_ref().map(ServerSupply::bin))
+}
+
+/// Gets `missing`'s server, if drift ships with it and may get it
+/// (`languages.get_servers`), away from the main thread; once it is got,
+/// every document is shown again. True if it is being got. The Mac's
+/// `AppDelegate.getServer`.
+fn get_server(missing: &Value) -> bool {
+    if !crate::config::loaded().settings.gets_servers {
+        return false;
+    }
+    let (Some(provide), Some(supply)) = (
+        missing.get("provide").and_then(Provide::read),
+        with(|servers| servers.supply.clone()),
+    ) else {
+        return false;
+    };
+    let name = missing["name"].as_str().unwrap_or("").to_owned();
+    let program = missing["program"].as_str().unwrap_or("").to_owned();
+    let install = missing["install"].as_str().map(str::to_owned);
+    if !with(|servers| servers.getting.insert(provide.clone())) {
+        return true;
+    }
+    crate::log::note(&format!("getting {name} by {}", provide.by));
+    let path: Vec<std::path::PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    let asked = provide.clone();
+    let got = gio::spawn_blocking(move || supply.get_now(&asked, &program, &path));
+    glib::spawn_future_local(async move {
+        with(|servers| servers.getting.remove(&provide));
+        let said = match got.await {
+            Ok(Ok(_)) => {
+                crate::log::note(&format!("got {name}"));
+                with(|servers| servers.missing.remove(&name));
+                reopen_all();
+                format!("{name} is ready.")
+            }
+            Ok(Err(failure)) => {
+                let said = server_supply::notice(&name, install.as_deref(), &failure);
+                crate::log::problem(&format!("could not get {name}"), &said);
+                said
+            }
+            Err(_) => format!("drift could not get {name}"),
+        };
+        if let Some(window) = front_window() {
+            window.say_briefly(&said);
+        }
+    });
+    true
+}
+
+/// The drift window that holds `editor`.
+fn window_of(editor: &EditorView) -> Option<Window> {
+    let root = editor.root()?;
+    crate::window::all().into_iter().find(|window| {
+        window.window.upcast_ref::<gtk::Widget>() == root.upcast_ref::<gtk::Widget>()
+    })
+}
+
+/// The drift window in front.
+fn front_window() -> Option<Window> {
+    let windows = crate::window::all();
+    windows
+        .iter()
+        .find(|window| window.window.is_active())
+        .or(windows.first())
+        .cloned()
 }
 
 /// Shows every open document to its server again: after a restart, or a
@@ -439,6 +561,40 @@ fn popover(editor: &EditorView, position: gtk::PositionType, class: &str) -> gtk
     popover
 }
 
+/// What a server wrote, in markup, as a panel by the caret draws it
+/// (`said::tip_markup`): fenced blocks colored by the pack their fence
+/// names, in the theme in use.
+fn tip(text: &str, markdown: bool, lines: usize) -> String {
+    let colors = crate::config::colors();
+    let engine = with(|servers| servers.engine.clone());
+    let fence = |language: Option<&str>, code: &str| {
+        let Some(engine) = &engine else {
+            return Vec::new();
+        };
+        crate::preview::fence_colors(engine, language, code)
+            .iter()
+            .map(|&(start, end, role)| said::Paint {
+                start,
+                end,
+                color: colors.role_color(role).written(),
+                slanted: colors.role_is_italic(role),
+            })
+            .collect()
+    };
+    let font = crate::editor::metrics::look().font_family;
+    let link = colors.role_color("link").written();
+    said::tip_markup(
+        text,
+        markdown,
+        lines,
+        &said::TipLook {
+            code_font: &font,
+            link: &link,
+            fence: &fence,
+        },
+    )
+}
+
 fn text_label() -> gtk::Label {
     let label = gtk::Label::new(None);
     label.set_xalign(0.0);
@@ -483,6 +639,7 @@ pub fn attach(editor: &EditorView) {
     list_scroller.set_child(Some(&list));
     let about = text_label();
     about.add_css_class("dim-label");
+    about.add_css_class("drift-lsp-prose");
     about.set_max_width_chars(60);
     let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
     column.append(&list_scroller);
@@ -714,7 +871,7 @@ impl Ui {
             }
             let mut parts = problems.clone();
             if let Some(hover) = hover.filter(|hover| !hover.text.trim().is_empty()) {
-                parts.push(said::markup(&hover.text, hover.markdown, NOTE_LINES));
+                parts.push(tip(&hover.text, hover.markdown, NOTE_LINES));
             }
             if parts.is_empty() {
                 if pointer.is_none() {
@@ -919,7 +1076,7 @@ impl Ui {
                 parts.push(format!("<tt>{}</tt>", said::escape(detail)));
             }
             if let Some(documentation) = item.documentation.as_ref().filter(|d| !d.is_empty()) {
-                parts.push(said::markup(documentation, item.markdown, 8));
+                parts.push(tip(documentation, item.markdown, 8));
             }
             (!parts.is_empty()).then(|| parts.join("\n"))
         });
@@ -1008,7 +1165,7 @@ impl Ui {
                     ));
                 }
                 if let Some(documentation) = signature.documentation.as_ref() {
-                    let documentation = said::markup(documentation, true, 6);
+                    let documentation = tip(documentation, true, 6);
                     if !documentation.is_empty() {
                         markup.push_str("\n\n");
                         markup.push_str(&documentation);

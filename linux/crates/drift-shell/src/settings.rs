@@ -366,21 +366,31 @@ impl Settings {
 }
 
 /// The files the Settings window changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SettingsFile {
     /// config.toml: drift's settings.
     Config,
     /// theme.toml: the colors of syntax roles.
     Theme,
+    /// keys.toml: which key each command has.
+    Keys,
+    /// A folder's own `.drift/servers.toml`: what its language servers
+    /// are told.
+    ProjectServers(PathBuf),
+    /// A folder's own `.drift/flow.toml`: its flow rules.
+    ProjectFlow(PathBuf),
 }
 
 impl SettingsFile {
-    /// Its name in the settings folder.
+    /// Its file's name: in the settings folder, or a folder's `.drift`.
     #[must_use]
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Config => "config.toml",
             Self::Theme => "theme.toml",
+            Self::Keys => "keys.toml",
+            Self::ProjectServers(_) => "servers.toml",
+            Self::ProjectFlow(_) => "flow.toml",
         }
     }
 }
@@ -438,7 +448,7 @@ impl Draft {
         let mut files: Vec<SettingsFile> = Vec::new();
         for change in &self.changes {
             if !files.contains(&change.file) {
-                files.push(change.file);
+                files.push(change.file.clone());
             }
         }
         files
@@ -446,10 +456,10 @@ impl Draft {
 
     /// `disk`, the text of `file` as it is now, with the changes made.
     #[must_use]
-    pub fn text_of(&self, file: SettingsFile, disk: &str) -> String {
+    pub fn text_of(&self, file: &SettingsFile, disk: &str) -> String {
         self.changes
             .iter()
-            .filter(|change| change.file == file)
+            .filter(|change| change.file == *file)
             .fold(disk.to_owned(), |text, change| {
                 toml_edit::set(&change.path, change.value.as_ref(), &text)
             })
@@ -474,8 +484,13 @@ impl Store {
 
     /// Where `file` is.
     #[must_use]
-    pub fn path(&self, file: SettingsFile) -> PathBuf {
-        self.folder.join(file.name())
+    pub fn path(&self, file: &SettingsFile) -> PathBuf {
+        match file {
+            SettingsFile::ProjectServers(folder) | SettingsFile::ProjectFlow(folder) => {
+                folder.join(".drift").join(file.name())
+            }
+            _ => self.folder.join(file.name()),
+        }
     }
 
     /// The folder of your own themes.
@@ -486,13 +501,13 @@ impl Store {
 
     /// The text of `file`; nothing if there is no such file.
     #[must_use]
-    pub fn read(&self, file: SettingsFile) -> String {
+    pub fn read(&self, file: &SettingsFile) -> String {
         std::fs::read_to_string(self.path(file)).unwrap_or_default()
     }
 
     /// The file as it would be with `draft` applied, read.
     #[must_use]
-    pub fn document(&self, file: SettingsFile, draft: &Draft) -> Document {
+    pub fn document(&self, file: &SettingsFile, draft: &Draft) -> Document {
         Document::parse(&draft.text_of(file, &self.read(file)))
     }
 
@@ -505,14 +520,15 @@ impl Store {
     pub fn apply(&self, draft: &Draft) -> std::io::Result<Vec<SettingsFile>> {
         let mut written = Vec::new();
         for file in draft.files() {
-            let disk = self.read(file);
-            let text = draft.text_of(file, &disk);
+            let disk = self.read(&file);
+            let text = draft.text_of(&file, &disk);
             if text == disk {
                 continue;
             }
-            std::fs::create_dir_all(&self.folder)?;
-            let path = self.path(file);
-            let temporary = self.folder.join(format!(".{}.new", file.name()));
+            let path = self.path(&file);
+            let folder = path.parent().unwrap_or(&self.folder).to_path_buf();
+            std::fs::create_dir_all(&folder)?;
+            let temporary = folder.join(format!(".{}.new", file.name()));
             std::fs::write(&temporary, text)?;
             std::fs::rename(&temporary, &path)?;
             written.push(file);
@@ -540,7 +556,7 @@ impl Loaded {
     #[must_use]
     pub fn read(store: Option<&Store>) -> Self {
         let text = |file: SettingsFile| {
-            store.and_then(|store| std::fs::read_to_string(store.path(file)).ok())
+            store.and_then(|store| std::fs::read_to_string(store.path(&file)).ok())
         };
         let settings = Settings::read(
             text(SettingsFile::Config)
@@ -978,10 +994,10 @@ mod tests {
             Some(Value::String("#ff79c6".into())),
         );
         assert_eq!(draft.changes.len(), 2);
-        assert!(!store.path(SettingsFile::Config).exists());
+        assert!(!store.path(&SettingsFile::Config).exists());
         assert_eq!(
             store
-                .document(SettingsFile::Config, &draft)
+                .document(&SettingsFile::Config, &draft)
                 .get("appearance.font_size"),
             Some(&Value::Integer(16))
         );
@@ -990,7 +1006,7 @@ mod tests {
             vec![SettingsFile::Config, SettingsFile::Theme]
         );
         std::fs::write(
-            store.path(SettingsFile::Config),
+            store.path(&SettingsFile::Config),
             "# mine\n[appearance]\nfont_size = 16 # big\n",
         )
         .expect("write");
@@ -1008,7 +1024,7 @@ mod tests {
         );
         store.apply(&draft).expect("written");
         assert_eq!(
-            store.read(SettingsFile::Config),
+            store.read(&SettingsFile::Config),
             "# mine\n\n[editor]\nsoft_wrap = true\n"
         );
         assert!(store.apply(&draft).expect("nothing to do").is_empty());

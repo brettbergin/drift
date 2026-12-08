@@ -273,6 +273,7 @@ fn attach_mouse(editor: &EditorView) {
 /// Every editor in every window draws at the new size.
 pub(crate) fn font_size(points: Option<f64>) -> bool {
     super::metrics::change_font_size(points);
+    crate::config::restyle();
     for window in gtk::Window::list_toplevels() {
         if let Ok(window) = window.downcast::<gtk::Window>() {
             window.queue_resize();

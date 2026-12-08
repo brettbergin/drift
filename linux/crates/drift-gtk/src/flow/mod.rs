@@ -225,8 +225,9 @@ pub fn install(window: &Window) {
 
 /// Turns on the commands that have something to act on, and off the rest,
 /// so that the palette offers only what can be done.
-fn enable(window: &Window) {
+pub(crate) fn enable(window: &Window) {
     let flows = window.flows();
+    let git = crate::git::enabled();
     let (looked, looking, on_path, reviewed) = {
         let state = flows.state.borrow();
         let current = state.list.current().and_then(|i| state.list.paths().get(i));
@@ -251,7 +252,9 @@ fn enable(window: &Window) {
     set("flow.all", looked);
     set("flow.next_step", on_path);
     set("flow.previous_step", on_path);
-    set("flow.origin", on_path);
+    set("flow.origin", on_path && git);
+    set("flow.changed", git);
+    set("flow.changed_since", git);
     set("flow.review_fine", on_path);
     set("flow.review_fix", on_path);
     set("flow.review_clear", reviewed);

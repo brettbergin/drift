@@ -40,6 +40,7 @@ mod recents;
 mod screenshot;
 mod search_panel;
 mod session;
+mod settings_more;
 mod settings_rules;
 mod settings_window;
 mod side;
@@ -609,6 +610,12 @@ fn main() -> glib::ExitCode {
             std::env::current_exe().ok().as_deref(),
             &source_root(),
         );
+        if let Some(data) = places::data_dir(|name| std::env::var(name).ok()) {
+            lsp::set_supply(drift_shell::server_supply::ServerSupply::standard(
+                &data,
+                &resources.servers,
+            ));
+        }
         config::start();
         // Installed, the icon is in the icon theme; run from a checkout, it
         // is beside the desktop file.

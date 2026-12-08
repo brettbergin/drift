@@ -122,6 +122,11 @@ pub fn look() -> Look {
     LOOK.with(|look| look.borrow().clone())
 }
 
+/// The size the settings give, which the font size keys start from.
+pub fn settled_size() -> f64 {
+    SETTLED_SIZE.with(Cell::get)
+}
+
 /// Bumped each time the look changes: an editor measures again when the
 /// one it measured for is older.
 pub fn generation() -> u64 {

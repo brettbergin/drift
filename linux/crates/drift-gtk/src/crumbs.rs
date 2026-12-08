@@ -298,7 +298,7 @@ fn bar_height() -> i32 {
 
 /// How much bigger than the usual the look's text is.
 fn scale() -> f64 {
-    metrics::look().font_size / 14.0
+    drift_shell::chrome::scale(metrics::look().font_size, metrics::settled_size())
 }
 
 /// What the crumbs are written in.

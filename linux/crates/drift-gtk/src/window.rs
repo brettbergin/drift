@@ -331,6 +331,7 @@ impl Window {
         let pins = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         pins.add_css_class("drift-pins");
         let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        status_line.add_css_class(drift_shell::chrome::CLASS);
         status_line.append(&version);
         status_line.append(&pins);
         status_line.append(&git_status);
@@ -360,6 +361,8 @@ impl Window {
         // The tree goes beside the panes once the window is on a folder.
         let side = Side::new();
         let split = SideSplit::new(side.widget(), &task_split);
+        // The side, the tabs and the panels are in drift's font.
+        split.widget().add_css_class(drift_shell::chrome::CLASS);
         side.widget()
             .bind_property("visible", &sidebar_button, "active")
             .bidirectional()
@@ -2590,6 +2593,36 @@ impl Window {
     /// The fetch, pull, or push running, if one is.
     pub(crate) fn git_running(&self) -> &Cell<Option<u64>> {
         &self.inner.git_running
+    }
+
+    /// `git.enabled` changed: off, the window lets go of what git said
+    /// (its line marks, the tree's marks, the changes panel, the views
+    /// beside it) and its git commands go off; on, it asks git again.
+    /// The Mac's `gitWasTurned`.
+    pub(crate) fn git_turned(&self) {
+        let on = crate::git::enabled();
+        if !on {
+            let tracked: Vec<Doc> = self.inner.tracked.borrow_mut().drain().collect();
+            for doc in tracked {
+                let _ = self.inner.engine.run("git.untrack", json!({ "doc": doc }));
+            }
+            // The folders' listeners stay: with git off nothing is polled,
+            // so they hear nothing until it is on again.
+            if let Some(view) = self.inner.git_view.borrow_mut().take() {
+                view.destroy();
+            }
+            self.inner.git_status.set_text("");
+        } else {
+            crate::gitmarks::track_all(self);
+        }
+        if let Some(sidebar) = self.inner.sidebar.borrow().clone() {
+            sidebar.reload();
+        }
+        if let Some(panel) = self.changes_panel() {
+            panel.refresh();
+        }
+        crate::gitcmds::enable(self);
+        self.redraw_editors();
     }
 
     /// The changes panel, once the window is on a folder.

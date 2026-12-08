@@ -86,6 +86,28 @@ pub fn add_actions(window: &Window) {
     });
     add("git.stage_change", crate::gitmarks::stage_change);
     add("git.discard_change", crate::gitmarks::discard_change);
+    if !git::enabled() {
+        enable(window);
+    }
+}
+
+/// Turns the commands that need git off while `git.enabled` is false,
+/// and on again (`drift_shell::git::needs_git`).
+pub(crate) fn enable(window: &Window) {
+    let on = git::enabled();
+    for command in commands::catalog() {
+        if !model::needs_git(&command.id) || command.id.starts_with("flow.") {
+            continue;
+        }
+        if let Some(action) = window
+            .window
+            .lookup_action(&commands::action_name(&command.id))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(on);
+        }
+    }
+    crate::flow::enable(window);
 }
 
 // MARK: Where a command acts

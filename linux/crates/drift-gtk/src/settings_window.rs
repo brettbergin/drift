@@ -14,23 +14,31 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 
 use crate::config;
+use crate::settings_more as more;
 use crate::settings_rules::Rules;
 use crate::window::Window;
 use drift_shell::settings::{CATEGORIES, Category, Draft, FieldKind, SettingsFile, Store, named};
 use drift_shell::theme::{self, Rgb, Source, role_is_italic, role_source};
 use drift_shell::toml::{Document, Value};
 
+/// Shows a page of the window by its name.
+pub(crate) type SelectPage = Box<dyn Fn(&str)>;
+
+/// The Settings window that is open, its Architecture Rules page, and
+/// what it holds.
+type Open = (adw::Window, Rc<Rules>, Rc<Ui>);
+
 thread_local! {
-    static OPEN: RefCell<Option<(adw::Window, Rc<Rules>)>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
 }
 
 /// Shows a control's value as the draft gives it.
-type Refresher = Box<dyn Fn(&Ui)>;
+pub(crate) type Refresher = Box<dyn Fn(&Ui)>;
 
 /// What the window holds: the draft, and how to show it again.
-struct Ui {
-    store: Store,
-    draft: RefCell<Draft>,
+pub(crate) struct Ui {
+    pub(crate) store: Store,
+    pub(crate) draft: RefCell<Draft>,
     /// Each control's way of showing the value the draft gives it.
     refreshers: RefCell<Vec<Refresher>>,
     /// While controls are being set from the draft, their changes are not
@@ -39,21 +47,28 @@ struct Ui {
     apply: gtk::Button,
     revert: gtk::Button,
     stack: gtk::Stack,
-    window: adw::Window,
+    pub(crate) window: adw::Window,
     /// The Architecture Rules page, whose changes wait apart.
     rules: Rc<Rules>,
+    /// The drift window in front when the window was last shown: whose
+    /// folders the Project page is of, and whose engine lists servers.
+    pub(crate) front: RefCell<Option<Window>>,
+    /// The folder the Project page shows.
+    pub(crate) project: RefCell<Option<std::path::PathBuf>>,
+    /// Shows a page by its name in the side.
+    pub(crate) select_page: RefCell<Option<SelectPage>>,
 }
 
 impl Ui {
-    fn document(&self, file: SettingsFile) -> Document {
+    pub(crate) fn document(&self, file: &SettingsFile) -> Document {
         self.store.document(file, &self.draft.borrow())
     }
 
     /// The value `name` has in config.toml with the draft made, or its
     /// standard value.
-    fn value(&self, name: &str) -> Value {
+    pub(crate) fn value(&self, name: &str) -> Value {
         let standard = named(name).map(|setting| setting.standard_value());
-        let document = self.document(SettingsFile::Config);
+        let document = self.document(&SettingsFile::Config);
         match (document.get(name), standard) {
             (Some(value), Some(standard))
                 if std::mem::discriminant(value) == std::mem::discriminant(&standard)
@@ -68,7 +83,7 @@ impl Ui {
         }
     }
 
-    fn set(&self, file: SettingsFile, path: &str, value: Option<Value>) {
+    pub(crate) fn set(&self, file: SettingsFile, path: &str, value: Option<Value>) {
         if self.updating.get() {
             return;
         }
@@ -76,14 +91,14 @@ impl Ui {
         self.refresh();
     }
 
-    fn refresh(&self) {
+    pub(crate) fn refresh(&self) {
         self.updating.set(true);
         for refresher in self.refreshers.borrow().iter() {
             refresher(self);
         }
         self.updating.set(false);
         let draft = self.draft.borrow();
-        let changes = draft.files().iter().any(|&file| {
+        let changes = draft.files().iter().any(|file| {
             let disk = self.store.read(file);
             draft.text_of(file, &disk) != disk
         });
@@ -101,7 +116,7 @@ impl Ui {
             .set_sensitive(!draft.is_empty() || !self.rules.draft.borrow().is_empty());
     }
 
-    fn on_refresh(&self, refresher: impl Fn(&Self) + 'static) {
+    pub(crate) fn on_refresh(&self, refresher: impl Fn(&Self) + 'static) {
         self.refreshers.borrow_mut().push(Box::new(refresher));
     }
 
@@ -115,9 +130,18 @@ impl Ui {
             .apply(&self.draft.borrow())
             .and_then(|written| self.rules.apply().map(|()| written));
         match outcome {
-            Ok(_) => {
+            Ok(written) => {
                 self.draft.borrow_mut().discard();
                 config::reload();
+                // A folder's flow rules are checked again by the window
+                // that checks them.
+                if written
+                    .iter()
+                    .any(|file| matches!(file, SettingsFile::ProjectFlow(_)))
+                    && let Some(front) = self.front.borrow().clone()
+                {
+                    crate::flow::saved(&front);
+                }
             }
             Err(error) => {
                 crate::log::problem("the settings could not be written", &error.to_string());
@@ -136,9 +160,14 @@ impl Ui {
     fn restore_defaults(&self) {
         let page = self.stack.visible_child_name().unwrap_or_default();
         let mut draft = self.draft.borrow_mut();
-        if page == "syntax" {
-            for entry in self.store.document(SettingsFile::Theme, &draft).entries {
-                draft.set(SettingsFile::Theme, &entry.path, None);
+        if page == "syntax" || page == "keys" {
+            let file = if page == "keys" {
+                SettingsFile::Keys
+            } else {
+                SettingsFile::Theme
+            };
+            for entry in self.store.document(&file, &draft).entries {
+                draft.set(file.clone(), &entry.path, None);
             }
         } else if let Some(category) = CATEGORIES.iter().find(|category| category.id == page) {
             for field in category.fields {
@@ -153,7 +182,8 @@ impl Ui {
 /// Opens the Settings window, or brings the open one forward. `front` is
 /// the drift window in front, whose folder's architecture rules are shown.
 pub fn present(parent: Option<&gtk::Window>, front: Option<Window>) {
-    if let Some((window, rules)) = OPEN.with(|open| open.borrow().clone()) {
+    if let Some((window, rules, ui)) = OPEN.with(|open| open.borrow().clone()) {
+        ui.set_front(front.clone());
         rules.set_front(front);
         window.present();
         return;
@@ -163,22 +193,22 @@ pub fn present(parent: Option<&gtk::Window>, front: Option<Window>) {
         return;
     };
     let rules = Rules::new();
-    let window = build(store, Rc::clone(&rules));
+    let (window, ui) = build(store, Rc::clone(&rules), front.clone());
     if let Some(parent) = parent {
         window.set_transient_for(Some(parent));
         window.set_application(parent.application().as_ref());
     }
     rules.set_front(front);
     window.connect_destroy(|_| {
-        if let Some((_, rules)) = OPEN.with(|open| open.replace(None)) {
+        if let Some((_, rules, _)) = OPEN.with(|open| open.replace(None)) {
             rules.stop();
         }
     });
-    OPEN.with(|open| open.replace(Some((window.clone(), rules))));
+    OPEN.with(|open| open.replace(Some((window.clone(), rules, ui))));
     window.present();
 }
 
-fn build(store: Store, rules: Rc<Rules>) -> adw::Window {
+fn build(store: Store, rules: Rc<Rules>, front: Option<Window>) -> (adw::Window, Rc<Ui>) {
     let window = adw::Window::new();
     window.set_title(Some("Settings"));
     window.set_default_size(900, 640);
@@ -204,7 +234,11 @@ fn build(store: Store, rules: Rc<Rules>) -> adw::Window {
         stack: stack.clone(),
         window: window.clone(),
         rules: Rc::clone(&rules),
+        front: RefCell::new(None),
+        project: RefCell::new(None),
+        select_page: RefCell::new(None),
     });
+    ui.set_front(front);
     let weak = Rc::downgrade(&ui);
     rules.on_change(move || {
         if let Some(ui) = weak.upgrade() {
@@ -223,9 +257,26 @@ fn build(store: Store, rules: Rc<Rules>) -> adw::Window {
         } else {
             fields_page(&ui, category)
         };
+        // The Mac's Languages and Extensions pages say more than their
+        // settings: each server, and what each feature declares.
+        match category.id {
+            "languages" => {
+                page.add(&more::servers_group(&ui));
+                page.add(&more::entries_group(&ui, more::List::servers()));
+            }
+            "extensions" => page.add(&more::entries_group(&ui, more::List::features())),
+            _ => {}
+        }
         stack.add_named(&page, Some(category.id));
         pages.push((category.id, category.title, category.icon));
+        // Keys comes after Editor, as on the Mac.
+        if category.id == "editor" {
+            stack.add_named(&more::keys_page(&ui), Some("keys"));
+            pages.push(("keys", "Keys", "input-keyboard-symbolic"));
+        }
     }
+    stack.add_named(&more::project_page(&ui), Some("project"));
+    pages.push(("project", "Project", "folder-symbolic"));
     stack.add_named(&rules.page, Some("architecture"));
     pages.push((
         "architecture",
@@ -251,7 +302,7 @@ fn build(store: Store, rules: Rc<Rules>) -> adw::Window {
                 let id = row.widget_name();
                 stack.set_visible_child_name(&id);
                 // A folder's rules have no defaults to go back to.
-                restore.set_sensitive(id != "architecture");
+                restore.set_sensitive(id != "architecture" && id != "project");
                 let title = pages
                     .iter()
                     .find(|(page, _, _)| *page == id.as_str())
@@ -261,6 +312,19 @@ fn build(store: Store, rules: Rc<Rules>) -> adw::Window {
         });
     }
     side.select_row(side.row_at_index(0).as_ref());
+    {
+        let side = side.clone();
+        ui.select_page.replace(Some(Box::new(move |id: &str| {
+            let mut index = 0;
+            while let Some(row) = side.row_at_index(index) {
+                if row.widget_name() == id {
+                    side.select_row(Some(&row));
+                    return;
+                }
+                index += 1;
+            }
+        })));
+    }
 
     let side_view = adw::ToolbarView::new();
     side_view.add_top_bar(&adw::HeaderBar::new());
@@ -315,7 +379,7 @@ fn build(store: Store, rules: Rc<Rules>) -> adw::Window {
     window.add_controller(keys);
 
     ui.refresh();
-    window
+    (window, ui)
 }
 
 /// Where the files are, and what is wrong in them.
@@ -344,6 +408,7 @@ fn general_page(ui: &Rc<Ui>) -> adw::PreferencesPage {
     for (name, what) in [
         ("config.toml", "drift's settings"),
         ("theme.toml", "the colors of syntax roles"),
+        ("keys.toml", "which key each command has"),
         ("themes/", "themes of your own, a file each"),
     ] {
         let row = adw::ActionRow::new();
@@ -666,7 +731,7 @@ fn syntax_page(ui: &Rc<Ui>, category: &Category) -> adw::PreferencesPage {
         let (shown, shown_italic, shown_reset, shown_row) =
             (color.clone(), italic.clone(), reset.clone(), row.clone());
         ui.on_refresh(move |ui| {
-            let document = ui.document(SettingsFile::Theme);
+            let document = ui.document(&SettingsFile::Theme);
             let (roles, _) = theme::RoleOverrides::read(&document);
             let mut colors = config::colors();
             colors.roles = roles;
