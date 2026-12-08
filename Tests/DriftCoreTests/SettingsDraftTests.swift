@@ -32,7 +32,7 @@ struct SettingsCatalogTests {
     func placed() {
         let home: [String: SettingsCategory.ID] = [
             "editor": .editor, "appearance": .appearance, "git": .git, "languages": .languages, "control": .extensions,
-            "updates": .updates,
+            "updates": .updates, "flow": .flow,
         ]
         for category in SettingsCatalog.categories {
             for field in category.fields {

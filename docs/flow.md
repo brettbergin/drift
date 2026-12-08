@@ -632,6 +632,20 @@ written; at most 200 places are given, from at most 5000 files, and a
 rule that can find nothing (no query and no symbols, a query that is
 wrong) says why.
 
+### The Flow Console
+
+Flow > Flow Console (Cmd+Opt+Shift+F) opens this as a tab of the
+folder's, one per folder: Overview, Sources & Sinks, Requirements,
+Reviews, and Look, each with a count at the side. What it shows comes
+only from `flow.config`, read again when the folder's files change and
+when a look or a check ends; every change goes through
+`flow.config_edit` with the version it last read, and a refusal for a
+file changed meanwhile reads it again and keeps what was being typed.
+A pack's rule is changed by Override in This Folder, which copies it
+into the folder's file, where it takes the pack's place. A rule being
+written is tried before it is saved (`flow.config_try`). Your own
+`flow.auto_look` and `flow.group_by` (docs/config.md) are in Look too.
+
 ## Commands
 
 | Command        | Arguments                                         | Answer |
