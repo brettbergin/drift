@@ -24,6 +24,7 @@ mod picker;
 mod preview;
 mod screenshot;
 mod search_panel;
+mod settings_rules;
 mod settings_window;
 mod side;
 mod sidebar;
@@ -244,7 +245,16 @@ fn add_actions(app: &Rc<App>) {
     let this = Rc::clone(app);
     action(
         "app.settings",
-        Box::new(move || settings_window::present(this.app.active_window().as_ref())),
+        Box::new(move || {
+            let active = this.app.active_window();
+            let front = this
+                .windows
+                .borrow()
+                .iter()
+                .find(|window| active.as_ref() == Some(window.window.upcast_ref()))
+                .cloned();
+            settings_window::present(active.as_ref(), front);
+        }),
     );
     let this = Rc::clone(app);
     action(

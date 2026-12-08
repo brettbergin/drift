@@ -110,7 +110,32 @@ pub struct Window {
     inner: Rc<Inner>,
 }
 
+/// A window held without keeping it: for what outlives it, such as a
+/// watch of its folder.
+pub(crate) struct WeakWindow {
+    window: glib::WeakRef<adw::ApplicationWindow>,
+    inner: std::rc::Weak<Inner>,
+}
+
+impl WeakWindow {
+    /// The window, if it is still there.
+    pub(crate) fn upgrade(&self) -> Option<Window> {
+        Some(Window {
+            window: self.window.upgrade()?,
+            inner: self.inner.upgrade()?,
+        })
+    }
+}
+
 impl Window {
+    /// The window, held without keeping it.
+    pub(crate) fn downgrade(&self) -> WeakWindow {
+        WeakWindow {
+            window: self.window.downgrade(),
+            inner: Rc::downgrade(&self.inner),
+        }
+    }
+
     /// A window on a document already open in the engine (`doc.open` or
     /// `doc.new`'s answer).
     pub fn new(app: &adw::Application, engine: &Shared, _theme: &ThemeColors, doc: &Value) -> Self {

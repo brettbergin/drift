@@ -2,8 +2,10 @@
 //! time, in a window beside this one, with a slider across its top, the
 //! oldest version at its left and the newest at its right. Under the
 //! slider are the version's commit, who made it and when, and what it
-//! did; the lines it wrote are marked. Left and Right move a version, and
-//! Return goes to the function. The engine reads the versions from git,
+//! did; the lines it wrote are marked, and each version is colored as the
+//! editor colors the language of the file it was in then. Left and Right
+//! move a version, Space shows the version's commit, and Return goes to
+//! the function. The engine reads the versions from git,
 //! following the function through its file's new names and through a move
 //! from another file (`git.history`); the model is
 //! `drift_shell::history`.
@@ -14,7 +16,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::window::Window;
 use drift_shell::history::{self, FunctionHistory, Spot, Symbol, Version};
@@ -88,7 +90,7 @@ pub fn show(window: &Window) {
             } else {
                 format!("{} has {count} versions", history.name)
             });
-            present(&this, history, path, symbol.start);
+            present(&this, history, path, symbol.start, (workspace, root));
         },
     );
 }
@@ -100,6 +102,112 @@ struct Shown {
     title: gtk::Label,
     detail: gtk::Label,
     text: gtk::Label,
+    /// Each version's colors, oldest first: for each line, the stretches
+    /// that are not plain, by characters, with their role.
+    colors: Vec<Vec<Vec<Stretch>>>,
+}
+
+/// A stretch of a line, from character to character, and its role.
+type Stretch = (usize, usize, &'static str);
+
+/// Past this much text a version is not colored: not worth the wait.
+const MOST_COLORED: usize = 400_000;
+
+/// Colors each version as the language of the file it was in then: the
+/// text is put in a document of no file, as a file of that name would be,
+/// and read back once parsed.
+fn colors(window: &Window, history: &FunctionHistory) -> Vec<Vec<Vec<Stretch>>> {
+    history
+        .versions()
+        .iter()
+        .map(|version| {
+            let text: Vec<&str> = version
+                .lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect();
+            let text = text.join("\n");
+            if text.is_empty() || text.len() > MOST_COLORED {
+                return Vec::new();
+            }
+            colored(window, &text, &version.path).unwrap_or_default()
+        })
+        .collect()
+}
+
+fn colored(window: &Window, text: &str, like: &str) -> Option<Vec<Vec<Stretch>>> {
+    let engine = window.engine();
+    let made = engine
+        .run("doc.new", json!({ "text": text, "like": like }))
+        .ok()?;
+    let doc = made.get("id").and_then(Value::as_u64)?;
+    let view = made.get("view").and_then(Value::as_u64)?;
+    let colored = (|| {
+        engine.run("syntax.wait", json!({ "doc": doc })).ok()?;
+        let lines = text.split('\n').count();
+        let mut colored = vec![Vec::new(); lines];
+        let kernel = engine.borrow();
+        let viewport = kernel.viewport(view, 0, u32::try_from(lines).unwrap_or(u32::MAX))?;
+        for line in &viewport.lines {
+            let Some(row) = usize::try_from(line.number).ok().filter(|row| *row < lines) else {
+                continue;
+            };
+            let text = viewport.text(line);
+            // UTF-16 columns to characters.
+            let at = |units: u32| {
+                let mut seen = 0u32;
+                text.chars()
+                    .take_while(|c| {
+                        seen += c.len_utf16() as u32;
+                        seen <= units
+                    })
+                    .count()
+            };
+            for style in viewport.styles(line) {
+                let role = engine.role(style.role);
+                if role != "plain" && style.end > style.start {
+                    colored[row].push((at(style.start), at(style.end), role));
+                }
+            }
+        }
+        Some(colored)
+    })();
+    let _ = engine.run("doc.close", json!({ "doc": doc }));
+    colored
+}
+
+/// `text` in Pango markup, each stretch in its role's color, slanted where
+/// the look slants the role.
+fn markup_of(text: &str, stretches: &[Stretch]) -> String {
+    let theme = crate::config::colors();
+    let chars: Vec<char> = text.chars().collect();
+    let mut markup = String::new();
+    let mut at = 0;
+    let piece = |from: usize, to: usize| -> String {
+        let piece: String = chars[from.min(chars.len())..to.min(chars.len())]
+            .iter()
+            .collect();
+        glib::markup_escape_text(&piece).to_string()
+    };
+    for &(start, end, role) in stretches {
+        if start < at || start >= chars.len() {
+            continue;
+        }
+        markup.push_str(&piece(at, start));
+        let color = super::hex(theme.role_color(role));
+        let style = if theme.role_is_italic(role) {
+            " style=\"italic\""
+        } else {
+            ""
+        };
+        markup.push_str(&format!(
+            "<span foreground=\"{color}\"{style}>{}</span>",
+            piece(start, end)
+        ));
+        at = end.min(chars.len());
+    }
+    markup.push_str(&piece(at, chars.len()));
+    markup
 }
 
 impl Shown {
@@ -117,10 +225,14 @@ impl Shown {
         let came = super::hex(theme.palette[2].mixed(theme.background, 0.75));
         let mark = super::hex(theme.palette[2]);
         let dim = super::hex(theme.color(Accent::Subtext.source()));
+        let colored = self.colors.get(history.position());
         let mut markup = String::new();
         for (index, line) in version.lines.iter().enumerate() {
             let number = version.line + index as u64 + 1;
-            let text = glib::markup_escape_text(&line.text);
+            let stretches = colored
+                .and_then(|lines| lines.get(index))
+                .map_or(&[][..], Vec::as_slice);
+            let text = markup_of(&line.text, stretches);
             if line.came {
                 markup.push_str(&format!(
                     "<span foreground=\"{dim}\">{number:>5} </span><span foreground=\"{mark}\">+</span> <span background=\"{came}\">{text}</span>\n"
@@ -135,7 +247,14 @@ impl Shown {
     }
 }
 
-fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
+fn present(
+    window: &Window,
+    history: FunctionHistory,
+    path: PathBuf,
+    at: Spot,
+    folder: (u64, PathBuf),
+) {
+    let colors = colors(window, &history);
     let versions = history.versions().len();
     let name = history.name.clone();
     let adjustment = gtk::Adjustment::new(
@@ -222,6 +341,7 @@ fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
         title,
         detail,
         text,
+        colors,
     });
     shown.show();
     let moved = Rc::clone(&shown);
@@ -246,6 +366,7 @@ fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let stepped = Rc::clone(&shown);
     let closing = shown_window.clone();
+    let showing = window.clone();
     keys.connect_key_pressed(move |_, key, _, _| {
         let delta = match key {
             gdk::Key::Left => -1,
@@ -256,6 +377,23 @@ fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
             }
             gdk::Key::Escape => {
                 closing.close();
+                return glib::Propagation::Stop;
+            }
+            gdk::Key::space => {
+                // The version's commit, as Show History shows one.
+                let commit = stepped
+                    .history
+                    .borrow()
+                    .shown()
+                    .and_then(|version| version.commit.as_ref())
+                    .map(|commit| commit.id.clone());
+                match commit {
+                    Some(commit) => {
+                        let (workspace, root) = folder.clone();
+                        showing.git_view().show_commit(workspace, root, commit);
+                    }
+                    None => showing.say("This version is not committed yet"),
+                }
                 return glib::Propagation::Stop;
             }
             _ => return glib::Propagation::Proceed,
