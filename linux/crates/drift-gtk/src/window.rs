@@ -31,6 +31,7 @@ use side_split::SideSplit;
 mod features_side;
 mod folders;
 mod side_split;
+mod tab_menu;
 mod tree_commands;
 use drift_shell::commands;
 use drift_shell::markdown::{self, Placement, Toggle};
@@ -209,6 +210,14 @@ struct Inner {
     feature_status: gtk::Label,
     /// A feature's panel, once one has been shown down the side.
     feature_panel: RefCell<Option<crate::feature_panel::FeaturePanel>>,
+    /// The tab only being looked at, from a search's results: the next
+    /// file looked at takes its place (`tab_menu`).
+    looked_at: Cell<Option<Doc>>,
+    /// The menus in the header bar, made again when what features added
+    /// changes (the Features menu).
+    menu_bar: gtk::PopoverMenuBar,
+    /// What the Features menu held when the menus were last made.
+    features_menu: RefCell<String>,
 }
 
 thread_local! {
@@ -387,9 +396,21 @@ impl Window {
                 said: RefCell::new(None),
                 feature_status,
                 feature_panel: RefCell::new(None),
+                looked_at: Cell::new(None),
+                menu_bar: menu_bar.clone(),
+                features_menu: RefCell::new(crate::menus::features_signature()),
             }),
         };
         this.add_actions();
+        // Each page down the side shows at its own width.
+        let paged = this.downgrade();
+        this.inner.side.connect_changed(move || {
+            if let Some(window) = paged.upgrade()
+                && let Some(page) = window.inner.side.shown()
+            {
+                window.inner.split.set_page(page.name());
+            }
+        });
         this.inner.crumbs.connect(&this);
         let weak = this.downgrade();
         let shows = this.downgrade();
@@ -872,6 +893,7 @@ impl Window {
         let strip = gtk::ScrolledWindow::new();
         strip.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
         strip.set_child(Some(&bar));
+        strip.set_visible(self.bar_shows());
         column.append(&strip);
 
         let (tabs, showing) = {
@@ -924,6 +946,7 @@ impl Window {
         tab.append(&pick);
         tab.append(&close);
         self.drag_from(&tab, pane, doc);
+        self.give_tab_menu(&tab, pane, doc);
         self.inner.labels.borrow_mut().insert((pane, doc), label);
         tab.upcast()
     }
@@ -939,7 +962,27 @@ impl Window {
                 bar.remove_css_class("drift-tabbar-focused");
             }
         }
+        // A file looked at, once typed in, is open to stay.
+        if let Some(looked) = self.looked_at()
+            && self.inner.tabs.borrow().current() == Some(looked)
+            && self.dirty(looked)
+        {
+            self.keep_looked_at(looked);
+        }
+        let shows = self.bar_shows();
+        for bar in self.inner.bars.borrow().values() {
+            if let Some(strip) = bar.ancestor(gtk::ScrolledWindow::static_type()) {
+                strip.set_visible(shows);
+            }
+        }
+        let titles = self.tab_titles();
+        let looked = self.looked_at();
         for ((_, tab), label) in self.inner.labels.borrow().iter() {
+            if Some(*tab) == looked {
+                label.add_css_class("drift-tab-looked");
+            } else {
+                label.remove_css_class("drift-tab-looked");
+            }
             if let Some(source) = self.source_of(*tab) {
                 let name = self
                     .info(source)
@@ -951,10 +994,14 @@ impl Window {
             let Some(info) = self.info(*tab) else {
                 continue;
             };
-            let name = info
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("Untitled");
+            let name = titles.get(tab).map_or_else(
+                || {
+                    info.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Untitled")
+                },
+                String::as_str,
+            );
             let dirty = info.get("dirty").and_then(Value::as_bool).unwrap_or(false);
             label.set_text(&if dirty {
                 format!("{name} \u{2022}")
@@ -1248,10 +1295,7 @@ impl Window {
         add(
             "task.stop",
             Box::new(|this| {
-                let panel = this.inner.task_panel.clone();
-                if panel.running().is_some() {
-                    panel.stop();
-                } else {
+                if !this.inner.task_panel.stop_one() {
                     this.say_briefly("No task is running");
                 }
             }),
@@ -1403,6 +1447,7 @@ impl Window {
         add("file.remove_folder", Box::new(Self::remove_folder_chosen));
         add("file.close_folder", Box::new(Self::close_folder));
         self.add_tree_actions();
+        self.add_feature_actions();
         add(
             "find.undo_replace_in_files",
             Box::new(|this| {
@@ -1559,6 +1604,11 @@ impl Window {
             folders: Vec::new(),
             tree_open: Vec::new(),
             side_width: folder.is_some().then(|| f64::from(self.sidebar_width())),
+            panel_widths: {
+                let mut widths = self.inner.split.dragged();
+                widths.remove(Page::Files.name());
+                widths
+            },
             search: search.filter(|search| !search.pattern.is_empty()),
             jumps: Some(crate::navigate::jumps(self)).filter(|jumps| !jumps.places().is_empty()),
         };
@@ -1664,6 +1714,12 @@ impl Window {
                 adjustment.set_value(value);
             }
         });
+        // A feature's panel needs no folder, so these come back with or
+        // without one.
+        for (page, width) in &saved.panel_widths {
+            #[allow(clippy::cast_possible_truncation, reason = "kept within 120..600")]
+            self.inner.split.set_width_of(page, width.round() as i32);
+        }
         let folders = saved.all_folders();
         if !folders.is_empty() {
             self.bring_back_folders(&folders, icons);
@@ -1981,6 +2037,8 @@ impl Window {
     /// Moves `tab` from the pane `from` to `pane` of this window, its
     /// editor with it.
     fn move_here(&self, from: Pane, tab: Doc, pane: Pane, spot: Spot) {
+        // Moving it was choosing it: it stays.
+        self.keep_looked_at(tab);
         let to = {
             let mut tabs = self.inner.tabs.borrow_mut();
             match spot {
@@ -2014,6 +2072,7 @@ impl Window {
     /// Markdown preview takes its file along. The window closes if it has
     /// nothing left.
     fn hand_over(&self, pane: Pane, tab: Doc) -> Option<Carried> {
+        self.keep_looked_at(tab);
         let preview = markdown::is_preview_number(tab);
         let doc = self.document_of(tab);
         let first = *self.inner.first_views.borrow().get(&doc)?;
@@ -2431,6 +2490,8 @@ impl Window {
         sidebar.connect_open(move |path| this.open_file(path));
         let this = self.clone();
         sidebar.connect_reorder(move |from, to| this.move_folder(from, to));
+        let this = self.clone();
+        sidebar.connect_drop(move |paths, folder| this.tree_drop(&paths, &folder));
         self.inner.side.set(Page::Files, sidebar.widget());
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);
@@ -2600,6 +2661,10 @@ impl Window {
         let showing = self
             .editor()
             .is_some_and(|editor| self.path_of(editor.doc()).as_deref() == Some(path));
+        let had = self
+            .documents()
+            .iter()
+            .any(|(_, open)| open.as_deref() == Some(path));
         if !showing {
             self.open_file(path);
         }
@@ -2607,6 +2672,10 @@ impl Window {
         if self.path_of(editor.doc()).as_deref() != Some(path) {
             return;
         }
+        // Looked at with the arrows, a file not open has a tab that the
+        // next one looked at takes the place of.
+        self.looked(editor.doc(), had, focus);
+        let Some(editor) = self.editor() else { return };
         let (end_line, end_column) = hit.end();
         let _ = editor.command(
             "cursor.set",
@@ -2734,6 +2803,9 @@ impl Window {
 
     fn close_tab_now(&self, pane: Pane, doc: Doc) {
         let closed = self.inner.tabs.borrow_mut().close_tab(pane, doc);
+        if closed.left_window {
+            self.keep_looked_at(doc);
+        }
         if closed.left_window && markdown::is_preview_number(doc) {
             self.drop_preview(doc);
         } else if closed.left_window {

@@ -44,16 +44,19 @@ impl Window {
             .unwrap_or_default()
     }
 
-    /// How wide the side (the tree and the panels beside it) is, in
-    /// pixels: the width it shows at, whether it is showing now or not.
+    /// How wide the tree is down the side, in pixels: the width it
+    /// shows at, whether it is showing now or not. Each other page has a
+    /// width of its own (`side_split`).
     pub fn sidebar_width(&self) -> i32 {
-        self.inner.split.width()
+        self.inner.split.width_of(crate::side::Page::Files.name())
     }
 
-    /// Sets how wide the side is, in pixels (no narrower than it can be
-    /// laid out); it shows at that width from now on.
+    /// Sets how wide the tree is down the side, in pixels (no narrower
+    /// than it can be laid out); it shows at that width from now on.
     pub fn set_sidebar_width(&self, width: i32) {
-        self.inner.split.set_width(width);
+        self.inner
+            .split
+            .set_width_of(crate::side::Page::Files.name(), width);
     }
 
     /// What is open in the tree: for each of [`Window::folders`], in the

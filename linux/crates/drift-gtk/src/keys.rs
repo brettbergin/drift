@@ -29,6 +29,12 @@ pub fn detailed_action(command: &str) -> String {
     format!("{group}.{}", commands::action_name(command))
 }
 
+/// The detailed action of a feature's command `id`, as the Features menu
+/// has it: `app.feature-run::todo.add`.
+pub fn feature_action(id: &str) -> String {
+    format!("{}::{id}", crate::menus::FEATURE_RUN)
+}
+
 thread_local! {
     static SHARED: RefCell<Option<Rc<Keys>>> = const { RefCell::new(None) };
 }
@@ -116,7 +122,32 @@ impl Keys {
             let accelerators: Vec<&str> = accelerator.as_deref().into_iter().collect();
             app.set_accels_for_action(&detailed_action(&command.id), &accelerators);
         }
+        // A feature's command has the key the file gives its id, on the
+        // Features menu's item for it, whether or not its feature is there
+        // yet; one the file no longer gives loses it.
+        let had: Vec<String> = self
+            .keymap
+            .borrow()
+            .bindings()
+            .map(|(id, _)| id.to_owned())
+            .filter(|id| !self.is_drift_s(id))
+            .collect();
+        for id in had {
+            if keymap.key(&id).is_none() {
+                app.set_accels_for_action(&feature_action(&id), &[]);
+            }
+        }
+        for (id, chord) in keymap.bindings() {
+            if !self.is_drift_s(id) {
+                app.set_accels_for_action(&feature_action(id), &[&chord.accelerator()]);
+            }
+        }
         self.keymap.replace(keymap);
+    }
+
+    /// Whether `id` is one of drift's own commands, not a feature's.
+    fn is_drift_s(&self, id: &str) -> bool {
+        self.catalog.iter().any(|command| command.id == id)
     }
 
     /// Every command, in the order of docs/keys.md.

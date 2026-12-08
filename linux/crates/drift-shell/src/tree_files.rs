@@ -1,5 +1,6 @@
 //! What a folder's tree does to the folder's files: a new file, a new
-//! folder, a new name, a copy beside itself, and the Trash. A port of
+//! folder, a new name, a move, a copy beside itself, a copy in from
+//! elsewhere, and the Trash. A port of
 //! the Mac's `TreeFiles` (Sources/DriftCore/TreeFiles.swift).
 //!
 //! Paths are from the folder's root, with `/` between folders, as the
@@ -27,6 +28,8 @@ pub enum Problem {
     Exists(String),
     /// It is, or would be, outside the folder.
     Outside,
+    /// The folder at this path was to go into itself.
+    IntoItself(String),
     /// There is nothing at this path, or what is there is not a folder
     /// to put something in.
     Missing(String),
@@ -48,6 +51,9 @@ impl Problem {
                 name_of(path)
             ),
             Self::Outside => "That is outside the folder this window is on.".to_owned(),
+            Self::IntoItself(path) => {
+                format!("\"{}\" cannot be moved into itself.", name_of(path))
+            }
             Self::Missing(path) => format!("\"{}\" is not there any more.", name_of(path)),
             Self::Failed(said) => said.clone(),
         }
@@ -231,6 +237,54 @@ pub fn trash_question(name: &str, folder: bool, unsaved: usize, count: usize) ->
 
 /// Moves what is at a whole path to the Trash.
 pub type Trash = Box<dyn Fn(&Path) -> Result<(), String>>;
+
+/// What is done with something dropped on the tree: what is the folder's
+/// own (by its path from the root) is moved; what comes from anywhere
+/// else (by its whole path) is copied in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// Moved, from this path in the folder.
+    Move(String),
+    /// Copied in, from this whole path.
+    Copy(PathBuf),
+}
+
+/// What each of `paths`, whole paths dropped on the tree of the folder at
+/// `root`, is to have done to it.
+#[must_use]
+pub fn dropped(paths: &[PathBuf], root: &Path) -> Vec<Dropped> {
+    paths
+        .iter()
+        .map(|whole| match whole.strip_prefix(root) {
+            Ok(relative) if !relative.as_os_str().is_empty() => {
+                Dropped::Move(relative.to_string_lossy().into_owned())
+            }
+            _ => Dropped::Copy(whole.clone()),
+        })
+        .collect()
+}
+
+/// What is asked before what was dropped replaces what is in its way:
+/// the question and what it goes on to say. One name is asked about by
+/// itself, several together.
+#[must_use]
+pub fn replace_question(names: &[String]) -> (String, String) {
+    const TRASH: &str = "What is there now goes to the Trash, from where it can be put back.";
+    if let [name] = names {
+        return (
+            format!("There is already something named \"{name}\" there. Replace it?"),
+            TRASH.to_owned(),
+        );
+    }
+    let listed: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    (
+        format!(
+            "There are already {} things with these names there. Replace them?",
+            names.len()
+        ),
+        format!("{}. {TRASH}", listed.join(", ")),
+    )
+}
 
 /// The files of one folder, to do things to.
 pub struct TreeFiles {
@@ -425,6 +479,72 @@ impl TreeFiles {
             from: path.to_owned(),
             to,
         }))
+    }
+
+    /// Moves what is at `path` into `folder`, under the name it has.
+    /// `None` if that is where it is. If something of that name is there,
+    /// that is [`Problem::Exists`], and with `replacing` it goes to the
+    /// Trash first.
+    ///
+    /// # Errors
+    /// Why nothing was moved.
+    pub fn move_into(
+        &self,
+        path: &str,
+        folder: &str,
+        replacing: bool,
+    ) -> Result<Option<Change>, Problem> {
+        self.check_there(path)?;
+        Self::check_written(folder, true)?;
+        if self.kind(path).1 && is_inside(folder, path) {
+            return Err(Problem::IntoItself(path.to_owned()));
+        }
+        self.check_folder(folder)?;
+        let to = path_in(folder, name_of(path));
+        if to == path {
+            return Ok(None);
+        }
+        if !self.same_file(path, &to) {
+            self.clear(&to, replacing)?;
+        }
+        fs::rename(self.whole(path), self.whole(&to))?;
+        Ok(Some(Change {
+            from: path.to_owned(),
+            to,
+        }))
+    }
+
+    /// Copies the file or folder at `source`, a whole path that may be
+    /// anywhere, into `folder` under the name it has, and answers with
+    /// where the copy is. What it was copied from stays. Something of that
+    /// name there already is [`Problem::Exists`], and with `replacing`
+    /// goes to the Trash first.
+    ///
+    /// # Errors
+    /// Why nothing was copied.
+    pub fn copy_in(&self, source: &Path, folder: &str, replacing: bool) -> Result<String, Problem> {
+        if fs::symlink_metadata(source).is_err() {
+            return Err(Problem::Missing(source.to_string_lossy().into_owned()));
+        }
+        let name = source
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(problem) = name_problem(&name) {
+            return Err(problem);
+        }
+        self.check_folder(folder)?;
+        let path = path_in(folder, &name);
+        // A folder copied into itself would never end.
+        if let (Ok(from), Ok(into)) = (source.canonicalize(), self.whole(folder).canonicalize())
+            && source.is_dir()
+            && into.starts_with(&from)
+        {
+            return Err(Problem::IntoItself(path));
+        }
+        self.clear(&path, replacing)?;
+        copy_item(source, &self.whole(&path))?;
+        Ok(path)
     }
 
     /// Whether the two paths are one file.
@@ -715,5 +835,136 @@ mod tests {
             Problem::Outside.message(),
             "That is outside the folder this window is on."
         );
+    }
+
+    #[test]
+    fn a_move_goes_into_a_folder() {
+        let scratch = Scratch::new("move-into");
+        let (files, _) = files(&scratch.0);
+        fs::create_dir_all(scratch.0.join("src/deep")).unwrap();
+        fs::write(scratch.0.join("a.txt"), "a").unwrap();
+        let change = files.move_into("a.txt", "src", false).unwrap().unwrap();
+        assert_eq!(change.from, "a.txt");
+        assert_eq!(change.to, "src/a.txt");
+        assert!(scratch.0.join("src/a.txt").exists());
+        // Where it is already: nothing.
+        assert_eq!(files.move_into("src/a.txt", "src", false).unwrap(), None);
+        // To the root.
+        let back = files.move_into("src/a.txt", "", false).unwrap().unwrap();
+        assert_eq!(back.to, "a.txt");
+    }
+
+    #[test]
+    fn a_folder_does_not_go_into_itself() {
+        let scratch = Scratch::new("move-itself");
+        let (files, _) = files(&scratch.0);
+        fs::create_dir_all(scratch.0.join("src/deep")).unwrap();
+        assert_eq!(
+            files.move_into("src", "src/deep", false),
+            Err(Problem::IntoItself("src".to_owned()))
+        );
+        assert_eq!(
+            Problem::IntoItself("src".to_owned()).message(),
+            "\"src\" cannot be moved into itself."
+        );
+        assert_eq!(files.move_into("src", "../x", false), Err(Problem::Outside));
+    }
+
+    #[test]
+    fn a_move_asks_before_it_replaces() {
+        let scratch = Scratch::new("move-replace");
+        let (files, trashed) = files(&scratch.0);
+        fs::create_dir_all(scratch.0.join("src")).unwrap();
+        fs::write(scratch.0.join("a.txt"), "new").unwrap();
+        fs::write(scratch.0.join("src/a.txt"), "old").unwrap();
+        assert_eq!(
+            files.move_into("a.txt", "src", false),
+            Err(Problem::Exists("src/a.txt".to_owned()))
+        );
+        files.move_into("a.txt", "src", true).unwrap();
+        assert_eq!(
+            fs::read_to_string(scratch.0.join("src/a.txt")).unwrap(),
+            "new"
+        );
+        assert_eq!(trashed.borrow().as_slice(), [scratch.0.join("src/a.txt")]);
+    }
+
+    #[test]
+    fn a_copy_in_leaves_the_source() {
+        let scratch = Scratch::new("copy-in");
+        let outside = Scratch::new("copy-in-outside");
+        let (files, trashed) = files(&scratch.0);
+        fs::create_dir_all(scratch.0.join("src")).unwrap();
+        fs::create_dir_all(outside.0.join("pics")).unwrap();
+        fs::write(outside.0.join("pics/a.png"), "png").unwrap();
+        fs::write(outside.0.join("note.txt"), "note").unwrap();
+        assert_eq!(
+            files.copy_in(&outside.0.join("note.txt"), "src", false),
+            Ok("src/note.txt".to_owned())
+        );
+        assert_eq!(
+            files.copy_in(&outside.0.join("pics"), "", false),
+            Ok("pics".to_owned())
+        );
+        assert!(scratch.0.join("pics/a.png").exists());
+        assert!(outside.0.join("note.txt").exists());
+        assert_eq!(
+            files.copy_in(&outside.0.join("note.txt"), "src", false),
+            Err(Problem::Exists("src/note.txt".to_owned()))
+        );
+        files
+            .copy_in(&outside.0.join("note.txt"), "src", true)
+            .unwrap();
+        assert_eq!(trashed.borrow().len(), 1);
+        assert!(matches!(
+            files.copy_in(&outside.0.join("gone"), "src", false),
+            Err(Problem::Missing(_))
+        ));
+        // The folder itself, into one of its own.
+        assert!(matches!(
+            files.copy_in(&scratch.0, "src", false),
+            Err(Problem::IntoItself(_))
+        ));
+    }
+
+    #[test]
+    fn what_is_the_folder_s_own_is_moved() {
+        let root = Path::new("/p/proj");
+        assert_eq!(
+            dropped(
+                &[
+                    PathBuf::from("/p/proj/src/a.rs"),
+                    PathBuf::from("/elsewhere/b.rs"),
+                    PathBuf::from("/p/projx/c.rs"),
+                    PathBuf::from("/p/proj"),
+                ],
+                root
+            ),
+            vec![
+                Dropped::Move("src/a.rs".to_owned()),
+                Dropped::Copy(PathBuf::from("/elsewhere/b.rs")),
+                Dropped::Copy(PathBuf::from("/p/projx/c.rs")),
+                Dropped::Copy(PathBuf::from("/p/proj")),
+            ]
+        );
+    }
+
+    #[test]
+    fn replacing_is_asked_once() {
+        let (one, said) = replace_question(&["a.txt".to_owned()]);
+        assert_eq!(
+            one,
+            "There is already something named \"a.txt\" there. Replace it?"
+        );
+        assert_eq!(
+            said,
+            "What is there now goes to the Trash, from where it can be put back."
+        );
+        let (many, said) = replace_question(&["a".to_owned(), "b".to_owned()]);
+        assert_eq!(
+            many,
+            "There are already 2 things with these names there. Replace them?"
+        );
+        assert!(said.starts_with("\"a\", \"b\". What is there now"));
     }
 }

@@ -151,6 +151,97 @@ pub fn stop_question(command: &str) -> (String, String) {
     )
 }
 
+/// What is asked before several tasks still running are stopped, as when
+/// the task panel is put away: `stop_question` for one.
+#[must_use]
+pub fn stop_all_question(commands: &[String]) -> (String, String) {
+    if let [command] = commands {
+        return stop_question(command);
+    }
+    (
+        "Stop the tasks?".to_owned(),
+        format!(
+            "{} tasks are still running. They are stopped if you go on.",
+            commands.len()
+        ),
+    )
+}
+
+/// What a task's run is called, which tells it from the window's other
+/// runs: its command, and in a window of several folders the folder's
+/// name as well (`make test - web`), as the Mac names a task's tab.
+#[must_use]
+pub fn run_label(command: &str, folder: Option<&str>) -> String {
+    match folder {
+        Some(folder) => format!("{command} - {folder}"),
+        None => command.to_owned(),
+    }
+}
+
+/// A window's task runs, each by its label, in the order they were first
+/// run, and the one shown: several tasks run at once, each with its own
+/// output, as each has its own tab on the Mac. A task run again starts
+/// over in the run it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Runs {
+    labels: Vec<String>,
+    shown: Option<usize>,
+}
+
+impl Runs {
+    /// Every run's label, in order.
+    #[must_use]
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    /// The label of the run shown, if any.
+    #[must_use]
+    pub fn shown(&self) -> Option<&str> {
+        self.shown
+            .and_then(|at| self.labels.get(at))
+            .map(String::as_str)
+    }
+
+    /// Where the task `label` runs now, shown: the run it has, or a new
+    /// one at the end. Whether that run is new.
+    pub fn place(&mut self, label: &str) -> bool {
+        if let Some(at) = self.labels.iter().position(|had| had == label) {
+            self.shown = Some(at);
+            return false;
+        }
+        self.labels.push(label.to_owned());
+        self.shown = Some(self.labels.len() - 1);
+        true
+    }
+
+    /// Shows the run `label`. False if there is none.
+    pub fn show(&mut self, label: &str) -> bool {
+        match self.labels.iter().position(|had| had == label) {
+            Some(at) => {
+                self.shown = Some(at);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Lets go of the run `label`. The one shown, if that was it, is the
+    /// one after it, or else the one before.
+    pub fn close(&mut self, label: &str) {
+        let Some(at) = self.labels.iter().position(|had| had == label) else {
+            return;
+        };
+        self.labels.remove(at);
+        self.shown = match self.shown {
+            _ if self.labels.is_empty() => None,
+            Some(shown) if shown == at => Some(at.min(self.labels.len() - 1)),
+            Some(shown) if shown > at => Some(shown - 1),
+            other => other,
+        };
+    }
+}
+
 /// Puts the pieces a pipe delivers back together as text, without
 /// breaking a character that arrived in two pieces.
 #[derive(Debug, Default)]
@@ -806,5 +897,60 @@ mod tests {
         assert_eq!(found[1].end, 32);
         assert!(links("at 12:30 it ran; see http://x.org:80/").is_empty());
         assert!(links("Makefile:0: nothing").is_empty());
+    }
+
+    #[test]
+    fn runs_are_kept_by_label() {
+        let mut runs = Runs::default();
+        assert_eq!(runs.shown(), None);
+        assert!(runs.place("make"));
+        assert!(runs.place("make test"));
+        assert_eq!(runs.shown(), Some("make test"));
+        // Run again: the run it has, shown.
+        assert!(!runs.place("make"));
+        assert_eq!(runs.shown(), Some("make"));
+        assert_eq!(runs.labels(), ["make", "make test"]);
+        assert!(runs.show("make test"));
+        assert!(!runs.show("gone"));
+    }
+
+    #[test]
+    fn closing_shows_a_neighbor() {
+        let mut runs = Runs::default();
+        for label in ["a", "b", "c"] {
+            runs.place(label);
+        }
+        runs.show("b");
+        runs.close("b");
+        assert_eq!(runs.shown(), Some("c"));
+        runs.close("c");
+        assert_eq!(runs.shown(), Some("a"));
+        runs.place("d");
+        runs.show("d");
+        runs.close("a");
+        assert_eq!(runs.shown(), Some("d"));
+        runs.close("d");
+        assert_eq!(runs.shown(), None);
+        assert!(runs.labels().is_empty());
+    }
+
+    #[test]
+    fn a_run_is_named_for_its_folder_among_several() {
+        assert_eq!(run_label("make", None), "make");
+        assert_eq!(run_label("make", Some("web")), "make - web");
+    }
+
+    #[test]
+    fn stopping_several_is_asked_once() {
+        assert_eq!(
+            stop_all_question(&["make".to_owned()]),
+            stop_question("make")
+        );
+        let (heading, body) = stop_all_question(&["a".to_owned(), "b".to_owned()]);
+        assert_eq!(heading, "Stop the tasks?");
+        assert_eq!(
+            body,
+            "2 tasks are still running. They are stopped if you go on."
+        );
     }
 }

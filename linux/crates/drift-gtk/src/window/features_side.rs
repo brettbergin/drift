@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use adw::prelude::*;
+use gtk::{gio, glib};
 use serde_json::Value;
 
 use super::{Doc, Window};
@@ -125,6 +126,12 @@ impl Window {
     /// What features added changed: the status items, and the panel down
     /// the side, which goes if its feature has.
     pub fn features_changed(&self) {
+        let now = crate::menus::features_signature();
+        if *self.inner.features_menu.borrow() != now {
+            self.inner.features_menu.replace(now);
+            let (areas, _) = crate::menus::main_menus(&self.window);
+            self.inner.menu_bar.set_menu_model(Some(&areas));
+        }
         let features = crate::control::features();
         let items: Vec<String> = features
             .statuses()
@@ -148,6 +155,21 @@ impl Window {
                 }
             }
         }
+    }
+
+    /// The Features menu's Show <panel>: `win.feature-panel` with the
+    /// panel's id.
+    pub(super) fn add_feature_actions(&self) {
+        let action = gio::SimpleAction::new("feature-panel", Some(glib::VariantTy::STRING));
+        let weak = self.downgrade();
+        action.connect_activate(move |_, id| {
+            if let (Some(window), Some(id)) =
+                (weak.upgrade(), id.and_then(glib::Variant::get::<String>))
+            {
+                window.show_feature_panel(&id, true);
+            }
+        });
+        self.window.add_action(&action);
     }
 
     /// Puts the feature's panel `id` down the side, in place of the tree;

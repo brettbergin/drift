@@ -457,6 +457,14 @@ fn add_actions(app: &Rc<App>) {
         }
     });
     app.app.add_action(&open_folder_here);
+    // A feature's command, by its id: the Features menu's items.
+    let feature_run = gio::SimpleAction::new("feature-run", Some(glib::VariantTy::STRING));
+    feature_run.connect_activate(|_, id| {
+        if let Some(id) = id.and_then(glib::Variant::get::<String>) {
+            crate::control::invoke(&id);
+        }
+    });
+    app.app.add_action(&feature_run);
     // Every command's key, from keys.toml and the defaults.
     keys::Keys::install(&app.app);
 }

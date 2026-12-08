@@ -48,6 +48,8 @@ const SETTLE: Duration = Duration::from_millis(300);
 type Opener = Box<dyn Fn(&Path, u64, u64)>;
 /// Shows the panel, or puts it away.
 type Shower = Box<dyn Fn(bool)>;
+/// A run of the panel, by its label, and its tab at the panel's head.
+type Kept = (String, TaskRun, gtk::Box);
 /// A folder's tasks, and whether more may come.
 type Profiled = (Vec<Task>, bool);
 
@@ -93,17 +95,18 @@ impl Running {
     }
 }
 
-/// A window's task panel. Cheap to clone.
+/// One task's run in the panel: its output, the field that types to it,
+/// and the command while it runs. Cheap to clone.
 #[derive(Clone)]
-pub(crate) struct TaskPanel {
+struct TaskRun {
     inner: Rc<Inner>,
 }
 
 struct Inner {
-    widget: gtk::Box,
-    title: gtk::Label,
+    /// What the panel shows of it: the output and the field.
+    page: gtk::Box,
+    /// How it stands (`running`, `finished`, `exit 2`, `stopped`).
     state: gtk::Label,
-    stop: gtk::Button,
     view: gtk::TextView,
     scroller: gtk::ScrolledWindow,
     field: gtk::Entry,
@@ -120,36 +123,17 @@ struct Inner {
     links: RefCell<HashMap<i32, Vec<Link>>>,
     /// The tags made for each style, by how they are named.
     tags: RefCell<HashMap<String, gtk::TextTag>>,
-    /// Called to open a place a link names.
-    open: RefCell<Option<Opener>>,
-    /// Called when the panel wants to be shown or put away.
-    shown: RefCell<Option<Shower>>,
+    /// Called to open a place a link names: the panel's.
+    open: Rc<RefCell<Option<Opener>>>,
+    /// Called when it starts or ends, for the panel to show it.
+    changed: RefCell<Option<Box<dyn Fn()>>>,
 }
 
-impl TaskPanel {
-    /// An empty panel.
-    pub(crate) fn new() -> Self {
-        let title = gtk::Label::new(None);
-        title.set_xalign(0.0);
-        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        title.add_css_class("drift-task-title");
+impl TaskRun {
+    /// A run with nothing in it yet; `open` opens a place a link names.
+    fn new(open: Rc<RefCell<Option<Opener>>>) -> Self {
         let state = gtk::Label::new(None);
-        state.set_xalign(0.0);
-        state.set_hexpand(true);
         state.add_css_class("drift-task-state");
-        let stop = gtk::Button::from_icon_name("media-playback-stop-symbolic");
-        stop.add_css_class("flat");
-        stop.set_tooltip_text(Some("Stop Task"));
-        stop.set_action_name(Some("win.task.stop"));
-        let close = gtk::Button::from_icon_name("window-close-symbolic");
-        close.add_css_class("flat");
-        close.set_tooltip_text(Some("Put the Task Away"));
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        head.add_css_class("drift-task-head");
-        head.append(&title);
-        head.append(&state);
-        head.append(&stop);
-        head.append(&close);
         let view = gtk::TextView::new();
         view.set_editable(false);
         view.set_cursor_visible(false);
@@ -167,17 +151,13 @@ impl TaskPanel {
             "Type to the task: Return sends the line, Ctrl+C interrupts, Ctrl+D ends its input",
         ));
         field.add_css_class("drift-task-field");
-        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        widget.add_css_class("drift-task");
-        widget.append(&head);
-        widget.append(&scroller);
-        widget.append(&field);
-        let panel = Self {
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        page.append(&scroller);
+        page.append(&field);
+        let task = Self {
             inner: Rc::new(Inner {
-                widget,
-                title,
+                page,
                 state,
-                stop,
                 view,
                 scroller,
                 field,
@@ -189,19 +169,20 @@ impl TaskPanel {
                 scanned: Cell::new(0),
                 links: RefCell::default(),
                 tags: RefCell::default(),
-                open: RefCell::default(),
-                shown: RefCell::default(),
+                open,
+                changed: RefCell::default(),
             }),
         };
-        let this = panel.downgrade();
-        close.connect_clicked(move |_| {
-            if let Some(panel) = this() {
-                panel.put_away();
-            }
-        });
-        panel.take_typing();
-        panel.take_clicks();
-        panel
+        task.take_typing();
+        task.take_clicks();
+        task
+    }
+
+    /// Tells the panel it started or ended.
+    fn changed(&self) {
+        if let Some(changed) = self.inner.changed.borrow().as_ref() {
+            changed();
+        }
     }
 
     fn downgrade(&self) -> impl Fn() -> Option<Self> + Clone + 'static {
@@ -209,30 +190,8 @@ impl TaskPanel {
         move || weak.upgrade().map(|inner| Self { inner })
     }
 
-    /// What the window shows.
-    pub(crate) fn widget(&self) -> &gtk::Box {
-        &self.inner.widget
-    }
-
-    /// Has a link open its place through `open`, and the panel shown or put
-    /// away through `shown`.
-    pub(crate) fn connect(
-        &self,
-        open: impl Fn(&Path, u64, u64) + 'static,
-        shown: impl Fn(bool) + 'static,
-    ) {
-        self.inner.open.replace(Some(Box::new(open)));
-        self.inner.shown.replace(Some(Box::new(shown)));
-    }
-
-    fn show(&self, shows: bool) {
-        if let Some(shown) = self.inner.shown.borrow().as_ref() {
-            shown(shows);
-        }
-    }
-
     /// The command of the task running, if one is.
-    pub(crate) fn running(&self) -> Option<String> {
+    fn running(&self) -> Option<String> {
         self.inner
             .running
             .borrow()
@@ -241,34 +200,20 @@ impl TaskPanel {
     }
 
     /// Whether a task is running in the window's folder at `root`.
-    pub(crate) fn runs_in(&self, root: &Path) -> bool {
+    fn runs_in(&self, root: &Path) -> bool {
         self.running().is_some() && tasks::runs_in(&self.inner.folder.borrow(), root)
     }
 
     /// Ends the task running, if one is.
-    pub(crate) fn stop(&self) {
+    fn stop(&self) {
         if let Some(running) = self.inner.running.borrow().as_ref() {
             running.stop();
         }
     }
 
-    /// Puts the panel away, asking first if a task is running there; the
-    /// task is stopped then.
-    fn put_away(&self) {
-        let Some(command) = self.running() else {
-            self.show(false);
-            return;
-        };
-        let this = self.clone();
-        ask_to_stop(&self.inner.widget, &command, move || {
-            this.stop();
-            this.show(false);
-        });
-    }
-
-    /// Runs `command` in `folder`, what it prints in the panel in place of
-    /// what was there. A task still running there is stopped.
-    pub(crate) fn run(&self, command: &str, folder: &Path) {
+    /// Runs `command` in `folder`, what it prints in place of what was
+    /// there. A task still running here is stopped.
+    fn run(&self, command: &str, folder: &Path) {
         let inner = &self.inner;
         if let Some(old) = inner.running.take() {
             old.stop();
@@ -287,10 +232,7 @@ impl TaskPanel {
         inner.reader.replace(TerminalText::new());
         inner.joiner.replace(Joiner::default());
         inner.folder.replace(folder.to_path_buf());
-        inner.title.set_text(command);
         inner.state.set_text("running");
-        inner.stop.set_sensitive(true);
-        self.show(true);
         let heading = format!("$ {command}\n");
         self.write_plain(&heading, Some("drift-task-heading"));
         inner.reader.borrow_mut().skip(&heading);
@@ -322,7 +264,7 @@ impl TaskPanel {
             Err(error) => {
                 self.write_plain(&format!("drift could not run this: {error}\n"), None);
                 inner.state.set_text("");
-                inner.stop.set_sensitive(false);
+                self.changed();
                 return;
             }
         };
@@ -342,6 +284,7 @@ impl TaskPanel {
             closing: Cell::new(false),
         });
         inner.running.replace(Some(Rc::clone(&running)));
+        self.changed();
 
         // Read until the pipe closes, which is when the command and
         // everything it started have let go of it.
@@ -428,7 +371,7 @@ impl TaskPanel {
         self.write_plain(&format!("{ending}\n"), Some("drift-task-heading"));
         inner.running.replace(None);
         inner.state.set_text(ending.trim_matches(['[', ']']));
-        inner.stop.set_sensitive(false);
+        self.changed();
     }
 
     /// Adds what the task printed to the end, in its styles, and keeps the
@@ -780,6 +723,342 @@ impl TaskPanel {
     }
 }
 
+/// A window's task panel: several tasks at once, each run with its own
+/// output and its own tab at the panel's head (the Mac gives each its own
+/// tab among the documents), one shown at a time. Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct TaskPanel {
+    inner: Rc<PanelInner>,
+}
+
+struct PanelInner {
+    widget: gtk::Box,
+    /// The runs' tabs.
+    tabs: gtk::Box,
+    stack: gtk::Stack,
+    stop: gtk::Button,
+    /// Which runs there are, in order, and which is shown.
+    order: RefCell<tasks::Runs>,
+    runs: RefCell<Vec<Kept>>,
+    open: Rc<RefCell<Option<Opener>>>,
+    shown: RefCell<Option<Shower>>,
+}
+
+impl TaskPanel {
+    /// An empty panel.
+    pub(crate) fn new() -> Self {
+        let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let strip = gtk::ScrolledWindow::new();
+        strip.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
+        strip.set_hexpand(true);
+        strip.set_child(Some(&tabs));
+        let stop = gtk::Button::from_icon_name("media-playback-stop-symbolic");
+        stop.add_css_class("flat");
+        stop.set_tooltip_text(Some("Stop Task"));
+        stop.set_action_name(Some("win.task.stop"));
+        let close = gtk::Button::from_icon_name("window-close-symbolic");
+        close.add_css_class("flat");
+        close.set_tooltip_text(Some("Put the Tasks Away"));
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        head.add_css_class("drift-task-head");
+        head.append(&strip);
+        head.append(&stop);
+        head.append(&close);
+        let stack = gtk::Stack::new();
+        stack.set_vexpand(true);
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        widget.add_css_class("drift-task");
+        widget.append(&head);
+        widget.append(&stack);
+        let panel = Self {
+            inner: Rc::new(PanelInner {
+                widget,
+                tabs,
+                stack,
+                stop,
+                order: RefCell::default(),
+                runs: RefCell::default(),
+                open: Rc::default(),
+                shown: RefCell::default(),
+            }),
+        };
+        let this = panel.downgrade();
+        close.connect_clicked(move |_| {
+            if let Some(panel) = this() {
+                panel.put_away();
+            }
+        });
+        panel
+    }
+
+    fn downgrade(&self) -> impl Fn() -> Option<Self> + Clone + 'static {
+        let weak = Rc::downgrade(&self.inner);
+        move || weak.upgrade().map(|inner| Self { inner })
+    }
+
+    /// What the window shows.
+    pub(crate) fn widget(&self) -> &gtk::Box {
+        &self.inner.widget
+    }
+
+    /// Has a link open its place through `open`, and the panel shown or put
+    /// away through `shown`.
+    pub(crate) fn connect(
+        &self,
+        open: impl Fn(&Path, u64, u64) + 'static,
+        shown: impl Fn(bool) + 'static,
+    ) {
+        self.inner.open.replace(Some(Box::new(open)));
+        self.inner.shown.replace(Some(Box::new(shown)));
+    }
+
+    fn show(&self, shows: bool) {
+        if let Some(shown) = self.inner.shown.borrow().as_ref() {
+            shown(shows);
+        }
+    }
+
+    /// Every run, in order.
+    fn runs(&self) -> Vec<TaskRun> {
+        self.inner
+            .runs
+            .borrow()
+            .iter()
+            .map(|(_, run, _)| run.clone())
+            .collect()
+    }
+
+    /// The run shown, if any.
+    fn shown_run(&self) -> Option<TaskRun> {
+        let label = self.inner.order.borrow().shown()?.to_owned();
+        run_of(&self.inner.runs, &label)
+    }
+
+    /// The commands of the tasks running, the one shown first.
+    fn running_commands(&self) -> Vec<String> {
+        let shown = self.shown_run().and_then(|run| run.running());
+        let mut commands: Vec<String> = shown.into_iter().collect();
+        for run in self.runs() {
+            if let Some(command) = run.running()
+                && !commands.contains(&command)
+            {
+                commands.push(command);
+            }
+        }
+        commands
+    }
+
+    /// The command of a task running, the one shown if it runs, if one is.
+    pub(crate) fn running(&self) -> Option<String> {
+        self.running_commands().into_iter().next()
+    }
+
+    /// Whether a task is running in the window's folder at `root`.
+    pub(crate) fn runs_in(&self, root: &Path) -> bool {
+        self.runs().iter().any(|run| run.runs_in(root))
+    }
+
+    /// Ends every task running.
+    pub(crate) fn stop(&self) {
+        for run in self.runs() {
+            run.stop();
+        }
+    }
+
+    /// Stop Task: ends the task shown, or if that one is not running, the
+    /// one that is. False if none is.
+    pub(crate) fn stop_one(&self) -> bool {
+        let run = self
+            .shown_run()
+            .filter(|run| run.running().is_some())
+            .or_else(|| self.runs().into_iter().find(|run| run.running().is_some()));
+        match run {
+            Some(run) => {
+                run.stop();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Puts the panel away, asking first if tasks are running there; they
+    /// are stopped then, and their runs let go of.
+    fn put_away(&self) {
+        let running = self.running_commands();
+        let this = self.clone();
+        let away = move || {
+            this.stop();
+            let labels = this.inner.order.borrow().labels().to_vec();
+            for label in labels {
+                this.forget(&label);
+            }
+            this.show(false);
+        };
+        if running.is_empty() {
+            away();
+            return;
+        }
+        let (heading, body) = tasks::stop_all_question(&running);
+        ask(&self.inner.widget, &heading, &body, away);
+    }
+
+    /// Runs `command` in `folder` as the run `label`, shown: in the run it
+    /// has if it was run before (starting over, as on the Mac), else in a
+    /// new one beside the others, which go on running.
+    pub(crate) fn run(&self, label: &str, command: &str, folder: &Path) {
+        let made = self.inner.order.borrow_mut().place(label);
+        if made {
+            let run = TaskRun::new(Rc::clone(&self.inner.open));
+            let tab = self.tab(label, &run);
+            self.inner.stack.add_named(&run.inner.page, Some(label));
+            self.inner.tabs.append(&tab);
+            let this = self.downgrade();
+            run.inner.changed.replace(Some(Box::new(move || {
+                if let Some(panel) = this() {
+                    panel.draw_head();
+                }
+            })));
+            self.inner
+                .runs
+                .borrow_mut()
+                .push((label.to_owned(), run, tab));
+        }
+        self.show_run(label);
+        self.show(true);
+        if let Some(run) = self.shown_run() {
+            run.run(command, folder);
+        }
+    }
+
+    /// The tab of the run `label` at the panel's head: its label and how
+    /// it stands, a click showing it, and its own X.
+    fn tab(&self, label: &str, run: &TaskRun) -> gtk::Box {
+        let name = gtk::Label::new(Some(label));
+        name.add_css_class("drift-task-title");
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        name.set_max_width_chars(40);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        line.append(&name);
+        line.append(&run.inner.state);
+        let pick = gtk::Button::new();
+        pick.set_child(Some(&line));
+        pick.add_css_class("flat");
+        let this = self.downgrade();
+        let picked = label.to_owned();
+        pick.connect_clicked(move |_| {
+            if let Some(panel) = this() {
+                panel.show_run(&picked);
+            }
+        });
+        let close = gtk::Button::from_icon_name("window-close-symbolic");
+        close.add_css_class("flat");
+        close.add_css_class("circular");
+        close.add_css_class("drift-task-close");
+        close.set_tooltip_text(Some("Close Task"));
+        let this = self.downgrade();
+        let closing = label.to_owned();
+        close.connect_clicked(move |_| {
+            if let Some(panel) = this() {
+                panel.close_run(&closing);
+            }
+        });
+        let tab = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        tab.add_css_class("drift-task-tab");
+        tab.append(&pick);
+        tab.append(&close);
+        tab
+    }
+
+    /// Shows the run `label`.
+    fn show_run(&self, label: &str) {
+        if self.inner.order.borrow_mut().show(label) {
+            self.inner.stack.set_visible_child_name(label);
+        }
+        self.draw_head();
+    }
+
+    /// Closes the run `label`, asking first if its task is running; the
+    /// panel goes with the last run.
+    fn close_run(&self, label: &str) {
+        let Some(run) = run_of(&self.inner.runs, label) else {
+            return;
+        };
+        let running = run.running();
+        let this = self.clone();
+        let closing = label.to_owned();
+        let close = move || {
+            run.stop();
+            this.forget(&closing);
+            if this.inner.order.borrow().labels().is_empty() {
+                this.show(false);
+            }
+        };
+        match running {
+            Some(command) => ask_to_stop(&self.inner.widget, &command, close),
+            None => close(),
+        }
+    }
+
+    /// Lets go of the run `label`: its page and its tab.
+    fn forget(&self, label: &str) {
+        let kept = {
+            let mut runs = self.inner.runs.borrow_mut();
+            let at = runs.iter().position(|(had, _, _)| had == label);
+            at.map(|at| runs.remove(at))
+        };
+        let Some((_, run, tab)) = kept else { return };
+        self.inner.stack.remove(&run.inner.page);
+        self.inner.tabs.remove(&tab);
+        self.inner.order.borrow_mut().close(label);
+        let shown = self.inner.order.borrow().shown().map(str::to_owned);
+        if let Some(shown) = shown {
+            self.show_run(&shown);
+        }
+        self.draw_head();
+    }
+
+    /// The head as the runs stand: the shown run's tab picked out, Stop
+    /// on while a task runs.
+    fn draw_head(&self) {
+        let shown = self.inner.order.borrow().shown().map(str::to_owned);
+        for (label, _, tab) in self.inner.runs.borrow().iter() {
+            if Some(label) == shown.as_ref() {
+                tab.add_css_class("drift-task-tab-shown");
+            } else {
+                tab.remove_css_class("drift-task-tab-shown");
+            }
+        }
+        self.inner
+            .stop
+            .set_sensitive(self.runs().iter().any(|run| run.running().is_some()));
+    }
+}
+
+/// The run `label` among `runs`.
+fn run_of(runs: &RefCell<Vec<Kept>>, label: &str) -> Option<TaskRun> {
+    runs.borrow()
+        .iter()
+        .find(|(had, _, _)| had == label)
+        .map(|(_, run, _)| run.clone())
+}
+
+/// Asks `heading` (saying `body`) with Stop and Cancel; `then` runs on
+/// Stop.
+fn ask(over: &impl IsA<gtk::Widget>, heading: &str, body: &str, then: impl Fn() + 'static) {
+    let alert = adw::AlertDialog::new(Some(heading), Some(body));
+    alert.add_response("cancel", "Cancel");
+    alert.add_response("stop", "Stop");
+    alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
+    alert.set_default_response(Some("cancel"));
+    alert.set_close_response("cancel");
+    alert.connect_response(None, move |_, response| {
+        if response == "stop" {
+            then();
+        }
+    });
+    alert.present(Some(over));
+}
+
 /// The character at `column` of `line`, if the line is that long.
 fn iter_at(buffer: &gtk::TextBuffer, line: i32, column: usize) -> Option<gtk::TextIter> {
     buffer.iter_at_line_offset(line, i32::try_from(column).ok()?)
@@ -799,18 +1078,7 @@ fn rgba(color: drift_shell::theme::Rgb, alpha: f32) -> gdk::RGBA {
 /// runs if it is.
 pub(crate) fn ask_to_stop(over: &impl IsA<gtk::Widget>, command: &str, then: impl Fn() + 'static) {
     let (heading, body) = tasks::stop_question(command);
-    let alert = adw::AlertDialog::new(Some(&heading), Some(&body));
-    alert.add_response("cancel", "Cancel");
-    alert.add_response("stop", "Stop");
-    alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
-    alert.set_default_response(Some("cancel"));
-    alert.set_close_response("cancel");
-    alert.connect_response(None, move |_, response| {
-        if response == "stop" {
-            then();
-        }
-    });
-    alert.present(Some(over));
+    ask(over, &heading, &body, then);
 }
 
 /// Run Task: a list of what the window's folders can run (every
@@ -848,7 +1116,7 @@ pub(crate) fn show_run_task(window: &Window) {
         window.say_briefly("This folder has no tasks drift knows of");
         return;
     }
-    let shown: Rc<RefCell<Vec<(Task, PathBuf)>>> = Rc::default();
+    let shown: Rc<RefCell<Vec<(Task, PathBuf, String)>>> = Rc::default();
     let chosen = Rc::clone(&shown);
     let this = window.clone();
     let source = Source {
@@ -860,7 +1128,7 @@ pub(crate) fn show_run_task(window: &Window) {
                     known[at] = profile(*workspace);
                 }
             }
-            let every: Vec<(&Task, &PathBuf, String)> = folders
+            let every: Vec<(&Task, &PathBuf, String, String)> = folders
                 .iter()
                 .zip(known.iter())
                 .flat_map(|((_, root, label), (tasks, _))| {
@@ -870,14 +1138,23 @@ pub(crate) fn show_run_task(window: &Window) {
                         } else {
                             task.detail()
                         };
-                        (task, root, detail)
+                        // Its run's name: the folder said when there are
+                        // several, or when it runs in one of the folder's.
+                        let place = match (several, task.folder.is_empty()) {
+                            (true, true) => Some(label.clone()),
+                            (true, false) => Some(format!("{label}/{}", task.folder)),
+                            (false, false) => Some(task.folder.clone()),
+                            (false, true) => None,
+                        };
+                        let run = tasks::run_label(&task.command, place.as_deref());
+                        (task, root, detail, run)
                     })
                 })
                 .collect();
             let mut ranked: Vec<(i64, usize, Item)> = every
                 .iter()
                 .enumerate()
-                .filter_map(|(index, (task, _, detail))| {
+                .filter_map(|(index, (task, _, detail, _))| {
                     let mut item = Item {
                         title: task.command.clone(),
                         detail: detail.clone(),
@@ -908,8 +1185,8 @@ pub(crate) fn show_run_task(window: &Window) {
                 ranked
                     .iter()
                     .map(|(_, index, _)| {
-                        let (task, root, _) = &every[*index];
-                        ((*task).clone(), (*root).clone())
+                        let (task, root, _, run) = &every[*index];
+                        ((*task).clone(), (*root).clone(), run.clone())
                     })
                     .collect(),
             );
@@ -919,35 +1196,25 @@ pub(crate) fn show_run_task(window: &Window) {
             }
         }),
         choose: Box::new(move |index| {
-            let Some((task, root)) = chosen.borrow().get(index).cloned() else {
+            let Some((task, root, label)) = chosen.borrow().get(index).cloned() else {
                 return;
             };
-            run_task(&this, &task, &root);
+            run_task(&this, &task, &root, &label);
         }),
     };
     picker::present(&window.window, source);
 }
 
-/// Runs `task` of the folder at `root` in `window`'s panel, asking first
-/// when another task is still running there.
-fn run_task(window: &Window, task: &Task, root: &Path) {
-    let panel = window.task_panel();
+/// Runs `task` of the folder at `root` in `window`'s panel as the run
+/// `label`: beside any other task running there, or, the same task again,
+/// starting over, as on the Mac.
+fn run_task(window: &Window, task: &Task, root: &Path, label: &str) {
     let folder = if task.folder.is_empty() {
         root.to_path_buf()
     } else {
         root.join(&task.folder)
     };
-    match panel.running() {
-        // The same task again starts over, as on the Mac.
-        Some(command) if command != task.command => {
-            let command_line = task.command.clone();
-            let again = panel.clone();
-            ask_to_stop(&window.window, &command, move || {
-                again.run(&command_line, &folder);
-            });
-        }
-        _ => panel.run(&task.command, &folder),
-    }
+    window.task_panel().run(label, &task.command, &folder);
 }
 
 /// The panel's look.
@@ -957,6 +1224,9 @@ pub(crate) fn style(rule: &str, subtext: &str) -> String {
          box.drift-task-head {{ padding: 2px 6px 2px 12px; border-bottom: 1px solid {rule}; }}
          label.drift-task-title {{ font-family: monospace; font-size: 0.9em; font-weight: bold; }}
          label.drift-task-state {{ color: {subtext}; font-size: 0.85em; }}
+         box.drift-task-tab {{ border-radius: 6px; }}
+         box.drift-task-tab-shown {{ background-color: alpha({rule}, 0.6); }}
+         button.drift-task-close {{ min-width: 20px; min-height: 20px; padding: 0; }}
          textview.drift-task-output, textview.drift-task-output text {{ background-color: transparent; }}
          entry.drift-task-field {{ margin: 4px 8px; font-family: monospace; font-size: 0.9em; }}"
     )

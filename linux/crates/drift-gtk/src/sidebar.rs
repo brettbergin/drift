@@ -29,12 +29,18 @@ use crate::{git, log};
 use drift_shell::icons::FileIcons;
 use drift_shell::theme::{Rgb, ThemeColors};
 use drift_shell::tree::{self, Entry, Kind, Marks};
+use drift_shell::tree_files;
 use drift_shell::window_folders;
 
 /// Called with a file's whole path when its row is clicked.
 type OpenFile = Box<dyn Fn(&Path)>;
 /// Called with a top row's place and the place it was dropped on.
 type Reorder = Box<dyn Fn(usize, usize)>;
+/// Called with the whole paths of what was dropped on the tree, and the
+/// tree's path of the folder it was dropped in.
+type Dropped = Box<dyn Fn(Vec<PathBuf>, String)>;
+/// Called with the name typed in a row, or `None` if it was let go of.
+type Named = Box<dyn Fn(Option<String>)>;
 
 /// How big a row's picture is drawn, in points.
 const ICON: i32 = 16;
@@ -88,6 +94,7 @@ struct Inner {
     refreshing: Cell<bool>,
     open: RefCell<Option<OpenFile>>,
     reorder: RefCell<Option<Reorder>>,
+    dropped: RefCell<Option<Dropped>>,
     /// When a row was last clicked, so that the activation of the same
     /// click (a double click's) does not act twice.
     clicked: Cell<Option<Instant>>,
@@ -102,6 +109,10 @@ struct Row {
     expander: gtk::TreeExpander,
     picture: gtk::Image,
     name: gtk::Label,
+    /// The row's name as a field, while it is being renamed in place.
+    field: gtk::Entry,
+    /// What a name typed in `field` is given to, while it is.
+    named: RefCell<Option<Named>>,
     mark: gtk::Label,
     entry: RefCell<Option<Entry>>,
     expanded: RefCell<Option<(gtk::TreeListRow, glib::SignalHandlerId)>>,
@@ -159,6 +170,7 @@ impl Sidebar {
                 refreshing: Cell::new(false),
                 open: RefCell::new(None),
                 reorder: RefCell::new(None),
+                dropped: RefCell::new(None),
                 clicked: Cell::new(None),
                 widget,
                 list,
@@ -186,6 +198,12 @@ impl Sidebar {
     /// What the window shows.
     pub fn widget(&self) -> &gtk::Box {
         &self.inner.widget
+    }
+
+    /// Whether the keyboard is in the tree.
+    pub fn has_keyboard(&self) -> bool {
+        let list = &self.inner.list;
+        list.has_focus() || list.focus_child().is_some()
     }
 
     /// Puts the keyboard in the tree.
@@ -234,6 +252,50 @@ impl Sidebar {
         self.inner.reorder.replace(Some(Box::new(reorder)));
     }
 
+    /// Calls `dropped` with the whole paths of files dragged onto the tree
+    /// (its own rows, or from the file manager) and the tree's path of the
+    /// folder they were let go of in: the folder under the pointer, the
+    /// folder of the file under it, or the top below the rows.
+    pub fn connect_drop(&self, dropped: impl Fn(Vec<PathBuf>, String) + 'static) {
+        self.inner.dropped.replace(Some(Box::new(dropped)));
+    }
+
+    /// Makes the name of the row at `tree_path` a field to type a name
+    /// in, with its first `selected` characters selected, and calls
+    /// `named` with what is typed once Return is pressed or the field
+    /// loses the keyboard, or with `None` on Escape. False if the row is
+    /// not drawn (yet).
+    pub fn edit_name(
+        &self,
+        tree_path: &str,
+        selected: usize,
+        named: impl Fn(Option<String>) + 'static,
+    ) -> bool {
+        let row = self
+            .inner
+            .rows
+            .borrow()
+            .iter()
+            .find(|row| {
+                row.entry
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|entry| entry.path == tree_path)
+            })
+            .cloned();
+        let Some(row) = row else { return false };
+        if !row.expander.is_mapped() {
+            return false;
+        }
+        row.named.replace(Some(Box::new(named)));
+        row.field.set_text(&row.name.text());
+        row.name.set_visible(false);
+        row.field.set_visible(true);
+        row.field.grab_focus();
+        row.field
+            .select_region(0, i32::try_from(selected).unwrap_or(-1));
+        true
+    }
     /// Lets go of every folder: the engine's workspaces and the watching.
     pub fn close(&self) {
         for (_, monitor) in self.inner.monitors.borrow_mut().drain() {
@@ -670,12 +732,47 @@ impl Sidebar {
             sidebar.pop_menu(None, at);
         });
         self.inner.list.add_controller(click);
+
+        // A file let go of below the rows goes in at the top.
+        let drop = gtk::DropTarget::new(
+            gdk::FileList::static_type(),
+            gdk::DragAction::COPY | gdk::DragAction::MOVE,
+        );
+        drop.connect_enter(|_, _, _| gdk::DragAction::COPY);
+        drop.connect_motion(|_, _, _| gdk::DragAction::COPY);
+        let weak = Rc::downgrade(&self.inner);
+        drop.connect_drop(move |_, value, _, _| {
+            let Some(inner) = weak.upgrade() else {
+                return false;
+            };
+            value
+                .get::<gdk::FileList>()
+                .is_ok_and(|files| Self { inner }.take_drop(&files, String::new()))
+        });
+        self.inner.list.add_controller(drop);
+
+        // F2 renames the selected row, in the row (docs/keys.md, In the
+        // tree).
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(&self.inner);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            if key != gdk::Key::F2 || !state.is_empty() {
+                return glib::Propagation::Proceed;
+            }
+            let Some(inner) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let _ = inner.list.activate_action("win.tree.rename", None);
+            glib::Propagation::Stop
+        });
+        self.inner.list.add_controller(keys);
     }
 
     /// The clicks a row takes: the first button opens a file or opens
     /// and closes a folder; the second offers what can be done there.
     /// A top row is dragged to put its folder in another place.
     fn listen_to_row(&self, row: &Rc<Row>) {
+        self.listen_to_field(row);
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         let weak = Rc::downgrade(&self.inner);
@@ -725,32 +822,82 @@ impl Sidebar {
         });
         row.expander.add_controller(menu);
 
-        // A top row drags to another top row's place.
+        // A top row drags to another top row's place. Any other row
+        // carries its file (with the others selected, if it is one of
+        // them): moved onto a folder of the tree, copied anywhere else, so
+        // that a file never leaves its folder by being dropped on
+        // something.
         let drag = gtk::DragSource::new();
-        drag.set_actions(gdk::DragAction::MOVE);
+        drag.set_actions(gdk::DragAction::COPY);
         let weak = Rc::downgrade(&self.inner);
         let weak_row = Rc::downgrade(row);
-        drag.connect_prepare(move |_, _, _| {
+        drag.connect_prepare(move |source, _, _| {
             let (Some(inner), Some(row)) = (weak.upgrade(), weak_row.upgrade()) else {
                 return None;
             };
             let entry = row.entry.borrow().clone()?;
+            if WidgetExt::is_visible(&row.field) {
+                return None;
+            }
             let sidebar = Self { inner };
-            if !sidebar.is_top_row(&entry.path) {
+            if sidebar.is_top_row(&entry.path) {
+                source.set_actions(gdk::DragAction::MOVE);
+                return Some(gdk::ContentProvider::for_value(
+                    &format!("{DRAGGED}{}", entry.path).to_value(),
+                ));
+            }
+            source.set_actions(gdk::DragAction::COPY);
+            let files: Vec<gio::File> = sidebar
+                .dragged(&entry.path)
+                .iter()
+                .filter_map(|path| sidebar.whole(path))
+                .map(gio::File::for_path)
+                .collect();
+            if files.is_empty() {
                 return None;
             }
             Some(gdk::ContentProvider::for_value(
-                &format!("{DRAGGED}{}", entry.path).to_value(),
+                &gdk::FileList::from_array(&files).to_value(),
             ))
         });
         row.expander.add_controller(drag);
-        let drop = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
+        let drop = gtk::DropTarget::new(
+            glib::Type::INVALID,
+            gdk::DragAction::COPY | gdk::DragAction::MOVE,
+        );
+        // Files first: a list of files can be read as text too.
+        drop.set_types(&[gdk::FileList::static_type(), glib::Type::STRING]);
+        let weak_row = Rc::downgrade(row);
+        drop.connect_enter(move |_, _, _| {
+            if let Some(row) = weak_row.upgrade() {
+                row.expander.add_css_class("drift-drop-target");
+            }
+            gdk::DragAction::COPY
+        });
+        let weak_row = Rc::downgrade(row);
+        drop.connect_leave(move |_| {
+            if let Some(row) = weak_row.upgrade() {
+                row.expander.remove_css_class("drift-drop-target");
+            }
+        });
         let weak = Rc::downgrade(&self.inner);
         let weak_row = Rc::downgrade(row);
         drop.connect_drop(move |_, value, _, _| {
             let (Some(inner), Some(row)) = (weak.upgrade(), weak_row.upgrade()) else {
                 return false;
             };
+            row.expander.remove_css_class("drift-drop-target");
+            if let Ok(files) = value.get::<gdk::FileList>() {
+                let Some(entry) = row.entry.borrow().clone() else {
+                    return false;
+                };
+                // The folder under the pointer, or the file's folder.
+                let folder = match entry.kind {
+                    Kind::Folder => entry.path.clone(),
+                    Kind::File => tree_files::folder_of(&entry.path).to_owned(),
+                };
+                return Self { inner }.take_drop(&files, folder);
+            }
             let Some(from) = value
                 .get::<String>()
                 .ok()
@@ -773,6 +920,74 @@ impl Sidebar {
             true
         });
         row.expander.add_controller(drop);
+    }
+
+    /// The rows a drag that starts on the row at `tree_path` carries: the
+    /// row, or if it is one of several selected, all of those, less what
+    /// is in a folder that is carried too.
+    fn dragged(&self, tree_path: &str) -> Vec<String> {
+        let selected: Vec<String> = self
+            .selected()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        if selected.len() > 1 && selected.iter().any(|path| path == tree_path) {
+            return tree_files::outermost(&selected)
+                .into_iter()
+                .filter(|path| !self.is_top_row(path))
+                .collect();
+        }
+        vec![tree_path.to_owned()]
+    }
+
+    /// Hands `files`, dropped in the folder at `folder` (a tree path), to
+    /// whoever takes drops. Whether there was something to take.
+    fn take_drop(&self, files: &gdk::FileList, folder: String) -> bool {
+        let paths: Vec<PathBuf> = files.files().iter().filter_map(gio::File::path).collect();
+        if paths.is_empty() {
+            return false;
+        }
+        let Some(dropped) = self.inner.dropped.borrow_mut().take() else {
+            return false;
+        };
+        dropped(paths, folder);
+        self.inner.dropped.replace(Some(dropped));
+        true
+    }
+
+    /// The field a row's name is typed in: Return or the keyboard going
+    /// elsewhere gives the name, Escape lets it go.
+    fn listen_to_field(&self, row: &Rc<Row>) {
+        let weak_row = Rc::downgrade(row);
+        row.field.connect_activate(move |_| {
+            if let Some(row) = weak_row.upgrade() {
+                row.finish_naming(true);
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        let weak_row = Rc::downgrade(row);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key != gdk::Key::Escape {
+                return glib::Propagation::Proceed;
+            }
+            if let Some(row) = weak_row.upgrade() {
+                row.finish_naming(false);
+            }
+            glib::Propagation::Stop
+        });
+        row.field.add_controller(keys);
+        let focus = gtk::EventControllerFocus::new();
+        let weak_row = Rc::downgrade(row);
+        focus.connect_leave(move |_| {
+            let weak_row = weak_row.clone();
+            // Once the click that took the keyboard is over.
+            glib::idle_add_local_once(move || {
+                if let Some(row) = weak_row.upgrade() {
+                    row.finish_naming(true);
+                }
+            });
+        });
+        row.field.add_controller(focus);
     }
 
     /// What a row does when it is taken: a file opens; a folder opens or
@@ -1199,9 +1414,14 @@ impl Row {
         let mark = gtk::Label::new(Some("\u{25cf}"));
         mark.add_css_class("drift-mark");
         mark.set_visible(false);
+        let field = gtk::Entry::new();
+        field.set_hexpand(true);
+        field.set_visible(false);
+        field.add_css_class("drift-tree-field");
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         content.append(&picture);
         content.append(&name);
+        content.append(&field);
         content.append(&mark);
         let expander = gtk::TreeExpander::new();
         expander.set_child(Some(&content));
@@ -1210,10 +1430,26 @@ impl Row {
             expander,
             picture,
             name,
+            field,
+            named: RefCell::new(None),
             mark,
             entry: RefCell::new(None),
             expanded: RefCell::new(None),
         }
+    }
+}
+
+impl Row {
+    /// The name typed in the row's field is done with: given (`give`), or
+    /// let go of. The field goes, and the name shows again.
+    fn finish_naming(&self, give: bool) {
+        let Some(named) = self.named.take() else {
+            return;
+        };
+        let typed = self.field.text().to_string();
+        self.field.set_visible(false);
+        self.name.set_visible(true);
+        named(give.then_some(typed));
     }
 }
 
@@ -1262,6 +1498,8 @@ pub fn style(theme: &ThemeColors) -> String {
          .drift-tree row:hover {{ background-color: alpha({selected}, 0.5); }}
          .drift-tree row:selected {{ background-color: {selected}; }}
          .drift-tree label {{ font-family: monospace; font-size: 0.92em; }}
+         .drift-tree .drift-drop-target {{ background-color: {selected}; border-radius: 5px; }}
+         .drift-tree entry.drift-tree-field {{ min-height: 0; padding: 0 4px; font-family: monospace; font-size: 0.92em; }}
          .drift-mark {{ font-size: 0.6em; margin-right: 4px; }}
          .drift-mark-added {{ color: {}; }}
          .drift-mark-modified {{ color: {}; }}

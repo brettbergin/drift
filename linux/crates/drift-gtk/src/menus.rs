@@ -12,7 +12,7 @@ use crate::editor::EditorView;
 use crate::keys;
 use crate::window::Window;
 use drift_shell::commands::Command;
-use drift_shell::menus::{self, Here, Menu};
+use drift_shell::menus::{self, FeatureItem, Here, Menu};
 
 /// Whether `window` (or its app) has the action of `command`.
 fn has_action(window: &adw::ApplicationWindow, command: &str) -> bool {
@@ -50,14 +50,75 @@ pub fn main_menus(window: &adw::ApplicationWindow) -> (gio::Menu, gio::Menu) {
     });
     let areas = gio::Menu::new();
     let mut app = gio::Menu::new();
+    let features = features_menu();
     for menu in menus::main_menu(&catalog, |id| has_action(window, id)) {
         if menu.title == "drift" {
             app = menu_of(&menu);
-        } else {
-            areas.append_submenu(Some(&menu.title), &menu_of(&menu));
+            continue;
         }
+        // The Features menu goes before Window, while there is something
+        // in it.
+        if menu.title == "Window"
+            && let Some(features) = &features
+        {
+            areas.append_submenu(Some("Features"), features);
+        }
+        areas.append_submenu(Some(&menu.title), &menu_of(&menu));
     }
     (areas, app)
+}
+
+/// The Features menu (`menus::features_menu`, the Mac's `FeaturesMenu`):
+/// what features added, a command running through `app.feature-run` with
+/// the key keys.toml gives its id, a panel shown through
+/// `win.feature-panel`. None while features added nothing.
+fn features_menu() -> Option<gio::Menu> {
+    let features = crate::control::features();
+    let commands: Vec<(String, String)> = features
+        .commands()
+        .into_iter()
+        .map(|command| (command.id, command.title))
+        .collect();
+    let panels: Vec<(String, String)> = features
+        .panels()
+        .into_iter()
+        .map(|panel| (panel.id, panel.title))
+        .collect();
+    let groups = menus::features_menu(&commands, &panels);
+    if groups.is_empty() {
+        return None;
+    }
+    let model = gio::Menu::new();
+    for group in groups {
+        let section = gio::Menu::new();
+        for (title, item) in group {
+            let (action, id) = match item {
+                FeatureItem::Run(id) => (FEATURE_RUN, id),
+                FeatureItem::Show(id) => ("win.feature-panel", id),
+            };
+            let entry = gio::MenuItem::new(Some(&title), None);
+            entry.set_action_and_target_value(Some(action), Some(&id.to_variant()));
+            section.append_item(&entry);
+        }
+        model.append_section(None, &section);
+    }
+    Some(model)
+}
+
+/// The app's action that runs a feature's command, by its id.
+pub const FEATURE_RUN: &str = "app.feature-run";
+
+/// What the Features menu holds now, to tell when it is to be made again.
+pub fn features_signature() -> String {
+    let features = crate::control::features();
+    let mut said = String::new();
+    for command in features.commands() {
+        said.push_str(&format!("c{}\t{}\n", command.id, command.title));
+    }
+    for panel in features.panels() {
+        said.push_str(&format!("p{}\t{}\n", panel.id, panel.title));
+    }
+    said
 }
 
 /// Gives `editor` its right-click menu.

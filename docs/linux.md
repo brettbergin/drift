@@ -196,15 +196,24 @@ Each is usable on its own; screenshots go in the PR that lands it.
   on a file opens it as a tab of the window, or shows its tab, and the
   tree selects the file in front. The open folders are watched (GIO file
   monitors) and read again, and git asked again, a moment after something
-  in them changes. The divider beside the sidebar drags; the sidebar
-  shows again at its width, a new window starts at the last width
-  dragged to, and the session keeps each window's (L3 below).
+  in them changes. The divider beside the sidebar drags. Each page
+  down the side (the tree, search, changes, flows, the outline, a
+  feature's panel) has a width of its own, as on the Mac: the tree
+  starts at 240 points, search at 340, changes and a feature's panel at
+  300, flows at 380 (`drift_shell::side_views`); a page shows again at
+  the width it was dragged to, a new window starts at the widths the
+  last ones were dragged to, and the session keeps each window's (the
+  tree's as `side_width`, the others as `panel_widths`; L3 below).
   - **The tree's commands** are the Mac's, on a right-click of a row (on
     the empty part below the rows, New File and New Folder there) and in
     the palette: New File in Folder and New Folder make `untitled` (or
-    `untitled 2`) beside what is selected and ask its name, a file named
-    opening; Rename File... asks for a name with the stem selected, and
-    a document open on the file keeps its tab, its unsaved text and its
+    `untitled 2`) beside what is selected and ask its name in its row, a
+    file named opening; Rename File... (or F2 with the keyboard in the
+    tree, where it is not Rename Symbol) makes the row's name a field
+    with the stem selected: Return gives it the name, Escape leaves it as
+    it was, and the keyboard going elsewhere gives it too (a small prompt
+    asks instead only where the row cannot be drawn). A document open on
+    the file keeps its tab, its unsaved text and its
     undo (`doc.moved`; other windows' tabs follow too); Duplicate copies
     each row selected beside itself as `name copy.ext`, then `name copy
     2.ext`, a folder whole, and selects the copies; Move to Trash asks
@@ -218,6 +227,19 @@ Each is usable on its own; screenshots go in the PR that lands it.
     `drift_shell::tree_files`, the Mac's `TreeFiles` ported with its
     tests; nothing is made or renamed outside the folder, and nothing is
     written over.
+  - **Dragging files**, as on the Mac: a row dragged onto a folder of the
+    tree (or onto a file, for the folder it is in, or below the rows, for
+    the top) moves there, with the other selected rows if it is one of
+    several (`tree_files::TreeFiles::move_into`), and the documents open
+    on what moved follow it. Files dragged in from the file manager, or
+    from another folder of the window, are copied in (`copy_in`); a row
+    dragged out of drift carries its file (a `GdkFileList`, which the
+    file manager reads as `text/uri-list`) and is only ever copied, so a
+    file never leaves its folder by being dropped somewhere. Where
+    something of the same name is there it is asked about, once for one
+    and once for them all (`tree_files::replace_question`); what is
+    replaced goes to the Trash, and never while it is open with changes
+    not saved. A folder does not go into itself.
   - **Several folders in one window**, as on the Mac: Add Folder to
     Window... (or `drift --add <folder>` from a terminal, which reaches
     the drift already running and adds to the window in front) puts
@@ -263,9 +285,6 @@ Each is usable on its own; screenshots go in the PR that lands it.
     Notices** shows `THIRD_PARTY_NOTICES.txt` (installed into
     `share/drift` by `make linux-install`); **Minimize** and **Zoom**
     (maximize, again to restore) are window commands.
-  - Not yet: dragging files within the tree or in from elsewhere (move
-    and copy in), and renaming in place in the row (a small prompt
-    asks).
 - L4, first part: the command palette (Ctrl+Shift+P), the file finder
   (Ctrl+P), and `keys.toml`.
   - **A command is an action named after it.** `file.save_as` is the
@@ -354,14 +373,21 @@ Each is usable on its own; screenshots go in the PR that lands it.
   while the field has the keyboard the commands on those keys stand
   aside. Stop Task (or the panel's stop button) ends the group,
   killing what is left two seconds later; the panel says "finished",
-  "exit N" or "stopped". Running the same task again starts it over;
-  another task, or putting the panel away, asks before stopping one
-  that runs; Open Folder and Close Folder ask before a window's folder
-  with a task running goes, and Remove Folder from Window before the
-  folder a task runs in goes (`tasks::runs_in`); closing the window
-  stops it. `make linux-smoke` runs a Makefile target. Still owed:
-  several tasks at once (one panel a window), and a task's output kept
-  with the session.
+  "exit N" or "stopped". Several tasks run at once: each run has its
+  own output and its own tab at the panel's head (its command, the
+  folder said when the window has several, how it stands, its own X),
+  one shown at a time (`tasks::Runs`), where the Mac gives each a tab
+  among the documents. Running the same task again starts it over in
+  its run; another task runs beside the ones running. Stop Task ends
+  the task shown, or the one running when that one is not. Closing a
+  run's tab asks before stopping its task, and the panel goes with the
+  last run; putting the panel away asks once for all that run ("Stop
+  the tasks?", `tasks::stop_all_question`). As on the Mac, a task's
+  output is not part of a session: it stays in its run for the
+  window's life. Open Folder and Close Folder ask before a window's
+  folder with a task running goes, and Remove Folder from Window
+  before the folder a task runs in goes (`tasks::runs_in`); closing
+  the window stops them. `make linux-smoke` runs a Makefile target.
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
   tabs of the window in front (a blank tab gives its place up, and a
   file open already has its tab shown). Split Right (Ctrl+D) and Split
@@ -385,7 +411,20 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Let go of anywhere else (the desktop, the middle of a pane, its own
   window included) it becomes a window of its own, on the same folder,
   as on the Mac; so does Move Tab to New Window (`tab.to_new_window`),
-  which is off while the window has one document. A Markdown preview
+  which is off while the window has one document. A right click on a
+  tab offers the Mac's tab menu (`drift_shell::tab_titles::menu`, its
+  `TabMenu`): Add to Split Screen in the window's first pane (off for
+  its last tab), which moves the tab with its editor into the pane on
+  the first one's right, made if there is none; Exit Split Screen in
+  the other panes, back to the end of the first pane's row (a pane left
+  with nothing closes); then Move Tab to New Window and Close Tab. Two
+  tabs on files of one name are told apart by as many of their folders
+  as it takes (`index.ts - src`, `index.ts - lib`; the Mac's
+  `TabTitles`). With one pane the row of tabs is not there for a
+  window's one untitled document (the Mac's `TabBarRule`): it shows
+  once a file opens or a second tab does. (`drift --wait` opens a tab
+  in the window in front, not a window of its own, so it has no
+  window the bar stays away from.) A Markdown preview
   drags the same way between panes; dragged to another window, or to
   one of its own, it takes its file along and is shown there. GTK
   cannot place a window, so a torn-off window goes where the desktop
@@ -443,11 +482,19 @@ Each is usable on its own; screenshots go in the PR that lands it.
   line in its field; Show Files (Ctrl+Shift+E) brings the tree back,
   and a row of buttons at the foot of the side switches between the
   two (`drift-gtk` `side.rs`, the Mac's SideSwitcherView; the git
-  panel adds its page there). It searches as you type (`search.start`,
+  panel adds its page there). The row's width is shared out among the
+  pages; when they would need shares narrower than 28 points, the last
+  is a More button whose menu lists the rest, and the page shown always
+  keeps a button of its own (`side_views::RowLayout`, the Mac's
+  `SideRowLayout`). It searches as you type (`search.start`,
   polled with `search.poll`), with Match Case, Whole Words, Regular
   Expression, and files to include and exclude; results come by file,
   each line cut to show its match. The arrows show each match in the
-  editor, Return or a click opens it there with the keyboard, and
+  editor: a file that was not open gets a tab only being looked at,
+  its name in italics, which the next file looked at takes the place
+  of; typing in it, Return, a click, or moving it keeps it, and one
+  with changes is never closed this way (`tab_titles::look`, the Mac's
+  preview tabs). Return or a click opens a match there with the keyboard, and
   Delete leaves a match (or a whole file) out of Replace All, struck
   out. With text in Replace each row shows what its match becomes;
   Replace All asks first (`search.replace`), then Undo puts the files
@@ -650,13 +697,19 @@ Each is usable on its own; screenshots go in the PR that lands it.
   tab closes. Features drift starts from `~/.config/drift/features`
   run as GIO subprocesses with a token of their own, are started again
   with the Mac's backoff, and are read again when the folder changes.
-  A feature's commands and Show <panel> are in the palette, not in the
-  header bar's menus, which are the command table's; its panel (list,
+  A feature's commands and Show <panel> are in the Features menu of the
+  header bar, before Window, while features have added something (the
+  Mac's `FeaturesMenu`, `drift_shell::menus::features_menu`; an item
+  runs `app.feature-run` or `win.feature-panel` with the id), and in
+  the palette. A feature's command has the key keys.toml gives its id
+  (`todo.add = "ctrl+alt+t"`, a line kept for a feature as on the Mac),
+  shown on its item, taken from a command of drift's that had it, and
+  set before the feature is there; its panel (list,
   tree, table, text or form) is a page down the side, on a folder or
   not; its status item is at the end of the status line; its marks are
   dots in the margin, their notes a tooltip. `make feature` writes a
-  feature that finds the Linux socket. Not yet: keys.toml keys for a
-  feature's commands, and the Mac's Features menu.
+  feature that finds the Linux socket. One page down the side holds
+  the feature panel shown last, where the Mac has a button for each.
 
 ## Parity gaps (audit of 2026-12-08)
 
