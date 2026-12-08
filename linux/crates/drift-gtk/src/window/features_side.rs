@@ -140,6 +140,13 @@ impl Window {
             .collect();
         self.inner.feature_status.set_text(&items.join("    "));
         self.inner.feature_status.set_visible(!items.is_empty());
+        self.inner.side.set_panels(
+            features
+                .panels()
+                .into_iter()
+                .map(|panel| (panel.id, panel.title))
+                .collect(),
+        );
         let Some(panel) = self.inner.feature_panel.borrow().clone() else {
             return;
         };
@@ -148,6 +155,7 @@ impl Window {
             Some(now) => panel.show(Some(now.clone())),
             None => {
                 self.inner.feature_panel.replace(None);
+                self.inner.side.set_panel_shown(None);
                 let shown = self.inner.side.shown() == Some(Page::Feature);
                 self.inner.side.remove(Page::Feature);
                 if shown {
@@ -172,8 +180,9 @@ impl Window {
         self.window.add_action(&action);
     }
 
-    /// Puts the feature's panel `id` down the side, in place of the tree;
-    /// the keyboard goes there if `focus`.
+    /// Puts the feature's panel `id` down the side, in place of the tree,
+    /// its button in the row at the foot of the side pressed; the
+    /// keyboard goes there if `focus`.
     pub fn show_feature_panel(&self, id: &str, focus: bool) {
         let Some(shown) = crate::control::features().panel(id).cloned() else {
             return;
@@ -191,6 +200,7 @@ impl Window {
             panel
         });
         panel.show(Some(shown));
+        self.inner.side.set_panel_shown(Some(id));
         if !self.inner.side.has(Page::Feature) {
             self.inner.side.set(Page::Feature, panel.widget());
         }

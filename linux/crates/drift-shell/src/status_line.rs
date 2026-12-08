@@ -123,6 +123,20 @@ pub fn loading_note(name: &str, fraction: f64) -> String {
     format!("{LOADING}{name} {percent}%")
 }
 
+/// How thick the bar along the top of a pane on a file being read is,
+/// in points (`EditorView.loadBarHeight`).
+pub const LOAD_BAR_HEIGHT: f64 = 2.0;
+
+/// Where the bar that says how far a load has got is drawn in a view
+/// `width` wide: along the top, from the left, as much of the width as
+/// has been read (`EditorView.loadBarRect`), as x, y, width, height.
+/// None when nothing is loading.
+#[must_use]
+pub fn load_bar(width: f64, fraction: Option<f64>) -> Option<[f64; 4]> {
+    let fraction = fraction?.clamp(0.0, 1.0);
+    Some([0.0, 0.0, width.max(0.0) * fraction, LOAD_BAR_HEIGHT])
+}
+
 /// "big.log could not be read: why", for a load that failed.
 #[must_use]
 pub fn load_failed(name: &str, why: &str) -> String {
@@ -222,6 +236,14 @@ mod tests {
             document(&info),
             "Ln 12, Col 4   Spaces: 4   UTF-8   LF   binary   deleted on disk"
         );
+    }
+
+    #[test]
+    fn the_load_bar_runs_along_the_top_as_far_as_was_read() {
+        assert_eq!(load_bar(400.0, None), None);
+        assert_eq!(load_bar(400.0, Some(0.25)), Some([0.0, 0.0, 100.0, 2.0]));
+        assert_eq!(load_bar(400.0, Some(1.5)), Some([0.0, 0.0, 400.0, 2.0]));
+        assert_eq!(load_bar(400.0, Some(-1.0)), Some([0.0, 0.0, 0.0, 2.0]));
     }
 
     #[test]

@@ -80,6 +80,9 @@ pub struct EditorView {
     /// Drawn faded toward the background: a pane of a split window
     /// without the keyboard (`appearance.unfocused_pane_opacity`).
     pub(crate) faded: Cell<bool>,
+    /// How far the file is read, 0 to 1, while it is being read: a thin
+    /// bar along the top says so (`EditorView.loadProgress`).
+    pub(crate) load_progress: Cell<Option<f64>>,
 }
 
 /// Flow's marks on a document's lines: each line's step and whether the
@@ -118,6 +121,7 @@ impl Default for EditorView {
             link: Cell::new(None),
             peek: RefCell::default(),
             faded: Cell::new(false),
+            load_progress: Cell::new(None),
         }
     }
 }
@@ -217,6 +221,14 @@ impl EditorView {
         self.refresh_tints();
         self.draw(snapshot);
         self.note_caret_seen();
+        // How far a large file is read, in the caret's color.
+        if let Some([x, y, width, height]) = drift_shell::status_line::load_bar(
+            f64::from(self.obj().width()),
+            self.load_progress.get(),
+        ) && let Some(caret) = self.state.borrow().as_ref().map(|state| state.theme.cursor)
+        {
+            fill(snapshot, caret, x, y, width, height);
+        }
         // A pane without the keyboard fades toward the background, as on
         // the Mac: the background over it, as clear as the setting says.
         let opacity = crate::config::unfocused_pane_opacity();

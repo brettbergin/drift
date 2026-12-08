@@ -70,6 +70,49 @@ impl<T: Copy + Eq> RowLayout<T> {
     }
 }
 
+/// A button of the row: one of the side's own pages, or the panel a
+/// feature added, by its place in the features' list of panels (the
+/// Mac's `SideView.Kind.feature(id)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot<P> {
+    /// A page of the side's own.
+    Page(P),
+    /// The feature's panel at this place in the list.
+    Panel(usize),
+}
+
+/// Every view the row offers, in order, as the Mac's `SideViews.all`:
+/// the side's own `pages` (all but `feature`, the one page every
+/// feature's panel is shown in), then a button for each of `panels`
+/// features added. With no panel listed and `feature` among `pages`
+/// (a panel shown as its feature goes), that page keeps its button.
+/// The view down the side is `shown`; on `feature`, the panel at
+/// `panel_shown`.
+#[must_use]
+pub fn row<P: Copy + Eq>(
+    pages: &[P],
+    feature: P,
+    panels: usize,
+    shown: Option<P>,
+    panel_shown: Option<usize>,
+) -> (Vec<Slot<P>>, Option<Slot<P>>) {
+    let mut views: Vec<Slot<P>> = pages
+        .iter()
+        .copied()
+        .filter(|page| *page != feature || panels == 0)
+        .map(Slot::Page)
+        .collect();
+    views.extend((0..panels).map(Slot::Panel));
+    let chosen = match shown {
+        Some(page) if page == feature && panels > 0 => {
+            panel_shown.filter(|index| *index < panels).map(Slot::Panel)
+        }
+        Some(page) => Some(Slot::Page(page)),
+        None => None,
+    };
+    (views, chosen)
+}
+
 /// How narrow and how wide a page down the side may be, in pixels.
 pub const WIDTHS: (f64, f64) = (120.0, 600.0);
 
@@ -146,6 +189,24 @@ mod tests {
         let menu = RowLayout::fit(&[1, 2], Some(2), 2.0 * INSET + NARROWEST_SHARE, 1.0);
         assert!(menu.shown.is_empty());
         assert_eq!(menu.overflow, [1, 2]);
+    }
+
+    #[test]
+    fn each_features_panel_has_a_button_of_its_own() {
+        // Pages 1 and 2, 9 the page features' panels are shown in.
+        let (views, chosen) = row(&[1, 2, 9], 9, 2, Some(9), Some(1));
+        assert_eq!(
+            views,
+            [Slot::Page(1), Slot::Page(2), Slot::Panel(0), Slot::Panel(1)]
+        );
+        assert_eq!(chosen, Some(Slot::Panel(1)));
+        let (views, chosen) = row(&[1, 2], 9, 1, Some(2), None);
+        assert_eq!(views, [Slot::Page(1), Slot::Page(2), Slot::Panel(0)]);
+        assert_eq!(chosen, Some(Slot::Page(2)));
+        // A panel shown whose feature has gone keeps the page's button.
+        let (views, chosen) = row(&[1, 9], 9, 0, Some(9), Some(0));
+        assert_eq!(views, [Slot::Page(1), Slot::Page(9)]);
+        assert_eq!(chosen, Some(Slot::Page(9)));
     }
 
     #[test]

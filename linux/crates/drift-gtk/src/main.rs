@@ -106,7 +106,10 @@ impl App {
         }
     }
 
-    fn open_path(self: &Rc<Self>, path: &Path) -> bool {
+    /// Opens the file at `path` where the Mac's `OpenRoute` says; for a
+    /// `waiter` (`drift --wait`), in a window of its own that closes with
+    /// its tab and is not kept in the session.
+    fn open_path(self: &Rc<Self>, path: &Path, waiter: bool) -> bool {
         let doc = match self
             .engine
             .run("doc.open", json!({ "path": path.to_string_lossy() }))
@@ -123,7 +126,9 @@ impl App {
                 return false;
             }
         };
-        recents::note(path);
+        if !waiter {
+            recents::note(path);
+        }
         // A tab on the file already is shown, and its window brought forward.
         let windows = self.windows.borrow().clone();
         for window in &windows {
@@ -143,7 +148,7 @@ impl App {
         let wanted = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let home = open_route::home(&wanted, &homes);
         let front = self.front().or_else(|| windows.last().cloned());
-        let window = match open_route::route(false, false, home.is_some(), front.is_some()) {
+        let window = match open_route::route(waiter, false, home.is_some(), front.is_some()) {
             Route::FolderWindow => home.map(|at| windows[at].clone()),
             Route::FrontWindow => front,
             Route::WhereItIs | Route::OwnWindow => None,
@@ -154,7 +159,10 @@ impl App {
                 window.window.present();
             }
             None => {
-                self.open_window(&doc);
+                let window = self.open_window(&doc);
+                if waiter {
+                    window.set_transient();
+                }
             }
         }
         true
@@ -257,7 +265,7 @@ impl App {
             &self.engine,
             &self.app,
             control::Hooks {
-                open: Box::new(move |path| {
+                open: Box::new(move |path, waiter| {
                     let Some(app) = opening.upgrade() else {
                         return false;
                     };
@@ -266,7 +274,7 @@ impl App {
                         app.open_folder(path);
                         true
                     } else {
-                        app.open_path(path)
+                        app.open_path(path, waiter)
                     }
                 }),
                 add_folder: Box::new(move |path| {
@@ -283,7 +291,7 @@ impl App {
             self.open_folder(path);
         }
         for path in paths.iter().filter(|path| !path.is_dir()) {
-            self.open_path(path);
+            self.open_path(path, false);
         }
         for path in adding {
             self.add_folder(path);
@@ -360,7 +368,7 @@ impl App {
                     .and_downcast::<gio::File>()
                     .and_then(|file| file.path())
                 {
-                    app.open_path(&path);
+                    app.open_path(&path, false);
                 }
             }
         });
@@ -436,7 +444,7 @@ fn add_actions(app: &Rc<App>) {
     let this = Rc::clone(app);
     open_path.connect_activate(move |_, path| {
         if let Some(path) = path.and_then(glib::Variant::get::<String>) {
-            this.open_path(Path::new(&path));
+            this.open_path(Path::new(&path), false);
         }
     });
     app.app.add_action(&open_path);

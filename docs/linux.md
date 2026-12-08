@@ -454,9 +454,9 @@ Each is usable on its own; screenshots go in the PR that lands it.
   as it takes (`index.ts - src`, `index.ts - lib`; the Mac's
   `TabTitles`). With one pane the row of tabs is not there for a
   window's one untitled document (the Mac's `TabBarRule`): it shows
-  once a file opens or a second tab does. (`drift --wait` opens a tab
-  in the window in front, not a window of its own, so it has no
-  window the bar stays away from.) A Markdown preview
+  once a file opens or a second tab does, and not for the one file of
+  a window `drift --wait` opened (the Mac's transient window). A
+  Markdown preview
   drags the same way between panes; dragged to another window, or to
   one of its own, it takes its file along and is shown there. GTK
   cannot place a window, so a torn-off window goes where the desktop
@@ -742,8 +742,23 @@ Each is usable on its own; screenshots go in the PR that lands it.
   tested there. The `drift` binary answers `drift ctl <command>
   [json]` and `drift --wait FILE...` itself before GTK starts
   (`drift_shell::ctl`): `git config core.editor "drift --wait"` opens
-  the file in the drift running, or starts one, and returns when its
-  tab closes. Features drift starts from `~/.config/drift/features`
+  each file in a window of its own in the drift running, or starts
+  one, and returns when they have closed, as the Mac's `drift-wait`
+  (`app.open` with `"waiter": true`, Linux's, routed by
+  `open_route::route` as the Mac's `OpenRoute.forWaiter`). Closing the
+  file's tab closes its window; such a window has no row of tabs, is
+  not kept in the session and is not a recent file. A file open
+  already is waited on in the tab that has it. `app.commands` gives
+  each command's key as keys.toml set it (written as the file writes
+  keys, `ctrl+shift+p`), a feature's too. `app.run` of a menu command
+  runs it on the main loop's next turn, as the Mac's menu does, and is
+  answered once it has been done, after what it did was told of (a
+  tab opened, a dialog up); one that ends drift is never answered.
+  Features with marks in a document are sent `marks.changed` whenever
+  its text is changed other than by typing: read again from disk
+  (Revert, a change on disk, git, a large file read whole), a Replace
+  in Files or its undo, a language server's edit across files or a
+  format (the Mac's `documentsWereReloaded`). Features drift starts from `~/.config/drift/features`
   run as GIO subprocesses with a token of their own, are started again
   with the Mac's backoff, and are read again when the folder changes.
   A feature's commands and Show <panel> are in the Features menu of the
@@ -755,10 +770,12 @@ Each is usable on its own; screenshots go in the PR that lands it.
   shown on its item, taken from a command of drift's that had it, and
   set before the feature is there; its panel (list,
   tree, table, text or form) is a page down the side, on a folder or
-  not; its status item is at the end of the status line; its marks are
-  dots in the margin, their notes a tooltip. `make feature` writes a
-  feature that finds the Linux socket. One page down the side holds
-  the feature panel shown last, where the Mac has a button for each.
+  not, with a button of its own in the row at the foot of the side
+  (its title for the pointer, the Mac's `SideViews.all`; they share one
+  page, which shows the panel whose button is pressed); its status item
+  is at the end of the status line; its marks are dots in the margin,
+  their notes a tooltip. `make feature` writes a feature that finds the
+  Linux socket.
 
 - The status line, files changed under a window, and the benchmark,
   done (`drift_shell::status_line`, `drift-gtk/src/window/disk.rs`,
@@ -774,8 +791,11 @@ Each is usable on its own; screenshots go in the PR that lands it.
     `Changes::status_summary`). What does not fit loses its start.
   - **Large files**: a file of 32 MB or more opens at once with its
     first lines and is read behind its tab (`doc.loading`, asked every
-    50 ms); the status line says "Loading big.log 42%" until it is all
-    there, and then it can be typed in and saved. A load that fails
+    50 ms); a thin bar along the top of each pane on it, in the caret's
+    color, runs as far across as has been read (the Mac's
+    `EditorView.loadBarRect`, `status_line::load_bar`), and the status
+    line says "Loading big.log 42%" until it is all there, and then it
+    can be typed in and saved. A load that fails
     says "big.log could not be read: why".
   - **Files changed on disk**: when the window comes to the front, each
     open file that changed on disk and has nothing unsaved is read
@@ -816,16 +836,9 @@ What the Mac app does that drift for Linux does not yet, from
 `Sources/`, docs/keys.md, docs/PLAN.md and the README, against `linux/`
 as of main at 598abe3 with the several-folder windows. Each line names
 the thread that owns it; a line goes when its PR merges. Commands are
-by their name in docs/keys.md: 4 of its 182 have no action on Linux
-yet. Three of those, `app.hide`, `app.hide_others` and
-`file.open_in_full_window` (Quick Edit, from Finder), have no Linux
-meaning and stay without one.
+by their name in docs/keys.md: 3 of its 182 have no action on Linux,
+`app.hide`, `app.hide_others` and `file.open_in_full_window` (Quick
+Edit, from Finder), which have no Linux meaning and stay without one.
 
-**Everything else** (thread "Audit and close Linux parity gaps")
-- The thin bar along the top of each pane on a large file being read
-  (the status line's "Loading N%" note is there), and the Mac's
-  benchmarks other than the editor's (the preview, the file finder,
-  the folder search, the index, flows).
-- Shipping (L10): the Flatpak and AppImage need Flathub and
-  linuxdeploy, which the cloud threads cannot reach: later, from a
-  machine that can.
+**Shipping** (thread "Ship drift through apt with updates")
+- The Flatpak and AppImage (L10).

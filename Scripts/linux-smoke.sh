@@ -466,6 +466,8 @@ echo "linux-smoke: a split window with an untitled document was quit and came ba
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
 rm -rf "$work/state"
+# A key keys.toml sets, which app.commands gives as the file writes it.
+printf '"app.notices" = "ctrl+alt+shift+n"\n' >"$DRIFT_CONFIG_DIR/keys.toml"
 dbus-launch --exit-with-session "$binary" "$file" >"$out/smoke-ctl.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
@@ -485,6 +487,11 @@ doc=$(grep -o '"doc": [0-9]*' "$work/windows.json" | head -1 | grep -o '[0-9]*$'
 status=0
 "$binary" ctl no.such_command 2>/dev/null || status=$?
 [[ $status == 1 ]] || { echo "linux-smoke: drift ctl did not refuse a command there is not ($status)" >&2; exit 1; }
+"$binary" ctl app.commands | grep -A3 '"id": "app.notices"' | grep -q '"key": "ctrl+opt+shift+n"' || {
+    echo "linux-smoke: app.commands did not give the key keys.toml set" >&2
+    exit 1
+}
+rm -f "$DRIFT_CONFIG_DIR/keys.toml"
 
 # A feature made by `make feature`, run by hand: its command is run from
 # outside and answered once the feature says it is done, and a file saved
@@ -516,8 +523,8 @@ if command -v python3 >/dev/null; then
     echo "linux-smoke: a feature's command ran from drift ctl and its mark showed; picture in $out/linux-smoke-feature.png"
 fi
 
-# drift --wait: git's editor. It opens the file in the drift running, and
-# returns once its tab is closed.
+# drift --wait: git's editor. It opens the file in a window of its own in
+# the drift running, and returns once that has closed.
 printf 'a message\n' >"$work/COMMIT_EDITMSG"
 rm -f "$work/waited"
 ( status=0; timeout 60 "$binary" --wait "$work/COMMIT_EDITMSG" || status=$?; echo "$status" >"$work/waited" ) &
@@ -527,6 +534,13 @@ for _ in $(seq 50); do
 done
 sleep 0.5
 [[ ! -e "$work/waited" ]] || { echo "linux-smoke: drift --wait returned with its tab open" >&2; exit 1; }
+"$binary" ctl app.windows | python3 -c '
+import json, sys
+windows = json.load(sys.stdin)["windows"]
+own = [w for w in windows if any("COMMIT_EDITMSG" in (t.get("path") or "") for t in w["tabs"])]
+sys.exit(0 if len(windows) >= 2 and len(own) == 1 and len(own[0]["tabs"]) == 1 else 1)
+' || { echo "linux-smoke: drift --wait did not open its file in a window of its own" >&2; exit 1; }
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-wait.png" 2>/dev/null || true
 "$binary" ctl app.run '{"command": "file.close"}' >/dev/null
 for _ in $(seq 50); do
     [[ -s "$work/waited" ]] && break
@@ -536,4 +550,8 @@ done
     echo "linux-smoke: drift --wait did not return once its tab closed: $(cat "$work/waited" 2>/dev/null)" >&2
     exit 1
 }
-echo "linux-smoke: drift ctl listed the windows, and drift --wait returned when its tab closed"
+"$binary" ctl app.windows | grep -q COMMIT_EDITMSG && {
+    echo "linux-smoke: drift --wait's window did not close with its tab" >&2
+    exit 1
+}
+echo "linux-smoke: drift ctl listed the windows, and drift --wait opened a window of its own and returned when it closed; picture in $out/linux-smoke-wait.png"
