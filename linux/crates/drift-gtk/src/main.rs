@@ -10,6 +10,7 @@ mod config;
 mod editor;
 mod engine;
 mod findbar;
+mod flow;
 mod git;
 mod keys;
 mod log;

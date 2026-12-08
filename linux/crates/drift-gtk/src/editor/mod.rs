@@ -7,6 +7,7 @@
 mod imp;
 mod input;
 
+pub(crate) use imp::step_color;
 pub(crate) use input::font_size;
 pub(crate) mod metrics;
 
@@ -239,6 +240,11 @@ impl EditorView {
     }
 
     /// Scrolls so the primary caret is in sight.
+    /// Scrolls the caret's line a third of the way down the view.
+    pub fn place_caret_line(&self) {
+        self.imp().place_caret_line();
+    }
+
     pub fn scroll_to_caret(&self) {
         self.imp().scroll_to_caret();
     }

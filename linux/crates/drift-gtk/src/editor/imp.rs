@@ -7,6 +7,7 @@ use drift_kernel::{
     MARK_WARNING, ViewLine, Viewport,
 };
 use drift_shell::columns::{byte_of_column, column_of_byte};
+use drift_shell::flow::StepKind;
 use drift_shell::settings::Cursor;
 use drift_shell::theme::{Accent, Rgb, role_is_bold};
 use drift_shell::wrap::Blocks;
@@ -54,6 +55,17 @@ pub struct EditorView {
     /// Soft wrap's estimate, summed, and what it was made for: the
     /// text's revision, the columns, and the folds.
     blocks: RefCell<Option<MadeBlocks>>,
+    /// The lines flow's open path passes through in this document, as
+    /// the engine keeps its marks (`marks.list`, owner `drift.flow`).
+    pub(crate) tints: RefCell<Tints>,
+}
+
+/// Flow's marks on a document's lines: each line's step and whether the
+/// flow list is on that step, with the marks' revision they are of.
+#[derive(Default)]
+pub(crate) struct Tints {
+    revision: Option<u64>,
+    lines: std::collections::HashMap<u64, (StepKind, bool)>,
 }
 
 impl Default for EditorView {
@@ -72,6 +84,7 @@ impl Default for EditorView {
             pending_redraw: Cell::new(false),
             hover_gutter: Cell::new(false),
             blocks: RefCell::default(),
+            tints: RefCell::default(),
         }
     }
 }
@@ -125,6 +138,7 @@ impl WidgetImpl for EditorView {
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
+        self.refresh_tints();
         self.draw(snapshot);
     }
 }
@@ -382,6 +396,24 @@ impl EditorView {
     }
 
     /// Scrolls so the primary caret is in sight.
+    /// Scrolls the caret's line to a third of the way down, as a jump to
+    /// a place shows it; then brings the caret into sight across.
+    pub(crate) fn place_caret_line(&self) {
+        self.configure_adjustments();
+        let metrics = self.metrics();
+        let wraps = self.wrap_columns(&metrics).is_some();
+        let line = self.state.borrow().as_ref().map(|state| state.caret.0);
+        if !wraps
+            && let Some(line) = line
+            && let Some(adjustment) = self.vadjustment.borrow().as_ref()
+            && adjustment.page_size() > 0.0
+        {
+            let top = metrics.look.padding_y + self.row_of(line) as f64 * metrics.line_height;
+            adjustment.set_value((top - adjustment.page_size() / 3.0).max(0.0));
+        }
+        self.scroll_to_caret();
+    }
+
     pub(crate) fn scroll_to_caret(&self) {
         self.configure_adjustments();
         let (line, column, view, engine) = {
@@ -863,6 +895,60 @@ impl EditorView {
         self.draw_gutter_rows(snapshot, state, metrics, &viewport, &gutter_rows, height);
     }
 
+    /// Asks the engine for flow's marks again, if they have moved on.
+    fn refresh_tints(&self) {
+        let Some((engine, doc)) = self
+            .state
+            .borrow()
+            .as_ref()
+            .map(|state| (state.engine.clone(), state.doc))
+        else {
+            return;
+        };
+        let since = self.tints.borrow().revision;
+        let Ok(listed) = engine.run(
+            "marks.list",
+            serde_json::json!({ "doc": doc, "since": since }),
+        ) else {
+            return;
+        };
+        if listed.get("unchanged").and_then(serde_json::Value::as_bool) == Some(true) {
+            return;
+        }
+        let mut tints = self.tints.borrow_mut();
+        tints.revision = listed.get("revision").and_then(serde_json::Value::as_u64);
+        tints.lines.clear();
+        for mark in listed
+            .get("marks")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if mark.get("owner").and_then(serde_json::Value::as_str) != Some(crate::flow::OWNER) {
+                continue;
+            }
+            let Some(line) = mark.get("line").and_then(serde_json::Value::as_u64) else {
+                continue;
+            };
+            let note = mark
+                .get("note")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let mut words = note.split(' ');
+            let Some(kind) = words.next().and_then(StepKind::from_word) else {
+                continue;
+            };
+            let now = words.next() == Some("now");
+            let entry = tints.lines.entry(line).or_insert((kind, now));
+            entry.1 |= now;
+        }
+    }
+
+    /// Flow's step on `line`, if its open path passes through it.
+    fn tint(&self, line: u64) -> Option<(StepKind, bool)> {
+        self.tints.borrow().lines.get(&line).copied()
+    }
+
     fn draw(&self, snapshot: &gtk::Snapshot) {
         let editor = self.obj();
         let width = f64::from(editor.width());
@@ -1002,6 +1088,24 @@ impl EditorView {
                 .map(move |(x0, x1, at)| (left + x0, left + x1, top + at as f64 * line_height))
         };
 
+        // Flow's open path: the line tinted across in the color of what
+        // its step is, the step the list is on more strongly.
+        if row.start == 0
+            && let Some((kind, now)) = self.tint(row.line.number)
+        {
+            let rows = f64::from(layout.pixel_size().1.max(1)) / line_height;
+            let tall = rows.round().max(1.0) * line_height;
+            let width = f64::from(self.obj().width());
+            fill_alpha(
+                snapshot,
+                step_color(theme, kind),
+                if now { 0.22 } else { 0.09 },
+                0.0,
+                top,
+                width,
+                tall,
+            );
+        }
         // Marks under the text: what is being looked for, the bracket.
         for mark in row.viewport.marks(row.line) {
             for (x0, x1, y) in pieces(mark.start, mark.end) {
@@ -1225,6 +1329,24 @@ impl EditorView {
                 snapshot.append_layout(&glyph, &rgba(subtext, 1.0));
                 snapshot.restore();
             }
+            // Flow's dot beside a line its open path passes through.
+            if let Some((kind, now)) = self.tint(line.number) {
+                let size = if now { 7.0 } else { 5.0 };
+                let bounds = gtk::gsk::RoundedRect::from_rect(
+                    rect(3.0, top + (metrics.line_height - size) / 2.0, size, size),
+                    (size / 2.0) as f32,
+                );
+                snapshot.push_rounded_clip(&bounds);
+                fill(
+                    snapshot,
+                    step_color(theme, kind),
+                    3.0,
+                    top,
+                    size,
+                    metrics.line_height,
+                );
+                snapshot.pop();
+            }
             // Git's mark beside the line.
             let change = match line.change {
                 drift_kernel::CHANGE_ADDED => Some(theme.palette[2]),
@@ -1321,6 +1443,16 @@ impl EditorView {
                 .sum::<usize>();
         }
         Some((line, column_of_byte(&text, byte)))
+    }
+}
+
+/// The color of a flow step of `kind`: as the Mac's, a source in the
+/// warning color, a hop in the caret's, a sink in the error color.
+pub(crate) fn step_color(theme: &drift_shell::theme::ThemeColors, kind: StepKind) -> Rgb {
+    match kind {
+        StepKind::Source => theme.palette[3],
+        StepKind::Hop => theme.cursor,
+        StepKind::Sink => theme.palette[1],
     }
 }
 

@@ -44,6 +44,10 @@ struct Inner {
     sidebar_button: gtk::ToggleButton,
     title: adw::WindowTitle,
     status: gtk::Label,
+    /// What the window last said: flow's looks, a rule broken.
+    said: gtk::Label,
+    /// The window's flows: its look, its list, its graph, its rules.
+    flows: Rc<crate::flow::Flows>,
     engine: Shared,
     tabs: RefCell<WindowTabs<Doc>>,
     /// Each pane's view of each document it holds.
@@ -130,6 +134,14 @@ impl Window {
         let status = gtk::Label::new(None);
         status.set_xalign(1.0);
         status.add_css_class("drift-status");
+        let said = gtk::Label::new(None);
+        said.set_xalign(0.0);
+        said.set_hexpand(true);
+        said.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        said.add_css_class("drift-status");
+        let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        status_line.append(&said);
+        status_line.append(&status);
 
         // The tree goes beside the panes once the window is on a folder.
         let split = adw::OverlaySplitView::new();
@@ -148,7 +160,7 @@ impl Window {
         body.add_top_bar(&header);
         body.set_content(Some(&split));
         body.add_bottom_bar(&find.revealer);
-        body.add_bottom_bar(&status);
+        body.add_bottom_bar(&status_line);
 
         let window = adw::ApplicationWindow::new(app);
         window.set_default_size(1100, 760);
@@ -164,6 +176,8 @@ impl Window {
                 sidebar_button,
                 title,
                 status,
+                said,
+                flows: Rc::default(),
                 engine: engine.clone(),
                 tabs: RefCell::new(WindowTabs::new(id)),
                 shown: RefCell::new(HashMap::new()),
@@ -178,6 +192,7 @@ impl Window {
             }),
         };
         this.add_actions();
+        crate::flow::install(&this);
         this.render();
         this
     }
@@ -190,7 +205,7 @@ impl Window {
     }
 
     /// The editor of the pane with the keyboard.
-    fn editor(&self) -> Option<EditorView> {
+    pub(crate) fn editor(&self) -> Option<EditorView> {
         let tabs = self.inner.tabs.borrow();
         let doc = tabs.current()?;
         self.inner
@@ -241,6 +256,7 @@ impl Window {
             _ => self.inner.tabs.borrow_mut().open(id),
         }
         self.render();
+        crate::flow::opened(self);
     }
 
     // MARK: Drawing
@@ -368,6 +384,7 @@ impl Window {
                 }
             }
             this.update();
+            crate::flow::edited(&this);
         });
         let focus = gtk::EventControllerFocus::new();
         let this = self.clone();
@@ -794,6 +811,7 @@ impl Window {
             if let Some(sidebar) = this.inner.sidebar.take() {
                 sidebar.close();
             }
+            this.inner.flows.close(&this.engine());
         });
 
         for (command, run) in [
@@ -830,6 +848,82 @@ impl Window {
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
+    }
+
+    // MARK: What Flow asks of a window
+
+    /// The window's flows.
+    pub(crate) fn flows(&self) -> Rc<crate::flow::Flows> {
+        Rc::clone(&self.inner.flows)
+    }
+
+    /// Says `text` in the status line, until something else is said.
+    pub(crate) fn say(&self, text: &str) {
+        self.inner.said.set_text(text);
+        self.inner.said.set_tooltip_text(Some(text));
+    }
+
+    /// Puts `panel` down the side where the folder's tree is, or, given
+    /// none, the tree back (or nothing, on a window with no folder).
+    pub(crate) fn set_side(&self, panel: Option<&gtk::Widget>) {
+        let split = &self.inner.split;
+        match panel {
+            Some(panel) => {
+                split.set_sidebar(Some(panel));
+                split.set_show_sidebar(true);
+                self.inner.sidebar_button.set_visible(true);
+            }
+            None => match self.inner.sidebar.borrow().as_ref() {
+                Some(sidebar) => split.set_sidebar(Some(sidebar.widget())),
+                None => {
+                    split.set_show_sidebar(false);
+                    split.set_sidebar(None::<&gtk::Widget>);
+                    self.inner.sidebar_button.set_visible(false);
+                }
+            },
+        }
+    }
+
+    /// Whether `panel` is what is down the side now, and showing.
+    pub(crate) fn side_is(&self, panel: &gtk::Widget) -> bool {
+        let split = &self.inner.split;
+        split.shows_sidebar() && split.sidebar().as_ref() == Some(panel)
+    }
+
+    /// The window's documents, each with its file if it has one.
+    pub(crate) fn documents(&self) -> Vec<(Doc, Option<PathBuf>)> {
+        let order: Vec<Doc> = self.inner.tabs.borrow().order().to_vec();
+        order
+            .into_iter()
+            .map(|doc| (doc, self.path_of(doc)))
+            .collect()
+    }
+
+    /// Draws every editor of the window again.
+    pub(crate) fn redraw(&self) {
+        for shown in self.inner.shown.borrow().values() {
+            shown.editor.queue_draw();
+        }
+    }
+
+    /// Shows the file at `path` with the caret at `line` and `column`, its
+    /// line in sight; and gives the editor the keyboard if `focus`.
+    pub(crate) fn go_to(&self, path: &Path, line: u64, column: u64, focus: bool) {
+        self.open_file(path);
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        if self.path_of(editor.doc()).as_deref() != Some(path) {
+            return;
+        }
+        let _ = editor.command("cursor.set", json!({ "line": line, "column": column }));
+        editor.scroll_to_caret();
+        // A tab just made has no size yet: scroll again once it has one.
+        let later = editor.clone();
+        glib::idle_add_local_once(move || later.place_caret_line());
+        if focus {
+            editor.grab_focus();
+        }
     }
 
     /// The text field that has the keyboard, if one has it.
@@ -1098,6 +1192,7 @@ impl Window {
         match self.engine().run("doc.save", args) {
             Ok(_) => {
                 self.update();
+                crate::flow::saved(self);
                 true
             }
             Err(failure) => {
@@ -1202,6 +1297,7 @@ fn main_menu() -> gio::Menu {
     panes.append(Some("Show Next Tab"), Some("win.tab.next"));
     panes.append(Some("Show Previous Tab"), Some("win.tab.previous"));
     menu.append_section(None, &panes);
+    menu.append_submenu(Some("Flow"), &crate::flow::menu());
     let app_section = gio::Menu::new();
     app_section.append(Some("Settings..."), Some("app.app.settings"));
     app_section.append(Some("About drift"), Some("app.app.about"));
