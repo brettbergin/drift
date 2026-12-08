@@ -63,6 +63,16 @@ pub fn start() {
     reload();
 }
 
+/// How opaque a pane without the keyboard is drawn, from 0.15 to 1
+/// (`appearance.unfocused_pane_opacity`).
+pub fn unfocused_pane_opacity() -> f64 {
+    LIVE.with(|live| {
+        live.borrow()
+            .as_ref()
+            .map_or(1.0, |live| live.loaded.settings.unfocused_pane_opacity)
+    })
+}
+
 /// The colors to draw in now.
 pub fn colors() -> ThemeColors {
     LIVE.with(|live| {
@@ -190,7 +200,8 @@ fn apply() {
         let live = live.as_mut()?;
         let (colors, note) = live.loaded.colors(dark);
         live.colors = colors.clone();
-        live.css.load_from_string(&css(&colors));
+        live.css
+            .load_from_string(&css(&colors, &live.loaded.settings));
         let look = look_of(&live.loaded.settings);
         let changed = live.look.as_ref().is_none_or(|old| !same_look(old, &look));
         live.look = Some(look.clone());
@@ -265,9 +276,22 @@ fn same_look(one: &metrics::Look, other: &metrics::Look) -> bool {
 }
 
 /// The chrome in the theme's colors, as the Mac's windows are.
-fn css(theme: &ThemeColors) -> String {
+fn css(theme: &ThemeColors, settings: &Settings) -> String {
     let hex = |color: theme::Rgb| color.written();
-    let background = hex(theme.background);
+    // The window's background, as clear as the setting says: the panes
+    // draw none of their own, so it is behind every one of them.
+    // Without a compositor nothing shows through, and a clear background
+    // would only be drawn darker.
+    let composited = gdk::Display::default().is_some_and(|display| display.is_composited());
+    let opacity = if composited {
+        settings.background_opacity.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let background = format!("alpha({}, {opacity:.3})", hex(theme.background));
+    let divider = settings
+        .divider_color
+        .map_or_else(|| hex(theme.foreground.mixed(theme.background, 0.7)), hex);
     let foreground = hex(theme.foreground);
     let subtext = hex(theme.color(Accent::Subtext.source()));
     let rule = hex(theme.foreground.mixed(theme.background, 0.85));
@@ -276,14 +300,24 @@ fn css(theme: &ThemeColors) -> String {
     let selection = hex(theme.selection_background);
     let selected = hex(theme.selection_foreground);
     format!(
-        "window.drift-window, window.drift-window headerbar, window.drift-window .bottom-bar {{
-            background-color: {background}; color: {foreground}; box-shadow: none; }}
+        "window.drift-window {{ background-color: {background}; color: {foreground}; }}
+         window.drift-window headerbar, window.drift-window .bottom-bar {{
+            background-color: transparent; color: {foreground}; box-shadow: none; }}
          window.drift-window headerbar {{ border-bottom: 1px solid {rule}; }}
          window.drift-window .bottom-bar {{ border-top: 1px solid {rule}; }}
          window.drift-window headerbar .subtitle {{ color: {subtext}; }}
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
          drifteditor:focus-visible {{ outline: none; }}
-         textview.drift-preview, textview.drift-preview text {{ background-color: {background}; color: {foreground}; }}
+         textview.drift-preview, textview.drift-preview text {{ background-color: transparent; color: {foreground}; }}
+         paned.drift-panes > separator {{ background: none; }}
+         paned.drift-panes.horizontal > separator {{ box-shadow: inset 1px 0 {divider}; }}
+         paned.drift-panes.vertical > separator {{ box-shadow: inset 0 1px {divider}; }}
+         box.drift-tab-drop-before {{ box-shadow: inset 2px 0 0 0 {focus}; }}
+         box.drift-tab-drop-after {{ box-shadow: inset -2px 0 0 0 {focus}; }}
+         box.drift-pane-drop-left {{ box-shadow: inset 6px 0 0 0 {focus}; }}
+         box.drift-pane-drop-right {{ box-shadow: inset -6px 0 0 0 {focus}; }}
+         box.drift-pane-drop-up {{ box-shadow: inset 0 6px 0 0 {focus}; }}
+         box.drift-pane-drop-down {{ box-shadow: inset 0 -6px 0 0 {focus}; }}
          textview.drift-preview text selection {{ background-color: {selection}; color: {selected}; }}
          box.drift-tabbar {{ border-bottom: 1px solid {rule}; min-height: 30px; }}
          box.drift-tab {{ padding: 0 2px 0 4px; border-right: 1px solid {rule};
