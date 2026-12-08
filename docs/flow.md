@@ -635,7 +635,7 @@ where it comes from (`pack` or `folder`), whether it is switched off,
 and whether one of the folder's takes a pack's rule's place; what the
 folder requires, and what each requirement names that nothing is; the
 bounds a look goes by, those the folder sets, and the most each may
-be; and how many paths have been said to be fine or to need a fix.
+be; and each path that has been said to be fine or to need a fix.
 
 `flow.config_edit` changes the folder's file an entry at a time, as
 text (`edit` in `engine/crates/drift-flow/src/config.rs`). What it
@@ -653,6 +653,13 @@ says why (`bad_rules`). Handed the `version` `flow.config` gave, an
 edit to a file changed since is refused (`changed`), so that a window
 does not write over a change made by hand that it has not seen.
 
+`flow.config_try` finds the places one rule would find in the
+folder's files of one language before it is written: the Flow
+Console's Try It. The packs' rules are read as they are and nothing is
+written; at most 200 places are given, from at most 5000 files, and a
+rule that can find nothing (no query and no symbols, a query that is
+wrong) says why.
+
 ## Commands
 
 | Command        | Arguments                                         | Answer |
@@ -666,6 +673,7 @@ does not write over a change made by hand that it has not seen.
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
 | `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
+| `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 | `flow.origin`  | `flow`, `fingerprint`                             | `{origin}`: a number for the look for where that path came in |
 | `flow.origin_poll` | `origin`                                      | `{done, cancelled, searched, checked, commit, before, uncommitted, first, problems}`: `commit` is null until it is done |
