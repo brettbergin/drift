@@ -186,6 +186,10 @@ drift ctl app.windows  # run a command in the drift that is running
 git config --global core.editor "drift --wait"
 ```
 
+On Linux the `drift` binary does this itself (`make linux-install`):
+`drift ctl` and `drift --wait` talk to the drift that is running over
+its socket, and `--wait` starts one if none is (docs/linux.md).
+
 ## Flow, from source to sink
 
 Open a folder and choose Flow > Find Flows. drift reads the folder on

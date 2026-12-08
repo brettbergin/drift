@@ -13,6 +13,7 @@
 mod graph;
 mod history;
 mod panel;
+mod rules;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ use serde_json::{Value, json};
 use crate::engine::Shared;
 use crate::picker;
 use crate::window::Window;
-use drift_shell::flow::{FlowList, Progress, Verdict, What};
+use drift_shell::flow::{FlowList, MenuAction, Progress, Verdict, What};
 use drift_shell::theme::{Accent, Rgb, ThemeColors};
 use drift_shell::{arch, commands};
 
@@ -80,11 +81,24 @@ struct State {
     /// Each document's text revision when last seen, so a caret's move is
     /// not taken for typing.
     revisions: std::collections::HashMap<u64, u64>,
+    /// What looks are compared with (`flow.start`'s `since`), and whether
+    /// only the paths that change touches are listed.
+    since: Option<String>,
+    only_changed: bool,
+    /// The folder's watch: its folders, the workspace git is listened to
+    /// for, and a look made again when a change is due.
+    monitors: Vec<gio::FileMonitor>,
+    listening: Option<u64>,
+    refresh: drift_shell::flow::Refresh,
+    refresh_timer: Option<glib::SourceId>,
+    /// What each item of the list's menu last shown does.
+    menu: Vec<MenuAction>,
 }
 
 impl Flows {
     /// Lets go of the window's looks: called as the window goes.
     pub fn close(&self, engine: &Shared) {
+        rules::unwatch(self);
         let mut state = self.state.borrow_mut();
         for source in [
             state.polling.take(),
@@ -126,7 +140,17 @@ pub fn install(window: &Window) {
     add("flow.find", |window| find(window, None));
     add("flow.show", show);
     add("flow.stop", stop);
-    add("flow.all", |window| find(window, None));
+    add("flow.all", rules::show_all);
+    add("flow.changed", rules::touched_by_change);
+    add("flow.changed_since", rules::changed_since_branch);
+    add("flow.mark_definition_source", |window| {
+        rules::mark_definition(window, "source")
+    });
+    add("flow.mark_definition_sink", |window| {
+        rules::mark_definition(window, "sink")
+    });
+    add("flow.remove_mark", rules::remove_mark);
+    add("flow.catalog", rules::catalog);
     add("flow.reaches_here", |window| {
         ask_here(window, What::Reaches)
     });
@@ -170,6 +194,15 @@ pub fn install(window: &Window) {
         action.connect_activate(move |_, _| run(&this));
         window.window.add_action(&action);
     }
+    // An item of the list's own menu, by its place in the menu shown.
+    let action = gio::SimpleAction::new("flow-menu", Some(glib::VariantTy::UINT32));
+    let this = window.clone();
+    action.connect_activate(move |_, index| {
+        if let Some(index) = index.and_then(glib::Variant::get::<u32>) {
+            do_menu_action(&this, index as usize);
+        }
+    });
+    window.window.add_action(&action);
     enable(window);
     // The marks are the list's: they go when the side shows something
     // else or is put away, and come back with it.
@@ -178,53 +211,6 @@ pub fn install(window: &Window) {
         let this = this.clone();
         glib::idle_add_local_once(move || mark_lines(&this));
     });
-}
-
-/// The Flow section of the main menu.
-pub fn menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    let look = gio::Menu::new();
-    look.append(Some("Find Flows"), Some("win.flow.find"));
-    look.append(Some("Show Flows"), Some("win.flow.show"));
-    look.append(Some("What Reaches Here"), Some("win.flow.reaches-here"));
-    look.append(Some("Where Does This Go"), Some("win.flow.goes-from-here"));
-    look.append(Some("Show Flow Graph"), Some("win.flow.graph"));
-    menu.append_section(None, &look);
-    let path = gio::Menu::new();
-    path.append(Some("Next Step"), Some("win.flow.next-step"));
-    path.append(Some("Previous Step"), Some("win.flow.previous-step"));
-    path.append(Some("When Did This Path Come In?"), Some("win.flow.origin"));
-    path.append(
-        Some("Mark Path Reviewed, Fine..."),
-        Some("win.flow.review-fine"),
-    );
-    path.append(
-        Some("Mark Path Needs Fixing..."),
-        Some("win.flow.review-fix"),
-    );
-    path.append(Some("Clear Path Review"), Some("win.flow.review-clear"));
-    menu.append_section(None, &path);
-    let rules = gio::Menu::new();
-    rules.append(Some("Mark as a Source"), Some("win.flow.mark-source"));
-    rules.append(Some("Mark as a Sink"), Some("win.flow.mark-sink"));
-    rules.append(Some("Mark as a Check..."), Some("win.flow.mark-check"));
-    rules.append(
-        Some("Check Architecture Rules"),
-        Some("win.flow.check-rules"),
-    );
-    menu.append_section(None, &rules);
-    let out = gio::Menu::new();
-    out.append(
-        Some("Show Function History"),
-        Some("win.git.function-history"),
-    );
-    out.append(
-        Some("Write Out as a Report"),
-        Some("win.flow.export-report"),
-    );
-    out.append(Some("Write Out as SARIF"), Some("win.flow.export-sarif"));
-    menu.append_section(None, &out);
-    menu
 }
 
 /// Turns on the commands that have something to act on, and off the rest,
@@ -287,6 +273,8 @@ fn find(window: &Window, ask: Option<Value>) {
     let mut args = json!({ "workspace": workspace });
     if let Some(ask) = &ask {
         args["ask"] = ask.clone();
+    } else if let Some(since) = flows.state.borrow().since.clone() {
+        args["since"] = json!(since);
     }
     let started = match window.engine().run("flow.start", args) {
         Ok(started) => started,
@@ -301,6 +289,7 @@ fn find(window: &Window, ask: Option<Value>) {
         state.look = started.get("flow").and_then(Value::as_u64);
         state.ask = ask;
         state.focus_when_done = Some(());
+        state.refresh.forget();
     }
     let panel = panel(window);
     panel.set_folder(&root);
@@ -370,7 +359,8 @@ fn poll(window: &Window) -> bool {
         }
     };
     let panel = panel(window);
-    panel.set_status(&progress.said());
+    let only_changed = flows.state.borrow().only_changed;
+    panel.set_status(&progress.summary(only_changed));
     if !progress.done {
         return true;
     }
@@ -379,10 +369,18 @@ fn poll(window: &Window) -> bool {
     }
     {
         let mut state = flows.state.borrow_mut();
-        state.list.update(progress.paths.clone());
+        state.list.update(progress.listed(only_changed));
         state.progress = Some(progress);
     }
     refresh(window, true);
+    if let Some(said) = rules::said_of_change(window) {
+        window.say(&said);
+    }
+    // The folder is watched as it now is, and what changed while it was
+    // looked through is looked for now.
+    rules::watch(window);
+    let this = window.clone();
+    glib::idle_add_local_once(move || rules::schedule(&this));
     // A look asked for by hand gives the list the keyboard; one made
     // again by itself leaves it where it is.
     if flows.state.borrow_mut().focus_when_done.take().is_some() {
@@ -474,6 +472,12 @@ fn ask_here(window: &Window, what: What) {
         return;
     };
     let (line, column) = editor.caret();
+    {
+        let flows = window.flows();
+        let mut state = flows.state.borrow_mut();
+        state.since = None;
+        state.only_changed = false;
+    }
     find(
         window,
         Some(json!({ "what": what.word(), "file": file, "line": line, "column": column })),
@@ -513,17 +517,129 @@ fn panel(window: &Window) -> Rc<panel::Panel> {
                 });
             }
         }),
-        leave: Box::new(move || {
-            if let Some(editor) = this.editor() {
-                editor.grab_focus();
+        leave: Box::new({
+            let this = this.clone();
+            move || {
+                if let Some(editor) = this.editor() {
+                    editor.grab_focus();
+                }
             }
         }),
+        menu: Box::new(move |row| menu_for(&this, row)),
     }));
     if let Some(checked) = flows.state.borrow().checked.as_ref() {
         panel.set_rules(checked);
     }
     flows.state.borrow_mut().panel = Some(Rc::clone(&panel));
     panel
+}
+
+/// The menu for row `row` of the list, built from what the list offers
+/// there (`FlowList::menu`); each item's action is kept, by its place, for
+/// `do_menu_action`.
+fn menu_for(window: &Window, row: usize) -> Option<gio::Menu> {
+    let flows = window.flows();
+    let items = flows.state.borrow().list.menu(row);
+    if items.is_empty() {
+        return None;
+    }
+    let looked = flows
+        .state
+        .borrow()
+        .progress
+        .as_ref()
+        .is_some_and(|progress| !progress.paths.is_empty());
+    let menu = gio::Menu::new();
+    let mut section = gio::Menu::new();
+    let mut actions = Vec::new();
+    for item in items {
+        let Some(item) = item else {
+            if section.n_items() > 0 {
+                menu.append_section(None, &section);
+                section = gio::Menu::new();
+            }
+            continue;
+        };
+        let needs_look = matches!(
+            item.action,
+            MenuAction::ShowGraph | MenuAction::ExportReport | MenuAction::ExportSarif
+        );
+        let entry = gio::MenuItem::new(Some(&item.title), None);
+        if item.enabled && (looked || !needs_look) {
+            entry.set_action_and_target_value(
+                Some("win.flow-menu"),
+                Some(&(actions.len() as u32).to_variant()),
+            );
+        } else {
+            // No action: shown, and not to be chosen.
+            entry.set_action_and_target_value(Some("win.flow-menu-off"), None);
+        }
+        actions.push(item.action);
+        section.append_item(&entry);
+    }
+    if section.n_items() > 0 {
+        menu.append_section(None, &section);
+    }
+    flows.state.borrow_mut().menu = actions;
+    Some(menu)
+}
+
+/// Does what item `index` of the menu last shown says.
+fn do_menu_action(window: &Window, index: usize) {
+    let flows = window.flows();
+    let Some(action) = flows.state.borrow().menu.get(index).cloned() else {
+        return;
+    };
+    match action {
+        MenuAction::Toggle(path) => list_do(window, |list| list.toggle_path(path)),
+        MenuAction::OpenAll => list_do(window, FlowList::open_all),
+        MenuAction::CloseAll => list_do(window, FlowList::close_all),
+        MenuAction::GoTo(path, step) => {
+            flows.state.borrow_mut().list.select_step(path, step);
+            refresh(window, true);
+            show_step(window, true);
+        }
+        MenuAction::ShowGraph => show_graph(window),
+        MenuAction::Review(path, verdict) => {
+            // The path's own row, so that what is said is of it.
+            let row = flows
+                .state
+                .borrow()
+                .list
+                .rows()
+                .iter()
+                .position(|row| *row == drift_shell::flow::Row::Path(path));
+            let Some(row) = row else { return };
+            flows.state.borrow_mut().list.select(row);
+            refresh(window, false);
+            match verdict {
+                Some(verdict) => review_asking(window, verdict),
+                None => review(window, None, String::new()),
+            }
+        }
+        MenuAction::Ask(ask) => {
+            {
+                let mut state = flows.state.borrow_mut();
+                state.since = None;
+                state.only_changed = false;
+            }
+            find(window, Some(ask));
+        }
+        MenuAction::Mark(path, step, what) => {
+            flows.state.borrow_mut().list.select_step(path, step);
+            refresh(window, true);
+            show_step(window, true);
+            // The editor is at the step once its tab is up.
+            let this = window.clone();
+            glib::idle_add_local_once(move || mark(&this, what));
+        }
+        MenuAction::Copy(text) => {
+            window.window.clipboard().set_text(&text);
+            window.say("Copied");
+        }
+        MenuAction::ExportReport => export(window, "markdown"),
+        MenuAction::ExportSarif => export(window, "sarif"),
+    }
 }
 
 /// Changes the list, then draws what changed.
@@ -1019,6 +1135,12 @@ pub(crate) fn day(time: i64) -> String {
 }
 
 // MARK: Architecture rules
+
+/// The last check of the window's rules that is done, if one is: for the
+/// Settings window's Architecture Rules page.
+pub(crate) fn checked(window: &Window) -> Option<arch::Progress> {
+    window.flows().state.borrow().checked.clone()
+}
 
 /// The folder's own rules, as written.
 fn rules_text(root: &Path) -> String {

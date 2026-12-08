@@ -280,6 +280,9 @@ pub(crate) fn font_size(points: Option<f64>) -> bool {
         }
     }
     crate::preview::redraw_all();
+    for window in crate::window::all() {
+        window.restyle();
+    }
     true
 }
 

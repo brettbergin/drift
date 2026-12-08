@@ -119,8 +119,30 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (`drift-shell::wrap`) and laid out exactly within a block, so a
   scroll finds its place without laying out the lines above it. Up and
   Down move by rows through wrapped lines; a long line wraps in slices.
-  Still owed in L1: the rest of the editor commands in keys.md, each
-  an action as L4 below says.
+- L1: done. Every editor command in keys.md is an action. Use
+  Selection for Find (Ctrl+E) takes one selection on one line as what
+  Find Next looks for, without the bar; Find in Selection (Ctrl+Alt+L,
+  or the switch on the bar beside Regular Expression) keeps the bar to
+  what is selected (`find.within`), shaded, until the bar is put away
+  or another document is in front; Expand and Shrink Selection are the
+  engine's `selection.expand` and `shrink`; Set Language... lists the
+  packs, Automatic first (`drift-shell::languages`), and puts the
+  document in the one chosen (`doc.set_language`). Undo Replace in
+  Files is a command too, on while the search panel has a Replace All
+  to undo.
+- The editor's right-click menu (`drift-gtk/src/menus.rs`, what it
+  offers in `drift-shell::menus::editor_menu`, the Mac's EditorMenu):
+  the caret goes where was clicked first, unless that is inside what is
+  selected; then a `GtkPopoverMenu` of command actions, in the Mac's
+  groups: Go to Definition, Peek Definition, Find References, Go to
+  Implementation and Show Callers when there is a name there; Rename
+  Symbol, Quick Fix, Format Document; Cut and Copy with a selection,
+  Paste; Where Does This Go, What Reaches Here, When Did This Path Come
+  In?, and the Mark as a Source, Sink and Check with a name; Blame
+  Line, Show Function History, and Stage Change and Discard Change on a
+  changed line. Each shows its key, and one that is off is grey. Not
+  there: the Mac's Add to Split Screen and Exit Split Screen, which
+  Linux has no split screen of tabs for.
 - L9, settings: `config.toml`, `theme.toml` and `themes/` are read
   from the settings folder (`DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`
   or `~/.config/drift`) at start and again the moment one is saved
@@ -135,10 +157,14 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Settings window's General page. The Settings window (Ctrl+, or the
   menu) has the Mac's pages (Editor, Appearance, Syntax Colors, Git,
   Languages, Extensions, Updates) and writes the same files only on
-  Apply (Ctrl+Enter), keeping their comments. Still owed in L9:
-  `background_opacity`, `unfocused_pane_opacity` and `divider_color`
-  are written but not yet drawn (they wait on L3's panes), the Keys
-  page (with L4's key table), and the Project and Architecture Rules
+  Apply (Ctrl+Enter), keeping their comments.
+  `background_opacity` is the window's background, under every pane
+  (the panes draw none of their own), where a compositor can show
+  through it; without one it is drawn whole. A pane without the
+  keyboard in a split window is drawn under the background at
+  `1 - unfocused_pane_opacity`, as the Mac fades it; `divider_color` is
+  the line between panes, or one from the theme. Still owed in L9: the
+  Keys page (with L4's key table), and the Project and Architecture Rules
   pages.
 - L9, Markdown preview: Toggle Markdown Preview (Ctrl+Shift+V, View in
   the menu) opens "Preview: <file>" in the pane on the file's right,
@@ -154,12 +180,12 @@ Each is usable on its own; screenshots go in the PR that lands it.
   port of `MarkdownPreview` and the hover's reader), shown in a
   read-only `GtkTextView` (each pane its own view of one buffer), not
   in the editor widget. There is no pinned side panel, on purpose.
-  Dragging the preview between panes or windows comes with tab drag
-  (owed in L3).
+  It drags like any tab (L3 below), and to another window takes its
+  file with it.
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.
-- L2: mostly done. Open Folder... (Ctrl+Alt+Shift+O; Ctrl+Shift+O is
+- L2: done. Open Folder... (Ctrl+Alt+Shift+O; Ctrl+Shift+O is
   Go to Symbol, as on the Mac) or a folder on the
   command line puts the window on a folder, with its tree down the left
   in a sidebar (Ctrl+B shows and hides it): the engine's
@@ -167,11 +193,64 @@ Each is usable on its own; screenshots go in the PR that lands it.
   its picture from `icons/` by the Mac's lookup (`drift_shell::icons`),
   and a dot in green, blue or red where git says it was added, changed
   or deleted (`drift_shell::tree::Marks`, the Mac's `TreeMarks`). A click
-  on a file opens it as a tab of the window, or shows its tab. The open
-  folders are watched (GIO file monitors) and read again, and git asked
-  again, a moment after something in them changes. Still owed: the
-  sidebar's width remembered, and the tree's own commands (new, rename,
-  trash, reveal).
+  on a file opens it as a tab of the window, or shows its tab, and the
+  tree selects the file in front. The open folders are watched (GIO file
+  monitors) and read again, and git asked again, a moment after something
+  in them changes. The divider beside the sidebar drags; the sidebar
+  shows again at its width, a new window starts at the last width
+  dragged to, and the session keeps each window's (L3 below).
+  - **The tree's commands** are the Mac's, on a right-click of a row (on
+    the empty part below the rows, New File and New Folder there) and in
+    the palette: New File in Folder and New Folder make `untitled` (or
+    `untitled 2`) beside what is selected and ask its name, a file named
+    opening; Rename File... asks for a name with the stem selected, and
+    a document open on the file keeps its tab, its unsaved text and its
+    undo (`doc.moved`; other windows' tabs follow too); Duplicate copies
+    each row selected beside itself as `name copy.ext`, then `name copy
+    2.ext`, a folder whole, and selects the copies; Move to Trash asks
+    first, once for several rows, saying how many open documents have
+    unsaved changes (those stay open; the others' tabs close), and uses
+    the system Trash (`gio::File::trash`); Reveal in File Manager asks the
+    file manager to show the rows (`org.freedesktop.FileManager1`
+    ShowItems over D-Bus), or opens the folder they are in where nothing
+    answers. Something in the way of a rename is asked about, and goes to
+    the Trash on a yes. The checks and the disk work are
+    `drift_shell::tree_files`, the Mac's `TreeFiles` ported with its
+    tests; nothing is made or renamed outside the folder, and nothing is
+    written over.
+  - **Several folders in one window**, as on the Mac: Add Folder to
+    Window... (or `drift --add <folder>` from a terminal, which reaches
+    the drift already running and adds to the window in front) puts
+    another folder below the others; the tree then has a bold top row
+    for each, with its parent's name beside it where two have the same
+    name, which drags onto another top row to change the order. A folder
+    the window has, or one inside one, is shown and selected instead;
+    one that holds a folder of the window is refused, saying why. Remove
+    Folder from Window takes one out (the selected top row's, or one
+    chosen from a list; also on a top row's right-click); Close Folder
+    lets go of them all, leaving the window and its tabs, unsaved text
+    and all. The file finder (`workspace.find` with `workspaces`) and
+    Find in Files (`search.start` with `workspaces`) look through every
+    folder, each result naming its folder; Replace All replaces in each
+    folder, and one Undo puts them all back. Git's changes panel and
+    Flow work on the first folder, as the Mac's work on the one in
+    front. The paths and labels are `drift_shell::window_folders` (the
+    Mac's `WindowFolders`). The session keeps a window's folders in
+    order, with what was open in each one's tree (L3 below).
+  - **Revert to Saved** reads the file again, asking first when that
+    loses changes; **Open Recent...** is a picker of the folders and
+    files opened lately, kept as the Mac keeps them (`recents.json`, two
+    lists of whole paths) in drift's state folder (beside
+    `DRIFT_SESSION_FILE` when that is set, else `$XDG_STATE_HOME/drift`
+    or `~/.local/state/drift`; `drift_shell::recent`); **Settings...**
+    from File is the same window as from the app; **Third-Party
+    Notices** shows `THIRD_PARTY_NOTICES.txt` (installed into
+    `share/drift` by `make linux-install`); **Minimize** and **Zoom**
+    (maximize, again to restore) are window commands.
+  - Not yet: dragging files within the tree or in from elsewhere (move
+    and copy in), renaming in place in the row (a small prompt asks),
+    and the question before Open Folder replaces a window's several
+    folders.
 - L4, first part: the command palette (Ctrl+Shift+P), the file finder
   (Ctrl+P), and `keys.toml`.
   - **A command is an action named after it.** `file.save_as` is the
@@ -197,11 +276,77 @@ Each is usable on its own; screenshots go in the PR that lands it.
     the editor keeps only keys that are no command's (Ctrl+Y, Ctrl+L,
     Ctrl+[ and ], the keypad's font keys). F3 and Alt+Z are gone with
     the hand-set accelerators: one key a command, as on the Mac.
-  - The finder looks through the window's folder; until windows have
-    folders (L2) that is the git repository the file is in, or its
-    folder. A file it opens is a tab of the window (L3).
-  - Still owed in L4: a menu per area in the header bar, the jump
-    list, breadcrumbs, the outline.
+  - The finder looks through the window's folders (all of them, with
+    several); a window on no folder looks through the git repository its
+    file is in, or the file's folder. A file it opens is a tab of the
+    window (L3).
+  - **The menus.** The header bar has a menu per area, as the Mac's
+    menu bar: File, Edit, Selection, View, Go, Project, Git, Flow and
+    Window, and the app's own (Settings, About, Quit) behind the
+    button at its end. They are made from the command table
+    (`drift-shell::menus::main_menu`): each command that has an action
+    in the window or the app, in its area's menu, grouped where the
+    Mac has separators, so a command given an action shows by itself.
+    GTK shows each one's key from the app's accelerators and greys one
+    that is off. Hide drift, Hide Others and Open in Full Window are
+    left out (`NOT_ON_LINUX`).
+  - Breadcrumbs: a bar over the panes says where the caret of the
+    pane with the keyboard is, the folders down to its file from the
+    window's folder, the file, then the things in it the caret is
+    inside (`drift-shell::breadcrumbs` and `outline`, the Mac's
+    `Breadcrumbs`; `drift-gtk/src/crumbs.rs`). It follows the caret,
+    the theme and the font size, and is not there for a document with
+    no file (the Mac has no setting for it, so neither does this).
+    When it is short of room the first crumbs give way to a mark.
+    Clicking a folder or the file lists what is beside it in its
+    folder (a folder chosen lists what is in that; a file chosen
+    opens); clicking a thing in the file lists the things beside it,
+    inside what it is inside. Each goes through the jump list. The
+    outline is asked for again when the document in front changes,
+    and 0.2 s after typing stops.
+  - The outline: an Outline page down the side of a window on a folder
+    (the list button in the row at the side's foot) shows what the
+    document in front defines as a tree, the innermost thing the caret
+    is inside picked out as it moves; a click or Return on a row goes
+    to its name (a jump), the triangle beside one opens and closes it.
+    Its symbols are the breadcrumbs', asked for once for both. The Mac
+    has no such page: its outline is Go to Symbol's list and the
+    breadcrumbs, both here too; there is no command for the page,
+    since a command needs the Mac's menu to have it.
+  - With the menus, the breadcrumbs and the outline, L4 is done. (The
+    jump list is L8's.)
+- Tasks: Run Task (Ctrl+Shift+B) lists what the window's folders can
+  run as the engine's `workspace.profile` finds it (Makefile targets,
+  package scripts, the usual build and test commands; "This folder has
+  no tasks drift knows of" otherwise), narrowed as you type and asked
+  again while a folder is still being read. In a window of several
+  folders it lists every folder's, each said by the folder's name
+  (`build in drift/web`, `Task::detail_in`), and runs it in its own.
+  The one chosen runs in its project's folder through `$SHELL -l -c`
+  (a login shell, for the person's own environment; `sh` without
+  `-l`), with `TERM`, `CLICOLOR_FORCE` and `FORCE_COLOR` set and
+  `NO_COLOR` taken out, as on the Mac (`drift-shell::tasks`,
+  `drift-gtk/src/tasks.rs`). It is a `gio::Subprocess` in a process
+  group of its own (two libc calls declared by hand, no new crate),
+  its output read with asynchronous reads on the main context. What it
+  prints shows in a panel under the panes, not in a tab as on the Mac:
+  in the colors it printed it in (the Mac's `TerminalText` ported, the
+  theme's sixteen, the 256 and true color, bold, underline; cursor
+  moves and titles left out), with each `path:line` or
+  `path:line:column` it names underlined, a click opening the file
+  there (a jump). The field under it sends a line on Return, Ctrl+C
+  interrupts the task (SIGINT to its group) and Ctrl+D ends its input;
+  while the field has the keyboard the commands on those keys stand
+  aside. Stop Task (or the panel's stop button) ends the group,
+  killing what is left two seconds later; the panel says "finished",
+  "exit N" or "stopped". Running the same task again starts it over;
+  another task, or putting the panel away, asks before stopping one
+  that runs; Open Folder and Close Folder ask before a window's folder
+  with a task running goes, and Remove Folder from Window before the
+  folder a task runs in goes (`tasks::runs_in`); closing the window
+  stops it. `make linux-smoke` runs a Makefile target. Still owed:
+  several tasks at once (one panel a window), and a task's output kept
+  with the session.
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
   tabs of the window in front (a blank tab gives its place up, and a
   file open already has its tab shown). Split Right (Ctrl+D) and Split
@@ -214,9 +359,46 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Panes are commands. The find bar finds in the focused pane and marks
   every pane; Soft Wrap is for every pane of a window. The logic is
   `drift_shell::panes` (the Mac's PaneLayout) and `drift_shell::tabs`
-  (PaneTabs, with the tab each pane shows and the focus). Still owed:
-  dragging tabs between panes and windows, moving dividers by key,
-  Move Tab to New Window, and the session restore.
+  (PaneTabs, with the tab each pane shows and the focus).
+  A tab drags (`GtkDragSource`, in-app only): along its bar it goes in
+  the gap it is let go at; onto another pane's bar, it moves there
+  (its editor, carets, folds and scroll with it, and a pane left with
+  nothing closes); near the edge of a pane, a pane is made on that side
+  for it (the edge shows where while it is over it); onto another drift
+  window's bar or pane edge, the document moves there with its unsaved
+  text, undo, carets and scroll, and a window left with nothing closes.
+  Let go of anywhere else (the desktop, the middle of a pane, its own
+  window included) it becomes a window of its own, on the same folder,
+  as on the Mac; so does Move Tab to New Window (`tab.to_new_window`),
+  which is off while the window has one document. A Markdown preview
+  drags the same way between panes; dragged to another window, or to
+  one of its own, it takes its file along and is shown there. GTK
+  cannot place a window, so a torn-off window goes where the desktop
+  puts a new one, not under the pointer. Move Divider Left, Right, Up
+  and Down (`pane.divider_*`, Ctrl+Alt+Shift+arrows, since
+  Ctrl+Super+arrows are the desktop's) move the nearest divider across
+  that way 10 points, stopping 80 short of squeezing a pane
+  (`PaneLayout::resize`).
+  The session (`drift-shell::session`, the Mac's `Session`): what is
+  open is kept as it changes, half a second after, in
+  `$XDG_STATE_HOME/drift/session.json` (`~/.local/state/drift/`, or
+  `DRIFT_SESSION_FILE`), and comes back when drift starts: each
+  window's size, tabs in order, how it was split, what each pane held
+  and showed and where it was in each (caret, scroll, folds), the pane
+  with the keyboard, soft wrap, its folders in order and the folders
+  open in each one's tree, what was down its side, whether the side
+  showed and how wide it was, what its search panel asked for (looked for
+  again), what the search panels had looked for, the pins, and the
+  window's jump list (its places in files still there). A
+  document never saved comes back with it: its text is kept in a draft
+  beside the session (`drafts/`), written when it changes and at most
+  twice a second, so Quit (Ctrl+Q) and closing the last window ask
+  nothing about it; closing a window otherwise still asks. A file or
+  folder gone since is left out; a Markdown preview is not kept. The
+  last window closing is drift quitting, so it comes back too. A
+  window keeps `folders` (each a path and its open folders) beside the
+  one `folder` and `tree_open` an older drift reads, and a session
+  written by one still comes back.
 - L10, first part: the app's icon (`linux/data/icons`), desktop file
   and AppStream metadata (both validate), `make linux-install`
   (PREFIX, ~/.local by default; the app finds its packs, grammars and
@@ -242,8 +424,14 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Replace All asks first (`search.replace`), then Undo puts the files
   back (`search.undo`). The up and down arrows in the field step
   through what was looked for. The logic is `drift_shell::search`.
-  Still owed: a window of several folders (L2 opens one), the
-  history kept across sessions, and pinning a search.
+  What was looked for is kept with the session. Pin Selection
+  (Ctrl+Shift+H) pins what is selected, or with the keyboard in the
+  find bar or the search panel what that looks for: it stays picked out
+  in every file in a color of its own, eight at once, each with a chip
+  at the left of the status line that lets go of it on a click; Clear
+  Pins lets go of all (`drift-shell::pins`). Pins are kept with the
+  session.
+  A window of several folders searches them all (L2 above).
 - L8: language servers, mostly done. A document is shown to its
   language's server as its editor is made (`lsp.open`; the server is
   the one its pack names, found on `PATH`), and `config.toml`'s
@@ -264,11 +452,30 @@ Each is usable on its own; screenshots go in the PR that lands it.
   open), Quick Fix (Ctrl+.), Format Document, Next and Previous Problem
   (F8, Shift+F8), Show Problems (Ctrl+Shift+M), Show Language Servers
   and Restart Language Servers are commands; the status line counts the
-  file's errors and warnings. Still owed: Peek Definition, Show Callers
-  (call hierarchy), the fallback to the folder's index of names when no
-  server answers, Ctrl+click to a definition, the jump list (Back), and
-  references in a search panel (L5) in place of a list.
-- L6, git: mostly done. A window on a folder has two sidebar pages,
+  file's errors and warnings.
+  Getting around by name (`drift-gtk/src/navigate.rs`, logic in
+  `drift-shell::navigate`, tested there): Go to Definition asks the
+  server and gives it 0.6 s, then goes by the folder's index of names
+  (`symbols.definitions`; one definition is gone to, so is the one in
+  the file being read, several are a list; while the folder is still
+  being read it waits for it). Ctrl+click on a name does the same, and
+  while Ctrl is held the name under the pointer is underlined in the
+  link color with a hand pointer. Peek Definition (`peek.rs`) lays a
+  few lines of the definition, in a read-only editor of its own, under
+  the caret's line: Return goes there, Escape or leaving the line puts
+  it away. Find References lists into the search panel: the server's
+  places, or with no server every place the name is written, whole and
+  as it is. Show Callers (Ctrl+Alt+H) and Show Callees ask the server's
+  call hierarchy. Go to Line (Ctrl+I), Go to Symbol, Go to Symbol in
+  Folder (filling while the folder is read; `:12` in either goes to a
+  line) and Go to Matching Bracket are commands. Back (Ctrl+Alt+-) and
+  Forward go through the window's jump list (the Mac's JumpList: places
+  kept on their text with `mark.set`); a definition, a symbol, a line,
+  a search result opened, a Flow step and a blame line each record a
+  jump (`navigate::record`). `navigate::jumps` and `set_jumps` are for
+  the session to keep. The editor's right-click menu offers them (L1
+  above).
+- L6, git: done. A window on a folder has two sidebar pages,
   Files and Changes, with a switcher over them (another panel adds a
   page to the same `ViewStack`). Show Changes (Ctrl+Alt+Shift+G) shows
   the changes panel: the branch with Fetch, Pull and Push beside it, a
@@ -296,14 +503,29 @@ Each is usable on its own; screenshots go in the PR that lands it.
   caret's line's commit there. Everything asks git through
   `git::ask` and the one `git.poll` loop (which now hands progress
   events to whoever asked, `git::ask_watching`); what git's answers
-  say is read in `drift_shell::git`, with tests. Still owed: the
-  history's graph drawn beside the log, Show Function History, the
-  change marks beside lines with Next/Previous Change and Stage/Discard
-  Change, a conflict shown a place at a time (Take Ours/Theirs by
-  block), Stash Selected Files, tags and submodules, the keyboard
-  inside a file's changes (arrows by hunk, Space and Delete), and
-  blame read again as the text changes.
-- L7: Flow, mostly done (`drift-gtk/src/flow/`, the models in
+  say is read in `drift_shell::git`, with tests. Since then
+  (`drift-gtk/src/gitmarks.rs`, `gittags.rs`): every file of a window
+  in a repository is tracked (`git.track`), so the margin marks new,
+  changed and removed lines as they are typed, and the repository
+  changing tracks them again; Next and Previous Change (F7, Shift+F7)
+  go round them, and Stage Change and Discard Change act on the run of
+  lines the caret is in (saving first). The history draws its graph
+  beside the log (`drift_shell::git::graph`), and Return goes to the
+  chosen commit's files. A file's changes take the keyboard: Up and
+  Down go from hunk to hunk, Space stages or unstages, Delete discards,
+  Return opens the file at the hunk, Right goes into the hunk's lines
+  (Shift to choose more, Left or Escape back out). A file in conflict
+  is shown a place at a time, ours, what was there before, and theirs,
+  with Take Ours, Take Theirs and Take Both (O, T, B), in the file on
+  disk. Blame is read again a moment after its text changes, and Blame
+  File again puts it away. Stash Selected Files, Show Tags, New Tag
+  (its second row makes an annotated tag), Delete Tag, Check Out Tag,
+  Push Tag, Show Submodules and Update Submodules are pickers from the
+  palette; New Branch and New Worktree have the Mac's second rows (start
+  from another branch; put the folder somewhere else). Space in Show
+  Function History shows the version's commit. Not done: windows of
+  several folders, so the changes panel has one repository.
+- L7: Flow, done (`drift-gtk/src/flow/`, the models in
   `drift-shell::flow`, `flow_graph`, `arch`, `history`, ported from the
   Mac's `Flow`, `FlowList`, `FlowGraph`, `ArchRules` and
   `FunctionHistory`). Flow > in the main menu, or the palette:
@@ -348,9 +570,79 @@ Each is usable on its own; screenshots go in the PR that lands it.
     **Needs Fixing...** and **Clear Path Review** go through
     `flow.review`. **Write Out as a Report** and **as SARIF** open a
     new tab.
-  - Still owed in L7: Flows Touched by My Change and Changed Since a
-    Branch, Mark This Definition, Remove a Mark, What Flow Looks For
-    (the catalog), the Architecture Rules page in Settings, a look again
-    when files change on disk (only a save does now), syntax colors in
-    a function's history, and Space in the history to show a version's
-    commit.
+  - **Flows Touched by My Change** and **Flows Changed Since a
+    Branch...** compare a look with the last commit, or with where the
+    checkout left a chosen branch (`flow.start`'s `since`), and list only
+    the paths the change touches; looks made after, by hand or by
+    themselves, are compared too until **Show All Flows**.
+  - **Mark This Definition as a Source** / **as a Sink** marks the one
+    thing the name at the caret is, where the folder's index of names
+    says it is defined (`symbols.definitions`, one chosen from several).
+    **Remove a Mark...** lists what is marked, the name at the caret
+    first, and takes the chosen rule out of `.drift/flow.toml`. **What
+    Flow Looks For...** lists the rules in force, those switched off
+    first; choosing one switches it off or on in `disable`. Both edit
+    the text and nothing else of it (`drift_shell::flow_rules`, a port of
+    `FlowRules`).
+  - The list's right-click menu is the row's own, as the Mac's
+    `FlowMenu`: on a step, what reaches it, where it goes, mark the name
+    there, copy its place.
+  - A look is made again when the folder changes on disk (a GIO watch of
+    each folder that holds a file of it, and git's own changes), a moment
+    after it is left alone and ten seconds at most (`flow::Refresh`); the
+    rules are checked again too.
+  - A function's history is colored as the editor colors the language of
+    the file each version was in.
+  - **Settings > Architecture Rules** shows the window's folder's marks
+    and requirements, with how each stands, and writes them on Apply
+    (`drift_shell::arch_edit`, a port of `ArchRuleEdit`).
+
+- The command line and features (docs/extending.md), done. drift
+  listens on a Unix socket, `$XDG_RUNTIME_DIR/drift/ctl.sock` (beside
+  the session with `DRIFT_SESSION_FILE`, `DRIFT_SOCKET` to name it;
+  the state folder without a runtime folder), served with GIO on the
+  main context (`drift-gtk/src/control.rs`): the Mac's JSON lines, its
+  shell commands by the same names (`app.windows`, `app.open`,
+  `app.add_folder`, `app.say`, `app.commands`, `app.run`), every
+  engine command, its events, tokens and permissions (`ctl.token`
+  beside the socket, `control.require_token`), and `control.socket =
+  false` to stop listening. What each line does is
+  `drift_shell::control_server` (the Mac's `ControlServer`), with
+  `control`, `features`, `feature_list` and `feature_programs`, all
+  tested there. The `drift` binary answers `drift ctl <command>
+  [json]` and `drift --wait FILE...` itself before GTK starts
+  (`drift_shell::ctl`): `git config core.editor "drift --wait"` opens
+  the file in the drift running, or starts one, and returns when its
+  tab closes. Features drift starts from `~/.config/drift/features`
+  run as GIO subprocesses with a token of their own, are started again
+  with the Mac's backoff, and are read again when the folder changes.
+  A feature's commands and Show <panel> are in the palette, not in the
+  header bar's menus, which are the command table's; its panel (list,
+  tree, table, text or form) is a page down the side, on a folder or
+  not; its status item is at the end of the status line; its marks are
+  dots in the margin, their notes a tooltip. `make feature` writes a
+  feature that finds the Linux socket. Not yet: keys.toml keys for a
+  feature's commands, and the Mac's Features menu.
+
+## Parity gaps (audit of 2026-12-08)
+
+What the Mac app does that drift for Linux does not yet, from
+`Sources/`, docs/keys.md, docs/PLAN.md and the README, against `linux/`
+as of main at 598abe3 with the several-folder windows. Each line names
+the thread that owns it; a line goes when its PR merges. Commands are
+by their name in docs/keys.md: 4 of its 182 have no action on Linux
+yet. Three of those, `app.hide`, `app.hide_others` and
+`file.open_in_full_window` (Quick Edit, from Finder), have no Linux
+meaning and stay without one.
+
+**Language servers** (thread "Finish Linux language server features")
+- Servers fetched on first need as the Mac does (`ServerSupply`); now
+  a server is only found on `PATH`.
+
+**Everything else** (thread "Audit and close Linux parity gaps")
+- Shipping (L10): Linux builds on each GitHub release (x86-64 and
+  arm64 tarball, a .deb), signed; Check for Updates
+  (`app.check_for_updates`), the status line's update notice, the
+  self-update with rollback for a tarball install; `updates.check`.
+  The Flatpak and AppImage need Flathub and linuxdeploy, which the
+  cloud threads cannot reach: later, from a machine that can.

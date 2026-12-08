@@ -6,8 +6,16 @@
 #
 #   Scripts/linux-smoke.sh BINARY OUT_DIR
 #
+# On a folder: its tree opens a file, a search finds it, the changes panel
+# stages one, Duplicate copies one, and `drift --add` puts a second folder
+# in the window, which the file finder looks through.
+#
 # Then a Markdown file's preview: Ctrl+Shift+V opens it beside the file, it
 # shows what is typed before it is saved, and what it shows is copied back.
+#
+# Last, the control socket: `drift ctl` asks the drift that is running, a
+# feature made by `make feature` adds a command that `drift ctl` runs and
+# marks a saved file, and `drift --wait` returns once its file's tab closes.
 #
 # Needs Xvfb, xdotool and dbus-launch (Debian/Ubuntu: xvfb xdotool dbus-x11).
 # Nothing here touches the person's own display or settings: the app runs
@@ -18,10 +26,13 @@ binary=$(realpath "$1")
 out=$(realpath -m "$2")
 mkdir -p "$out"
 work=$(mktemp -d)
-trap 'kill "${app:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill "${feature:-0}" "${app:-0}" "${bus:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
-export DRIFT_CONFIG_DIR="$work/config" GTK_A11Y=none
+export DRIFT_CONFIG_DIR="$work/config" XDG_STATE_HOME="$work/state" GTK_A11Y=none
+# The session is kept here, and forgotten before each start but the one
+# that brings it back.
+export DRIFT_SESSION_FILE="$work/state/session.json"
 # GTK tries Wayland first, and finds the person's own session through
 # $XDG_RUNTIME_DIR/wayland-0 even with WAYLAND_DISPLAY unset (as over
 # ssh): the window would open on their desktop, not on this display.
@@ -35,6 +46,7 @@ sleep 1
 
 file="$work/hello.rs"
 printf 'fn main() {\n    println!("hi");\n}\n' >"$file"
+rm -rf "$work/state"
 dbus-launch --exit-with-session "$binary" "$file" >"$out/smoke.log" 2>&1 &
 app=$!
 
@@ -102,6 +114,20 @@ if [[ "$(head -n 1 "$file")" != "// fn main() {" ]]; then
     exit 1
 fi
 
+# Use Selection for Find takes the first line as what Find Next looks for,
+# with no bar; from the end, Find Next goes round to it, and what is typed
+# takes its place.
+xdotool key --delay 40 ctrl+Home shift+End ctrl+e ctrl+End ctrl+g
+sleep 0.3
+xdotool type --delay 30 'found'
+xdotool key --delay 40 ctrl+s
+sleep 0.5
+if [[ "$(head -n 1 "$file")" != "found" ]]; then
+    echo "linux-smoke: Use Selection for Find and Find Next did not find the first line:" >&2
+    head -n 1 "$file" | cat -A >&2
+    exit 1
+fi
+
 # The file finder opens a file of the folder by some of its name.
 printf 'other\n' >"$work/other.txt"
 xdotool key --delay 40 ctrl+p
@@ -117,7 +143,22 @@ xdotool search --name "other.txt" >/dev/null || {
     echo "linux-smoke: the file finder did not open other.txt" >&2
     exit 1
 }
-echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"
+# Move Tab to New Window: the tab showing, other.txt, becomes a window of
+# its own, and hello.rs's window stays.
+xdotool key --delay 40 ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'move tab to new window'
+xdotool key --delay 40 Return
+for _ in $(seq 25); do
+    [[ "$(xdotool search --name ' - drift' | wc -l)" -ge 2 ]] && break
+    sleep 0.2
+done
+if ! xdotool search --name "^other.txt - drift" >/dev/null || ! xdotool search --name "^hello.rs" >/dev/null; then
+    echo "linux-smoke: Move Tab to New Window did not make a window of other.txt:" >&2
+    xdotool search --name " - drift" getwindowname %@ >&2 || true
+    exit 1
+fi
+echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette, a find from the selection, a file opened from the finder and moved to a window of its own; picture in $out/linux-smoke.png"
 
 # The folder tree: a folder named on the command line opens with its tree,
 # and a click on a file's row opens the file in the window.
@@ -127,13 +168,19 @@ folder="$work/tree"
 mkdir -p "$folder/src"
 printf 'tree\n' >"$folder/only.txt"
 printf 'fn f() {}\n' >"$folder/src/lib.rs"
+# A Makefile whose target Run Task runs, below.
+printf 'smoke:\n\t@echo ran >ran.txt\n' >"$folder/Makefile"
 # A repository with src/lib.rs committed and only.txt new, for the changes
 # panel below; git runs with no settings of the person's.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git -C "$folder" init -q
-git -C "$folder" add src/lib.rs
+git -C "$folder" add src/lib.rs Makefile
 git -C "$folder" -c user.name=smoke -c user.email=smoke@example.com commit -qm first
-dbus-launch --exit-with-session "$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
+rm -rf "$work/state"
+# A session bus of its own that a second `drift --add` (below) reaches too.
+eval "$(dbus-launch --sh-syntax)"
+bus=$DBUS_SESSION_BUS_PID
+"$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
     xdotool search --name " - drift" >/dev/null 2>&1 && break
@@ -142,8 +189,9 @@ done
 window=$(xdotool search --name " - drift" | head -1)
 [[ -n "$window" ]] || { echo "linux-smoke: no window on the folder" >&2; exit 1; }
 sleep 0.8
-# Rows: src, then only.txt, from the top of the tree under the header bar.
-xdotool mousemove --window "$window" 90 80 click 1
+# Rows: src, Makefile, then only.txt, from the top of the tree under the
+# header bar.
+xdotool mousemove --window "$window" 90 100 click 1
 for _ in $(seq 25); do
     xdotool search --name "only.txt" >/dev/null 2>&1 && break
     sleep 0.2
@@ -186,13 +234,131 @@ done
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-changes.png" 2>/dev/null || true
 echo "linux-smoke: the changes panel staged a file; picture in $out/linux-smoke-changes.png"
 
+# git's marks: a line typed into lib.rs (in front since the search) is a
+# change of its own, which Stage Change stages from the editor, saving the
+# file first.
+xdotool mousemove --window "$window" 700 300 click 1
+sleep 0.3
+xdotool key --delay 40 ctrl+End
+xdotool type --delay 30 'fn g() {}'
+sleep 0.5
+xdotool key --delay 60 ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'stage change'
+xdotool key --delay 60 Return
+for _ in $(seq 25); do
+    git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs && break
+    sleep 0.2
+done
+git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs || {
+    echo "linux-smoke: Stage Change did not stage the line typed in src/lib.rs:" >&2
+    git -C "$folder" status --porcelain >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-stage-change.png" 2>/dev/null || true
+echo "linux-smoke: Stage Change staged a line typed; picture in $out/linux-smoke-stage-change.png"
+
+# Run Task: Ctrl+Shift+B lists the Makefile's targets; the one chosen runs
+# in the folder, its output in the panel under the panes, with the
+# breadcrumbs over them.
+xdotool key --delay 60 ctrl+shift+b
+sleep 0.6
+xdotool type --delay 30 'make smoke'
+xdotool key --delay 60 Return
+for _ in $(seq 25); do
+    [[ "$(cat "$folder/ran.txt" 2>/dev/null)" == "ran" ]] && break
+    sleep 0.2
+done
+[[ "$(cat "$folder/ran.txt" 2>/dev/null)" == "ran" ]] || {
+    echo "linux-smoke: Run Task did not run the Makefile's target" >&2
+    exit 1
+}
+sleep 0.5
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-task.png" 2>/dev/null || true
+echo "linux-smoke: Run Task ran a Makefile target; picture in $out/linux-smoke-task.png"
+
+# The tree's commands: Duplicate copies what is selected in the tree (the
+# file in front, only.txt) beside itself.
+xdotool key --delay 60 ctrl+shift+e ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'duplicate'
+xdotool key --delay 60 Return
+for _ in $(seq 25); do
+    [[ -f "$folder/only copy.txt" ]] && break
+    sleep 0.2
+done
+[[ "$(cat "$folder/only copy.txt" 2>/dev/null)" == "tree" ]] || {
+    echo "linux-smoke: Duplicate did not copy only.txt beside itself" >&2
+    ls "$folder" >&2
+    exit 1
+}
+
+# Several folders: `drift --add` puts another folder in the window in
+# front, and the file finder looks through both.
+second="$work/second"
+mkdir -p "$second"
+printf 'second\n' >"$second/elsewhere.md"
+timeout 20 "$binary" --add "$second" >>"$out/smoke-tree.log" 2>&1
+sleep 1
+xdotool key --delay 60 ctrl+p
+sleep 0.5
+xdotool type --delay 30 'elsewh'
+sleep 0.5
+xdotool key --delay 40 Return
+for _ in $(seq 25); do
+    xdotool search --name "elsewhere.md" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "elsewhere.md" >/dev/null || {
+    echo "linux-smoke: a folder added with --add was not looked through" >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders.png" 2>/dev/null || true
+echo "linux-smoke: Duplicate copied a file, and a folder added with --add was searched; picture in $out/linux-smoke-folders.png"
+
+# The window's two folders, and how wide its side was, are kept with the
+# session: Ctrl+Q, then drift started with nothing named puts the window
+# back on both, which it keeps again as it comes back.
+xdotool key --delay 60 Escape ctrl+q
+for _ in $(seq 25); do
+    kill -0 "$app" 2>/dev/null || break
+    sleep 0.2
+done
+if ! grep -q "\"$second\"" "$work/state/session.json" || ! grep -q '"side_width"' "$work/state/session.json"; then
+    echo "linux-smoke: the session did not keep the window's folders:" >&2
+    cat "$work/state/session.json" >&2 || true
+    exit 1
+fi
+touch "$work/before-restart"
+sleep 1
+"$binary" >>"$out/smoke-tree.log" 2>&1 &
+app=$!
+kept_again() {
+    [[ "$work/state/session.json" -nt "$work/before-restart" ]] \
+        && grep -q "\"$second\"" "$work/state/session.json" \
+        && grep -q "\"$folder\"" "$work/state/session.json"
+}
+for _ in $(seq 50); do
+    kept_again && break
+    sleep 0.2
+done
+kept_again || {
+    echo "linux-smoke: a window of two folders did not come back on both" >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders-session.png" 2>/dev/null || true
+echo "linux-smoke: a window of two folders was quit and came back on both; picture in $out/linux-smoke-folders-session.png"
+
 # Markdown preview: Ctrl+Shift+V opens "Preview: readme.md" in a pane on the
 # right, drawing the file's unsaved text as what it says. Its text is copied
 # from there and pasted back into the file, which is saved and read.
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
+kill "$bus" 2>/dev/null || true
+unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
 readme="$work/readme.md"
 printf '# Title\n\nSome **bold** text.\n' >"$readme"
+rm -rf "$work/state"
 dbus-launch --exit-with-session "$binary" "$readme" >"$out/smoke-preview.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
@@ -217,3 +383,130 @@ if [[ "$(cat "$readme")" != "$expected" ]]; then
     exit 1
 fi
 echo "linux-smoke: a Markdown preview opened beside its file and showed its unsaved text; picture in $out/linux-smoke-preview.png"
+
+# The session: a window split on two files, with an untitled document
+# typed in, is quit with Ctrl+Q (which asks nothing about the untitled
+# one) and comes back when drift starts with nothing named.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+rm -rf "$work/state"
+dbus-launch --exit-with-session "$binary" "$file" "$work/other.txt" >"$out/smoke-session.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name "other.txt" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+sleep 0.5
+xdotool key --delay 60 ctrl+d ctrl+t
+sleep 0.3
+xdotool type --delay 30 'kept in a draft'
+sleep 1
+xdotool key --delay 60 ctrl+q
+for _ in $(seq 25); do
+    kill -0 "$app" 2>/dev/null || break
+    sleep 0.2
+done
+if xdotool search --name " - drift" >/dev/null 2>&1; then
+    echo "linux-smoke: Ctrl+Q did not quit" >&2
+    exit 1
+fi
+dbus-launch --exit-with-session "$binary" >>"$out/smoke-session.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name "^untitled" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+sleep 0.8
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-session.png" 2>/dev/null || true
+if [[ ! -s "$work/state/session.json" ]] || ! grep -q '"draft"' "$work/state/session.json" \
+    || ! grep -q 'other.txt' "$work/state/session.json"; then
+    echo "linux-smoke: the session did not keep the window:" >&2
+    cat "$work/state/session.json" >&2 || true
+    exit 1
+fi
+if ! grep -rqx 'kept in a draft' "$work/state/drafts"; then
+    echo "linux-smoke: the untitled document's draft was not kept" >&2
+    exit 1
+fi
+xdotool search --name "^untitled" >/dev/null || {
+    echo "linux-smoke: the untitled document did not come back" >&2
+    exit 1
+}
+echo "linux-smoke: a split window with an untitled document was quit and came back; picture in $out/linux-smoke-session.png"
+
+# The control socket (docs/extending.md). drift listens beside its session
+# here (DRIFT_SESSION_FILE), where `drift ctl` finds it.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+rm -rf "$work/state"
+dbus-launch --exit-with-session "$binary" "$file" >"$out/smoke-ctl.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    [[ -S "$work/state/ctl.sock" ]] && xdotool search --name "hello.rs" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+"$binary" ctl app.windows >"$work/windows.json" || {
+    echo "linux-smoke: drift ctl app.windows failed" >&2
+    exit 1
+}
+grep -q "\"path\": \"$file\"" "$work/windows.json" || {
+    echo "linux-smoke: app.windows did not list hello.rs:" >&2
+    cat "$work/windows.json" >&2
+    exit 1
+}
+doc=$(grep -o '"doc": [0-9]*' "$work/windows.json" | head -1 | grep -o '[0-9]*$')
+status=0
+"$binary" ctl no.such_command 2>/dev/null || status=$?
+[[ $status == 1 ]] || { echo "linux-smoke: drift ctl did not refuse a command there is not ($status)" >&2; exit 1; }
+
+# A feature made by `make feature`, run by hand: its command is run from
+# outside and answered once the feature says it is done, and a file saved
+# is marked in its margin.
+if command -v python3 >/dev/null; then
+    "$(dirname "$0")/feature.sh" smoketodo "$work/features" >/dev/null
+    DRIFT_SOCKET="$work/state/ctl.sock" python3 "$work/features/smoketodo/smoketodo.py" \
+        >"$out/smoke-feature.log" 2>&1 &
+    feature=$!
+    for _ in $(seq 50); do
+        "$binary" ctl app.commands 2>/dev/null | grep -q '"smoketodo.add"' && break
+        sleep 0.2
+    done
+    timeout 20 "$binary" ctl app.run '{"command": "smoketodo.add", "timeout": 10}' >/dev/null || {
+        echo "linux-smoke: the feature's command was not run" >&2
+        exit 1
+    }
+    "$binary" ctl app.run '{"command": "file.save"}' >/dev/null
+    for _ in $(seq 25); do
+        "$binary" ctl marks.list "{\"doc\": $doc}" | grep -q '"owner": "smoketodo"' && break
+        sleep 0.2
+    done
+    "$binary" ctl marks.list "{\"doc\": $doc}" | grep -q '"owner": "smoketodo"' || {
+        echo "linux-smoke: the feature did not mark the file saved" >&2
+        exit 1
+    }
+    sleep 0.3
+    import -window root -crop 1100x760+0+0 "$out/linux-smoke-feature.png" 2>/dev/null || true
+    echo "linux-smoke: a feature's command ran from drift ctl and its mark showed; picture in $out/linux-smoke-feature.png"
+fi
+
+# drift --wait: git's editor. It opens the file in the drift running, and
+# returns once its tab is closed.
+printf 'a message\n' >"$work/COMMIT_EDITMSG"
+rm -f "$work/waited"
+( status=0; timeout 60 "$binary" --wait "$work/COMMIT_EDITMSG" || status=$?; echo "$status" >"$work/waited" ) &
+for _ in $(seq 50); do
+    "$binary" ctl app.windows | grep -q COMMIT_EDITMSG && break
+    sleep 0.2
+done
+sleep 0.5
+[[ ! -e "$work/waited" ]] || { echo "linux-smoke: drift --wait returned with its tab open" >&2; exit 1; }
+"$binary" ctl app.run '{"command": "file.close"}' >/dev/null
+for _ in $(seq 50); do
+    [[ -s "$work/waited" ]] && break
+    sleep 0.2
+done
+[[ "$(cat "$work/waited" 2>/dev/null)" == 0 ]] || {
+    echo "linux-smoke: drift --wait did not return once its tab closed: $(cat "$work/waited" 2>/dev/null)" >&2
+    exit 1
+}
+echo "linux-smoke: drift ctl listed the windows, and drift --wait returned when its tab closed"

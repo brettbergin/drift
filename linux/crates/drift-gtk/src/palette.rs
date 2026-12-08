@@ -1,7 +1,7 @@
 //! The command palette (`go.command_palette`) and the file finder
 //! (`go.file`), each a picker over a window.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -12,6 +12,7 @@ use crate::picker::{self, Found, Item, Source};
 use crate::window::Window;
 use drift_shell::commands::{self, Command};
 use drift_shell::fuzzy;
+use drift_shell::languages;
 
 /// The most files the finder lists.
 const FILES_SHOWN: usize = 60;
@@ -30,12 +31,48 @@ fn runnable(window: &Window, command: &str) -> Option<gtk::gio::Action> {
 
 /// Every command that `window` can run, to pick one and run it.
 pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
-    let offered: Vec<(Command, gtk::gio::Action)> = keys
+    type Run = Rc<dyn Fn()>;
+    let mut offered: Vec<(Command, String, Run)> = keys
         .catalog()
         .iter()
         .filter(|command| command.id != "go.command_palette")
-        .filter_map(|command| runnable(window, &command.id).map(|action| (command.clone(), action)))
+        .filter_map(|command| {
+            runnable(window, &command.id).map(|action| {
+                let run: Run = Rc::new(move || action.activate(None));
+                (command.clone(), commands::group_title(&command.id), run)
+            })
+        })
         .collect();
+    // What features added (docs/extending.md): their commands, and a
+    // command to show each panel, as the Mac's Features menu has them.
+    let features = crate::control::features();
+    for command in features.commands() {
+        let id = command.id.clone();
+        let run: Run = Rc::new(move || crate::control::invoke(&id));
+        offered.push((
+            Command {
+                id: command.id,
+                title: command.title,
+                key: None,
+            },
+            "Features".to_owned(),
+            run,
+        ));
+    }
+    for panel in features.panels() {
+        let id = panel.id.clone();
+        let shown = window.clone();
+        let run: Run = Rc::new(move || shown.show_feature_panel(&id, true));
+        offered.push((
+            Command {
+                id: panel.id,
+                title: format!("Show {}", panel.title),
+                key: None,
+            },
+            "Features".to_owned(),
+            run,
+        ));
+    }
     let offered = Rc::new(offered);
     let shown = Rc::new(std::cell::RefCell::new(Vec::<usize>::new()));
 
@@ -46,7 +83,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
         let mut ranked: Vec<(i64, usize, Item)> = all
             .iter()
             .enumerate()
-            .filter_map(|(index, (command, _))| {
+            .filter_map(|(index, (command, group, _))| {
                 let title = fuzzy::matches(query, &command.title);
                 // A command's name finds it too: `save_as`.
                 let by_name = fuzzy::matches(query, &command.id);
@@ -59,7 +96,7 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
                 let item = Item {
                     title: command.title.clone(),
                     title_marks: title.map(|found| found.positions).unwrap_or_default(),
-                    detail: commands::group_title(&command.id),
+                    detail: group.clone(),
                     detail_marks: Vec::new(),
                     key: keys.label(&command.id),
                 };
@@ -77,12 +114,13 @@ pub fn command_palette(window: &Window, keys: &Rc<Keys>) {
         }
     };
     let choose = move |row: usize| {
-        if let Some((_, action)) = shown
+        let run = shown
             .borrow()
             .get(row)
             .and_then(|index| offered.get(*index))
-        {
-            action.activate(None);
+            .map(|(_, _, run)| Rc::clone(run));
+        if let Some(run) = run {
+            run();
         }
     };
     picker::present(
@@ -131,21 +169,24 @@ fn file_item(path: &str, positions: &[u64]) -> Item {
 }
 
 /// The files of the window's folder, narrowed by what is typed, to open
-/// one.
+/// one. A window of several folders looks through them all, ranked
+/// together, each file's folder after its own folders.
 pub fn file_finder(window: &Window) {
-    let Some((workspace, root)) = window.workspace() else {
+    let folders = window.finder_folders();
+    if folders.is_empty() {
         return;
-    };
+    }
     let engine = window.engine();
-    let shown = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let shown = Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
     let listed = Rc::clone(&shown);
     let search = move |query: &str| {
-        let answer = engine
-            .run(
-                "workspace.find",
-                json!({ "workspace": workspace, "query": query, "limit": FILES_SHOWN }),
-            )
-            .unwrap_or(Value::Null);
+        let args = if let [(workspace, _, _)] = folders.as_slice() {
+            json!({ "workspace": workspace, "query": query, "limit": FILES_SHOWN })
+        } else {
+            let workspaces: Vec<u64> = folders.iter().map(|(id, _, _)| *id).collect();
+            json!({ "workspaces": workspaces, "query": query, "limit": FILES_SHOWN })
+        };
+        let answer = engine.run("workspace.find", args).unwrap_or(Value::Null);
         let matches = answer
             .get("matches")
             .and_then(Value::as_array)
@@ -156,13 +197,25 @@ pub fn file_finder(window: &Window) {
             .iter()
             .filter_map(|found| {
                 let path = found.get("path")?.as_str()?;
+                let folder = match found.get("workspace").and_then(Value::as_u64) {
+                    Some(id) => folders.iter().find(|(each, _, _)| *each == id)?,
+                    None => folders.first()?,
+                };
                 let positions: Vec<u64> = found
                     .get("positions")
                     .and_then(Value::as_array)
                     .map(|all| all.iter().filter_map(Value::as_u64).collect())
                     .unwrap_or_default();
-                paths.push(path.to_owned());
-                Some(file_item(path, &positions))
+                paths.push(folder.1.join(Path::new(path)));
+                let mut item = file_item(path, &positions);
+                if folders.len() > 1 {
+                    item.detail = if item.detail.is_empty() {
+                        folder.2.clone()
+                    } else {
+                        format!("{}  -  {}", item.detail, folder.2)
+                    };
+                }
+                Some(item)
             })
             .collect();
         listed.replace(paths);
@@ -176,8 +229,7 @@ pub fn file_finder(window: &Window) {
     };
     let gtk_window = window.window.clone();
     let choose = move |row: usize| {
-        if let Some(path) = shown.borrow().get(row) {
-            let whole = root.join(Path::new(path));
+        if let Some(whole) = shown.borrow().get(row) {
             let _ = WidgetExt::activate_action(
                 &gtk_window,
                 "app.open-path",
@@ -189,6 +241,78 @@ pub fn file_finder(window: &Window) {
         &window.window,
         Source {
             placeholder: "Go to a file",
+            search: Box::new(search),
+            choose: Box::new(choose),
+        },
+    );
+}
+
+/// Set Language (`view.language`): a list of the languages there are
+/// packs for, Automatic first, to put the document in front in one.
+pub fn set_language(window: &Window) {
+    let Some(editor) = window.editor() else {
+        return;
+    };
+    let engine = window.engine();
+    let current = engine
+        .run("doc.info", json!({ "view": editor.view() }))
+        .ok()
+        .and_then(|info| {
+            info.get("language")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    let answer = engine
+        .run("syntax.languages", json!({}))
+        .unwrap_or(Value::Null);
+    let all = Rc::new(languages::choices(&answer, current.as_deref()));
+    let shown = Rc::new(std::cell::RefCell::new(Vec::<usize>::new()));
+    let rows = Rc::clone(&all);
+    let listed = Rc::clone(&shown);
+    let search = move |query: &str| {
+        let mut ranked: Vec<(i64, usize, Item)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, choice)| {
+                let found = fuzzy::matches(query, &choice.title)?;
+                let item = Item {
+                    title: choice.title.clone(),
+                    title_marks: found.positions,
+                    detail: choice.detail.clone(),
+                    ..Item::default()
+                };
+                Some((found.score, index, item))
+            })
+            .collect();
+        if !query.is_empty() {
+            ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
+        listed.replace(ranked.iter().map(|(_, index, _)| *index).collect());
+        Found {
+            items: ranked.into_iter().map(|(_, _, item)| item).collect(),
+            pending: false,
+        }
+    };
+    let this = window.clone();
+    let choose = move |row: usize| {
+        let Some(choice) = shown.borrow().get(row).and_then(|index| all.get(*index)) else {
+            return;
+        };
+        let args = match &choice.language {
+            Some(name) => json!({ "language": name }),
+            None => json!({}),
+        };
+        if editor.command("doc.set_language", args).is_ok() {
+            // Every pane of the document draws it in its new colors.
+            this.redraw();
+        } else {
+            this.say_briefly("The language could not be changed.");
+        }
+    };
+    picker::present(
+        &window.window,
+        Source {
+            placeholder: "Set the language",
             search: Box::new(search),
             choose: Box::new(choose),
         },

@@ -23,6 +23,9 @@ Its command is then in drift's Features menu and its command palette,
 and its panel under Features > Show __TITLE__. What it added goes when
 it stops. drift is not rebuilt, and this folder can be anywhere.
 
+On Linux drift has no menu bar: the command and Show __TITLE__ are in
+the command palette (Ctrl+Shift+P), and the panel is down the side.
+
 To have drift start it, put this folder in drift's features folder,
 `~/.config/drift/features` (or where `DRIFT_FEATURES_DIR` says). drift
 runs what `run` in `feature.toml` says, from this folder, whenever it

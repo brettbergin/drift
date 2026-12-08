@@ -315,6 +315,194 @@ impl<T: Copy + Eq> WindowTabs<T> {
         }
     }
 
+    /// Moves `tab` from `from` into `to`, in gap `gap` of `to`'s row (0 is
+    /// before its first tab, its count after the last), shown there with
+    /// the keyboard: a tab dragged along a bar or onto another pane's. The
+    /// pane it left shows its neighbor, and closes if it holds nothing
+    /// now. False, and nothing done, if `from` does not hold it or there
+    /// is no `to`.
+    pub fn move_tab(&mut self, tab: T, from: Pane, to: Pane, gap: usize) -> bool {
+        if !self.layout.contains(to) || !self.held.get(&from).is_some_and(|h| h.contains(&tab)) {
+            return false;
+        }
+        self.put_in_gap(tab, to, gap);
+        if from != to {
+            if let Some(held) = self.held.get_mut(&to)
+                && !held.contains(&tab)
+            {
+                held.push(tab);
+            }
+            self.close_tab(from, tab);
+        }
+        self.showing.insert(to, tab);
+        self.focus = to;
+        true
+    }
+
+    /// Moves `tab` from `from` into a pane made by splitting `target`
+    /// toward `direction`, where it shows with the keyboard: a tab let go
+    /// of at a pane's edge. The new pane, or `None` (nothing done) if
+    /// `from` does not hold the tab, the window is full, or the tab is all
+    /// `target` holds and is `from` (it would only move to where it is).
+    pub fn split_move(
+        &mut self,
+        tab: T,
+        from: Pane,
+        target: Pane,
+        direction: Direction,
+    ) -> Option<Pane> {
+        let held = self.held.get(&from)?;
+        if !held.contains(&tab) || (from == target && held.len() == 1) {
+            return None;
+        }
+        let new = self.layout.split(target, direction)?;
+        self.held.insert(new, vec![tab]);
+        self.showing.insert(new, tab);
+        self.close_tab(from, tab);
+        self.focus = new;
+        Some(new)
+    }
+
+    /// Takes `tab` out of every pane, as when it goes to another window.
+    /// What the last of those panes did (`close_tab`).
+    pub fn take(&mut self, tab: T) -> Closed {
+        let mut closed = Closed {
+            left_window: false,
+            pane_closed: false,
+            window_empty: self.order.is_empty(),
+        };
+        for pane in self.holders(tab) {
+            let last = self.close_tab(pane, tab);
+            closed.pane_closed |= last.pane_closed;
+            closed.left_window = last.left_window;
+            closed.window_empty = last.window_empty;
+        }
+        closed
+    }
+
+    /// Takes in `tab`, from another window, in gap `gap` of `pane`'s row,
+    /// shown there with the keyboard. False if there is no such pane.
+    pub fn insert(&mut self, tab: T, pane: Pane, gap: usize) -> bool {
+        if !self.layout.contains(pane) {
+            return false;
+        }
+        self.put_in_gap(tab, pane, gap);
+        let held = self.held.entry(pane).or_default();
+        if !held.contains(&tab) {
+            held.push(tab);
+        }
+        self.showing.insert(pane, tab);
+        self.focus = pane;
+        true
+    }
+
+    /// Puts `tab` in the window's order where gap `gap` of `pane`'s row
+    /// is, counting the row without `tab` itself (`TabOrder` on the Mac).
+    fn put_in_gap(&mut self, tab: T, pane: Pane, gap: usize) {
+        let row = self.tabs(pane);
+        let at = match row.iter().position(|kept| *kept == tab) {
+            // Either gap beside it leaves it where it is.
+            Some(from) if gap == from || gap == from + 1 => return,
+            Some(from) if gap > from => gap - 1,
+            _ => gap,
+        };
+        let others: Vec<T> = row.into_iter().filter(|kept| *kept != tab).collect();
+        self.order.retain(|kept| *kept != tab);
+        let index = match others.get(at.min(others.len())) {
+            Some(before) => self.order.iter().position(|kept| kept == before),
+            None => others
+                .last()
+                .and_then(|last| self.order.iter().position(|kept| kept == last))
+                .map(|index| index + 1),
+        };
+        let index = index.unwrap_or(self.order.len());
+        self.order.insert(index, tab);
+    }
+
+    /// Moves the nearest divider across `direction` from the pane with the
+    /// keyboard by `points` (`PaneLayout::resize`), for a grid `width` by
+    /// `height` points. False if there is none.
+    pub fn resize(&mut self, direction: Direction, points: f64, width: f64, height: f64) -> bool {
+        self.layout
+            .resize(self.focus, direction, points, width, height)
+    }
+
+    /// Puts the tabs, panes, and focus back as a session kept them: `layout`
+    /// with what each pane `held` and shows. Panes the layout lacks, tabs
+    /// not in `order`, and a pane left with nothing are mended as `settle`
+    /// on the Mac does: such a pane takes every tab no pane holds, or is
+    /// closed. None if `order` is empty.
+    pub fn restored(
+        layout: PaneLayout,
+        order: Vec<T>,
+        held: BTreeMap<Pane, Vec<T>>,
+        showing: BTreeMap<Pane, T>,
+        focus: Pane,
+    ) -> Option<Self> {
+        let first = *order.first()?;
+        let mut tabs = Self {
+            layout,
+            order,
+            held: BTreeMap::new(),
+            showing: BTreeMap::new(),
+            focus: 0,
+        };
+        let panes = tabs.layout.panes();
+        for pane in &panes {
+            let mine: Vec<T> = held
+                .get(pane)
+                .map(|held| {
+                    held.iter()
+                        .copied()
+                        .filter(|tab| tabs.order.contains(tab))
+                        .collect()
+                })
+                .unwrap_or_default();
+            tabs.held.insert(*pane, mine);
+        }
+        // Tabs no pane holds go to the first pane.
+        let lost: Vec<T> = tabs
+            .order
+            .iter()
+            .copied()
+            .filter(|tab| tabs.holders(*tab).is_empty())
+            .collect();
+        if let Some(home) = panes.first() {
+            tabs.held.entry(*home).or_default().extend(lost);
+        }
+        // Panes holding nothing go.
+        for pane in panes {
+            if tabs.held.get(&pane).is_none_or(Vec::is_empty) && tabs.layout.close(pane).is_some() {
+                tabs.held.remove(&pane);
+            }
+        }
+        for pane in tabs.layout.panes() {
+            let row = tabs.tabs(pane);
+            let shown = showing
+                .get(&pane)
+                .copied()
+                .filter(|tab| row.contains(tab))
+                .or_else(|| row.first().copied())
+                .unwrap_or(first);
+            tabs.showing.insert(pane, shown);
+        }
+        tabs.focus = if tabs.layout.contains(focus) {
+            focus
+        } else {
+            tabs.layout.panes()[0]
+        };
+        Some(tabs)
+    }
+
+    /// What each pane holds, as a session keeps it.
+    pub fn held(&self) -> BTreeMap<Pane, Vec<T>> {
+        self.layout
+            .panes()
+            .into_iter()
+            .map(|pane| (pane, self.tabs(pane)))
+            .collect()
+    }
+
     fn forget(&mut self, pane: Pane) {
         self.held.remove(&pane);
         self.showing.remove(&pane);
@@ -480,5 +668,123 @@ mod tests {
         assert_eq!(window.tabs(right), vec![9, 8]);
         assert_eq!(window.showing(right), Some(8));
         assert!(!window.place(7, 42, None), "no such pane");
+    }
+
+    #[test]
+    fn a_tab_dragged_along_its_bar_goes_in_the_gap() {
+        let mut tabs = WindowTabs::new(1);
+        tabs.open(2);
+        tabs.open(3);
+        assert!(tabs.move_tab(1, 0, 0, 3));
+        assert_eq!(tabs.order(), &[2, 3, 1]);
+        assert_eq!(tabs.current(), Some(1));
+        // Either gap beside it leaves it where it is.
+        assert!(tabs.move_tab(3, 0, 0, 1));
+        assert!(tabs.move_tab(3, 0, 0, 2));
+        assert_eq!(tabs.order(), &[2, 3, 1]);
+        assert!(tabs.move_tab(1, 0, 0, 0));
+        assert_eq!(tabs.order(), &[1, 2, 3]);
+        assert!(!tabs.move_tab(9, 0, 0, 0));
+    }
+
+    #[test]
+    fn a_tab_dragged_to_another_pane_leaves_its_own_and_takes_the_keyboard() {
+        let mut tabs = WindowTabs::new(1);
+        tabs.open(2);
+        let right = tabs.split(Right).unwrap();
+        tabs.set_focus(0);
+        tabs.open(3);
+        // Pane 0 holds 1, 2, 3; the right pane holds 2.
+        assert!(tabs.move_tab(3, 0, right, 0));
+        assert_eq!(tabs.tabs(right), vec![3, 2]);
+        assert_eq!(tabs.tabs(0), vec![1, 2]);
+        assert_eq!(tabs.focus(), right);
+        assert_eq!(tabs.current(), Some(3));
+        // The last tab of a pane dragged out closes the pane.
+        assert!(tabs.move_tab(2, right, 0, 2));
+        assert!(tabs.move_tab(3, right, 0, 2));
+        assert_eq!(tabs.layout().panes(), vec![0]);
+        assert_eq!(tabs.tabs(0), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn a_tab_let_go_at_a_pane_edge_splits_it() {
+        let mut tabs = WindowTabs::new(1);
+        tabs.open(2);
+        let below = tabs.split_move(2, 0, 0, Down).unwrap();
+        assert_eq!(tabs.tabs(0), vec![1]);
+        assert_eq!(tabs.tabs(below), vec![2]);
+        assert_eq!(tabs.focus(), below);
+        // A pane's only tab does not split its own pane.
+        assert_eq!(tabs.split_move(2, below, below, Right), None);
+        // It goes back the other way, and its pane closes.
+        assert!(tabs.split_move(2, below, 0, Left).is_some());
+        assert_eq!(tabs.layout().panes().len(), 2);
+        assert_eq!(tabs.tabs(tabs.layout().panes()[0]), vec![2]);
+    }
+
+    #[test]
+    fn a_tab_taken_to_another_window_leaves_every_pane() {
+        let mut tabs = WindowTabs::new(1);
+        tabs.open(2);
+        tabs.split(Right);
+        let closed = tabs.take(2);
+        assert!(closed.left_window);
+        assert!(closed.pane_closed);
+        assert!(!closed.window_empty);
+        assert_eq!(tabs.order(), &[1]);
+        let mut other = WindowTabs::new(7);
+        assert!(other.insert(2, 0, 0));
+        assert_eq!(other.order(), &[2, 7]);
+        assert_eq!(other.current(), Some(2));
+        assert!(tabs.take(1).window_empty);
+    }
+
+    #[test]
+    fn tabs_come_back_from_a_session_mended() {
+        let mut tabs = WindowTabs::new(1);
+        tabs.open(2);
+        let right = tabs.split(Right).unwrap();
+        tabs.open(3);
+        let back = WindowTabs::restored(
+            tabs.layout().clone(),
+            tabs.order().to_vec(),
+            tabs.held(),
+            BTreeMap::from([(0, 2), (right, 3)]),
+            right,
+        )
+        .unwrap();
+        assert_eq!(back, tabs);
+        // A pane that holds nothing that is left goes; lost tabs go to the
+        // first pane.
+        let back = WindowTabs::restored(
+            tabs.layout().clone(),
+            vec![1, 2],
+            BTreeMap::from([(right, vec![3])]),
+            BTreeMap::new(),
+            right,
+        )
+        .unwrap();
+        assert_eq!(back.layout().panes(), vec![0]);
+        assert_eq!(back.tabs(0), vec![1, 2]);
+        assert_eq!(back.focus(), 0);
+        assert!(
+            WindowTabs::<u64>::restored(
+                PaneLayout::new(),
+                vec![],
+                BTreeMap::new(),
+                BTreeMap::new(),
+                0
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_divider_moves_from_the_focused_pane() {
+        let mut tabs = WindowTabs::new(1);
+        tabs.split(Right);
+        assert!(tabs.resize(Left, 100.0, 1000.0, 500.0));
+        assert!(!tabs.resize(Down, 100.0, 1000.0, 500.0));
     }
 }

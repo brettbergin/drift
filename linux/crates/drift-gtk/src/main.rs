@@ -2,31 +2,47 @@
 //!
 //! `drift [FILE...]` opens the files as tabs of one window, or an empty
 //! document without any; a folder named opens a window on that folder,
-//! with its tree. `DRIFT_SCREENSHOT=out.png` writes the first
+//! with its tree. `drift --add FOLDER` adds the folder to the window in
+//! front (Add Folder to Window), in the drift already running if there
+//! is one. `DRIFT_SCREENSHOT=out.png` writes the first
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
 
 mod changes;
 mod config;
+mod control;
+mod crumbs;
 mod editor;
 mod engine;
+mod feature_panel;
+mod feature_runner;
 mod findbar;
 mod flow;
 mod git;
 mod gitcmds;
+mod gitmarks;
+mod gittags;
 mod gitui;
 mod gitview;
 mod keys;
 mod log;
 mod lsp;
+mod menus;
+mod navigate;
+mod outline;
 mod palette;
+mod peek;
 mod picker;
 mod preview;
+mod recents;
 mod screenshot;
 mod search_panel;
+mod session;
+mod settings_rules;
 mod settings_window;
 mod side;
 mod sidebar;
+mod tasks;
 mod window;
 
 use std::cell::RefCell;
@@ -54,6 +70,8 @@ struct App {
     engine: Shared,
     /// The folder the file pictures are in (`icons/`).
     icons: PathBuf,
+    /// The licenses of what drift is built from (THIRD_PARTY_NOTICES.txt).
+    notices: PathBuf,
     windows: RefCell<Vec<Window>>,
 }
 
@@ -83,7 +101,7 @@ impl App {
         }
     }
 
-    fn open_path(self: &Rc<Self>, path: &Path) {
+    fn open_path(self: &Rc<Self>, path: &Path) -> bool {
         let doc = match self
             .engine
             .run("doc.open", json!({ "path": path.to_string_lossy() }))
@@ -97,9 +115,10 @@ impl App {
                 );
                 alert.add_response("ok", "OK");
                 alert.present(self.app.active_window().as_ref());
-                return;
+                return false;
             }
         };
+        recents::note(path);
         // A tab on the file already is shown, and its window brought forward.
         let windows = self.windows.borrow().clone();
         for window in &windows {
@@ -109,7 +128,7 @@ impl App {
                     let _ = self.engine.run("doc.close", json!({ "doc": opened }));
                 }
                 window.window.present();
-                return;
+                return true;
             }
         }
         // A tab of the window in front, in place of a blank tab showing
@@ -124,6 +143,14 @@ impl App {
                 self.open_window(&doc);
             }
         }
+        true
+    }
+
+    /// Brings back what was open when drift last ran, the first time it is
+    /// asked; how many windows came back.
+    fn restore(self: &Rc<Self>) -> usize {
+        let app = Rc::clone(self);
+        session::restore(&self.engine, &self.icons, &move |doc| app.open_window(doc))
     }
 
     /// The window in front, if it is one of drift's.
@@ -144,7 +171,7 @@ impl App {
             .windows
             .borrow()
             .iter()
-            .find(|window| window.folder().is_some_and(|folder| folder == wanted))
+            .find(|window| window.folders().contains(&wanted))
             .cloned();
         if let Some(window) = on_it {
             window.window.present();
@@ -173,7 +200,7 @@ impl App {
             .windows
             .borrow()
             .iter()
-            .find(|window| window.folder().is_some_and(|folder| folder == wanted))
+            .find(|window| window.folders().contains(&wanted))
             .cloned();
         if let Some(window) = on_it {
             window.window.present();
@@ -186,6 +213,112 @@ impl App {
             }
             Err(failure) => log::problem("a new document could not be made", &failure.message),
         }
+    }
+
+    /// Adds the folder at `path` to the window in front (`drift --add`),
+    /// as Add Folder to Window does; with no window, one on the folder.
+    fn add_folder(self: &Rc<Self>, path: &Path) -> bool {
+        let window = self
+            .front()
+            .or_else(|| self.windows.borrow().last().cloned());
+        match window {
+            Some(window) => {
+                let added = window.add_folder(path);
+                window.window.present();
+                added
+            }
+            None => {
+                self.open_folder(path);
+                true
+            }
+        }
+    }
+
+    /// Listens on the control socket (docs/extending.md), if the settings
+    /// say to, and starts the features drift starts.
+    fn listen(self: &Rc<Self>) {
+        let opening = Rc::downgrade(self);
+        let adding = Rc::downgrade(self);
+        control::start(
+            &self.engine,
+            &self.app,
+            control::Hooks {
+                open: Box::new(move |path| {
+                    let Some(app) = opening.upgrade() else {
+                        return false;
+                    };
+                    app.restore();
+                    if path.is_dir() {
+                        app.open_folder(path);
+                        true
+                    } else {
+                        app.open_path(path)
+                    }
+                }),
+                add_folder: Box::new(move |path| {
+                    adding.upgrade().is_some_and(|app| app.add_folder(path))
+                }),
+            },
+        );
+    }
+
+    /// Opens what the command line names: folders first, so that a file
+    /// named with one opens in its window; then the folders to add.
+    fn open_named(self: &Rc<Self>, paths: &[PathBuf], adding: &[PathBuf]) {
+        for path in paths.iter().filter(|path| path.is_dir()) {
+            self.open_folder(path);
+        }
+        for path in paths.iter().filter(|path| !path.is_dir()) {
+            self.open_path(path);
+        }
+        for path in adding {
+            self.add_folder(path);
+        }
+        if self.windows.borrow().is_empty() {
+            self.new_document();
+        }
+    }
+
+    /// drift > Third-Party Notices: the licenses of what drift is built
+    /// from, in a window that only shows them.
+    fn show_notices(self: &Rc<Self>) {
+        let text = match std::fs::read_to_string(&self.notices) {
+            Ok(text) => text,
+            Err(error) => {
+                log::problem("the notices could not be read", &error.to_string());
+                let alert = adw::AlertDialog::new(
+                    Some("The notices could not be read"),
+                    Some(&format!(
+                        "{} is not there, or cannot be read.",
+                        self.notices.display()
+                    )),
+                );
+                alert.add_response("ok", "OK");
+                alert.present(self.app.active_window().as_ref());
+                return;
+            }
+        };
+        let view = gtk::TextView::new();
+        view.set_editable(false);
+        view.set_cursor_visible(false);
+        view.set_monospace(true);
+        view.set_left_margin(12);
+        view.set_right_margin(12);
+        view.set_top_margin(12);
+        view.set_bottom_margin(12);
+        view.buffer().set_text(&text);
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_child(Some(&view));
+        scroller.set_vexpand(true);
+        let body = adw::ToolbarView::new();
+        body.add_top_bar(&adw::HeaderBar::new());
+        body.set_content(Some(&scroller));
+        let window = adw::Window::new();
+        window.set_title(Some("Third-Party Notices"));
+        window.set_default_size(720, 640);
+        window.set_content(Some(&body));
+        window.set_application(Some(&self.app));
+        window.present();
     }
 
     fn choose_folder(self: &Rc<Self>) {
@@ -236,6 +369,8 @@ fn add_actions(app: &Rc<App>) {
     action(
         "app.quit",
         Box::new(move || {
+            // The session is kept as it is now, whatever closes next.
+            session::set_quitting(true);
             for window in this.windows.borrow().clone() {
                 window.window.close();
             }
@@ -244,7 +379,29 @@ fn add_actions(app: &Rc<App>) {
     let this = Rc::clone(app);
     action(
         "app.settings",
-        Box::new(move || settings_window::present(this.app.active_window().as_ref())),
+        Box::new(move || {
+            let active = this.app.active_window();
+            let front = this
+                .windows
+                .borrow()
+                .iter()
+                .find(|window| active.as_ref() == Some(window.window.upcast_ref()))
+                .cloned();
+            settings_window::present(active.as_ref(), front);
+        }),
+    );
+    let this = Rc::clone(app);
+    action("app.notices", Box::new(move || this.show_notices()));
+    // The files of documents were moved or renamed: every window's tabs
+    // say where they are now.
+    let this = Rc::clone(app);
+    action(
+        "documents-moved",
+        Box::new(move || {
+            for window in this.windows.borrow().clone() {
+                window.refresh_names();
+            }
+        }),
     );
     let this = Rc::clone(app);
     action(
@@ -279,6 +436,16 @@ fn add_actions(app: &Rc<App>) {
         }
     });
     app.app.add_action(&open_folder_path);
+    // A folder to put the window in front on: one chosen in Open Recent.
+    let open_folder_here =
+        gio::SimpleAction::new("open-folder-in-front", Some(glib::VariantTy::STRING));
+    let this = Rc::clone(app);
+    open_folder_here.connect_activate(move |_, path| {
+        if let Some(path) = path.and_then(glib::Variant::get::<String>) {
+            this.open_folder(Path::new(&path));
+        }
+    });
+    app.app.add_action(&open_folder_here);
     // Every command's key, from keys.toml and the defaults.
     keys::Keys::install(&app.app);
 }
@@ -292,8 +459,63 @@ fn same_file(a: &Path, b: &Path) -> bool {
         )
 }
 
+/// `drift ctl ...` and `drift --wait FILE...`, which talk to the drift
+/// that is running over its socket and never start GTK here: what to exit
+/// with, if the command line is one of them.
+fn command_line() -> Option<i32> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let env = |name: &str| std::env::var(name).ok();
+    let outcome = if arguments.first().map(String::as_str) == Some("ctl") {
+        drift_shell::ctl::run(&arguments[1..], env)
+    } else if arguments
+        .iter()
+        .any(|word| word == "--wait" || word == "-w")
+    {
+        let files: Vec<String> = arguments
+            .iter()
+            .filter(|word| *word != "--wait" && *word != "-w")
+            .cloned()
+            .collect();
+        if let Some(option) = files.iter().find(|word| word.starts_with('-')) {
+            eprintln!("drift: {option} and --wait do not go together");
+            return Some(64);
+        }
+        let cwd = std::env::current_dir().unwrap_or_default();
+        // A drift of its own when none is listening: it opens nothing
+        // itself, and the files are asked of it once it listens.
+        let start = || {
+            std::process::Command::new(std::env::current_exe()?)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map(|_| ())
+        };
+        drift_shell::ctl::wait(&files, &cwd, env, &start)
+    } else {
+        return None;
+    };
+    print!("{}", outcome.output);
+    eprint!("{}", outcome.complaint);
+    Some(outcome.status)
+}
+
 fn main() -> glib::ExitCode {
-    let app = adw::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_OPEN);
+    if let Some(status) = command_line() {
+        return glib::ExitCode::from(u8::try_from(status).unwrap_or(1));
+    }
+    let app = adw::Application::new(
+        Some(APP_ID),
+        gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::HANDLES_COMMAND_LINE,
+    );
+    app.add_main_option(
+        "add",
+        glib::Char::from(b'a'),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::FilenameArray,
+        "Add a folder to the window in front",
+        Some("FOLDER"),
+    );
     let state: Rc<RefCell<Option<Rc<App>>>> = Rc::new(RefCell::new(None));
 
     let started = Rc::clone(&state);
@@ -313,41 +535,104 @@ fn main() -> glib::ExitCode {
             gtk::IconTheme::for_display(&display).add_search_path(&checkout_icons);
         }
         gtk::Window::set_default_icon_name(APP_ID);
+        sidebar::set_icon_folder(&resources.icons);
         let shared = Rc::new(App {
             app: app.clone(),
             engine: Shared::new(&resources),
             icons: resources.icons.clone(),
+            notices: resources.notices.clone(),
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);
+        session::start(&shared.engine);
+        shared.listen();
+        let again = Rc::downgrade(&shared);
+        control::set_restart(move || {
+            if let Some(app) = again.upgrade() {
+                app.listen();
+            }
+        });
+        // A tab taken out to a window of its own: one like any other.
+        let maker = Rc::downgrade(&shared);
+        window::set_window_maker(move |folder| {
+            let app = maker.upgrade()?;
+            let doc = app
+                .engine
+                .run("doc.new", json!({}))
+                .map_err(|failure| {
+                    log::problem("a new document could not be made", &failure.message);
+                })
+                .ok()?;
+            let window = app.open_window(&doc);
+            if let Some(folder) = folder {
+                window.open_folder(folder, &app.icons);
+            }
+            Some(window)
+        });
         started.replace(Some(shared));
     });
+
+    app.connect_shutdown(|_| control::stop());
 
     let activated = Rc::clone(&state);
     app.connect_activate(move |_| {
         if let Some(app) = activated.borrow().as_ref() {
-            app.new_document();
+            if app.restore() == 0 {
+                app.new_document();
+            }
             screenshot::maybe(app.app.clone());
         }
+    });
+
+    // `drift [FILE...] [--add FOLDER...]`, here or from another run of
+    // drift, which hands its command line to this one.
+    let commanded = Rc::clone(&state);
+    app.connect_command_line(move |_, line| {
+        let Some(app) = commanded.borrow().clone() else {
+            return glib::ExitCode::FAILURE;
+        };
+        let cwd = line.cwd().unwrap_or_default();
+        let adding: Vec<PathBuf> = line
+            .options_dict()
+            .lookup::<Vec<PathBuf>>("add")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|path| cwd.join(path))
+            .collect();
+        let files: Vec<gio::File> = line
+            .arguments()
+            .iter()
+            .skip(1)
+            .map(|argument| line.create_file_for_arg(argument))
+            .collect();
+        let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
+        if paths.len() < files.len() {
+            log::problem("only local files can be opened", "");
+        }
+        // What was open last time comes back first, the first time only.
+        let restored = app.restore();
+        if paths.is_empty() && adding.is_empty() {
+            if restored == 0 {
+                app.new_document();
+            }
+        } else {
+            app.open_named(&paths, &adding);
+        }
+        screenshot::maybe(app.app.clone());
+        glib::ExitCode::SUCCESS
     });
 
     let opened = Rc::clone(&state);
     app.connect_open(move |_, files, _| {
         if let Some(app) = opened.borrow().as_ref() {
-            // Folders first: a file named with one opens in its window.
+            app.restore();
             let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
             if paths.len() < files.len() {
                 log::problem("only local files can be opened", "");
             }
-            for path in paths.iter().filter(|path| path.is_dir()) {
-                app.open_folder(path);
-            }
-            for path in paths.iter().filter(|path| !path.is_dir()) {
-                app.open_path(path);
-            }
-            if app.windows.borrow().is_empty() {
-                app.new_document();
-            }
+            app.open_named(&paths, &[]);
             screenshot::maybe(app.app.clone());
         }
     });

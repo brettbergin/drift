@@ -69,6 +69,21 @@ impl EditorView {
             wrap: false,
         }));
         editor.refresh_caret();
+        // A feature's mark says its note when the pointer rests on it.
+        editor.set_has_tooltip(true);
+        editor.connect_query_tooltip(|editor, x, y, _, tooltip| {
+            let imp = editor.imp();
+            let Some(line) = imp.gutter_line_at(f64::from(x), f64::from(y)) else {
+                return false;
+            };
+            match imp.feature_mark(line) {
+                Some(mark) if !mark.note.is_empty() => {
+                    tooltip.set_text(Some(&mark.note));
+                    true
+                }
+                _ => false,
+            }
+        });
         editor
     }
 
@@ -113,6 +128,34 @@ impl EditorView {
             .first()
             .filter(|first| first.number == line && !first.long)?;
         Some(viewport.text(first).to_owned())
+    }
+
+    /// Shows the name on `line` from `start` to `end` (UTF-16 columns)
+    /// as a link, or none.
+    pub fn set_link(&self, link: Option<(u64, u64, u64)>) {
+        if self.imp().link.replace(link) != link {
+            self.queue_draw();
+        }
+    }
+
+    /// The name shown as a link, if one is.
+    pub fn imp_link(&self) -> Option<(u64, u64, u64)> {
+        self.imp().link.get()
+    }
+
+    /// Lays `peek`, `tall` pixels high, over the lines under the caret's
+    /// line, in place of any other; `None` takes it away. The editor
+    /// becomes its parent.
+    pub fn set_peek(&self, peek: Option<(&gtk::Widget, i32)>) {
+        if let Some((old, _)) = self.imp().peek.take() {
+            old.unparent();
+        }
+        if let Some((peek, tall)) = peek {
+            peek.set_parent(self);
+            self.imp().peek.replace(Some((peek.clone(), tall)));
+        }
+        self.queue_allocate();
+        self.queue_draw();
     }
 
     /// The document's number in the engine.
@@ -164,6 +207,13 @@ impl EditorView {
     }
 
     /// Changes the colors.
+    /// Draws this editor faded, or not: a pane without the keyboard.
+    pub fn set_faded(&self, faded: bool) {
+        if self.imp().faded.replace(faded) != faded {
+            self.queue_draw();
+        }
+    }
+
     pub fn set_theme(&self, theme: ThemeColors) {
         if let Some(state) = self.imp().state.borrow_mut().as_mut() {
             state.theme = theme;
@@ -233,6 +283,12 @@ impl EditorView {
 
     /// The text each cursor has selected, joined by lines.
     pub fn selected_text(&self) -> String {
+        self.selected_parts().join("\n")
+    }
+
+    /// The text each cursor has selected, a part a cursor, in the order
+    /// of the text.
+    pub fn selected_parts(&self) -> Vec<String> {
         let (engine, view) = self.with_state(|state| (state.engine.clone(), state.view));
         engine
             .run("doc.selected_text", json!({ "view": view }))
@@ -242,8 +298,8 @@ impl EditorView {
                     parts
                         .iter()
                         .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                        .map(str::to_owned)
+                        .collect()
                 })
             })
             .unwrap_or_default()

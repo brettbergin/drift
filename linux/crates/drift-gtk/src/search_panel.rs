@@ -7,6 +7,10 @@
 //! answers mean, the rows, what is left out of Replace All and the words
 //! around it are `drift_shell::search`; this file draws them.
 //!
+//! A window of several folders searches them all at once (`search.start`
+//! with `workspaces`); each file's row then names its folder, and Replace
+//! All replaces in each folder, one undo for them all.
+//!
 //! In the results, the arrows show each match in the editor, Return or a
 //! click opens it with the keyboard there, and Delete leaves a match (or,
 //! on a file's row, the whole file) out of Replace All, or takes it back.
@@ -46,8 +50,9 @@ pub struct SearchPanel {
 
 struct Inner {
     engine: Shared,
-    workspace: u64,
-    root: PathBuf,
+    /// The folders searched, in order: each one's number, its whole path
+    /// and the name its rows show.
+    folders: RefCell<Vec<(u64, PathBuf, String)>>,
     widget: gtk::Box,
     field: gtk::SearchEntry,
     case: gtk::ToggleButton,
@@ -70,10 +75,13 @@ struct Inner {
     /// Counts searches, so a poll of one called off stops.
     generation: Cell<u64>,
     history: RefCell<History>,
-    /// The last replace, to undo.
-    last_replace: Cell<Option<u64>>,
+    /// The last replace, to undo: one for each folder it wrote in.
+    last_replace: RefCell<Vec<u64>>,
     /// Set while the panel fills its own fields, so that is no search.
     filling: Cell<bool>,
+    /// Text the panel put in its field itself, whose search (which the
+    /// field asks for a moment later) is already done or not wanted.
+    quiet: RefCell<Option<String>>,
     /// What the last replace or undo did, said before the summary until
     /// the next search is typed.
     note: RefCell<Option<String>>,
@@ -91,9 +99,9 @@ fn toggle(label: &str, tooltip: &str) -> gtk::ToggleButton {
 }
 
 impl SearchPanel {
-    /// A panel searching the open folder `workspace`, whose root is
-    /// `root`.
-    pub fn new(engine: &Shared, workspace: u64, root: &Path) -> Self {
+    /// A panel searching every one of `folders` (each one's number, whole
+    /// path and name).
+    pub fn new_across(engine: &Shared, folders: Vec<(u64, PathBuf, String)>) -> Self {
         let field = gtk::SearchEntry::new();
         field.set_placeholder_text(Some("Search"));
         field.set_search_delay(SETTLE);
@@ -167,8 +175,7 @@ impl SearchPanel {
         let panel = Self {
             inner: Rc::new(Inner {
                 engine: engine.clone(),
-                workspace,
-                root: root.to_path_buf(),
+                folders: RefCell::new(folders),
                 widget,
                 field,
                 case,
@@ -189,8 +196,9 @@ impl SearchPanel {
                 search: Cell::new(None),
                 generation: Cell::new(0),
                 history: RefCell::new(History::default()),
-                last_replace: Cell::new(None),
+                last_replace: RefCell::new(Vec::new()),
                 filling: Cell::new(false),
+                quiet: RefCell::new(None),
                 note: RefCell::new(None),
                 open: RefCell::new(None),
                 written: RefCell::new(None),
@@ -226,6 +234,103 @@ impl SearchPanel {
         self.inner.field.select_region(0, -1);
     }
 
+    /// Find References with no server: looks through the folder for
+    /// `name`, whole and as it is written, with the keyboard in the list
+    /// once there is something in it.
+    pub fn search_word(&self, name: &str) {
+        let inner = &self.inner;
+        inner.filling.set(true);
+        inner.quiet.replace(Some(name.to_owned()));
+        inner.field.set_text(name);
+        inner.case.set_active(true);
+        inner.word.set_active(true);
+        inner.regex.set_active(false);
+        inner.filling.set(false);
+        self.start();
+        self.focus_list_soon();
+    }
+
+    /// Find References while a server is asked: the panel on the name,
+    /// saying who is being asked, until `show_places` has the answer.
+    pub fn show_asking(&self, name: &str, server: &str) {
+        let inner = &self.inner;
+        self.cancel();
+        inner.generation.set(inner.generation.get() + 1);
+        inner.filling.set(true);
+        inner.quiet.replace(Some(name.to_owned()));
+        inner.field.set_text(name);
+        inner.case.set_active(true);
+        inner.word.set_active(true);
+        inner.regex.set_active(false);
+        inner.filling.set(false);
+        inner.results.replace(Results::default());
+        inner.left_out.replace(LeftOut::default());
+        inner.store.remove_all();
+        inner.replace_all.set_sensitive(false);
+        inner.summary.set_text(&format!("Asking {server}..."));
+    }
+
+    /// Find References, as a server answered: every place it says `name`
+    /// is used, by file, each with its line, and the keyboard in the list.
+    /// Replace All is for searches, and stays off.
+    pub fn show_places(&self, server: &str, places: &[drift_shell::lsp::Location]) {
+        let inner = &self.inner;
+        let roots: Vec<PathBuf> = inner
+            .folders
+            .borrow()
+            .iter()
+            .map(|(_, root, _)| root.clone())
+            .collect();
+        let answer = drift_shell::search::places_answer(places, &roots, |path| {
+            std::fs::read_to_string(path).ok()
+        });
+        let mut results = Results::default();
+        results.take(&answer);
+        let rows: Vec<glib::BoxedAnyObject> = results
+            .rows()
+            .into_iter()
+            .map(glib::BoxedAnyObject::new)
+            .collect();
+        let summary = format!("{}, as {server} says", results.summary());
+        inner.results.replace(results);
+        inner.store.remove_all();
+        inner.store.extend_from_slice(&rows);
+        inner.summary.set_text(&summary);
+        inner.replace_all.set_sensitive(false);
+        self.focus_list_soon();
+    }
+
+    /// Puts the keyboard on the first match once the list has one.
+    fn focus_list_soon(&self) {
+        let generation = self.inner.generation.get();
+        let weak = Rc::downgrade(&self.inner);
+        let mut tries = 0;
+        glib::timeout_add_local(POLL, move || {
+            tries += 1;
+            let Some(inner) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if inner.generation.get() != generation || tries > 100 {
+                return glib::ControlFlow::Break;
+            }
+            if inner.store.n_items() < 2 {
+                return glib::ControlFlow::Continue;
+            }
+            // The first match: the row under the first file's.
+            Self { inner }.select(1);
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Searches `folders` from now on (each one's number, whole path and
+    /// name), and searches again if something was looked for.
+    pub fn set_folders(&self, folders: Vec<(u64, PathBuf, String)>) {
+        self.inner.folders.replace(folders);
+        self.inner.last_replace.replace(Vec::new());
+        self.inner.undo.set_visible(false);
+        self.start();
+    }
+
     /// Calls off whatever search is running.
     pub fn close(&self) {
         self.cancel();
@@ -243,7 +348,16 @@ impl SearchPanel {
             }
         };
         let again = restart.clone();
-        inner.field.connect_search_changed(move |_| again());
+        let weak = Rc::downgrade(inner);
+        inner.field.connect_search_changed(move |field| {
+            let quiet = weak
+                .upgrade()
+                .and_then(|inner| inner.quiet.take())
+                .is_some_and(|quiet| quiet == field.text());
+            if !quiet {
+                again();
+            }
+        });
         for button in [&inner.case, &inner.word, &inner.regex] {
             let again = restart.clone();
             button.connect_toggled(move |_| again());
@@ -363,6 +477,65 @@ impl SearchPanel {
         inner.list.add_controller(keys);
     }
 
+    /// What the fields ask for, as a session keeps it.
+    pub fn fields(&self) -> drift_shell::session::Search {
+        let query = self.query_now();
+        drift_shell::session::Search {
+            pattern: query.pattern,
+            regex: query.regex,
+            case_sensitive: query.case_sensitive,
+            whole_word: query.whole_word,
+            include: query.include,
+            exclude: query.exclude,
+        }
+    }
+
+    /// Puts back what a session kept the fields asking for, and looks for
+    /// it again.
+    pub fn set_fields(&self, kept: &drift_shell::session::Search) {
+        let inner = &self.inner;
+        inner.filling.set(true);
+        inner.case.set_active(kept.case_sensitive);
+        inner.word.set_active(kept.whole_word);
+        inner.regex.set_active(kept.regex);
+        inner.include.set_text(&kept.include);
+        inner.exclude.set_text(&kept.exclude);
+        inner.field.set_text(&kept.pattern);
+        inner.filling.set(false);
+        if !kept.pattern.is_empty() {
+            self.start();
+        }
+    }
+
+    /// What was looked for, oldest first.
+    pub fn history(&self) -> Vec<String> {
+        self.inner.history.borrow().entries().to_vec()
+    }
+
+    /// Puts back what a session kept as looked for.
+    pub fn set_history(&self, entries: &[String]) {
+        self.inner
+            .history
+            .replace(drift_shell::search::History::of(entries));
+    }
+
+    /// What the panel is looking for, as a pin picks it out; `None` while
+    /// its field is empty.
+    pub fn looking_for(&self) -> Option<drift_shell::pins::Query> {
+        let query = self.query_now();
+        (!query.pattern.is_empty()).then_some(drift_shell::pins::Query {
+            pattern: query.pattern,
+            regex: query.regex,
+            case_sensitive: query.case_sensitive,
+            whole_word: query.whole_word,
+        })
+    }
+
+    /// Whether `widget` is part of the panel: the keyboard is in it.
+    pub fn holds(&self, widget: &gtk::Widget) -> bool {
+        widget.is_ancestor(self.widget()) || widget == self.widget().upcast_ref::<gtk::Widget>()
+    }
+
     /// The query the fields hold now.
     fn query_now(&self) -> Query {
         let inner = &self.inner;
@@ -395,7 +568,18 @@ impl SearchPanel {
         }
         let replacement = inner.replace.text().to_string();
         let replacement = (!replacement.is_empty()).then_some(replacement);
-        let args = query.start(inner.workspace, replacement.as_deref());
+        let workspaces: Vec<u64> = inner
+            .folders
+            .borrow()
+            .iter()
+            .map(|(workspace, _, _)| *workspace)
+            .collect();
+        let args = if let [only] = workspaces.as_slice() {
+            query.start(*only, replacement.as_deref())
+        } else {
+            inner.results.replace(Results::across(workspaces.len()));
+            query.start_across(&workspaces, replacement.as_deref())
+        };
         inner.query.replace(query);
         match inner.engine.run("search.start", args) {
             Ok(answer) => {
@@ -449,10 +633,11 @@ impl SearchPanel {
             return false;
         };
         let after = inner.results.borrow().after();
-        let answer = match inner
-            .engine
-            .run("search.poll", json!({ "search": search, "after": after }))
-        {
+        let after_args = inner.results.borrow().after_args();
+        let answer = match inner.engine.run(
+            "search.poll",
+            json!({ "search": search, "after": after_args }),
+        ) {
             Ok(answer) => answer,
             Err(failure) => {
                 inner.summary.set_text(&failure.message);
@@ -499,7 +684,7 @@ impl SearchPanel {
             let results = inner.results.borrow();
             results
                 .hit(row)
-                .map(|(file, hit)| (inner.root.join(&file.path), hit.clone()))
+                .and_then(|(file, hit)| Some((inner.whole(&file.path)?, hit.clone())))
         };
         let Some((path, hit)) = found else { return };
         inner.history.borrow_mut().add(&inner.field.text());
@@ -594,38 +779,64 @@ impl SearchPanel {
 
     fn replace(&self, query: &Query, replacement: &str) {
         let inner = &self.inner;
-        let args = query.replace(inner.workspace, replacement, &inner.left_out.borrow());
-        match inner.engine.run("search.replace", args) {
-            Ok(answer) => {
-                inner
-                    .last_replace
-                    .set(answer.get("undo").and_then(Value::as_u64));
-                inner.undo.set_visible(inner.last_replace.get().is_some());
-                let (line, more) = search::replace_outcome(&answer);
-                self.after_writing(&line, more);
-            }
-            Err(failure) => {
-                crate::log::problem("a replace in files did not run", &failure.message);
-                self.tell("The files could not be changed", &failure.message);
+        let folders = inner.folders.borrow().clone();
+        let several = folders.len() > 1;
+        let mut answers = Vec::new();
+        let mut undos = Vec::new();
+        for (place, (workspace, _, _)) in folders.iter().enumerate() {
+            let left_out = if several {
+                inner.left_out.borrow().of_folder(place)
+            } else {
+                inner.left_out.borrow().clone()
+            };
+            let args = query.replace(*workspace, replacement, &left_out);
+            match inner.engine.run("search.replace", args) {
+                Ok(answer) => {
+                    undos.extend(answer.get("undo").and_then(Value::as_u64));
+                    answers.push(answer);
+                }
+                Err(failure) => {
+                    crate::log::problem("a replace in files did not run", &failure.message);
+                    self.tell("The files could not be changed", &failure.message);
+                }
             }
         }
+        if answers.is_empty() {
+            return;
+        }
+        inner.undo.set_visible(!undos.is_empty());
+        inner.last_replace.replace(undos);
+        let (line, more) = search::replace_outcome(&search::merged(&answers));
+        self.after_writing(&line, more);
     }
 
-    fn undo(&self) {
+    /// Whether the last Replace All can be undone.
+    pub fn can_undo(&self) -> bool {
+        !self.inner.last_replace.borrow().is_empty()
+    }
+
+    /// Undo Replace in Files: puts back the files the last Replace All
+    /// wrote, as they were before it.
+    pub fn undo(&self) {
         let inner = &self.inner;
-        let Some(undo) = inner.last_replace.take() else {
+        let undos = inner.last_replace.take();
+        if undos.is_empty() {
             return;
-        };
+        }
         inner.undo.set_visible(false);
-        match inner.engine.run("search.undo", json!({ "undo": undo })) {
-            Ok(answer) => {
-                let (line, more) = search::undo_outcome(&answer);
-                self.after_writing(&line, more);
+        let mut answers = Vec::new();
+        for undo in undos {
+            match inner.engine.run("search.undo", json!({ "undo": undo })) {
+                Ok(answer) => answers.push(answer),
+                Err(failure) => {
+                    crate::log::problem("an undo of a replace did not run", &failure.message);
+                    self.tell("The files could not be put back", &failure.message);
+                }
             }
-            Err(failure) => {
-                crate::log::problem("an undo of a replace did not run", &failure.message);
-                self.tell("The files could not be put back", &failure.message);
-            }
+        }
+        if !answers.is_empty() {
+            let (line, more) = search::undo_outcome(&search::merged(&answers));
+            self.after_writing(&line, more);
         }
     }
 
@@ -651,6 +862,36 @@ impl SearchPanel {
 }
 
 impl Inner {
+    /// The whole path of a file of the results.
+    fn whole(&self, path: &str) -> Option<PathBuf> {
+        let folders = self.folders.borrow();
+        if let [(_, root, _)] = folders.as_slice() {
+            return Some(root.join(path));
+        }
+        // A place a server named outside every folder.
+        if Path::new(path).is_absolute() {
+            return Some(PathBuf::from(path));
+        }
+        let (place, relative) = drift_shell::window_folders::split(path)?;
+        Some(folders.get(place)?.1.join(relative))
+    }
+
+    /// A file of the results as its row names it: of several folders,
+    /// from its folder's name.
+    fn shown_path(&self, path: &str) -> String {
+        let folders = self.folders.borrow();
+        if folders.len() < 2 {
+            return path.to_owned();
+        }
+        match drift_shell::window_folders::split(path) {
+            Some((place, relative)) => match folders.get(place) {
+                Some((_, _, name)) => format!("{name}/{relative}"),
+                None => relative,
+            },
+            None => path.to_owned(),
+        }
+    }
+
     /// What a row says, in Pango's markup.
     fn markup(&self, row: Row) -> String {
         let results = self.results.borrow();
@@ -660,9 +901,10 @@ impl Inner {
         };
         let text = match row {
             Row::File(_) => {
-                let (folder, name) = match file.path.rsplit_once('/') {
+                let shown = self.shown_path(&file.path);
+                let (folder, name) = match shown.rsplit_once('/') {
                     Some((folder, name)) => (folder, name),
-                    None => ("", file.path.as_str()),
+                    None => ("", shown.as_str()),
                 };
                 format!(
                     "<b>{}</b>  <span alpha=\"60%\">{}</span>  <span alpha=\"60%\" size=\"small\">{}</span>",

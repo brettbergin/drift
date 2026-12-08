@@ -14,12 +14,14 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 
 use crate::config;
+use crate::settings_rules::Rules;
+use crate::window::Window;
 use drift_shell::settings::{CATEGORIES, Category, Draft, FieldKind, SettingsFile, Store, named};
 use drift_shell::theme::{self, Rgb, Source, role_is_italic, role_source};
 use drift_shell::toml::{Document, Value};
 
 thread_local! {
-    static OPEN: RefCell<Option<adw::Window>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<(adw::Window, Rc<Rules>)>> = const { RefCell::new(None) };
 }
 
 /// Shows a control's value as the draft gives it.
@@ -38,6 +40,8 @@ struct Ui {
     revert: gtk::Button,
     stack: gtk::Stack,
     window: adw::Window,
+    /// The Architecture Rules page, whose changes wait apart.
+    rules: Rc<Rules>,
 }
 
 impl Ui {
@@ -83,8 +87,18 @@ impl Ui {
             let disk = self.store.read(file);
             draft.text_of(file, &disk) != disk
         });
-        self.apply.set_sensitive(changes);
-        self.revert.set_sensitive(!draft.is_empty());
+        // A rule the engine would refuse the folder's whole file for is
+        // not written.
+        let refused = self.rules.refused();
+        self.apply
+            .set_sensitive((changes || self.rules.has_changes()) && refused.is_none());
+        self.apply.set_tooltip_text(Some(
+            refused
+                .as_deref()
+                .unwrap_or("Write the changes to the settings files"),
+        ));
+        self.revert
+            .set_sensitive(!draft.is_empty() || !self.rules.draft.borrow().is_empty());
     }
 
     fn on_refresh(&self, refresher: impl Fn(&Self) + 'static) {
@@ -92,7 +106,14 @@ impl Ui {
     }
 
     fn apply_draft(&self) {
-        let outcome = self.store.apply(&self.draft.borrow());
+        if self.rules.refused().is_some() {
+            self.refresh();
+            return;
+        }
+        let outcome = self
+            .store
+            .apply(&self.draft.borrow())
+            .and_then(|written| self.rules.apply().map(|()| written));
         match outcome {
             Ok(_) => {
                 self.draft.borrow_mut().discard();
@@ -129,9 +150,11 @@ impl Ui {
     }
 }
 
-/// Opens the Settings window, or brings the open one forward.
-pub fn present(parent: Option<&gtk::Window>) {
-    if let Some(window) = OPEN.with(|open| open.borrow().clone()) {
+/// Opens the Settings window, or brings the open one forward. `front` is
+/// the drift window in front, whose folder's architecture rules are shown.
+pub fn present(parent: Option<&gtk::Window>, front: Option<Window>) {
+    if let Some((window, rules)) = OPEN.with(|open| open.borrow().clone()) {
+        rules.set_front(front);
         window.present();
         return;
     }
@@ -139,17 +162,23 @@ pub fn present(parent: Option<&gtk::Window>) {
         crate::log::problem("there is no settings folder: HOME is not set", "");
         return;
     };
-    let window = build(store);
+    let rules = Rules::new();
+    let window = build(store, Rc::clone(&rules));
     if let Some(parent) = parent {
         window.set_transient_for(Some(parent));
         window.set_application(parent.application().as_ref());
     }
-    window.connect_destroy(|_| OPEN.with(|open| open.replace(None)).map_or((), drop));
-    OPEN.with(|open| open.replace(Some(window.clone())));
+    rules.set_front(front);
+    window.connect_destroy(|_| {
+        if let Some((_, rules)) = OPEN.with(|open| open.replace(None)) {
+            rules.stop();
+        }
+    });
+    OPEN.with(|open| open.replace(Some((window.clone(), rules))));
     window.present();
 }
 
-fn build(store: Store) -> adw::Window {
+fn build(store: Store, rules: Rc<Rules>) -> adw::Window {
     let window = adw::Window::new();
     window.set_title(Some("Settings"));
     window.set_default_size(900, 640);
@@ -174,6 +203,13 @@ fn build(store: Store) -> adw::Window {
         revert: revert.clone(),
         stack: stack.clone(),
         window: window.clone(),
+        rules: Rc::clone(&rules),
+    });
+    let weak = Rc::downgrade(&ui);
+    rules.on_change(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.refresh();
+        }
     });
 
     // The pages, and the side that picks one.
@@ -190,6 +226,12 @@ fn build(store: Store) -> adw::Window {
         stack.add_named(&page, Some(category.id));
         pages.push((category.id, category.title, category.icon));
     }
+    stack.add_named(&rules.page, Some("architecture"));
+    pages.push((
+        "architecture",
+        "Architecture Rules",
+        "security-high-symbolic",
+    ));
     for (id, title, icon) in &pages {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         row.append(&gtk::Image::from_icon_name(icon));
@@ -203,10 +245,13 @@ fn build(store: Store) -> adw::Window {
     {
         let stack = stack.clone();
         let content_title = content_title.clone();
+        let restore = restore.clone();
         side.connect_row_selected(move |_, row| {
             if let Some(row) = row {
                 let id = row.widget_name();
                 stack.set_visible_child_name(&id);
+                // A folder's rules have no defaults to go back to.
+                restore.set_sensitive(id != "architecture");
                 let title = pages
                     .iter()
                     .find(|(page, _, _)| *page == id.as_str())
@@ -245,6 +290,7 @@ fn build(store: Store) -> adw::Window {
     let this = Rc::clone(&ui);
     revert.connect_clicked(move |_| {
         this.draft.borrow_mut().discard();
+        this.rules.discard();
         this.refresh();
     });
     let this = Rc::clone(&ui);

@@ -53,6 +53,19 @@ impl Query {
         Value::Object(args)
     }
 
+    /// `search.start`'s arguments for a search of several folders at
+    /// once, in their order (a window of several folders).
+    #[must_use]
+    pub fn start_across(&self, workspaces: &[u64], replacement: Option<&str>) -> Value {
+        let mut args = self.args(0);
+        args.remove("workspace");
+        args.insert("workspaces".into(), json!(workspaces));
+        if let Some(replacement) = replacement {
+            args.insert("replacement".into(), json!(replacement));
+        }
+        Value::Object(args)
+    }
+
     /// `search.replace`'s arguments: every match in the folder becomes
     /// `replacement`, but for what `left_out` holds.
     #[must_use]
@@ -197,43 +210,62 @@ pub enum Row {
 /// What a search has found so far.
 #[derive(Clone, Debug, Default)]
 pub struct Results {
-    /// The files with matches, in the folder's order.
+    /// The files with matches, in the folder's order. Of a search across
+    /// folders, each path is its folder's place, a slash, and its path
+    /// from the folder (`window_folders::tree_path`).
     pub files: Vec<FileHits>,
     /// How far it has got.
     pub progress: Progress,
+    /// Of a search across folders, how many files each folder has given.
+    pub each: Option<Vec<usize>>,
 }
 
 impl Results {
-    /// Takes in a `search.poll` answer asked from `self.after()`. How
-    /// many files it brought.
+    /// Results of a search across `folders` folders at once.
+    #[must_use]
+    pub fn across(folders: usize) -> Self {
+        Self {
+            each: Some(vec![0; folders]),
+            ..Self::default()
+        }
+    }
+
+    /// `search.poll`'s `after`: how many files the panel has, of each
+    /// folder in a search across folders.
+    #[must_use]
+    pub fn after_args(&self) -> Value {
+        match &self.each {
+            Some(each) => json!(each),
+            None => json!(self.files.len()),
+        }
+    }
+
+    /// Takes in a `search.poll` answer asked from `self.after_args()`.
+    /// How many files it brought.
     pub fn take(&mut self, answer: &Value) -> usize {
-        let number = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0);
-        let flag = |key: &str| answer.get(key).and_then(Value::as_bool).unwrap_or(false);
-        self.progress = Progress {
-            done: flag("done"),
-            cancelled: flag("cancelled"),
-            truncated: flag("truncated"),
-            searched_files: number("searched_files"),
-            matched_files: number("matched_files"),
-            matches: number("matches"),
-        };
-        let new: Vec<FileHits> = answer
-            .get("files")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|file| {
-                Some(FileHits {
-                    path: file.get("path")?.as_str()?.to_owned(),
-                    hits: file
-                        .get("hits")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(Hit::read)
-                        .collect(),
-                })
-            })
-            .collect();
+        if let (Some(each), Some(folders)) = (
+            self.each.clone(),
+            answer.get("folders").and_then(Value::as_array),
+        ) {
+            let mut each = each;
+            let mut brought = 0;
+            for (place, folder) in folders.iter().enumerate() {
+                let new = files_of(folder);
+                if let Some(count) = each.get_mut(place) {
+                    *count += new.len();
+                }
+                brought += new.len();
+                self.files.extend(new.into_iter().map(|mut file| {
+                    file.path = format!("{place}/{}", file.path);
+                    file
+                }));
+            }
+            self.each = Some(each);
+            self.progress = progress_of(answer);
+            return brought;
+        }
+        self.progress = progress_of(answer);
+        let new = files_of(answer);
         let count = new.len();
         self.files.extend(new);
         count
@@ -296,6 +328,121 @@ impl Results {
         };
         format!("{results} in {files}{more}")
     }
+}
+
+/// What a language server said of where a name is used, as a finished
+/// `search.poll` answer, for the search panel to list: the places by
+/// file in the order given, each with its whole line (`read` reads a
+/// file; one it cannot read shows the server's text). Paths are from
+/// the one folder of `roots`; with several, from the folder they are in
+/// as `window_folders::tree_path` names it; whole for files outside them.
+pub fn places_answer(
+    places: &[crate::lsp::Location],
+    roots: &[std::path::PathBuf],
+    read: impl Fn(&str) -> Option<String>,
+) -> Value {
+    let mut files: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut texts: std::collections::HashMap<&str, Option<Vec<String>>> =
+        std::collections::HashMap::new();
+    let mut matches = 0u64;
+    for place in places {
+        let lines = texts.entry(place.path.as_str()).or_insert_with(|| {
+            read(&place.path).map(|text| text.lines().map(str::to_owned).collect())
+        });
+        let span = place.span;
+        let line = lines
+            .as_ref()
+            .and_then(|lines| lines.get(usize::try_from(span.line).unwrap_or(usize::MAX)))
+            .cloned();
+        let (text, text_column) = match line {
+            Some(line) => (line, span.column),
+            None => (place.text.clone().unwrap_or_default(), 0),
+        };
+        let length = if span.end_line == span.line {
+            span.end_column.saturating_sub(span.column)
+        } else {
+            (text.encode_utf16().count() as u64).saturating_sub(text_column)
+        };
+        let hit = serde_json::json!({
+            "line": span.line,
+            "column": span.column,
+            "length": length,
+            "text": text,
+            "text_column": text_column,
+        });
+        let shown = shown_place(&place.path, roots);
+        match files.iter_mut().find(|(path, _)| *path == shown) {
+            Some((_, hits)) => hits.push(hit),
+            None => files.push((shown, vec![hit])),
+        }
+        matches += 1;
+    }
+    let count = files.len() as u64;
+    let files: Vec<Value> = files
+        .into_iter()
+        .map(|(path, hits)| serde_json::json!({ "path": path, "hits": hits }))
+        .collect();
+    serde_json::json!({
+        "done": true,
+        "searched_files": count,
+        "matched_files": count,
+        "matches": matches,
+        "files": files,
+    })
+}
+
+/// A file a server named, as the results name it: from its folder of
+/// `roots` (with the folder's place before it when there are several),
+/// or whole.
+fn shown_place(path: &str, roots: &[std::path::PathBuf]) -> String {
+    let whole = std::path::Path::new(path);
+    for (place, root) in roots.iter().enumerate() {
+        if let Ok(relative) = whole.strip_prefix(root) {
+            let relative = relative.to_string_lossy();
+            return if roots.len() > 1 {
+                crate::window_folders::tree_path(place, &relative)
+            } else {
+                relative.into_owned()
+            };
+        }
+    }
+    path.to_owned()
+}
+
+/// How far a search has got, from a `search.poll` answer.
+fn progress_of(answer: &Value) -> Progress {
+    let number = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let flag = |key: &str| answer.get(key).and_then(Value::as_bool).unwrap_or(false);
+    Progress {
+        done: flag("done"),
+        cancelled: flag("cancelled"),
+        truncated: flag("truncated"),
+        searched_files: number("searched_files"),
+        matched_files: number("matched_files"),
+        matches: number("matches"),
+    }
+}
+
+/// The files with matches in one folder's part of a `search.poll`
+/// answer.
+fn files_of(answer: &Value) -> Vec<FileHits> {
+    answer
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            Some(FileHits {
+                path: file.get("path")?.as_str()?.to_owned(),
+                hits: file
+                    .get("hits")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(Hit::read)
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 fn plural(count: u64, word: &str) -> String {
@@ -387,6 +534,22 @@ impl LeftOut {
                 }
             })
             .sum()
+    }
+
+    /// What is left out of the folder at place `folder` in a search
+    /// across folders, by paths from that folder.
+    #[must_use]
+    pub fn of_folder(&self, folder: usize) -> Self {
+        let prefix = format!("{folder}/");
+        let strip = |path: &String| path.strip_prefix(&prefix).map(str::to_owned);
+        Self {
+            files: self.files.iter().filter_map(strip).collect(),
+            hits: self
+                .hits
+                .iter()
+                .filter_map(|(path, set)| Some((strip(path)?, set.clone())))
+                .collect(),
+        }
     }
 
     /// `search.replace`'s `leave_out`.
@@ -490,6 +653,32 @@ fn count_of(answer: &Value, key: &str) -> u64 {
     }
 }
 
+/// The answers of a replace (or an undo) in each of several folders, as
+/// one: counts added, lists put together.
+#[must_use]
+pub fn merged(answers: &[Value]) -> Value {
+    let mut merged = Map::new();
+    for answer in answers {
+        let Some(fields) = answer.as_object() else {
+            continue;
+        };
+        for (key, value) in fields {
+            match (merged.get_mut(key), value) {
+                (Some(Value::Array(all)), Value::Array(more)) => all.extend(more.iter().cloned()),
+                (Some(Value::Number(all)), Value::Number(more)) => {
+                    let sum = all.as_u64().unwrap_or(0) + more.as_u64().unwrap_or(0);
+                    *all = sum.into();
+                }
+                (Some(_), _) => {}
+                (None, value) => {
+                    merged.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    Value::Object(merged)
+}
+
 /// What a replace did, in a line, and what it passed over, if anything.
 #[must_use]
 pub fn replace_outcome(answer: &Value) -> (String, Option<String>) {
@@ -584,6 +773,17 @@ impl History {
     /// The most kept; past it, the oldest go.
     pub const MOST: usize = 50;
 
+    /// A history of `entries`, oldest first, as a session kept it: each
+    /// once, the newest [`Self::MOST`], nothing empty.
+    #[must_use]
+    pub fn of(entries: &[String]) -> Self {
+        let mut history = Self::default();
+        for entry in entries {
+            history.add(entry);
+        }
+        history
+    }
+
     /// What was looked for, oldest first.
     #[must_use]
     pub fn entries(&self) -> &[String] {
@@ -643,9 +843,92 @@ impl History {
     }
 }
 
+/// What a find looks for, taken from what is selected (`selected`, one
+/// text a cursor): one selection, on one line, with something in it, as
+/// the Mac's `DocumentFind.seed`. As a regular expression it is still
+/// that text and no more. `None` for anything else.
+#[must_use]
+pub fn seed(selected: &[String], regex: bool) -> Option<String> {
+    let [text] = selected else {
+        return None;
+    };
+    if text.is_empty() || text.contains(['\n', '\r']) {
+        return None;
+    }
+    if !regex {
+        return Some(text.clone());
+    }
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if "\\.+*?()|[]{}^$#&-~".contains(character) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    Some(escaped)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_servers_places_are_listed_as_a_search_would_be() {
+        let place = |path: &str, line, column, end_column| crate::lsp::Location {
+            path: path.to_owned(),
+            span: crate::lsp::Span {
+                line,
+                column,
+                end_line: line,
+                end_column,
+            },
+            text: Some("run()".to_owned()),
+        };
+        let places = [
+            place("/r/src/a.rs", 1, 4, 7),
+            place("/r/src/a.rs", 0, 0, 3),
+            place("/lib/b.rs", 0, 2, 5),
+        ];
+        let answer = places_answer(&places, &["/r".into()], |path| {
+            (path == "/r/src/a.rs").then(|| "run\n    run()\n".to_owned())
+        });
+        let mut results = Results::default();
+        assert_eq!(results.take(&answer), 2);
+        assert_eq!(results.files[0].path, "src/a.rs");
+        assert_eq!(results.files[1].path, "/lib/b.rs");
+        let hit = &results.files[0].hits[0];
+        assert_eq!(
+            (hit.text.as_str(), hit.text_column, hit.length),
+            ("    run()", 4, 3)
+        );
+        // A file that cannot be read shows what the server said.
+        assert_eq!(results.files[1].hits[0].text, "run()");
+        assert_eq!(results.summary(), "3 results in 2 files");
+    }
+
+    #[test]
+    fn places_of_several_folders_are_named_by_their_folder() {
+        let place = |path: &str| crate::lsp::Location {
+            path: path.to_owned(),
+            span: crate::lsp::Span {
+                line: 0,
+                column: 0,
+                end_line: 0,
+                end_column: 3,
+            },
+            text: None,
+        };
+        let places = [place("/b/x.rs"), place("/a/y.rs"), place("/c/z.rs")];
+        let answer = places_answer(&places, &["/a".into(), "/b".into()], |_| None);
+        let mut results = Results::default();
+        results.take(&answer);
+        let paths: Vec<&str> = results
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect();
+        assert_eq!(paths, ["1/x.rs", "0/y.rs", "/c/z.rs"]);
+    }
 
     fn answer() -> Value {
         json!({
@@ -688,6 +971,46 @@ mod tests {
         let replace = query.replace(3, "bar", &LeftOut::default());
         assert_eq!(replace["replacement"], "bar");
         assert_eq!(replace["leave_out"], json!([]));
+    }
+
+    #[test]
+    fn a_search_across_folders_keeps_each_folder_s_files_apart() {
+        let query = Query {
+            pattern: "foo".into(),
+            ..Query::default()
+        };
+        let args = query.start_across(&[3, 5], None);
+        assert_eq!(args["workspaces"], json!([3, 5]));
+        assert!(args.get("workspace").is_none());
+        let mut results = Results::across(2);
+        assert_eq!(results.after_args(), json!([0, 0]));
+        let mut second = answer();
+        second["files"] = json!([second["files"][1].clone()]);
+        let both = json!({
+            "folders": [answer(), second],
+            "done": true, "cancelled": false, "truncated": false,
+            "searched_files": 9, "matched_files": 3, "matches": 4,
+        });
+        assert_eq!(results.take(&both), 3);
+        assert_eq!(results.after_args(), json!([2, 1]));
+        assert_eq!(results.files[2].path, "1/b/c.rs");
+        assert_eq!(results.progress.matches, 4);
+        // What is left out is said to each folder by its own paths.
+        let mut left_out = LeftOut::default();
+        left_out.toggle(&results, Row::File(2));
+        assert_eq!(left_out.of_folder(1).args(), json!([{"path": "b/c.rs"}]));
+        assert_eq!(left_out.of_folder(0).args(), json!([]));
+    }
+
+    #[test]
+    fn answers_of_several_folders_add_up() {
+        let merged = merged(&[
+            json!({"files": 2, "replacements": 5, "skipped": ["a"], "undo": 7}),
+            json!({"files": 1, "replacements": 1, "skipped": ["b"], "undo": 9}),
+        ]);
+        assert_eq!(merged["files"], 3);
+        assert_eq!(merged["replacements"], 6);
+        assert_eq!(merged["skipped"], json!(["a", "b"]));
     }
 
     #[test]
@@ -842,5 +1165,16 @@ mod tests {
             history.add(&n.to_string());
         }
         assert_eq!(history.entries().len(), History::MOST);
+    }
+
+    #[test]
+    fn a_find_is_seeded_from_one_selection_on_one_line() {
+        let one = |text: &str| vec![text.to_owned()];
+        assert_eq!(seed(&one("needle"), false).as_deref(), Some("needle"));
+        assert_eq!(seed(&one("a.b(c)"), true).as_deref(), Some(r"a\.b\(c\)"));
+        assert_eq!(seed(&one(""), false), None);
+        assert_eq!(seed(&one("two\nlines"), false), None);
+        assert_eq!(seed(&[], false), None);
+        assert_eq!(seed(&["a".to_owned(), "b".to_owned()], false), None);
     }
 }

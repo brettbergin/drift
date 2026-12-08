@@ -20,19 +20,32 @@ pub enum Page {
     Changes,
     /// What flow found (docs/flow.md).
     Flows,
+    /// What the document in front defines.
+    Outline,
+    /// A feature's panel (docs/extending.md).
+    Feature,
 }
 
 impl Page {
     /// Every page, in the order the row shows them.
-    pub const ALL: [Self; 4] = [Self::Files, Self::Search, Self::Changes, Self::Flows];
+    pub const ALL: [Self; 6] = [
+        Self::Files,
+        Self::Search,
+        Self::Changes,
+        Self::Outline,
+        Self::Flows,
+        Self::Feature,
+    ];
 
     /// Its name in the stack.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Files => "files",
             Self::Search => "search",
             Self::Changes => "changes",
             Self::Flows => "flows",
+            Self::Outline => "outline",
+            Self::Feature => "feature",
         }
     }
 
@@ -43,6 +56,8 @@ impl Page {
             Self::Search => "system-search-symbolic",
             Self::Changes => "document-edit-symbolic",
             Self::Flows => "emblem-shared-symbolic",
+            Self::Outline => "view-list-symbolic",
+            Self::Feature => "application-x-addon-symbolic",
         }
     }
 
@@ -53,6 +68,8 @@ impl Page {
             Self::Search => "Search (Ctrl+Shift+F)",
             Self::Changes => "Changes (Ctrl+Alt+Shift+G)",
             Self::Flows => "Flows",
+            Self::Outline => "Outline",
+            Self::Feature => "Feature",
         }
     }
 }
@@ -108,6 +125,14 @@ impl Side {
         stack.add_named(child, Some(page.name()));
         if was_shown {
             stack.set_visible_child_name(page.name());
+        }
+        self.buttons();
+    }
+
+    /// Takes `page` out of the side, if it has it.
+    pub fn remove(&self, page: Page) {
+        if let Some(old) = self.inner.stack.child_by_name(page.name()) {
+            self.inner.stack.remove(&old);
         }
         self.buttons();
     }

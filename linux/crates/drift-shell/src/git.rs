@@ -258,6 +258,9 @@ pub struct Hunk {
     pub header: String,
     /// Its lines, in order.
     pub lines: Vec<DiffLine>,
+    /// Its first line on the new side, from 1 (0 for a hunk of a file
+    /// with no lines now).
+    pub new_start: u64,
 }
 
 /// A file's changes, one side of them.
@@ -344,7 +347,11 @@ impl Diff {
                         }
                     })
                     .collect();
-                Hunk { header, lines }
+                Hunk {
+                    header,
+                    lines,
+                    new_start,
+                }
             })
             .collect();
         Self {
@@ -360,6 +367,131 @@ impl Diff {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         }
+    }
+}
+
+impl Diff {
+    /// The change that line `line` of the file as it is now (from 0) is
+    /// in: one of its new or changed lines, or, for lines that are gone,
+    /// the line they were above. Its hunk, and which of the hunk's lines
+    /// it is (counting every line of the hunk from 0). None if the line is
+    /// in no change.
+    #[must_use]
+    pub fn change_at(&self, line: u64) -> Option<(usize, Vec<usize>)> {
+        // A run being read: its lines, where it starts in the file, and
+        // how many lines of the file it is.
+        struct Run {
+            lines: Vec<usize>,
+            start: u64,
+            count: u64,
+        }
+        let holds = |run: &Run| {
+            if run.count > 0 {
+                (run.start..run.start + run.count).contains(&line)
+            } else {
+                line == run.start
+            }
+        };
+        for (number, hunk) in self.hunks.iter().enumerate() {
+            let mut next = hunk.new_start.max(1) - 1;
+            let mut run: Option<Run> = None;
+            for (index, each) in hunk.lines.iter().enumerate() {
+                if each.kind == LineKind::Context {
+                    if let Some(ended) = run.take()
+                        && holds(&ended)
+                    {
+                        return Some((number, ended.lines));
+                    }
+                    next += 1;
+                    continue;
+                }
+                let open = run.get_or_insert(Run {
+                    lines: Vec::new(),
+                    start: next,
+                    count: 0,
+                });
+                open.lines.push(index);
+                if each.kind == LineKind::Added {
+                    open.count += 1;
+                    next += 1;
+                }
+            }
+            if let Some(ended) = run
+                && holds(&ended)
+            {
+                return Some((number, ended.lines));
+            }
+        }
+        None
+    }
+}
+
+/// What a run of a document's changed lines is (`git.lines`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineChangeKind {
+    /// New lines, where there were none.
+    Added,
+    /// Lines in place of other lines.
+    Modified,
+    /// Lines that are gone: the run is the line they were above.
+    Removed,
+}
+
+/// A run of a document's lines that is not as the index has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineChange {
+    /// What it is.
+    pub kind: LineChangeKind,
+    /// Its first line, from 0; for lines that are gone, the line they
+    /// were above.
+    pub line: u64,
+    /// How many lines it is: none for lines that are gone.
+    pub count: u64,
+}
+
+/// `git.lines`' answer: the runs of changed lines, in order.
+#[must_use]
+pub fn line_changes(answer: &Value) -> Vec<LineChange> {
+    let mut changes: Vec<LineChange> = answer
+        .get("changes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|change| {
+            let kind = match change.get("kind")?.as_str()? {
+                "added" => LineChangeKind::Added,
+                "modified" => LineChangeKind::Modified,
+                "removed" => LineChangeKind::Removed,
+                _ => return None,
+            };
+            Some(LineChange {
+                kind,
+                line: change.get("line")?.as_u64()?,
+                count: change.get("count").and_then(Value::as_u64).unwrap_or(0),
+            })
+        })
+        .collect();
+    changes.sort_by_key(|change| change.line);
+    changes
+}
+
+/// The line of the next change after `caret` (round to the first after
+/// the last), or of the one before it when `back`. None if there is none.
+#[must_use]
+pub fn next_change(changes: &[LineChange], caret: u64, back: bool) -> Option<u64> {
+    if back {
+        changes
+            .iter()
+            .rev()
+            .find(|change| change.line < caret)
+            .or(changes.last())
+            .map(|change| change.line)
+    } else {
+        changes
+            .iter()
+            .find(|change| change.line > caret)
+            .or(changes.first())
+            .map(|change| change.line)
     }
 }
 
@@ -512,6 +644,368 @@ impl Commit {
             subject: text("subject"),
         }
     }
+}
+
+/// Where a stroke of the graph starts or ends, down a row: its top, the
+/// commit's dot, or its bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// The row's top.
+    Top,
+    /// The commit's dot.
+    Middle,
+    /// The row's bottom.
+    Bottom,
+}
+
+/// A line of the graph inside one row, from a column at one level to a
+/// column at another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stroke {
+    /// Where it starts.
+    pub from: (usize, Level),
+    /// Where it ends.
+    pub to: (usize, Level),
+}
+
+impl Stroke {
+    /// The column whose color it is: the one it goes down in.
+    #[must_use]
+    pub fn color_column(&self) -> usize {
+        if self.from.1 == Level::Middle {
+            self.to.0
+        } else {
+            self.from.0
+        }
+    }
+}
+
+/// Where one commit sits in a drawing of the log (`git.log`'s `graph`):
+/// its column, the columns whose lines come down into it, those that pass
+/// it by, and those its lines go on down in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphRow {
+    /// The commit's column.
+    pub column: usize,
+    /// Lines that come down into the commit.
+    pub joins: Vec<usize>,
+    /// Lines that pass it by.
+    pub through: Vec<usize>,
+    /// Lines that go on down from it.
+    pub forks: Vec<usize>,
+}
+
+impl GraphRow {
+    /// The row's strokes: each line passing straight down, each coming
+    /// into the commit from the top, and each going on from it to the
+    /// bottom.
+    #[must_use]
+    pub fn strokes(&self) -> Vec<Stroke> {
+        let through = self.through.iter().map(|&at| Stroke {
+            from: (at, Level::Top),
+            to: (at, Level::Bottom),
+        });
+        let joins = self.joins.iter().map(|&at| Stroke {
+            from: (at, Level::Top),
+            to: (self.column, Level::Middle),
+        });
+        let forks = self.forks.iter().map(|&at| Stroke {
+            from: (self.column, Level::Middle),
+            to: (at, Level::Bottom),
+        });
+        through.chain(joins).chain(forks).collect()
+    }
+
+    /// How many columns the row needs.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        std::iter::once(self.column)
+            .chain(self.joins.iter().copied())
+            .chain(self.through.iter().copied())
+            .chain(self.forks.iter().copied())
+            .max()
+            .map_or(1, |most| most + 1)
+    }
+}
+
+/// A place a merge left in conflict (`git.conflicts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Conflict {
+    /// What names this place and no other, for `git.resolve_region`.
+    pub key: String,
+    /// The line its `<<<<<<<` is on, from 0.
+    pub start_line: u64,
+    /// What our side is called.
+    pub ours_label: String,
+    /// What the lines both started from are called, if git wrote them.
+    pub base_label: Option<String>,
+    /// What their side is called.
+    pub theirs_label: String,
+    /// Our lines.
+    pub ours: Vec<String>,
+    /// The lines both started from, if git wrote them.
+    pub base: Option<Vec<String>>,
+    /// Their lines.
+    pub theirs: Vec<String>,
+}
+
+/// `git.conflicts`' answer, in the file's order.
+#[must_use]
+pub fn conflicts(answer: &Value) -> Vec<Conflict> {
+    let text = |region: &Value, key: &str| {
+        region
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let lines = |value: Option<&Value>| -> Option<Vec<String>> {
+        Some(
+            value?
+                .as_array()?
+                .iter()
+                .filter_map(|line| line.as_str().map(str::to_owned))
+                .collect(),
+        )
+    };
+    answer
+        .get("regions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|region| Conflict {
+            key: text(region, "key"),
+            start_line: region
+                .get("start_line")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            ours_label: text(region, "ours_label"),
+            base_label: region
+                .get("base_label")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            theirs_label: text(region, "theirs_label"),
+            ours: lines(region.get("ours")).unwrap_or_default(),
+            base: lines(region.get("base")),
+            theirs: lines(region.get("theirs")).unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// A tag (`git.tags`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tag {
+    /// Its name: `v1.0`.
+    pub name: String,
+    /// The commit it is on.
+    pub commit: String,
+    /// What an annotated tag says, its first line.
+    pub message: Option<String>,
+    /// When it was made (or its commit was, for one not annotated), in
+    /// seconds since 1970.
+    pub time: i64,
+}
+
+impl Tag {
+    /// The tag in a line for a list: its commit, the day it was made, and
+    /// what it says, if it says anything.
+    #[must_use]
+    pub fn summary(&self, now: i64) -> String {
+        let mut parts = vec![short(&self.commit).to_owned(), day(self.time, now)];
+        if let Some(says) = self.message.as_deref().filter(|says| !says.is_empty()) {
+            parts.push(says.to_owned());
+        }
+        parts.join("   ")
+    }
+}
+
+/// `git.tags`' answer, the newest first; those made at one moment by name,
+/// the higher number first (`v1.10` before `v1.9`).
+#[must_use]
+pub fn tags(answer: &Value) -> Vec<Tag> {
+    let text = |tag: &Value, key: &str| {
+        tag.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let mut all: Vec<Tag> = answer
+        .get("tags")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|tag| Tag {
+            name: text(tag, "name"),
+            commit: text(tag, "commit"),
+            message: tag
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            time: tag.get("time").and_then(Value::as_i64).unwrap_or(0),
+        })
+        .collect();
+    all.sort_by(|one, other| {
+        other
+            .time
+            .cmp(&one.time)
+            .then_with(|| numeric_order(&other.name, &one.name))
+    });
+    all
+}
+
+/// Orders `one` and `other` as a person counts: runs of digits by their
+/// value, so `v1.9` comes before `v1.10`.
+fn numeric_order(one: &str, other: &str) -> std::cmp::Ordering {
+    let pieces = |text: &str| -> Vec<(bool, String)> {
+        let mut out: Vec<(bool, String)> = Vec::new();
+        for character in text.chars() {
+            let digit = character.is_ascii_digit();
+            match out.last_mut() {
+                Some((was, piece)) if *was == digit => piece.push(character),
+                _ => out.push((digit, character.to_string())),
+            }
+        }
+        out
+    };
+    let (a, b) = (pieces(one), pieces(other));
+    for (x, y) in a.iter().zip(&b) {
+        let order = if x.0 && y.0 {
+            let (x, y) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
+            x.len().cmp(&y.len()).then_with(|| x.cmp(y))
+        } else {
+            x.1.cmp(&y.1)
+        };
+        if order != std::cmp::Ordering::Equal {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+/// How a submodule stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubmoduleState {
+    /// Recorded and not checked out.
+    #[default]
+    NotInitialized,
+    /// The commit recorded is checked out, and nothing in it changed.
+    UpToDate,
+    /// Another commit is checked out in it.
+    Moved,
+    /// It has changes of its own.
+    Changed,
+}
+
+/// A repository checked out inside this one (`git.submodules`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Submodule {
+    /// Where it is, from the repository's top folder.
+    pub path: String,
+    /// The commit this repository records for it.
+    pub recorded: String,
+    /// The commit checked out in it, if it is.
+    pub checked_out: Option<String>,
+    /// How it stands.
+    pub state: SubmoduleState,
+}
+
+impl Submodule {
+    /// How it stands, in a few words for a list.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let was = short(&self.recorded);
+        let now = short(self.checked_out.as_deref().unwrap_or(&self.recorded));
+        match self.state {
+            SubmoduleState::NotInitialized => format!("not checked out yet: {was} is recorded"),
+            SubmoduleState::UpToDate => format!("up to date, at {now}"),
+            SubmoduleState::Moved => format!("moved: {now} is checked out, {was} is recorded"),
+            SubmoduleState::Changed => format!("has changes of its own, at {now}"),
+        }
+    }
+}
+
+/// `git.submodules`' answer, by path.
+#[must_use]
+pub fn submodules(answer: &Value) -> Vec<Submodule> {
+    let mut all: Vec<Submodule> = answer
+        .get("submodules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|each| Submodule {
+            path: each
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            recorded: each
+                .get("recorded")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            checked_out: each
+                .get("checked_out")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            state: match each.get("state").and_then(Value::as_str) {
+                Some("up_to_date") => SubmoduleState::UpToDate,
+                Some("moved") => SubmoduleState::Moved,
+                Some("changed") => SubmoduleState::Changed,
+                _ => SubmoduleState::NotInitialized,
+            },
+        })
+        .collect();
+    all.sort_by(|one, other| one.path.cmp(&other.path));
+    all
+}
+
+/// The files a stash of some files can be picked from: every file that has
+/// changed, staged or not, once each by path, and whether git knows it.
+#[must_use]
+pub fn stashable(changes: &Changes) -> Vec<(String, bool)> {
+    let mut files: Vec<(String, bool)> = Vec::new();
+    for file in changes
+        .conflicted
+        .iter()
+        .chain(&changes.staged)
+        .chain(&changes.unstaged)
+    {
+        let new = file.kind == Kind::Untracked;
+        match files.iter_mut().find(|(path, _)| *path == file.path) {
+            Some(known) => known.1 |= new,
+            None => files.push((file.path.clone(), new)),
+        }
+    }
+    files.sort();
+    files
+}
+
+/// `git.log`'s graph, a row to a commit.
+#[must_use]
+pub fn graph(log: &Value) -> Vec<GraphRow> {
+    let columns = |row: &Value, key: &str| -> Vec<usize> {
+        row.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|at| usize::try_from(at.as_u64()?).ok())
+            .collect()
+    };
+    log.get("graph")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|row| GraphRow {
+            column: row
+                .get("column")
+                .and_then(Value::as_u64)
+                .and_then(|at| usize::try_from(at).ok())
+                .unwrap_or(0),
+            joins: columns(row, "joins"),
+            through: columns(row, "through"),
+            forks: columns(row, "forks"),
+        })
+        .collect()
 }
 
 /// `git.log`'s commits.
@@ -997,6 +1491,115 @@ mod tests {
         );
         // Bytes 3..4 of "téwo" are the "w": characters 2..3.
         assert_eq!(hunk.lines[1].within, [(2, 3)]);
+    }
+
+    #[test]
+    fn the_change_at_a_line_is_its_run() {
+        let diff = Diff::new(&diff());
+        // Line 4 (from 1) is "too", line 3 from 0: the run of lines 1
+        // and 2 of the hunk.
+        assert_eq!(diff.change_at(3), Some((0, vec![1, 2])));
+        assert_eq!(diff.change_at(2), None);
+        assert_eq!(diff.change_at(4), None);
+        // Lines gone: the run is the line they were above.
+        let gone = Diff::new(&json!({"hunks": [{
+            "old_start": 1, "old_count": 2, "new_start": 1, "new_count": 1,
+            "lines": [
+                {"kind": "context", "text": "a"},
+                {"kind": "removed", "text": "b"},
+            ]
+        }]}));
+        assert_eq!(gone.change_at(1), Some((0, vec![1])));
+        assert_eq!(gone.change_at(0), None);
+    }
+
+    #[test]
+    fn a_graph_row_is_strokes() {
+        let rows = graph(&json!({"graph": [
+            {"column": 1, "joins": [1, 2], "through": [0], "forks": [1, 3]}
+        ]}));
+        let row = &rows[0];
+        assert_eq!(row.width(), 4);
+        let strokes = row.strokes();
+        assert_eq!(strokes.len(), 5);
+        assert_eq!(strokes[0].from, (0, Level::Top));
+        assert_eq!(strokes[0].to, (0, Level::Bottom));
+        assert_eq!(strokes[2].to, (1, Level::Middle));
+        assert_eq!(strokes[2].color_column(), 2);
+        assert_eq!(strokes[4].color_column(), 3);
+        assert_eq!(GraphRow::default().width(), 1);
+    }
+
+    #[test]
+    fn tags_are_newest_first_then_by_number() {
+        let all = tags(&json!({"tags": [
+            {"name": "v1.9", "commit": "aaaaaaaaa", "annotated": false, "message": null, "time": 10},
+            {"name": "v1.10", "commit": "bbbbbbbbb", "annotated": false, "message": null, "time": 10},
+            {"name": "v2", "commit": "ccccccccc", "annotated": true, "message": "Two", "time": 20},
+        ]}));
+        let names: Vec<_> = all.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(names, ["v2", "v1.10", "v1.9"]);
+        assert!(all[0].summary(20).starts_with("ccccccc   "));
+        assert!(all[0].summary(20).ends_with("   Two"));
+    }
+
+    #[test]
+    fn submodules_say_how_they_stand() {
+        let all = submodules(&json!({"submodules": [
+            {"name": "b", "path": "b", "url": null, "recorded": "1111111111", "checked_out": "2222222222", "state": "moved"},
+            {"name": "a", "path": "a", "url": null, "recorded": "1111111111", "checked_out": null, "state": "not_initialized"},
+        ]}));
+        assert_eq!(all[0].path, "a");
+        assert_eq!(all[0].summary(), "not checked out yet: 1111111 is recorded");
+        assert_eq!(
+            all[1].summary(),
+            "moved: 2222222 is checked out, 1111111 is recorded"
+        );
+    }
+
+    #[test]
+    fn conflicts_are_read() {
+        let all = conflicts(&json!({"regions": [{
+            "key": "k1", "start_line": 4, "end_line": 8,
+            "ours_label": "HEAD", "base_label": null, "theirs_label": "feature",
+            "ours": ["a\n"], "base": null, "theirs": ["b\n", "c\n"],
+        }]}));
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].key, "k1");
+        assert_eq!(all[0].start_line, 4);
+        assert_eq!(all[0].theirs, ["b\n", "c\n"]);
+        assert_eq!(all[0].base, None);
+        assert!(conflicts(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn stashable_files_are_listed_once() {
+        let changes = Changes::new(&json!({
+            "repository": true, "root": "/r", "head": {},
+            "entries": [
+                {"path": "b.rs", "index": "modified", "worktree": "modified", "conflicted": false},
+                {"path": "a.txt", "index": "untracked", "worktree": "untracked", "conflicted": false},
+            ]
+        }));
+        assert_eq!(
+            stashable(&changes),
+            [("a.txt".to_owned(), true), ("b.rs".to_owned(), false)]
+        );
+    }
+
+    #[test]
+    fn changes_go_round() {
+        let changes = line_changes(&json!({"tracked": true, "current": true, "changes": [
+            {"kind": "modified", "line": 9, "count": 2},
+            {"kind": "added", "line": 2, "count": 1},
+            {"kind": "removed", "line": 20, "count": 0},
+        ]}));
+        assert_eq!(changes[0].kind, LineChangeKind::Added);
+        assert_eq!(next_change(&changes, 2, false), Some(9));
+        assert_eq!(next_change(&changes, 20, false), Some(2));
+        assert_eq!(next_change(&changes, 9, true), Some(2));
+        assert_eq!(next_change(&changes, 1, true), Some(20));
+        assert_eq!(next_change(&[], 1, true), None);
     }
 
     #[test]
