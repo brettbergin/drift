@@ -143,3 +143,13 @@ Each is usable on its own; screenshots go in the PR that lands it.
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.
+- L10, first part: the app's icon (`linux/data/icons`), desktop file
+  and AppStream metadata (both validate), `make linux-install`
+  (PREFIX, ~/.local by default; the app finds its packs, grammars and
+  icons in `PREFIX/share/drift`), and `make linux-dist`, a tarball of
+  that layout that runs from wherever it is unpacked, on systems with
+  GTK 4.14 and libadwaita 1.5 or later. CI has a `linux-app` job
+  (`make linux-check` in the engine's image with Debian's GTK).
+  Still owed: the Flatpak (it needs Flathub, which the cloud threads
+  cannot reach), an AppImage, signed Linux releases, and the license
+  the metadata names (the repository has none yet).

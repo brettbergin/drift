@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.brettbergin.drift</id>
+  <name>drift</name>
+  <summary>A fast code editor that follows where data goes</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <developer id="io.github.brettbergin">
+    <name>Brett Bergin</name>
+  </developer>
+  <description>
+    <p>
+      drift is a native code editor with a Rust engine: tree-sitter syntax,
+      git, language servers, search, and Flow, which follows calls from where
+      input comes in to where it can end up.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.brettbergin.drift.desktop</launchable>
+  <url type="homepage">https://github.com/brettbergin/drift</url>
+  <url type="bugtracker">https://github.com/brettbergin/drift/issues</url>
+  <content_rating type="oars-1.1"/>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/brettbergin/drift/main/docs/images/linux/l0-editor.png</image>
+      <caption>The editor</caption>
+    </screenshot>
+  </screenshots>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+</component>

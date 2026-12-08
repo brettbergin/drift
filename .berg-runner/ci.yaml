@@ -15,6 +15,10 @@
 #     engine/crates/drift-kernel/tests/lsp-servers/package-lock.json); without them those
 #     tests skip. clangd and sourcekit-lsp are not installed, so theirs skip here.
 #   - The app (Swift, AppKit) builds only on macOS. `make check` on a Mac is its check.
+#   - `linux-app`: drift for Linux (linux/, docs/linux.md), the GTK 4 shell over the same
+#     engine, in the same image with Debian's GTK 4 and libadwaita: formatting, clippy with
+#     warnings as errors, its tests, and the smoke run (Scripts/linux-smoke.sh), which types
+#     into the app on a virtual display and checks the saved file. Same as `make linux-check`.
 #   - The image is pinned by digest (a multi-arch index: arm64 and x86-64 pull the same
 #     toolchain) and matches the compiler in rust-toolchain.toml. The official image ships
 #     a minimal toolchain, hence the first step.
@@ -45,3 +49,29 @@ jobs:
           cargo run --manifest-path engine/Cargo.toml --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars
       - {name: Language servers, run: Scripts/ci-lsp-servers.sh /cache/node}
       - {name: Test, run: cargo test --manifest-path engine/Cargo.toml --workspace}
+
+  linux-app:
+    name: drift for Linux (GTK 4 shell; fmt, clippy, tests, smoke run)
+    image: docker.io/library/rust:1.100.0@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
+    env: {CARGO_TARGET_DIR: /cache/linux-target, CARGO_INCREMENTAL: "0", DEBIAN_FRONTEND: noninteractive}
+    cache: [/cache, /usr/local/cargo/registry]
+    timeout: 60m
+    steps:
+      - {name: Toolchain, run: rustup component add clippy rustfmt}
+      - name: GTK
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends libgtk-4-dev libadwaita-1-dev \
+            xvfb xauth xdotool dbus-x11 imagemagick fonts-dejavu-core >/dev/null
+      - {name: Format, run: cargo fmt --manifest-path linux/Cargo.toml --all -- --check}
+      - {name: Clippy, run: cargo clippy --manifest-path linux/Cargo.toml --workspace --all-targets -- -D warnings}
+      - name: Grammars
+        run: |
+          mkdir -p /cache/grammars build
+          ln -sfn /cache/grammars build/grammars
+          cargo run --manifest-path engine/Cargo.toml --quiet -p drift-syntax --bin drift-grammars -- packs build/grammars
+      - {name: Test, run: cargo test --manifest-path linux/Cargo.toml --workspace}
+      - name: Smoke run
+        run: |
+          cargo build --manifest-path linux/Cargo.toml
+          Scripts/linux-smoke.sh "$CARGO_TARGET_DIR/debug/drift" build/linux

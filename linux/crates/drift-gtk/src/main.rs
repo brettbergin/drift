@@ -151,7 +151,7 @@ fn add_actions(app: &Rc<App>) {
         Box::new(move || {
             let about = adw::AboutDialog::builder()
                 .application_name("drift")
-                .application_icon("text-editor-symbolic")
+                .application_icon(APP_ID)
                 .version(drift_kernel::version())
                 .website("https://github.com/brettbergin/drift")
                 .developer_name("Brett Bergin")
@@ -191,6 +191,15 @@ fn main() -> glib::ExitCode {
             &source_root(),
         );
         config::start();
+        // Installed, the icon is in the icon theme; run from a checkout, it
+        // is beside the desktop file.
+        let checkout_icons = source_root().join("linux/data/icons");
+        if checkout_icons.is_dir()
+            && let Some(display) = gtk::gdk::Display::default()
+        {
+            gtk::IconTheme::for_display(&display).add_search_path(&checkout_icons);
+        }
+        gtk::Window::set_default_icon_name(APP_ID);
         let shared = Rc::new(App {
             app: app.clone(),
             engine: Shared::new(&resources),
