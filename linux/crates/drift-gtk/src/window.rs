@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::editor::EditorView;
 use crate::engine::Shared;
+use crate::findbar::FindBar;
 use drift_shell::theme::ThemeColors;
 
 /// A window and what it shows.
@@ -25,6 +26,13 @@ pub struct Window {
     status: gtk::Label,
     engine: Shared,
     theme: ThemeColors,
+    find: FindBar,
+    /// Who this window is to the engine's marks: its find is its own.
+    scope: u64,
+}
+
+thread_local! {
+    static LAST_SCOPE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl Window {
@@ -34,6 +42,14 @@ impl Window {
         let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
         let editor = EditorView::new(engine.clone(), id, view, theme.clone());
+        let scope = LAST_SCOPE.with(|last| {
+            last.set(last.get() + 1);
+            last.get()
+        });
+        editor.set_scope(scope);
+        let shown = Rc::new(RefCell::new(editor.clone()));
+        let reach = Rc::clone(&shown);
+        let find = FindBar::new(Rc::new(move || reach.borrow().clone()), scope);
 
         let title = adw::WindowTitle::new("drift", "");
         let header = adw::HeaderBar::new();
@@ -71,6 +87,7 @@ impl Window {
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
         body.set_content(Some(&scroller));
+        body.add_bottom_bar(&find.revealer);
         body.add_bottom_bar(&status);
 
         let window = adw::ApplicationWindow::new(app);
@@ -80,12 +97,14 @@ impl Window {
 
         let this = Self {
             window,
-            editor: Rc::new(RefCell::new(editor.clone())),
+            editor: shown,
             scroller,
             title,
             status,
             engine: engine.clone(),
             theme: theme.clone(),
+            find,
+            scope,
         };
         this.add_actions();
         this.watch(&editor);
@@ -169,6 +188,17 @@ impl Window {
         close.connect_activate(move |_, _| this.window.close());
         self.window.add_action(&close);
 
+        let find = |name: &str, run: Box<dyn Fn(&FindBar)>| {
+            let action = gio::SimpleAction::new(name, None);
+            let bar = self.find.clone();
+            action.connect_activate(move |_, _| run(&bar));
+            self.window.add_action(&action);
+        };
+        find("find", Box::new(|bar| bar.show(false)));
+        find("find-replace", Box::new(|bar| bar.show(true)));
+        find("find-next", Box::new(|bar| bar.look(false, false)));
+        find("find-previous", Box::new(|bar| bar.look(true, false)));
+
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
@@ -201,6 +231,7 @@ impl Window {
         let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
         let editor = EditorView::new(self.engine.clone(), id, view, self.theme.clone());
+        editor.set_scope(self.scope);
         self.scroller.set_child(Some(&editor));
         self.editor.replace(editor.clone());
         self.watch(&editor);

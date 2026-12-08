@@ -17,6 +17,7 @@ use gtk::subclass::prelude::*;
 use serde_json::{Value, json};
 
 use crate::engine::{Failure, Shared};
+use drift_shell::folds::FoldMap;
 use drift_shell::theme::ThemeColors;
 
 glib::wrapper! {
@@ -36,6 +37,11 @@ pub(crate) struct State {
     pub caret: (u64, u32),
     /// The widest line drawn so far, in pixels, for the horizontal scroll.
     pub widest: f64,
+    /// What the view has folded away.
+    pub folds: FoldMap,
+    /// Who is looking, for what is being looked for (`highlight.set`
+    /// slot 0): the window, so that each draws only its own find.
+    pub scope: u64,
 }
 
 type Listener = Rc<dyn Fn(&EditorView)>;
@@ -51,6 +57,8 @@ impl EditorView {
             theme,
             caret: (0, 0),
             widest: 0.0,
+            folds: FoldMap::default(),
+            scope: 0,
         }));
         editor.refresh_caret();
         editor
@@ -75,6 +83,21 @@ impl EditorView {
     /// The primary caret: line and column, from 0, in UTF-16 units.
     pub fn caret(&self) -> (u64, u32) {
         self.with_state(|state| state.caret)
+    }
+
+    /// Says who is looking: what the window's find bar looks for is
+    /// marked in this view, and no other window's.
+    pub fn set_scope(&self, scope: u64) {
+        if let Some(state) = self.imp().state.borrow_mut().as_mut() {
+            state.scope = scope;
+        }
+        self.queue_draw();
+    }
+
+    /// The number of the view this editor shows.
+    #[allow(dead_code)]
+    pub fn view(&self) -> u64 {
+        self.with_state(|state| state.view)
     }
 
     /// Changes the colors.
@@ -114,6 +137,15 @@ impl EditorView {
             let column = caret.get("column").and_then(Value::as_u64).unwrap_or(0);
             if let Some(state) = self.imp().state.borrow_mut().as_mut() {
                 state.caret = (line, u32::try_from(column).unwrap_or(u32::MAX));
+            }
+        }
+        if let Some(hidden) = answer.get("hidden").and_then(Value::as_array) {
+            let pairs: Vec<[u64; 2]> = hidden
+                .iter()
+                .filter_map(|pair| Some([pair.get(0)?.as_u64()?, pair.get(1)?.as_u64()?]))
+                .collect();
+            if let Some(state) = self.imp().state.borrow_mut().as_mut() {
+                state.folds = FoldMap::from_pairs(&pairs);
             }
         }
         self.imp().restart_blink();
