@@ -2,8 +2,8 @@
 
 Flow finds the ways, by calls, from where a stranger's data comes into
 a program (a source) to where it must not reach unchecked (a sink). It
-is reachability, not proof: between functions it follows calls, not
-values, and in one function it follows names only roughly. A path
+is reachability, not proof: it follows calls, and what is handed on
+at each only by name, roughly. A path
 says "this function reads a request, and by these calls what it has
 can be handed to that query". It does not say the data arrives, or
 arrives unchecked, and a check on the way does not remove the path.
@@ -107,6 +107,40 @@ file. Data moves from one place to another in three ways:
 
 A path is a source, some of those hops, and a sink in the place they
 end at. Each hop says how it was worked out and how far to trust it.
+
+At each hop something of the source must be handed on, by name:
+
+- **A call** is a hop only if it names something that holds the
+  data, in what it is handed or what it is called on (`find(q)`,
+  `job.run()` after `job.term = q`), or the source is written inside
+  it (`find(request.args.get("q"))`). `tidy()` after a request was
+  read is no hop.
+- **In the function called**, the data is in the names the function
+  is handed things as (everything written where it starts, up to its
+  body), and in what those are put in from there on. A shell's
+  function holds it in `$1`, `$@`; JavaScript's also in `arguments`.
+  Which of them was handed the data is not worked out: all are taken
+  to hold it.
+- **A function hands back** only if a `return` of its names something
+  that holds the data, or is around the source. One with no `return`
+  written in it is taken to hand back what it ends with. In the
+  caller the data is then in what the call's answer is put in
+  (`args = parse_arguments()`), or goes where the call is written
+  (`run(parse_arguments())`).
+- **A function written inside another** sees every name the outer one
+  holds the data in; and if it is written in a statement that names
+  one (`rows.forEach((row) => ...)`), what it is handed holds it too.
+- **What the top of a file holds, the file's functions see.** A name
+  the data was put in outside every function (`target = sys.argv[1]`)
+  is within reach of a function of that file that names it, called
+  from the top of the file with or without it.
+- **The sink** must be handed something that holds it, as in one
+  function, below.
+
+This is by name and from the text, the same in every language, and
+can be wrong both ways: two things of one name are one, and data that
+goes round by a field of another object, a global set in one function
+and read in another, or a callback kept and called later is lost.
 
 In one function, without a hop, the sink must be handed something of
 the source: the source is written inside it (`eval "$@"`), or it

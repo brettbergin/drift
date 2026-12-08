@@ -1,9 +1,10 @@
-//! Whether a source's data can reach a sink in the same function.
+//! Whether a source's data is handed on: to a sink in the same
+//! function, to a call, back to a caller.
 //!
-//! Flow follows calls, not values. Between functions that is the most
-//! that can be said; within one, it is too little: a function that
-//! reads a file and, further on, opens another by a name of its own
-//! would be a path though nothing of the one reaches the other. So in
+//! Calls alone say too little: a function that reads a file and,
+//! further on, opens another by a name of its own would be a path
+//! though nothing of the one reaches the other, and so would every
+//! function called after a request was read. So in
 //! a function a source's data is followed through what is written,
 //! roughly: the names it is put in (`q = request.args`), the names
 //! those are put in (`sql = "..." + q`), a list it is added to
@@ -103,8 +104,17 @@ impl Statements {
                 b'"' | b'\'' | b'`' => {
                     // A quote in a word is an apostrophe in a comment
                     // that was not seen as one, or a Rust lifetime.
-                    if byte == b'\'' && last.is_ascii_alphanumeric() {
+                    if byte == b'\'' && last.is_ascii_alphanumeric() && !prefixed(bytes, index) {
                         index += 1;
+                        continue;
+                    }
+                    // A long string (`'''...'''`) ends at three.
+                    if byte != b'`'
+                        && bytes.get(index + 1) == Some(&byte)
+                        && bytes.get(index + 2) == Some(&byte)
+                    {
+                        index = string(bytes, index).0;
+                        last = byte;
                         continue;
                     }
                     let mut at = index + 1;
@@ -159,10 +169,20 @@ impl Statements {
                     last = byte;
                 }
                 b'{' => {
+                    // A function's body, or a block's, is a block even
+                    // inside brackets: `get('/', (req, res) => { ... })`.
+                    let before = text[..index].trim_end();
+                    let block = last == b')'
+                        || before.ends_with("=>")
+                        || ["else", "try", "do", "finally"].iter().any(|word| {
+                            before.strip_suffix(word).is_some_and(|rest| {
+                                !rest.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                            })
+                        });
                     let value = matches!(
                         last,
                         b'=' | b'(' | b',' | b':' | b'[' | b'$' | b'?' | b'|' | b'&'
-                    ) || inside(&open);
+                    ) || (inside(&open) && !block);
                     if !value {
                         end(&mut all, start, index);
                         start = index + 1;
@@ -202,6 +222,18 @@ impl Statements {
     }
 }
 
+/// Whether the quote at `at` follows the letters a string may have
+/// before it (`r'...'`, `b'...'`), and not a word it is an apostrophe
+/// in.
+fn prefixed(bytes: &[u8], at: usize) -> bool {
+    let start = bytes[..at]
+        .iter()
+        .rposition(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_'))
+        .map_or(0, |before| before + 1);
+    std::str::from_utf8(&bytes[start..at])
+        .is_ok_and(|word| PREFIXES.contains(&word.to_ascii_lowercase().as_str()))
+}
+
 /// Where the pattern whose slash opens at `at` ends, on its line: the
 /// byte after its closing slash. None if no slash closes it there, or
 /// it is a comment's.
@@ -224,13 +256,34 @@ fn pattern_end(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-/// Whether a bracket, or a brace that is a value, is open.
+/// Whether a bracket, or a brace that is a value, is open, with no
+/// block opened inside it since.
 fn inside(open: &[bool]) -> bool {
-    open.iter().any(|value| *value)
+    open.last() == Some(&true)
+}
+
+/// What stands, among names, for what a shell's function or script is
+/// handed: `$1`, `$@`, `$*`.
+pub(crate) const POSITIONAL: &str = "$@";
+
+/// Whether `text` names what a shell's function is handed: `$1`,
+/// `${2}`, `$@`, `$*`.
+fn positional(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(index, &byte)| {
+        byte == b'$' && {
+            let next = match bytes.get(index + 1) {
+                Some(b'{') => bytes.get(index + 2),
+                next => next,
+            };
+            next.is_some_and(|next| matches!(next, b'@' | b'*' | b'1'..=b'9'))
+        }
+    })
 }
 
 /// The names written in `text`: in code and in strings, where a
-/// template or a shell puts them (`${q}`, `"$q"`).
+/// template or a shell puts them (`${q}`, `"$q"`). What a shell's
+/// function is handed (`$1`, `$@`) is one name, [`POSITIONAL`].
 fn names(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .filter(|word| {
@@ -239,6 +292,7 @@ fn names(text: &str) -> impl Iterator<Item = &str> {
                 .is_some_and(|first| first.is_alphabetic() || first == '_')
                 && !WORDS.contains(word)
         })
+        .chain(positional(text).then_some(POSITIONAL))
 }
 
 /// A statement taken apart: where what is put somewhere is, and the
@@ -296,37 +350,13 @@ fn assignment(text: &str) -> Option<(Range<usize>, Vec<&str>)> {
     None
 }
 
-/// What a source's data is in, in the function `within` (bytes of the
-/// file) after it: the names that hold it. `source` is the source's
-/// bytes.
-pub(crate) fn carried(
-    text: &str,
-    statements: &Statements,
-    within: &Range<usize>,
-    source: &Range<usize>,
-) -> Vec<String> {
-    let mut held: HashSet<&str> = HashSet::new();
-    let first = statements.around(source.start);
-    match first.and_then(|index| {
-        let statement = &statements.all[index];
-        let written = &text[statement.clone()];
-        assignment(written).map(|(from, into)| (statement.start + from.start, into))
-    }) {
-        // Put in names, from what holds the source.
-        Some((from, into)) if from <= source.start => held.extend(into),
-        // Put in nothing that can be told: what is written in it.
-        _ => held.extend(names(&text[source.clone()])),
-    }
-    let Some(first) = first else {
-        return held.into_iter().map(str::to_string).collect();
-    };
-    let after: Vec<&Range<usize>> = statements.all[first + 1..]
-        .iter()
-        .take_while(|statement| statement.start < within.end)
-        .collect();
+/// Follows what `held` names hold through `statements`, in order: a
+/// statement that puts a name holding it in another, or adds it to a
+/// list, makes that one hold it too.
+fn spread<'a>(text: &'a str, statements: &[&Range<usize>], held: &mut HashSet<&'a str>) {
     // Twice through, for what a loop puts back before where it is.
     for _ in 0..2 {
-        for statement in &after {
+        for statement in statements {
             let written = &text[(*statement).clone()];
             match assignment(written) {
                 Some((from, into)) => {
@@ -355,6 +385,129 @@ pub(crate) fn carried(
             }
         }
     }
+}
+
+/// What holds data in the function `within` (bytes of the file), if
+/// `seed` names what holds it as the function starts: those, and what
+/// they are put in.
+pub(crate) fn held_within(
+    text: &str,
+    statements: &Statements,
+    within: &Range<usize>,
+    seed: &HashSet<String>,
+) -> HashSet<String> {
+    let mut held: HashSet<&str> = seed.iter().map(String::as_str).collect();
+    let from = statements
+        .all
+        .partition_point(|statement| statement.end <= within.start);
+    let inside: Vec<&Range<usize>> = statements.all[from..]
+        .iter()
+        .take_while(|statement| statement.start < within.end)
+        .collect();
+    spread(text, &inside, &mut held);
+    held.into_iter().map(str::to_string).collect()
+}
+
+/// The names a function is handed what it is called with by: those
+/// written where it starts, up to its body (`def find(name, limit):`,
+/// `(req, res) => {`). `function` is all of it, as bytes of `text`.
+pub(crate) fn header(text: &str, function: &Range<usize>) -> Vec<String> {
+    let written = &text[function.clone()];
+    let bytes = written.as_bytes();
+    let mut depth = 0_i32;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            // Not a Rust lifetime's (`<'a>`, `&'a str`).
+            b'\''
+                if index > 0
+                    && (bytes[index - 1].is_ascii_alphanumeric()
+                        || matches!(bytes[index - 1], b'<' | b'&' | b' ' | b',')) => {}
+            b'"' | b'\'' | b'`' => {
+                index = string(bytes, index).0;
+                continue;
+            }
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'{' | b'\n' if depth <= 0 => break,
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        index += 1;
+    }
+    named(&written[..index.min(written.len())])
+}
+
+/// Whether the function `within` hands back something of what `held`
+/// names, or of what is written at `origin`: a `return` of its names
+/// one, or is around it. A function with no `return` written in it is
+/// taken to hand back what it ends with.
+pub(crate) fn hands_back(
+    text: &str,
+    statements: &Statements,
+    within: &Range<usize>,
+    held: &HashSet<String>,
+    origin: Option<&Range<usize>>,
+) -> bool {
+    let from = statements
+        .all
+        .partition_point(|statement| statement.end <= within.start);
+    let mut any = false;
+    for statement in statements.all[from..]
+        .iter()
+        .take_while(|statement| statement.start < within.end)
+    {
+        let written = text[statement.clone()].trim_start();
+        let Some(rest) = written.strip_prefix("return") else {
+            continue;
+        };
+        if rest.starts_with(|next: char| next.is_alphanumeric() || next == '_') {
+            continue;
+        }
+        any = true;
+        let around = origin
+            .is_some_and(|origin| statement.start <= origin.start && origin.end <= statement.end);
+        if around || names(rest).any(|name| held.contains(name)) {
+            return true;
+        }
+    }
+    !any
+}
+
+/// What a source's data is in, in the function `within` (bytes of the
+/// file) after it: the names that hold it. `source` is the source's
+/// bytes; `names_it` is whether, put in nothing, it is taken to be in
+/// the names written in it, as a source is and a call's answer is not.
+pub(crate) fn carried(
+    text: &str,
+    statements: &Statements,
+    within: &Range<usize>,
+    source: &Range<usize>,
+    names_it: bool,
+) -> Vec<String> {
+    let mut held: HashSet<&str> = HashSet::new();
+    let first = statements.around(source.start);
+    match first.and_then(|index| {
+        let statement = &statements.all[index];
+        let written = &text[statement.clone()];
+        assignment(written).map(|(from, into)| (statement.start + from.start, into))
+    }) {
+        // Put in names, from what holds the source.
+        Some((from, into)) if from <= source.start => held.extend(into),
+        // Put in nothing that can be told: what is written in it.
+        _ if names_it => held.extend(names(&text[source.clone()])),
+        // A call's answer put in nothing is only where it is written.
+        _ => {}
+    }
+    let Some(first) = first else {
+        return held.into_iter().map(str::to_string).collect();
+    };
+    let after: Vec<&Range<usize>> = statements.all[first + 1..]
+        .iter()
+        .take_while(|statement| statement.start < within.end)
+        .collect();
+    spread(text, &after, &mut held);
     held.into_iter().map(str::to_string).collect()
 }
 
@@ -606,4 +759,12 @@ pub(crate) fn unnamed(piece: &str) -> &str {
 /// The names written in `text`, for what a sink is handed.
 pub(crate) fn named(text: &str) -> Vec<String> {
     names(text).map(str::to_string).collect()
+}
+
+/// What is written of the statement around `at` before it: `rows.forEach(`
+/// of `rows.forEach(row => ...)`. Empty if it is in none.
+pub(crate) fn before<'a>(text: &'a str, statements: &Statements, at: usize) -> &'a str {
+    statements
+        .around(at)
+        .map_or("", |index| &text[statements.all[index].start..at])
 }

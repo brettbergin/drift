@@ -283,9 +283,8 @@ fn with_the_calls_taken_out_of_the_rust_app_nothing_is_found() {
 
 #[test]
 fn every_way_from_what_a_script_is_handed_to_a_shell_is_found() {
-    // Flow follows calls, not values: `notify` is handed nothing, but
-    // it is called after the script's arguments are read, and so is
-    // in their reach.
+    // `notify` is handed nothing of the script's arguments: what it
+    // runs is what it reads itself, and that is the one way to it.
     assert_eq!(
         told("script/vulnerable"),
         [
@@ -301,17 +300,6 @@ fn every_way_from_what_a_script_is_handed_to_a_shell_is_found() {
                 "source deploy.sh:6 Command line in build",
                 "calls run_step at deploy.sh:7 (the only one)",
                 "sink lib.sh:4 Code evaluation in run_step",
-            ],
-            vec![
-                "source deploy.sh:15 Command line in the file",
-                "calls notify at deploy.sh:16 (in this file)",
-                "sink deploy.sh:12 Command execution in notify",
-            ],
-            vec![
-                "source deploy.sh:6 Command line in build",
-                "returns to the file at deploy.sh:15 (in this file)",
-                "calls notify at deploy.sh:16 (in this file)",
-                "sink deploy.sh:12 Command execution in notify",
             ],
             vec![
                 "source deploy.sh:15 Command line in the file",

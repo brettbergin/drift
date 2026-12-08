@@ -3,6 +3,7 @@
 
 use std::cmp::Reverse;
 use std::ops::Range;
+use std::sync::Arc;
 
 use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
@@ -129,6 +130,12 @@ pub struct Facts {
     /// The places marked as being for something: a check, a
     /// sanitizer. What a folder's requirements say a path is to pass.
     pub marks: Vec<Site>,
+    /// The file's text, if it has a function or a call: what is
+    /// handed on at each step of a path is read from it
+    /// (`crate::link`). Empty where there is none, or it was not kept:
+    /// every step through the file is then taken to hand on what it
+    /// has.
+    pub text: Arc<str>,
 }
 
 /// The most of what is called that is kept, in bytes, and the most of
@@ -438,8 +445,13 @@ impl Reader {
         };
         let (mut sources, mut sinks) = (sites(&self.sources, false), sites(&self.sinks, true));
         let marks = sites(&self.marks, false);
-        if !sources.is_empty() && !sinks.is_empty() {
-            let written = text.slice_to_string(0..text.len_bytes());
+        let kept = !functions.is_empty() || !calls.is_empty();
+        let written = if kept || !sources.is_empty() || !sinks.is_empty() {
+            text.slice_to_string(0..text.len_bytes())
+        } else {
+            String::new()
+        };
+        if !sources.is_empty() || !sinks.is_empty() {
             let statements = Statements::of(&written);
             for source in &mut sources {
                 let within = functions
@@ -450,7 +462,13 @@ impl Reader {
                     })
                     .min_by_key(|function| function.bytes.len())
                     .map_or(0..written.len(), |function| function.bytes.clone());
-                source.carried = Some(link::carried(&written, &statements, &within, &source.bytes));
+                source.carried = Some(link::carried(
+                    &written,
+                    &statements,
+                    &within,
+                    &source.bytes,
+                    true,
+                ));
             }
             for sink in &mut sinks {
                 if sink.handed.is_none() {
@@ -465,6 +483,7 @@ impl Reader {
             sources,
             sinks,
             marks,
+            text: if kept { written.into() } else { Arc::from("") },
         }
     }
 

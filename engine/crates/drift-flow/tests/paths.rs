@@ -550,7 +550,7 @@ fn of_many_ways_between_one_source_and_one_sink_the_shortest_few_are_kept() {
 #[test]
 fn a_place_reached_by_handing_on_and_by_handing_back_is_two_ways_and_the_few_kept_count_both() {
     // `give` hands what it read on to `take`, and `take` also calls
-    // `give` and is handed it back.
+    // `give` and is handed it back: what it runs has both in it.
     let app = "\
 def give():
     q = request.args.get('q')
@@ -558,7 +558,7 @@ def give():
 
 def take(q):
     again = give()
-    cursor.execute(again)
+    cursor.execute(again + q)
 ";
     let sources = [("app.py", app)];
     assert_eq!(

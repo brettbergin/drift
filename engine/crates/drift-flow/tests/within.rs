@@ -127,3 +127,21 @@ function search(req, res) {
 ";
     assert_eq!(ends(&[("search.js", app)]), ["4 to 9"]);
 }
+
+#[test]
+fn a_raw_string_and_a_long_string_end_where_they_end() {
+    // gitlab's scripts/custom_models/create_index.py, cut short: the
+    // quote after `r` opens a string, and the apostrophe in the long
+    // one closes nothing.
+    let app = "\
+def tidy():
+    name = request.args.get('n')
+    help = '''It's the name
+    to look for'''
+    name = re.sub(r'[^\\w\\s]', '', name)
+    other = 'fixed'
+    cursor.execute('SELECT ' + other)
+    cursor.execute('SELECT ' + name)
+";
+    assert_eq!(ends(&[("app.py", app)]), ["2 to 8"]);
+}

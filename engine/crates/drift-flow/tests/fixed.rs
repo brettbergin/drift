@@ -78,12 +78,13 @@ fn a_query_put_together_is_still_a_path_however_it_is_put_together() {
         ("query, (name,)", "a name, and values beside it"),
         ("sql=query", "a name, by the name it is handed as"),
         ("*parts", "spread"),
-        ("QUERIES[0]", "one of a list"),
+        ("parts[0]", "one of a list"),
     ] {
         let app = format!(
             "\
 def find(name):
-    query = 'SELECT 1'
+    query = 'SELECT * FROM t WHERE n = ' + name
+    parts = [query]
     cursor.execute({query})
 
 
@@ -91,7 +92,7 @@ def search():
     find(request.args.get('q'))
 "
         );
-        assert_eq!(ends(&[("app.py", &app)]), ["7 to 3"], "{why}: {query}");
+        assert_eq!(ends(&[("app.py", &app)]), ["8 to 4"], "{why}: {query}");
     }
 }
 
