@@ -2,7 +2,8 @@
 
 Flow finds the ways, by calls, from where a stranger's data comes into
 a program (a source) to where it must not reach unchecked (a sink). It
-is reachability, not proof: it follows calls, never values. A path
+is reachability, not proof: between functions it follows calls, not
+values, and in one function it follows names only roughly. A path
 says "this function reads a request, and by these calls what it has
 can be handed to that query". It does not say the data arrives, or
 arrives unchecked, and a check on the way does not remove the path.
@@ -95,6 +96,17 @@ file. Data moves from one place to another in three ways:
 
 A path is a source, some of those hops, and a sink in the place they
 end at. Each hop says how it was worked out and how far to trust it.
+
+In one function, without a hop, the sink must be handed something of
+the source: the source is written inside it (`eval "$@"`), or it
+names what the source's data was put in. That is read from the text,
+roughly, the same way in every language: `q = source` (also `:=`,
+`for q in source`, `with source as q`), then each later statement
+that puts a name holding it in another, or adds it to a list
+(`parts.append(q)`). A file read and a second file opened by a fixed
+name in the same function is no path. Where a source is put in
+nothing that can be told (`read -r line`, an extractor in a
+handler's parameters), the names written in it are taken to hold it.
 
 - **A call to an imported name goes where the import says.** If the
   calling file imports the name (`from store import run`, `import

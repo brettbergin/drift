@@ -88,6 +88,8 @@ pub fn ask(files: &mut [File], file: usize, function: usize, what: Asked, text: 
         at: asked.at,
         text: text.to_string(),
         defined: None,
+        carried: None,
+        handed: None,
     };
     match what {
         Asked::Reaches => {
