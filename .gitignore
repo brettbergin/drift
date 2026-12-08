@@ -10,6 +10,7 @@ DerivedData/
 # Assembled app, release artifacts, generated C header
 build/
 dist/
+.flatpak-builder/
 
 # Locally built grammars and other vendored checkouts
 Vendor/
