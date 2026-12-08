@@ -153,6 +153,17 @@ impl Marks {
         }
     }
 
+    /// The mark of the folder itself, as its top row in a tree of
+    /// several folders has it: as any folder that holds a change is
+    /// marked. None if nothing in it has changed.
+    #[must_use]
+    pub fn whole(&self) -> Option<Mark> {
+        self.files
+            .values()
+            .chain(self.folders.values())
+            .fold(None, |was, mark| Some(mark.with(was)))
+    }
+
     /// Whether nothing is marked.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -271,6 +282,26 @@ mod tests {
         assert_eq!(marks.mark("x.rs", false), Some(Mark::Modified));
         assert_eq!(marks.mark("elsewhere.rs", false), None);
         assert!(Marks::new(&status(json!([])), "/other").is_empty());
+    }
+
+    #[test]
+    fn a_folder_as_a_whole_is_marked_as_what_it_holds() {
+        let added = Marks::new(
+            &status(json!([
+                {"path": "a/new.rs", "index": "none", "worktree": "untracked", "conflicted": false},
+            ])),
+            "/r",
+        );
+        assert_eq!(added.whole(), Some(Mark::Added));
+        let mixed = Marks::new(
+            &status(json!([
+                {"path": "a/new.rs", "index": "none", "worktree": "untracked", "conflicted": false},
+                {"path": "gone.rs", "index": "deleted", "worktree": "none", "conflicted": false},
+            ])),
+            "/r",
+        );
+        assert_eq!(mixed.whole(), Some(Mark::Modified));
+        assert_eq!(Marks::default().whole(), None);
     }
 
     #[test]

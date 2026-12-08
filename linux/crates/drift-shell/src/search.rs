@@ -53,6 +53,19 @@ impl Query {
         Value::Object(args)
     }
 
+    /// `search.start`'s arguments for a search of several folders at
+    /// once, in their order (a window of several folders).
+    #[must_use]
+    pub fn start_across(&self, workspaces: &[u64], replacement: Option<&str>) -> Value {
+        let mut args = self.args(0);
+        args.remove("workspace");
+        args.insert("workspaces".into(), json!(workspaces));
+        if let Some(replacement) = replacement {
+            args.insert("replacement".into(), json!(replacement));
+        }
+        Value::Object(args)
+    }
+
     /// `search.replace`'s arguments: every match in the folder becomes
     /// `replacement`, but for what `left_out` holds.
     #[must_use]
@@ -197,43 +210,62 @@ pub enum Row {
 /// What a search has found so far.
 #[derive(Clone, Debug, Default)]
 pub struct Results {
-    /// The files with matches, in the folder's order.
+    /// The files with matches, in the folder's order. Of a search across
+    /// folders, each path is its folder's place, a slash, and its path
+    /// from the folder (`window_folders::tree_path`).
     pub files: Vec<FileHits>,
     /// How far it has got.
     pub progress: Progress,
+    /// Of a search across folders, how many files each folder has given.
+    pub each: Option<Vec<usize>>,
 }
 
 impl Results {
-    /// Takes in a `search.poll` answer asked from `self.after()`. How
-    /// many files it brought.
+    /// Results of a search across `folders` folders at once.
+    #[must_use]
+    pub fn across(folders: usize) -> Self {
+        Self {
+            each: Some(vec![0; folders]),
+            ..Self::default()
+        }
+    }
+
+    /// `search.poll`'s `after`: how many files the panel has, of each
+    /// folder in a search across folders.
+    #[must_use]
+    pub fn after_args(&self) -> Value {
+        match &self.each {
+            Some(each) => json!(each),
+            None => json!(self.files.len()),
+        }
+    }
+
+    /// Takes in a `search.poll` answer asked from `self.after_args()`.
+    /// How many files it brought.
     pub fn take(&mut self, answer: &Value) -> usize {
-        let number = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0);
-        let flag = |key: &str| answer.get(key).and_then(Value::as_bool).unwrap_or(false);
-        self.progress = Progress {
-            done: flag("done"),
-            cancelled: flag("cancelled"),
-            truncated: flag("truncated"),
-            searched_files: number("searched_files"),
-            matched_files: number("matched_files"),
-            matches: number("matches"),
-        };
-        let new: Vec<FileHits> = answer
-            .get("files")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|file| {
-                Some(FileHits {
-                    path: file.get("path")?.as_str()?.to_owned(),
-                    hits: file
-                        .get("hits")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(Hit::read)
-                        .collect(),
-                })
-            })
-            .collect();
+        if let (Some(each), Some(folders)) = (
+            self.each.clone(),
+            answer.get("folders").and_then(Value::as_array),
+        ) {
+            let mut each = each;
+            let mut brought = 0;
+            for (place, folder) in folders.iter().enumerate() {
+                let new = files_of(folder);
+                if let Some(count) = each.get_mut(place) {
+                    *count += new.len();
+                }
+                brought += new.len();
+                self.files.extend(new.into_iter().map(|mut file| {
+                    file.path = format!("{place}/{}", file.path);
+                    file
+                }));
+            }
+            self.each = Some(each);
+            self.progress = progress_of(answer);
+            return brought;
+        }
+        self.progress = progress_of(answer);
+        let new = files_of(answer);
         let count = new.len();
         self.files.extend(new);
         count
@@ -363,6 +395,42 @@ pub fn places_answer(
     })
 }
 
+/// How far a search has got, from a `search.poll` answer.
+fn progress_of(answer: &Value) -> Progress {
+    let number = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let flag = |key: &str| answer.get(key).and_then(Value::as_bool).unwrap_or(false);
+    Progress {
+        done: flag("done"),
+        cancelled: flag("cancelled"),
+        truncated: flag("truncated"),
+        searched_files: number("searched_files"),
+        matched_files: number("matched_files"),
+        matches: number("matches"),
+    }
+}
+
+/// The files with matches in one folder's part of a `search.poll`
+/// answer.
+fn files_of(answer: &Value) -> Vec<FileHits> {
+    answer
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            Some(FileHits {
+                path: file.get("path")?.as_str()?.to_owned(),
+                hits: file
+                    .get("hits")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(Hit::read)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
 fn plural(count: u64, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
@@ -452,6 +520,22 @@ impl LeftOut {
                 }
             })
             .sum()
+    }
+
+    /// What is left out of the folder at place `folder` in a search
+    /// across folders, by paths from that folder.
+    #[must_use]
+    pub fn of_folder(&self, folder: usize) -> Self {
+        let prefix = format!("{folder}/");
+        let strip = |path: &String| path.strip_prefix(&prefix).map(str::to_owned);
+        Self {
+            files: self.files.iter().filter_map(strip).collect(),
+            hits: self
+                .hits
+                .iter()
+                .filter_map(|(path, set)| Some((strip(path)?, set.clone())))
+                .collect(),
+        }
     }
 
     /// `search.replace`'s `leave_out`.
@@ -553,6 +637,32 @@ fn count_of(answer: &Value, key: &str) -> u64 {
         Some(other) => other.as_u64().unwrap_or(0),
         None => 0,
     }
+}
+
+/// The answers of a replace (or an undo) in each of several folders, as
+/// one: counts added, lists put together.
+#[must_use]
+pub fn merged(answers: &[Value]) -> Value {
+    let mut merged = Map::new();
+    for answer in answers {
+        let Some(fields) = answer.as_object() else {
+            continue;
+        };
+        for (key, value) in fields {
+            match (merged.get_mut(key), value) {
+                (Some(Value::Array(all)), Value::Array(more)) => all.extend(more.iter().cloned()),
+                (Some(Value::Number(all)), Value::Number(more)) => {
+                    let sum = all.as_u64().unwrap_or(0) + more.as_u64().unwrap_or(0);
+                    *all = sum.into();
+                }
+                (Some(_), _) => {}
+                (None, value) => {
+                    merged.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    Value::Object(merged)
 }
 
 /// What a replace did, in a line, and what it passed over, if anything.
@@ -798,6 +908,46 @@ mod tests {
         let replace = query.replace(3, "bar", &LeftOut::default());
         assert_eq!(replace["replacement"], "bar");
         assert_eq!(replace["leave_out"], json!([]));
+    }
+
+    #[test]
+    fn a_search_across_folders_keeps_each_folder_s_files_apart() {
+        let query = Query {
+            pattern: "foo".into(),
+            ..Query::default()
+        };
+        let args = query.start_across(&[3, 5], None);
+        assert_eq!(args["workspaces"], json!([3, 5]));
+        assert!(args.get("workspace").is_none());
+        let mut results = Results::across(2);
+        assert_eq!(results.after_args(), json!([0, 0]));
+        let mut second = answer();
+        second["files"] = json!([second["files"][1].clone()]);
+        let both = json!({
+            "folders": [answer(), second],
+            "done": true, "cancelled": false, "truncated": false,
+            "searched_files": 9, "matched_files": 3, "matches": 4,
+        });
+        assert_eq!(results.take(&both), 3);
+        assert_eq!(results.after_args(), json!([2, 1]));
+        assert_eq!(results.files[2].path, "1/b/c.rs");
+        assert_eq!(results.progress.matches, 4);
+        // What is left out is said to each folder by its own paths.
+        let mut left_out = LeftOut::default();
+        left_out.toggle(&results, Row::File(2));
+        assert_eq!(left_out.of_folder(1).args(), json!([{"path": "b/c.rs"}]));
+        assert_eq!(left_out.of_folder(0).args(), json!([]));
+    }
+
+    #[test]
+    fn answers_of_several_folders_add_up() {
+        let merged = merged(&[
+            json!({"files": 2, "replacements": 5, "skipped": ["a"], "undo": 7}),
+            json!({"files": 1, "replacements": 1, "skipped": ["b"], "undo": 9}),
+        ]);
+        assert_eq!(merged["files"], 3);
+        assert_eq!(merged["replacements"], 6);
+        assert_eq!(merged["skipped"], json!(["a", "b"]));
     }
 
     #[test]

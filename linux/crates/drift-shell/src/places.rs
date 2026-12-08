@@ -12,6 +12,9 @@ pub struct Resources {
     pub grammars: PathBuf,
     /// The file icons (`icons/` in the repository).
     pub icons: PathBuf,
+    /// The licenses of what drift is built from (`THIRD_PARTY_NOTICES.txt`
+    /// at the top of the repository, `share/drift` installed).
+    pub notices: PathBuf,
 }
 
 /// Finds drift's resources. In order: `DRIFT_RESOURCES` naming a folder
@@ -29,6 +32,7 @@ pub fn find_resources(
         packs: root.join("packs"),
         grammars: root.join("grammars"),
         icons: root.join("icons"),
+        notices: root.join("THIRD_PARTY_NOTICES.txt"),
     };
     if let Some(root) = env("DRIFT_RESOURCES").filter(|value| !value.is_empty()) {
         return laid_out(Path::new(&root));
@@ -45,6 +49,7 @@ pub fn find_resources(
         packs: source_root.join("packs"),
         grammars: source_root.join("build/grammars"),
         icons: source_root.join("icons"),
+        notices: source_root.join("THIRD_PARTY_NOTICES.txt"),
     }
 }
 
@@ -60,6 +65,22 @@ pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
         return Some(Path::new(&dir).join("drift"));
     }
     set("HOME").map(|home| Path::new(&home).join(".config/drift"))
+}
+
+/// The folder drift keeps what it remembers between runs in (the
+/// recents, the session): the folder of `DRIFT_SESSION_FILE` when that
+/// is set (as on the Mac, so that a test keeps to a folder of its own),
+/// or `$XDG_STATE_HOME/drift`, or `~/.local/state/drift`.
+#[must_use]
+pub fn state_dir(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |name: &str| env(name).filter(|value| !value.is_empty());
+    if let Some(file) = set("DRIFT_SESSION_FILE") {
+        return Path::new(&file).parent().map(Path::to_path_buf);
+    }
+    if let Some(dir) = set("XDG_STATE_HOME") {
+        return Some(Path::new(&dir).join("drift"));
+    }
+    set("HOME").map(|home| Path::new(&home).join(".local/state/drift"))
 }
 
 /// The folder a file's project is: the nearest folder above it that is
@@ -90,6 +111,28 @@ mod tests {
         assert_eq!(found.packs, Path::new("/src/drift/packs"));
         assert_eq!(found.grammars, Path::new("/src/drift/build/grammars"));
         assert_eq!(found.icons, Path::new("/src/drift/icons"));
+        assert_eq!(
+            found.notices,
+            Path::new("/src/drift/THIRD_PARTY_NOTICES.txt")
+        );
+    }
+
+    #[test]
+    fn state_is_kept_beside_the_session_or_in_xdg_state() {
+        let env = |name: &str| match name {
+            "XDG_STATE_HOME" => Some("/s".to_owned()),
+            "HOME" => Some("/h".to_owned()),
+            _ => None,
+        };
+        assert_eq!(state_dir(env), Some(PathBuf::from("/s/drift")));
+        let home = |name: &str| (name == "HOME").then(|| "/h".to_owned());
+        assert_eq!(
+            state_dir(home),
+            Some(PathBuf::from("/h/.local/state/drift"))
+        );
+        let session =
+            |name: &str| (name == "DRIFT_SESSION_FILE").then(|| "/t/session.json".to_owned());
+        assert_eq!(state_dir(session), Some(PathBuf::from("/t")));
     }
 
     #[test]
@@ -97,6 +140,10 @@ mod tests {
         let env = |name: &str| (name == "DRIFT_RESOURCES").then(|| "/opt/drift".to_owned());
         let found = find_resources(env, None, Path::new("/src/drift"));
         assert_eq!(found.grammars, Path::new("/opt/drift/grammars"));
+        assert_eq!(
+            found.notices,
+            Path::new("/opt/drift/THIRD_PARTY_NOTICES.txt")
+        );
     }
 
     #[test]
