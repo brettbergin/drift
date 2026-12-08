@@ -115,11 +115,15 @@ Nothing to do for each release: publishing it is enough. The workflow
 release is published. It builds drift for Linux at the release's tag
 on x86-64 and arm64 (`Scripts/linux-dist.sh`), adds
 `drift-<version>-linux-<arch>.tar.gz` and `drift_<version>_<arch>.deb`
-to the release, then writes the apt repository and the update feed
-from the three newest releases that have .debs
-(`Scripts/linux-apt-repo.sh`) and deploys them to GitHub Pages,
-https://brettbergin.github.io/drift. Actions > Linux release > Run
-workflow, with a tag, does the same for a release by hand.
+to the release. When it succeeds, `.github/workflows/linux-pages.yml`
+writes the apt repository and the update feed from the three newest
+releases that have .debs (`Scripts/linux-apt-repo.sh`) and deploys
+them to GitHub Pages, https://brettbergin.github.io/drift. That is a
+workflow of its own because the `github-pages` environment deploys
+from main only, and a release's run is on its tag; a `workflow_run`
+runs on main. Actions > Linux release > Run workflow, with a tag,
+builds a release by hand (and then writes the site); Actions > Linux
+pages > Run workflow writes the site alone.
 
 The repository's `Release` file, the update feed (`linux.json`, with a
 detached signature `linux.json.sig`) and nothing else are signed with
