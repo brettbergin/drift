@@ -173,6 +173,19 @@ impl Window {
 
     // MARK: Changes made by something else
 
+    /// One of the window's repositories changed by something outside
+    /// drift: git is asked again how it stands, for the tree, the changes
+    /// panel, and each file's marks. The Mac's watcher's `refreshGit`.
+    pub(super) fn repository_changed(&self) {
+        if let Some(sidebar) = self.inner.sidebar.borrow().clone() {
+            sidebar.refresh_git();
+        }
+        if let Some(changes) = self.changes_panel() {
+            changes.refresh();
+        }
+        crate::gitmarks::track_all(self);
+    }
+
     /// The window came to the front: what was done to its files and its
     /// repository while it was away (in a terminal, as like as not) is
     /// taken in.

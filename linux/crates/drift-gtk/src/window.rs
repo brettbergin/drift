@@ -2567,6 +2567,15 @@ impl Window {
                 this.reload_changed_files();
             }
         });
+        // git told something outside drift (a commit or a reset in a
+        // terminal): the tree's marks, the changes panel and the margin's
+        // marks follow, as on the Mac.
+        let weak = self.downgrade();
+        sidebar.connect_repository_changed(move || {
+            if let Some(this) = weak.upgrade() {
+                this.repository_changed();
+            }
+        });
         self.inner
             .worktree
             .set(sidebar.root().join(".git").is_file());
