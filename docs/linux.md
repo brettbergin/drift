@@ -175,9 +175,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   tree selects the file in front. The open folders are watched (GIO file
   monitors) and read again, and git asked again, a moment after something
   in them changes. The divider beside the sidebar drags; the sidebar
-  shows again at its width, and a new window starts at the last width
-  dragged to (kept in memory until session restore keeps it:
-  `Window::sidebar_width` and `set_sidebar_width`).
+  shows again at its width, a new window starts at the last width
+  dragged to, and the session keeps each window's (L3 below).
   - **The tree's commands** are the Mac's, on a right-click of a row (on
     the empty part below the rows, New File and New Folder there) and in
     the palette: New File in Folder and New Folder make `untitled` (or
@@ -214,9 +213,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
     folder, and one Undo puts them all back. Git's changes panel and
     Flow work on the first folder, as the Mac's work on the one in
     front. The paths and labels are `drift_shell::window_folders` (the
-    Mac's `WindowFolders`). For session restore a window gives and takes
-    `folders()`, `expanded_folders()` and `set_expanded_folders()`
-    (`drift-gtk/src/window/folders.rs`).
+    Mac's `WindowFolders`). The session keeps a window's folders in
+    order, with what was open in each one's tree (L3 below).
   - **Revert to Saved** reads the file again, asking first when that
     loses changes; **Open Recent...** is a picker of the folders and
     files opened lately, kept as the Mac keeps them (`recents.json`, two
@@ -300,8 +298,9 @@ Each is usable on its own; screenshots go in the PR that lands it.
   `DRIFT_SESSION_FILE`), and comes back when drift starts: each
   window's size, tabs in order, how it was split, what each pane held
   and showed and where it was in each (caret, scroll, folds), the pane
-  with the keyboard, soft wrap, its folder, what was down its side and
-  whether the side showed, what its search panel asked for (looked for
+  with the keyboard, soft wrap, its folders in order and the folders
+  open in each one's tree, what was down its side, whether the side
+  showed and how wide it was, what its search panel asked for (looked for
   again), what the search panels had looked for, the pins, and the
   window's jump list (its places in files still there). A
   document never saved comes back with it: its text is kept in a draft
@@ -309,10 +308,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
   twice a second, so Quit (Ctrl+Q) and closing the last window ask
   nothing about it; closing a window otherwise still asks. A file or
   folder gone since is left out; a Markdown preview is not kept. The
-  last window closing is drift quitting, so it comes back too.
-  Still owed: several folders a window and the tree's open folders and
-  width in the session (with the parity thread's several-folder
-  windows).
+  last window closing is drift quitting, so it comes back too. A
+  window keeps `folders` (each a path and its open folders) beside the
+  one `folder` and `tree_open` an older drift reads, and a session
+  written by one still comes back.
 - L10, first part: the app's icon (`linux/data/icons`), desktop file
   and AppStream metadata (both validate), `make linux-install`
   (PREFIX, ~/.local by default; the app finds its packs, grammars and

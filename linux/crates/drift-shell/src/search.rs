@@ -897,7 +897,11 @@ mod tests {
         let answer = places_answer(&places, &["/a".into(), "/b".into()], |_| None);
         let mut results = Results::default();
         results.take(&answer);
-        let paths: Vec<&str> = results.files.iter().map(|file| file.path.as_str()).collect();
+        let paths: Vec<&str> = results
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect();
         assert_eq!(paths, ["1/x.rs", "0/y.rs", "/c/z.rs"]);
     }
 

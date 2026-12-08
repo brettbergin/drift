@@ -271,6 +271,39 @@ xdotool search --name "elsewhere.md" >/dev/null || {
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders.png" 2>/dev/null || true
 echo "linux-smoke: Duplicate copied a file, and a folder added with --add was searched; picture in $out/linux-smoke-folders.png"
 
+# The window's two folders, and how wide its side was, are kept with the
+# session: Ctrl+Q, then drift started with nothing named puts the window
+# back on both, which it keeps again as it comes back.
+xdotool key --delay 60 Escape ctrl+q
+for _ in $(seq 25); do
+    kill -0 "$app" 2>/dev/null || break
+    sleep 0.2
+done
+grep -q "\"$second\"" "$work/state/session.json" && grep -q '"side_width"' "$work/state/session.json" || {
+    echo "linux-smoke: the session did not keep the window's folders:" >&2
+    cat "$work/state/session.json" >&2 || true
+    exit 1
+}
+touch "$work/before-restart"
+sleep 1
+"$binary" >>"$out/smoke-tree.log" 2>&1 &
+app=$!
+kept_again() {
+    [[ "$work/state/session.json" -nt "$work/before-restart" ]] \
+        && grep -q "\"$second\"" "$work/state/session.json" \
+        && grep -q "\"$folder\"" "$work/state/session.json"
+}
+for _ in $(seq 50); do
+    kept_again && break
+    sleep 0.2
+done
+kept_again || {
+    echo "linux-smoke: a window of two folders did not come back on both" >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders-session.png" 2>/dev/null || true
+echo "linux-smoke: a window of two folders was quit and came back on both; picture in $out/linux-smoke-folders-session.png"
+
 # Markdown preview: Ctrl+Shift+V opens "Preview: readme.md" in a pane on the
 # right, drawing the file's unsaved text as what it says. Its text is copied
 # from there and pasted back into the file, which is saved and read.

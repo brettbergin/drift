@@ -1359,7 +1359,16 @@ impl Window {
             .collect();
         let search = self.inner.search.borrow().as_ref().map(SearchPanel::fields);
         let folder = self.folder();
-        session::Window {
+        let folders: Vec<session::Folder> = self
+            .folders()
+            .into_iter()
+            .zip(self.expanded_folders())
+            .map(|(path, open)| session::Folder {
+                path: path.to_string_lossy().into_owned(),
+                open,
+            })
+            .collect();
+        let mut state = session::Window {
             tabs: kept,
             layout: tabs.layout().root().clone(),
             panes,
@@ -1373,12 +1382,15 @@ impl Window {
                 .and_then(|_| self.inner.side.shown())
                 .map(|page| page.name().to_owned()),
             side_shown: folder.is_some() && self.inner.split.shows_sidebar(),
-            folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
+            folder: None,
+            folders: Vec::new(),
             tree_open: Vec::new(),
-            side_width: None,
+            side_width: folder.is_some().then(|| f64::from(self.sidebar_width())),
             search: search.filter(|search| !search.pattern.is_empty()),
             jumps: Some(crate::navigate::jumps(self)).filter(|jumps| !jumps.places().is_empty()),
-        }
+        };
+        state.set_folders(folders);
+        state
     }
 
     /// What the search panel looked for, oldest first.
@@ -1479,8 +1491,14 @@ impl Window {
                 adjustment.set_value(value);
             }
         });
-        if let Some(folder) = &saved.folder {
-            self.open_folder(Path::new(folder), icons);
+        let folders = saved.all_folders();
+        if !folders.is_empty() {
+            self.bring_back_folders(&folders, icons);
+            if let Some(width) = saved.side_width {
+                // Points from the session, whole pixels here.
+                #[allow(clippy::cast_possible_truncation, reason = "kept within 120..600")]
+                self.set_sidebar_width(width.round() as i32);
+            }
             if let Some(search) = self.inner.search.borrow().as_ref() {
                 search.set_history(history);
                 if let Some(fields) = &saved.search {

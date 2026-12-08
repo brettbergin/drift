@@ -532,10 +532,6 @@ impl Sidebar {
 
     /// Opens the folders at these paths in the tree (paths from each
     /// folder, as `open_by_folder` gives them), and closes the others.
-    #[allow(
-        dead_code,
-        reason = "session restore (docs/linux.md) reads and sets it"
-    )]
     pub fn set_open_by_folder(&self, open: &[Vec<String>]) {
         let mut open = open.to_vec();
         open.resize(self.inner.folders.borrow().len(), Vec::new());
@@ -855,6 +851,8 @@ impl Sidebar {
             (entry.kind == Kind::Folder)
                 .then(|| Self { inner }.store(&entry.path).upcast::<gio::ListModel>())
         });
+        // A folder opened or closed in the tree is kept with the session.
+        model.connect_items_changed(|_, _, _, _| crate::session::book());
         let selection = gtk::MultiSelection::new(Some(model.clone()));
         self.inner.list.set_model(Some(&selection));
         self.inner.model.replace(Some(model));

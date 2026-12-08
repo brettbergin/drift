@@ -7,9 +7,10 @@
 //! look through them all, and what works on one folder (git's changes
 //! panel, Flow) works on the first.
 //!
-//! What another part of the app (session restore) reads and sets of a
-//! window is here too: [`Window::folders`], [`Window::sidebar_width`] and
-//! [`Window::expanded_folders`], each with its setter.
+//! What session restore reads and sets of a window is here too:
+//! [`Window::folders`], [`Window::sidebar_width`] and
+//! [`Window::expanded_folders`], each with its setter, and
+//! [`Window::bring_back_folders`].
 
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,7 @@ use gtk::gio;
 use super::Window;
 use crate::changes::{Asked, ChangesPanel};
 use crate::side::Page;
+use drift_shell::session;
 use drift_shell::window_folders::{self, Placement};
 
 impl Window {
@@ -43,20 +45,12 @@ impl Window {
 
     /// How wide the side (the tree and the panels beside it) is, in
     /// pixels: the width it shows at, whether it is showing now or not.
-    #[allow(
-        dead_code,
-        reason = "session restore (docs/linux.md) reads and sets it"
-    )]
     pub fn sidebar_width(&self) -> i32 {
         self.inner.split.width()
     }
 
     /// Sets how wide the side is, in pixels (no narrower than it can be
     /// laid out); it shows at that width from now on.
-    #[allow(
-        dead_code,
-        reason = "session restore (docs/linux.md) reads and sets it"
-    )]
     pub fn set_sidebar_width(&self, width: i32) {
         self.inner.split.set_width(width);
     }
@@ -66,10 +60,6 @@ impl Window {
     /// the folders open in its tree, the empty path standing for its top
     /// row being open (always so in a window of one folder). Empty for a
     /// window on no folder.
-    #[allow(
-        dead_code,
-        reason = "session restore (docs/linux.md) reads and sets it"
-    )]
     pub fn expanded_folders(&self) -> Vec<Vec<String>> {
         self.inner
             .sidebar
@@ -82,14 +72,36 @@ impl Window {
     /// Opens the folders in the tree that `open` names, as
     /// [`Window::expanded_folders`] gives them, and closes the others.
     /// Paths that are no folder's are passed over.
-    #[allow(
-        dead_code,
-        reason = "session restore (docs/linux.md) reads and sets it"
-    )]
     pub fn set_expanded_folders(&self, open: &[Vec<String>]) {
         if let Some(sidebar) = self.inner.sidebar.borrow().as_ref() {
             sidebar.set_open_by_folder(open);
         }
+    }
+
+    /// Puts the window on `folders` as a session kept them: the first
+    /// opened as Open Folder opens one, the others added below it in
+    /// order (quietly: one that cannot be opened is left out), then what
+    /// was open in each one's tree opened again. `icons` is the folder of
+    /// the tree's pictures.
+    pub(crate) fn bring_back_folders(&self, folders: &[session::Folder], icons: &Path) {
+        let Some((first, rest)) = folders.split_first() else {
+            return;
+        };
+        self.open_folder(Path::new(&first.path), icons);
+        let Some(sidebar) = self.inner.sidebar.borrow().clone() else {
+            return;
+        };
+        let mut open = vec![first.open.clone()];
+        for folder in rest {
+            match sidebar.add(Path::new(&folder.path)) {
+                Ok(_) => open.push(folder.open.clone()),
+                Err(message) => crate::log::problem("a folder could not be opened", &message),
+            }
+        }
+        if open.len() > 1 {
+            self.folders_changed();
+        }
+        self.set_expanded_folders(&open);
     }
 
     // MARK: Add Folder to Window
@@ -264,6 +276,7 @@ impl Window {
         self.inner.split.set_show_sidebar(false);
         self.inner.sidebar_button.set_visible(false);
         self.update();
+        crate::session::book();
     }
 
     // MARK: Keeping up
@@ -290,6 +303,7 @@ impl Window {
             self.set_changes_panel(workspace);
         }
         self.update();
+        crate::session::book();
     }
 
     /// The folders Find in Files looks through, each named as the tree's

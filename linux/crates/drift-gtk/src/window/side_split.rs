@@ -1,7 +1,8 @@
 //! The side and the panes beside it, with a divider between them that
-//! drags. Its width is the window's to keep (`Window::sidebar_width`):
-//! the side shows again at the width it had, and a new window starts at
-//! the width the last one was dragged to.
+//! drags. Its width is the window's to keep (`Window::sidebar_width`),
+//! and the session's: the side shows again at the width it had, a new
+//! window starts at the width the last one was dragged to, and a window
+//! brought back at the width it had when drift quit.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -48,9 +49,11 @@ impl SideSplit {
         let kept = split.clone();
         split.paned.connect_position_notify(move |paned| {
             let position = paned.position();
-            if kept.side.is_visible() && position >= MIN_WIDTH {
+            if kept.side.is_visible() && position >= MIN_WIDTH && position != kept.width.get() {
                 kept.width.set(position);
                 LAST_WIDTH.with(|last| last.set(position));
+                // Kept with the session once the dragging settles.
+                crate::session::book();
             }
         });
         split
@@ -84,19 +87,11 @@ impl SideSplit {
     }
 
     /// The side's width in pixels, whether it is showing or not.
-    #[allow(
-        dead_code,
-        reason = "session restore (docs/linux.md) reads and sets it"
-    )]
     pub fn width(&self) -> i32 {
         self.width.get()
     }
 
     /// Sets the side's width in pixels; it shows at it from now on.
-    #[allow(
-        dead_code,
-        reason = "session restore (docs/linux.md) reads and sets it"
-    )]
     pub fn set_width(&self, width: i32) {
         let width = width.max(MIN_WIDTH);
         self.width.set(width);
