@@ -2493,6 +2493,8 @@ impl Window {
         sidebar.connect_open(move |path| this.open_file(path));
         let this = self.clone();
         sidebar.connect_reorder(move |from, to| this.move_folder(from, to));
+        let this = self.clone();
+        sidebar.connect_drop(move |paths, folder| this.tree_drop(&paths, &folder));
         self.inner.side.set(Page::Files, sidebar.widget());
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);

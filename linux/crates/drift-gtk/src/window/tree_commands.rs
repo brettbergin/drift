@@ -16,9 +16,10 @@ use gtk::{gio, glib};
 use serde_json::{Value, json};
 
 use super::{Doc, Window};
+use crate::sidebar::Sidebar;
 use drift_shell::commands;
 use drift_shell::tree::Kind;
-use drift_shell::tree_files::{self, Change, Problem, TreeFiles};
+use drift_shell::tree_files::{self, Change, Dropped, Problem, TreeFiles};
 
 /// The commands that need the window to be on a folder.
 pub(super) const ON_FOLDER: &[&str] = &[
@@ -79,6 +80,15 @@ impl Window {
 
     // MARK: Where
 
+    /// Whether the keyboard is in the folder's tree.
+    pub(crate) fn tree_has_keyboard(&self) -> bool {
+        self.inner
+            .sidebar
+            .borrow()
+            .as_ref()
+            .is_some_and(Sidebar::has_keyboard)
+    }
+
     /// The files of the window's folder at place `folder`.
     fn tree_files(&self, folder: usize) -> Option<TreeFiles> {
         let sidebar = self.inner.sidebar.borrow().clone()?;
@@ -134,7 +144,7 @@ impl Window {
                 sidebar.reload();
                 let in_tree = sidebar.tree_path(folder, &path);
                 sidebar.reveal(&in_tree);
-                self.ask_name(&in_tree, kind, true);
+                self.name_in_row(&in_tree, kind, true);
             }
             Err(problem) => self.tell(&format!("drift could not {what}."), &problem.message()),
         }
@@ -158,7 +168,51 @@ impl Window {
             return;
         }
         self.show_tree();
-        self.ask_name(&entry.path, entry.kind, false);
+        sidebar.reveal(&entry.path);
+        self.name_in_row(&entry.path, entry.kind, false);
+    }
+
+    /// Asks the name of the row at `tree_path` in the row itself, as on
+    /// the Mac: its name becomes a field with all but the extension
+    /// selected; Return gives it the name, Escape leaves it as it was (a
+    /// new file then opens under the name it was made with). Where the
+    /// row cannot be drawn in time, a small prompt asks instead.
+    fn name_in_row(&self, tree_path: &str, kind: Kind, new: bool) {
+        let Some(sidebar) = self.inner.sidebar.borrow().clone() else {
+            return;
+        };
+        let name = tree_files::name_of(tree_path).to_owned();
+        let stem = stem_length(&name, kind);
+        let this = self.clone();
+        let path = tree_path.to_owned();
+        let mut tries = 0;
+        // Once the list has drawn the row it was told to show.
+        glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
+            tries += 1;
+            let named = {
+                let this = this.clone();
+                let path = path.clone();
+                let name = name.clone();
+                move |typed: Option<String>| match typed {
+                    Some(typed) => this.rename(&path, &typed, kind, new),
+                    // Left as it was: a new file opens under its name.
+                    None if new => this.rename(&path, &name, kind, new),
+                    None => {
+                        if let Some(sidebar) = this.inner.sidebar.borrow().as_ref() {
+                            sidebar.focus();
+                        }
+                    }
+                }
+            };
+            if sidebar.edit_name(&path, stem, named) {
+                return glib::ControlFlow::Break;
+            }
+            if tries > 20 {
+                this.ask_name(&path, kind, new);
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     /// Asks for the name of the row at `tree_path`: a new one's (`new`)
@@ -179,10 +233,7 @@ impl Window {
         alert.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
         alert.set_default_response(Some("rename"));
         alert.set_close_response("cancel");
-        let stem = match name.rfind('.') {
-            Some(dot) if dot > 0 && kind == Kind::File => name[..dot].chars().count(),
-            _ => name.chars().count(),
-        };
+        let stem = stem_length(&name, kind);
         // Once the field has the keyboard, which selects all of it.
         let focus = gtk::EventControllerFocus::new();
         let selecting = field.clone();
@@ -313,6 +364,147 @@ impl Window {
             // Other windows' tabs on them say where they are now.
             let _ = WidgetExt::activate_action(&self.window, "app.documents-moved", None);
         }
+    }
+
+    // MARK: Drag and drop
+
+    /// Takes `paths`, whole paths dropped on the tree, into the folder at
+    /// `tree_folder`: what is that folder's own is moved (documents open
+    /// on it follow), what comes from anywhere else is copied in. Where
+    /// things of the same names are there already that is asked about,
+    /// once for one and once for them all, and never replaced while open
+    /// with unsaved changes.
+    pub(super) fn tree_drop(&self, paths: &[PathBuf], tree_folder: &str) {
+        let Some(sidebar) = self.inner.sidebar.borrow().clone() else {
+            return;
+        };
+        let Some((folder, into)) = self.tree_spot(tree_folder) else {
+            return;
+        };
+        let Some(files) = self.tree_files(folder) else {
+            return;
+        };
+        let mut last: Option<String> = None;
+        let mut in_the_way: Vec<InTheWay> = Vec::new();
+        for (whole, dropped) in paths.iter().zip(tree_files::dropped(paths, files.root())) {
+            let name = whole
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let (what, done) = match &dropped {
+                Dropped::Move(path) => (
+                    format!("drift could not move \"{name}\"."),
+                    files
+                        .move_into(path, &into, false)
+                        .map(|change| change.map(|change| self.moved(folder, &change))),
+                ),
+                Dropped::Copy(source) => (
+                    format!("drift could not copy \"{name}\" in."),
+                    files
+                        .copy_in(source, &into, false)
+                        .map(|path| Some(sidebar.tree_path(folder, &path))),
+                ),
+            };
+            match done {
+                Ok(placed) => last = placed.or(last),
+                Err(Problem::Exists(path)) => in_the_way.push(InTheWay {
+                    name,
+                    destination: files.whole(&path),
+                    what,
+                    dropped,
+                }),
+                Err(problem) => self.tell(&what, &problem.message()),
+            }
+        }
+        sidebar.reload();
+        if let Some(last) = &last {
+            sidebar.reveal(last);
+        }
+        self.replace_dropped(folder, &into, in_the_way);
+    }
+
+    /// What was at `change.from` in the folder at place `folder` is at
+    /// `change.to`, moved by a drop: the documents on it follow. Its path
+    /// in the tree.
+    fn moved(&self, folder: usize, change: &Change) -> String {
+        self.files_moved(folder, change);
+        self.inner.sidebar.borrow().as_ref().map_or_else(
+            || change.to.clone(),
+            |sidebar| sidebar.tree_path(folder, &change.to),
+        )
+    }
+
+    /// Asks about what is in the way of `waiting`, once, and on a yes
+    /// replaces it (what was there goes to the Trash): never something
+    /// open with changes that are not saved, which is said instead.
+    fn replace_dropped(&self, folder: usize, into: &str, waiting: Vec<InTheWay>) {
+        let asking: Vec<InTheWay> = waiting
+            .into_iter()
+            .filter(|item| {
+                let unsaved = self
+                    .tabs_under(&item.destination)
+                    .into_iter()
+                    .find(|doc| self.dirty(*doc));
+                if let Some(unsaved) = unsaved {
+                    self.tell(
+                        &item.what,
+                        &format!(
+                            "\"{}\" is open there with unsaved changes. Save it or close it first.",
+                            self.title_of(unsaved)
+                        ),
+                    );
+                    return false;
+                }
+                true
+            })
+            .collect();
+        if asking.is_empty() {
+            return;
+        }
+        let names: Vec<String> = asking.iter().map(|item| item.name.clone()).collect();
+        let (heading, body) = tree_files::replace_question(&names);
+        let alert = adw::AlertDialog::new(Some(&heading), Some(&body));
+        alert.add_responses(&[("cancel", "Cancel"), ("replace", "Replace")]);
+        alert.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
+        alert.set_close_response("cancel");
+        let this = self.clone();
+        let into = into.to_owned();
+        alert.connect_response(None, move |_, response| {
+            if response != "replace" {
+                return;
+            }
+            let Some(files) = this.tree_files(folder) else {
+                return;
+            };
+            let mut last = None;
+            for item in &asking {
+                // What is replaced is no longer what its tabs show.
+                this.close_without_asking(&this.tabs_under(&item.destination));
+                let done = match &item.dropped {
+                    Dropped::Move(path) => files
+                        .move_into(path, &into, true)
+                        .map(|change| change.map(|change| this.moved(folder, &change))),
+                    Dropped::Copy(source) => files.copy_in(source, &into, true).map(|path| {
+                        this.inner
+                            .sidebar
+                            .borrow()
+                            .as_ref()
+                            .map(|sidebar| sidebar.tree_path(folder, &path))
+                    }),
+                };
+                match done {
+                    Ok(placed) => last = placed.or(last),
+                    Err(problem) => this.tell(&item.what, &problem.message()),
+                }
+            }
+            if let Some(sidebar) = this.inner.sidebar.borrow().clone() {
+                sidebar.reload();
+                if let Some(last) = &last {
+                    sidebar.reveal(last);
+                }
+            }
+        });
+        alert.present(Some(&self.window));
     }
 
     // MARK: Duplicate
@@ -562,6 +754,26 @@ impl Window {
             self.path_of(doc)
                 .map(|path| path.to_string_lossy().into_owned()),
         );
+    }
+}
+
+/// Something dropped on the tree that is yet to go where it was dropped,
+/// because something of its name is there.
+struct InTheWay {
+    name: String,
+    /// Where it would go, by its whole path.
+    destination: PathBuf,
+    /// What was being done, for saying it could not be.
+    what: String,
+    dropped: Dropped,
+}
+
+/// How many characters of `name` are selected to type over: all but a
+/// file's extension.
+fn stem_length(name: &str, kind: Kind) -> usize {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && kind == Kind::File => name[..dot].chars().count(),
+        _ => name.chars().count(),
     }
 }
 

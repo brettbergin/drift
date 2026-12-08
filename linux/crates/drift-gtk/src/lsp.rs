@@ -1344,6 +1344,12 @@ fn name_at_caret(editor: &EditorView) -> String {
 }
 
 fn rename(window: &Window) {
+    // With the keyboard in the tree, F2 renames the row selected there
+    // (docs/keys.md, In the tree).
+    if window.tree_has_keyboard() {
+        let _ = WidgetExt::activate_action(&window.window, "win.tree.rename", None);
+        return;
+    }
     let Some((editor, ui)) = focused(window) else {
         return;
     };

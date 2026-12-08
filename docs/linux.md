@@ -207,9 +207,13 @@ Each is usable on its own; screenshots go in the PR that lands it.
   - **The tree's commands** are the Mac's, on a right-click of a row (on
     the empty part below the rows, New File and New Folder there) and in
     the palette: New File in Folder and New Folder make `untitled` (or
-    `untitled 2`) beside what is selected and ask its name, a file named
-    opening; Rename File... asks for a name with the stem selected, and
-    a document open on the file keeps its tab, its unsaved text and its
+    `untitled 2`) beside what is selected and ask its name in its row, a
+    file named opening; Rename File... (or F2 with the keyboard in the
+    tree, where it is not Rename Symbol) makes the row's name a field
+    with the stem selected: Return gives it the name, Escape leaves it as
+    it was, and the keyboard going elsewhere gives it too (a small prompt
+    asks instead only where the row cannot be drawn). A document open on
+    the file keeps its tab, its unsaved text and its
     undo (`doc.moved`; other windows' tabs follow too); Duplicate copies
     each row selected beside itself as `name copy.ext`, then `name copy
     2.ext`, a folder whole, and selects the copies; Move to Trash asks
@@ -223,6 +227,19 @@ Each is usable on its own; screenshots go in the PR that lands it.
     `drift_shell::tree_files`, the Mac's `TreeFiles` ported with its
     tests; nothing is made or renamed outside the folder, and nothing is
     written over.
+  - **Dragging files**, as on the Mac: a row dragged onto a folder of the
+    tree (or onto a file, for the folder it is in, or below the rows, for
+    the top) moves there, with the other selected rows if it is one of
+    several (`tree_files::TreeFiles::move_into`), and the documents open
+    on what moved follow it. Files dragged in from the file manager, or
+    from another folder of the window, are copied in (`copy_in`); a row
+    dragged out of drift carries its file (a `GdkFileList`, which the
+    file manager reads as `text/uri-list`) and is only ever copied, so a
+    file never leaves its folder by being dropped somewhere. Where
+    something of the same name is there it is asked about, once for one
+    and once for them all (`tree_files::replace_question`); what is
+    replaced goes to the Trash, and never while it is open with changes
+    not saved. A folder does not go into itself.
   - **Several folders in one window**, as on the Mac: Add Folder to
     Window... (or `drift --add <folder>` from a terminal, which reaches
     the drift already running and adds to the window in front) puts
@@ -268,9 +285,6 @@ Each is usable on its own; screenshots go in the PR that lands it.
     Notices** shows `THIRD_PARTY_NOTICES.txt` (installed into
     `share/drift` by `make linux-install`); **Minimize** and **Zoom**
     (maximize, again to restore) are window commands.
-  - Not yet: dragging files within the tree or in from elsewhere (move
-    and copy in), and renaming in place in the row (a small prompt
-    asks).
 - L4, first part: the command palette (Ctrl+Shift+P), the file finder
   (Ctrl+P), and `keys.toml`.
   - **A command is an action named after it.** `file.save_as` is the
