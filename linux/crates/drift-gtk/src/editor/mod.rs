@@ -1,0 +1,198 @@
+//! The editor: a widget of drift's own that draws one view of a document
+//! with Pango and takes text through an input method, as the Mac's
+//! `EditorView` draws with CoreText. It keeps no text: every frame asks
+//! the engine for the lines in sight (`Engine::viewport`), and every key
+//! is a command.
+
+mod imp;
+mod input;
+mod metrics;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gtk::glib;
+use gtk::prelude::*;
+use gtk::subclass::prelude::*;
+use serde_json::{Value, json};
+
+use crate::engine::{Failure, Shared};
+use drift_shell::theme::ThemeColors;
+
+glib::wrapper! {
+    /// One view of one document, drawn and typed into.
+    pub struct EditorView(ObjectSubclass<imp::EditorView>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Scrollable;
+}
+
+/// What the view shows: the document, the view of it, and how it looks.
+pub(crate) struct State {
+    pub engine: Shared,
+    pub doc: u64,
+    pub view: u64,
+    pub theme: ThemeColors,
+    /// The primary caret as the engine last told it: line and UTF-16 column.
+    pub caret: (u64, u32),
+    /// The widest line drawn so far, in pixels, for the horizontal scroll.
+    pub widest: f64,
+}
+
+type Listener = Rc<dyn Fn(&EditorView)>;
+
+impl EditorView {
+    /// A view of the document `doc` through its view `view`.
+    pub fn new(engine: Shared, doc: u64, view: u64, theme: ThemeColors) -> Self {
+        let editor: Self = glib::Object::new();
+        editor.imp().state.replace(Some(State {
+            engine,
+            doc,
+            view,
+            theme,
+            caret: (0, 0),
+            widest: 0.0,
+        }));
+        editor.refresh_caret();
+        editor
+    }
+
+    /// Calls `listener` after anything the view does changes the document
+    /// or the caret: the window updates its title and status line.
+    pub fn connect_changed(&self, listener: impl Fn(&Self) + 'static) {
+        self.imp().listeners.borrow_mut().push(Rc::new(listener));
+    }
+
+    /// The document's number in the engine.
+    pub fn doc(&self) -> u64 {
+        self.with_state(|state| state.doc)
+    }
+
+    /// The engine.
+    pub fn engine(&self) -> Shared {
+        self.with_state(|state| state.engine.clone())
+    }
+
+    /// The primary caret: line and column, from 0, in UTF-16 units.
+    pub fn caret(&self) -> (u64, u32) {
+        self.with_state(|state| state.caret)
+    }
+
+    /// Changes the colors.
+    #[allow(dead_code)]
+    pub fn set_theme(&self, theme: ThemeColors) {
+        if let Some(state) = self.imp().state.borrow_mut().as_mut() {
+            state.theme = theme;
+        }
+        self.queue_draw();
+    }
+
+    pub(crate) fn with_state<R>(&self, with: impl FnOnce(&State) -> R) -> R {
+        let state = self.imp().state.borrow();
+        with(state.as_ref().expect("an editor is made with a document"))
+    }
+
+    /// Runs `name` through this view, then follows the caret and redraws.
+    pub fn command(&self, name: &str, mut args: Value) -> Result<Value, Failure> {
+        let (engine, view) = self.with_state(|state| (state.engine.clone(), state.view));
+        if let Value::Object(fields) = &mut args {
+            fields.insert("view".to_owned(), json!(view));
+        } else {
+            args = json!({ "view": view });
+        }
+        let outcome = engine.run(name, args);
+        match &outcome {
+            Ok(answer) => self.took(answer),
+            Err(failure) => crate::log::problem(&format!("{name} did not run"), &failure.message),
+        }
+        outcome
+    }
+
+    /// Takes in what a command answered: where the caret is now.
+    fn took(&self, answer: &Value) {
+        if let Some(caret) = answer.get("caret") {
+            let line = caret.get("line").and_then(Value::as_u64).unwrap_or(0);
+            let column = caret.get("column").and_then(Value::as_u64).unwrap_or(0);
+            if let Some(state) = self.imp().state.borrow_mut().as_mut() {
+                state.caret = (line, u32::try_from(column).unwrap_or(u32::MAX));
+            }
+        }
+        self.imp().restart_blink();
+        self.scroll_to_caret();
+        self.queue_draw();
+        self.notify_changed();
+    }
+
+    /// Asks the engine where the caret is.
+    fn refresh_caret(&self) {
+        let (engine, view) = self.with_state(|state| (state.engine.clone(), state.view));
+        if let Ok(answer) = engine.run("view.state", json!({ "view": view })) {
+            self.took(&answer);
+        }
+    }
+
+    pub(crate) fn notify_changed(&self) {
+        let listeners: Vec<Listener> = self.imp().listeners.borrow().clone();
+        for listener in listeners {
+            listener(self);
+        }
+    }
+
+    /// The text each cursor has selected, joined by lines.
+    pub fn selected_text(&self) -> String {
+        let (engine, view) = self.with_state(|state| (state.engine.clone(), state.view));
+        engine
+            .run("doc.selected_text", json!({ "view": view }))
+            .ok()
+            .and_then(|answer| {
+                answer.as_array().map(|parts| {
+                    parts
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// Copies what is selected to the clipboard. False if nothing is.
+    pub fn copy(&self) -> bool {
+        let text = self.selected_text();
+        if text.is_empty() {
+            return false;
+        }
+        self.clipboard().set_text(&text);
+        true
+    }
+
+    /// Cuts what is selected to the clipboard.
+    pub fn cut(&self) {
+        if self.copy() {
+            let _ = self.command("edit.delete", json!({ "what": "backward" }));
+        }
+    }
+
+    /// Pastes the clipboard's text at every cursor.
+    pub fn paste(&self) {
+        let editor = self.clone();
+        self.clipboard()
+            .read_text_async(None::<&gtk::gio::Cancellable>, move |text| {
+                if let Ok(Some(text)) = text {
+                    let _ = editor.command("edit.paste", json!({ "text": text.as_str() }));
+                }
+            });
+    }
+
+    /// Scrolls so the primary caret is in sight.
+    pub fn scroll_to_caret(&self) {
+        self.imp().scroll_to_caret();
+    }
+}
+
+impl Default for EditorView {
+    fn default() -> Self {
+        glib::Object::new()
+    }
+}
+
+pub(crate) type Listeners = RefCell<Vec<Listener>>;

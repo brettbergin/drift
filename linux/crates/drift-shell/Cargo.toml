@@ -1,0 +1,11 @@
+[package]
+name = "drift-shell"
+description = "What drift's Linux shell knows that is not drawing: themes, roles, columns, where things are."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
