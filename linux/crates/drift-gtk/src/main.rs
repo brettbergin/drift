@@ -43,6 +43,7 @@ mod settings_window;
 mod side;
 mod sidebar;
 mod tasks;
+mod updates;
 mod window;
 
 use std::cell::RefCell;
@@ -475,6 +476,14 @@ fn same_file(a: &Path, b: &Path) -> bool {
 fn command_line() -> Option<i32> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let env = |name: &str| std::env::var(name).ok();
+    match arguments.first().map(String::as_str) {
+        Some("--version") => {
+            println!("drift {}", drift_kernel::version());
+            return Some(0);
+        }
+        Some("--update-now") => return Some(update_now()),
+        _ => {}
+    }
     let outcome = if arguments.first().map(String::as_str) == Some("ctl") {
         drift_shell::ctl::run(&arguments[1..], env)
     } else if arguments
@@ -508,6 +517,52 @@ fn command_line() -> Option<i32> {
     print!("{}", outcome.output);
     eprint!("{}", outcome.complaint);
     Some(outcome.status)
+}
+
+/// `drift --update-now`: asks the feed and, for a tarball install,
+/// updates it, with no window and no questions. For scripts
+/// (`Scripts/linux-update-check.sh`). Exits 0 when it updated, 3 when
+/// there is nothing newer, 4 when apt is what updates it, 25 when this build does not update itself, 1
+/// when the update failed (and says why).
+fn update_now() -> i32 {
+    use drift_shell::updates::{self, Answer, Install, Kind};
+    let Some(install) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Install::find(&exe))
+    else {
+        println!("update: this build was not set up to update itself");
+        return 25;
+    };
+    match updates::check(&install, drift_kernel::version()) {
+        Ok(Answer::UpToDate) => {
+            println!("update: drift {} is up to date", drift_kernel::version());
+            3
+        }
+        Ok(Answer::Available(manifest)) if install.kind == Kind::Apt => {
+            println!(
+                "update: drift {} is available; apt updates this drift: {}",
+                manifest.version,
+                updates::APT_COMMAND
+            );
+            4
+        }
+        Ok(Answer::Available(manifest)) => {
+            match updates::update_tarball(&install.root, &manifest) {
+                Ok(()) => {
+                    println!("update: installed drift {}", manifest.version);
+                    0
+                }
+                Err(why) => {
+                    println!("update: {why}");
+                    1
+                }
+            }
+        }
+        Err(why) => {
+            println!("update: {why}");
+            1
+        }
+    }
 }
 
 fn main() -> glib::ExitCode {
@@ -554,6 +609,7 @@ fn main() -> glib::ExitCode {
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);
+        updates::start(app.upcast_ref());
         session::start(&shared.engine);
         shared.listen();
         let again = Rc::downgrade(&shared);
@@ -647,5 +703,11 @@ fn main() -> glib::ExitCode {
         }
     });
 
-    app.run()
+    let status = app.run();
+    // An update put a newer drift in place: it starts now that this one
+    // has quit, and finds the session this one kept.
+    if let Some(binary) = updates::restart_with() {
+        updates::start_again(&binary);
+    }
+    status
 }

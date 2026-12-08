@@ -27,7 +27,8 @@ TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
 	release release-key publish check-update grammars pack-types feature notices icons \
-	linux linux-run linux-test linux-lint linux-smoke linux-check linux-install linux-dist
+	linux linux-run linux-test linux-lint linux-smoke linux-check linux-install linux-dist \
+	linux-update-check
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -219,11 +220,20 @@ PREFIX ?= $(HOME)/.local
 linux-install: linux
 	Scripts/linux-install.sh linux/target/$(CONFIG)/drift "$(DESTDIR)$(PREFIX)"
 
-# A release tarball for Linux in dist/: the installed layout under one
-# folder, for distributions with GTK 4.14 and libadwaita 1.5 or later.
+# The Linux release files in dist/: a tarball of the installed layout
+# under one folder, and a .deb (where dpkg-deb is), for distributions with
+# GTK 4.14 and libadwaita 1.5 or later. The release workflow makes these
+# with the release key in them (docs/releasing.md).
 linux-dist:
 	$(MAKE) linux CONFIG=release
 	Scripts/linux-dist.sh linux/target/release/drift dist
+
+# Real self-updates of a Linux tarball install against a local feed, signed
+# with a key made and thrown away here: installs and each refusal. Needs
+# gpg, gpgv, apt-ftparchive (apt-utils) and jq.
+linux-update-check:
+	$(MAKE) linux CONFIG=release
+	Scripts/linux-update-check.sh linux/target/release/drift
 
 clean:
 	$(CARGO) clean $(CARGO_FLAGS)

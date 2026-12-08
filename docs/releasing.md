@@ -108,6 +108,49 @@ once for the disk image.
 using `gh`. Installed copies see it within an hour, or at once with
 drift > Check for Updates.
 
+## Linux
+
+Nothing to do for each release: publishing it is enough. The workflow
+`.github/workflows/linux-release.yml` runs on GitHub's runners when a
+release is published. It builds drift for Linux at the release's tag
+on x86-64 and arm64 (`Scripts/linux-dist.sh`), adds
+`drift-<version>-linux-<arch>.tar.gz` and `drift_<version>_<arch>.deb`
+to the release, then writes the apt repository and the update feed
+from the three newest releases that have .debs
+(`Scripts/linux-apt-repo.sh`) and deploys them to GitHub Pages,
+https://brettbergin.github.io/drift. Actions > Linux release > Run
+workflow, with a tag, does the same for a release by hand.
+
+The repository's `Release` file, the update feed (`linux.json`, with a
+detached signature `linux.json.sig`) and nothing else are signed with
+the Linux release key, an OpenPGP key kept apart from the Mac's so
+that the Mac's never leaves the Keychain. Its secret half is the
+repository secret `DRIFT_LINUX_SIGNING_KEY`. Each Linux release build
+carries the public half in `share/drift/release-key.gpg`, with
+`share/drift/install.json` saying how it was installed (`apt` or
+`tarball`) and where the feed is.
+
+Once, the owner runs
+
+```bash
+Scripts/linux-release-key.sh
+```
+
+which makes the key, sets the secret, keeps a copy in the Keychain, and
+turns on GitHub Pages built by Actions. A new key later would make
+every install refuse updates until it had the new one, so the script
+will not replace the secret unless told to.
+
+What a Linux drift does with the feed (`drift_shell::updates`): an apt
+install never touches its own files; it says a newer version is out,
+and Check for Updates runs `apt-get update` and `apt-get install
+--only-upgrade drift` through `pkexec`, or copies the command. A
+tarball install downloads the tarball, checks it against the SHA-256
+in the signed feed, unpacks it beside itself, runs the new `drift
+--version` and only then swaps the two folders and restarts. `make
+linux-update-check` tries each of these, and each refusal, against a
+local feed made with a key it throws away.
+
 ## What an installed drift does
 
 1. Asks the feed (`github:brettbergin/drift`: GitHub's API for the

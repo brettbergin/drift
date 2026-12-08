@@ -307,6 +307,7 @@ impl Window {
         feature_status.add_css_class("drift-status");
         feature_status.set_visible(false);
         status_line.append(&feature_status);
+        status_line.append(&crate::updates::notice_button());
 
         // The breadcrumbs over the panes, and a task's output under them.
         let crumbs = crate::crumbs::Bar::new();
