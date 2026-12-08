@@ -29,8 +29,11 @@ final class FlowFolder {
 
     /// A window on the folder, in a session that knows the packs, with
     /// the folder's files listed. Nothing in it may put up an alert.
+    /// Its flow list puts paths together `grouping`'s way: by default
+    /// not at all, since most of these tests are of paths and steps,
+    /// and the groups have their own.
     @MainActor
-    func window() throws -> EditorWindowController {
+    func window(grouping: FlowGrouping = .none) throws -> EditorWindowController {
         _ = NSApplication.shared
         let session = try EngineSession()
         let root = URL(fileURLWithPath: #filePath)
@@ -41,6 +44,7 @@ final class FlowFolder {
         )
         controller.grid.animation = .off
         controller.usesGit = false
+        controller.flowPanel.list.flows.setGrouping(grouping)
         controller.askToSave = { info in
             Issue.record("asked about \(info.name), which no test said to expect")
             return .cancel

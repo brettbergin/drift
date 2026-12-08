@@ -42,7 +42,7 @@ struct FlowMarksTests {
 
     @Test("Every step of the open path is marked in its own file, and the files are those the path touches, in its order")
     func everyStep() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([across, oneLine])
         #expect(list.open == 0)
         #expect(FlowMarks.files(of: list) == ["state.go", "auth.go", "harness.go"])
@@ -55,7 +55,7 @@ struct FlowMarksTests {
 
     @Test("The step the list is on is the one selected; on the path's own row none is; a path closed marks nothing")
     func selected() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([across, oneLine])
         #expect(FlowMarks.lines(of: list, in: "auth.go").allSatisfy { !$0.selected }, "the path's own row")
         list.select(path: 0, step: 2)
@@ -74,7 +74,7 @@ struct FlowMarksTests {
 
     @Test("A line two steps are on is marked once, as the first of them, and is selected if either is")
     func sharedLine() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([oneLine])
         #expect(FlowMarks.lines(of: list, in: "run.py") == [line(3, .source)])
         list.select(path: 0, step: 1)

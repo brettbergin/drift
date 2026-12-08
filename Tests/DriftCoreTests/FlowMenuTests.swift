@@ -44,7 +44,7 @@ struct FlowMenuTests {
 
     @Test("A path's row offers every way of acting on that path")
     func pathRow() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, topLevel])
         let items = FlowMenu.items(for: list, row: 0)
         #expect(titles(items) == [
@@ -85,7 +85,7 @@ struct FlowMenuTests {
 
     @Test("A step's row offers what can be done at that step, as well as to its path")
     func stepRow() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, topLevel])
         let items = FlowMenu.items(for: list, row: 2)
         #expect(titles(items) == [
@@ -107,7 +107,7 @@ struct FlowMenuTests {
 
     @Test("What can be done depends on how things stand: what was said, and what is open")
     func standing() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         var fine = through
         fine.review = Flow.Review(verdict: .fine, note: "checked")
         list.update([fine])
