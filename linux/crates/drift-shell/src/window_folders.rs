@@ -162,6 +162,39 @@ pub fn open_by_folder(tree_paths: &[String], count: usize) -> Vec<Vec<String>> {
     open
 }
 
+/// Which of the folders at `roots` the whole path `path` is in, or is:
+/// the first that holds it (the Mac's `folder(of:)`).
+#[must_use]
+pub fn holding(path: &Path, roots: &[PathBuf]) -> Option<usize> {
+    roots
+        .iter()
+        .position(|root| path == root || relative(path, root).is_some())
+}
+
+/// The folder in front of a window on `roots`: the one the file in front
+/// (`front_file`) is in, or the first. What works on one folder (git's
+/// commands, Flow) works on it, as on the Mac. `None` with no folders.
+#[must_use]
+pub fn in_front(roots: &[PathBuf], front_file: Option<&Path>) -> Option<usize> {
+    if roots.is_empty() {
+        return None;
+    }
+    Some(
+        front_file
+            .and_then(|file| holding(file, roots))
+            .unwrap_or(0),
+    )
+}
+
+/// What Open Folder asks before it puts a window of several folders on
+/// the one chosen, all the others going (the Mac's `askToCloseFolders`):
+/// the question, what is said under it, and the button that goes on.
+pub const CLOSE_FOLDERS: (&str, &str, &str) = (
+    "Close every folder of this window?",
+    "Open Folder puts the window on the one folder chosen. The tabs stay open.",
+    "Open Folder",
+);
+
 /// The other way: the tree's paths of what is open in each folder.
 #[must_use]
 pub fn open_in_tree(by_folder: &[Vec<String>]) -> Vec<String> {
@@ -241,6 +274,19 @@ mod tests {
         let by_folder = open_by_folder(&one, 1);
         assert_eq!(by_folder, vec![vec![String::new(), "src".to_owned()]]);
         assert_eq!(open_in_tree(&by_folder), one);
+    }
+
+    #[test]
+    fn the_folder_in_front_is_the_file_in_fronts() {
+        let roots = paths(&["/a/one", "/a/two"]);
+        assert_eq!(holding(Path::new("/a/two/src/x.rs"), &roots), Some(1));
+        assert_eq!(holding(Path::new("/a/two"), &roots), Some(1));
+        assert_eq!(holding(Path::new("/a/twofold/x.rs"), &roots), None);
+        assert_eq!(in_front(&roots, Some(Path::new("/a/two/x.rs"))), Some(1));
+        // A file in none of them, or none, leaves the first in front.
+        assert_eq!(in_front(&roots, Some(Path::new("/b/x.rs"))), Some(0));
+        assert_eq!(in_front(&roots, None), Some(0));
+        assert_eq!(in_front(&[], None), None);
     }
 
     #[test]

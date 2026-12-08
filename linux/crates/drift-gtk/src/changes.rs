@@ -1,12 +1,15 @@
-//! The changes panel (`git.changes`): what has changed in the folder's
-//! repository, down the side in the tree's place. A field for a commit's
-//! message, then what is in conflict, what is staged, and what is not,
+//! The changes panel (`git.status`): what has changed in the folder's
+//! repository, down the side in the tree's place; in a window of several
+//! folders, a section for each repository they are in, as on the Mac
+//! (`drift_shell::git_folders`), commits going to the one chosen. A field
+//! for a commit's message, then what is in conflict, what is staged, and what is not,
 //! each file with buttons to stage, unstage or discard it. In the list the
 //! arrows move, Right shows the file's changes (as Show File Changes
 //! does), Return opens the file, Space stages or unstages it, and Delete
 //! discards its changes (asking first).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -17,21 +20,28 @@ use serde_json::{Value, json};
 use crate::engine::Shared;
 use crate::{git, gitui};
 use drift_shell::git::{Changes, File};
-
-/// Which section a file is listed in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Conflicted,
-    Staged,
-    Unstaged,
-}
+pub use drift_shell::git_folders::Section;
+use drift_shell::git_folders::{self, ChangesList, Line};
 
 /// What the panel asks of its window.
 pub enum Asked {
-    /// Show a file's changes (its path from the repository's top).
-    Changes(String),
+    /// Show a file's changes: the folder git is asked through, the
+    /// repository's top, and the file's path from there.
+    Changes(u64, PathBuf, String),
     /// Open a file, by its whole path.
     Open(PathBuf),
+}
+
+/// The file selected in the list, and where git acts on it.
+#[derive(Clone)]
+pub struct Selected {
+    /// The folder git is asked through: one of the window's in the file's
+    /// repository.
+    pub workspace: u64,
+    /// The repository's top.
+    pub root: String,
+    pub section: Section,
+    pub file: File,
 }
 
 type Handler = Box<dyn Fn(Asked)>;
@@ -44,22 +54,32 @@ pub struct ChangesPanel {
 
 struct Inner {
     engine: Shared,
-    workspace: u64,
     widget: gtk::Box,
     head: gtk::Label,
     message: gtk::TextView,
     list: gtk::ListBox,
     empty: gtk::Label,
-    changes: RefCell<Changes>,
-    /// Each row's file, by the row's index; none for a section's heading.
-    rows: RefCell<Vec<Option<(Section, File)>>>,
+    /// The window's folders, by the engine's number and path, in order.
+    folders: RefCell<Vec<(u64, PathBuf)>>,
+    /// How each folder stands, as git last said; none before it has.
+    statuses: RefCell<Vec<Option<Changes>>>,
+    /// The place of the folder in front.
+    front: std::cell::Cell<usize>,
+    /// The repositories listed, and the one chosen.
+    model: RefCell<ChangesList>,
+    /// What each row of the list is.
+    lines: RefCell<Vec<Line>>,
+    /// The folders git is listened to for.
+    listening: RefCell<HashSet<u64>>,
     handler: RefCell<Option<Handler>>,
 }
 
 impl ChangesPanel {
-    /// A panel on the repository of the folder `workspace`, kept up with
-    /// it.
-    pub fn new(engine: &Shared, workspace: u64) -> Self {
+    /// A panel on the repositories of the window's `folders` (each by the
+    /// engine's number and its path), kept up with them: with one, that
+    /// folder's repository; with several, a section for each repository
+    /// they are in.
+    pub fn new(engine: &Shared, folders: Vec<(u64, PathBuf)>) -> Self {
         let head = gtk::Label::new(None);
         head.set_xalign(0.0);
         head.set_hexpand(true);
@@ -123,39 +143,79 @@ impl ChangesPanel {
         let panel = Self {
             inner: Rc::new(Inner {
                 engine: engine.clone(),
-                workspace,
                 widget,
                 head,
                 message,
                 list,
                 empty,
-                changes: RefCell::new(Changes::default()),
-                rows: RefCell::new(Vec::new()),
+                folders: RefCell::new(Vec::new()),
+                statuses: RefCell::new(Vec::new()),
+                front: std::cell::Cell::new(0),
+                model: RefCell::new(ChangesList::default()),
+                lines: RefCell::new(Vec::new()),
+                listening: RefCell::new(HashSet::new()),
                 handler: RefCell::new(None),
             }),
         };
         panel.connect_keys();
-        // A click on a file shows its changes.
+        // A click on a file shows its changes; on a repository's heading,
+        // chooses it: commits go there.
         let weak = Rc::downgrade(&panel.inner);
         panel.inner.list.connect_row_activated(move |_, row| {
             let Some(inner) = weak.upgrade() else { return };
-            let path = usize::try_from(row.index())
+            let line = usize::try_from(row.index())
                 .ok()
-                .and_then(|at| inner.rows.borrow().get(at).cloned().flatten())
-                .map(|(_, file)| file.path);
-            if let Some(path) = path {
-                Self { inner }.ask(Asked::Changes(path));
+                .and_then(|at| inner.lines.borrow().get(at).cloned());
+            let panel = Self { inner };
+            match line {
+                Some(Line::Repository(index)) => {
+                    // A file of another repository is no longer selected.
+                    let other = panel
+                        .inner
+                        .list
+                        .selected_row()
+                        .and_then(|row| usize::try_from(row.index()).ok())
+                        .and_then(|at| panel.inner.lines.borrow().get(at).map(Line::repository))
+                        .is_some_and(|repository| repository != index);
+                    if other {
+                        panel.inner.list.unselect_all();
+                    }
+                    panel.inner.model.borrow_mut().choose(index);
+                    panel.show();
+                }
+                Some(Line::File { .. }) => {
+                    if let Some(selected) = panel.selected_row(row) {
+                        panel.ask(Asked::Changes(
+                            selected.workspace,
+                            PathBuf::from(selected.root),
+                            selected.file.path,
+                        ));
+                    }
+                }
+                _ => {}
             }
         });
-        panel.refresh();
+        // Choosing a file chooses its repository.
         let weak = Rc::downgrade(&panel.inner);
-        git::listen(workspace, move || {
-            let Some(inner) = weak.upgrade() else {
-                return false;
+        panel.inner.list.connect_row_selected(move |_, row| {
+            let Some(inner) = weak.upgrade() else { return };
+            let Some(repository) = row
+                .and_then(|row| usize::try_from(row.index()).ok())
+                .and_then(|at| inner.lines.borrow().get(at).map(Line::repository))
+            else {
+                return;
             };
-            Self { inner }.refresh();
-            true
+            let changed = {
+                let mut model = inner.model.borrow_mut();
+                let changed = model.several && model.chosen != Some(repository);
+                model.choose(repository);
+                changed
+            };
+            if changed {
+                Self { inner }.say_head();
+            }
         });
+        panel.set_folders(folders);
         panel
     }
 
@@ -169,9 +229,103 @@ impl ChangesPanel {
         self.inner.handler.replace(Some(Box::new(handler)));
     }
 
-    /// How the repository stood when last asked.
+    /// Takes in the window's folders as they are now (one added, one
+    /// taken out, a new order), and asks git how each stands.
+    pub fn set_folders(&self, folders: Vec<(u64, PathBuf)>) {
+        let was = self.inner.folders.replace(folders.clone());
+        // What was heard of a folder still there is kept until git says
+        // again.
+        let statuses: Vec<Option<Changes>> = {
+            let old = self.inner.statuses.borrow();
+            folders
+                .iter()
+                .map(|(workspace, _)| {
+                    was.iter()
+                        .position(|(each, _)| each == workspace)
+                        .and_then(|at| old.get(at).cloned().flatten())
+                })
+                .collect()
+        };
+        self.inner.statuses.replace(statuses);
+        if self.inner.front.get() >= folders.len() {
+            self.inner.front.set(0);
+        }
+        for (workspace, _) in &folders {
+            if self.inner.listening.borrow_mut().insert(*workspace) {
+                self.listen(*workspace);
+            }
+        }
+        self.show();
+        self.refresh();
+    }
+
+    /// The folder at place `index` is in front now: while no repository is
+    /// chosen, its is.
+    pub fn set_front(&self, index: usize) {
+        if self.inner.front.replace(index) != index {
+            self.show();
+        }
+    }
+
+    /// Listens to git for the folder `workspace`, while it is one of the
+    /// window's.
+    fn listen(&self, workspace: u64) {
+        let weak = Rc::downgrade(&self.inner);
+        git::listen(workspace, move || {
+            let Some(inner) = weak.upgrade() else {
+                return false;
+            };
+            let place = inner
+                .folders
+                .borrow()
+                .iter()
+                .position(|(each, _)| *each == workspace);
+            match place {
+                Some(place) => {
+                    Self { inner }.ask_status(place, workspace);
+                    true
+                }
+                None => {
+                    inner.listening.borrow_mut().remove(&workspace);
+                    false
+                }
+            }
+        });
+    }
+
+    /// How the repository chosen stood when last asked: in a window of
+    /// one folder, that folder's.
     pub fn changes(&self) -> Changes {
-        self.inner.changes.borrow().clone()
+        self.inner
+            .model
+            .borrow()
+            .chosen()
+            .map(|repository| repository.changes.clone())
+            .unwrap_or_default()
+    }
+
+    /// Where a commit goes: the folder git is asked through, in the
+    /// repository chosen.
+    fn chosen_workspace(&self) -> Option<u64> {
+        let model = self.inner.model.borrow();
+        let folder = *model.chosen()?.folders.first()?;
+        self.inner
+            .folders
+            .borrow()
+            .get(folder)
+            .map(|(workspace, _)| *workspace)
+    }
+
+    /// The folder git is asked through for the repository at place
+    /// `repository`.
+    fn workspace_of(&self, repository: usize) -> Option<u64> {
+        let model = self.inner.model.borrow();
+        let folder = *model.repositories.get(repository)?.folders.first()?;
+        self.inner
+            .folders
+            .borrow()
+            .get(folder)
+            .map(|(workspace, _)| *workspace)
     }
 
     /// Puts the keyboard in the list, on its first file.
@@ -180,10 +334,10 @@ impl ChangesPanel {
         if list.selected_row().is_none() {
             let first = self
                 .inner
-                .rows
+                .lines
                 .borrow()
                 .iter()
-                .position(Option::is_some)
+                .position(|line| matches!(line, Line::File { .. }))
                 .and_then(|index| list.row_at_index(index as i32));
             list.select_row(first.as_ref());
         }
@@ -197,44 +351,119 @@ impl ChangesPanel {
         }
     }
 
+    /// Selects the file `delta` files on from the one selected (from
+    /// none, the first or the last), stopping at the ends, with the
+    /// keyboard on it.
+    fn move_selection(&self, delta: i32) {
+        let list = &self.inner.list;
+        let files: Vec<usize> = self
+            .inner
+            .lines
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| matches!(line, Line::File { .. }))
+            .map(|(at, _)| at)
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        let now = list
+            .selected_row()
+            .and_then(|row| usize::try_from(row.index()).ok())
+            .and_then(|at| files.iter().position(|each| *each == at));
+        let to = match now {
+            Some(now) if delta < 0 => now.saturating_sub(1),
+            Some(now) => (now + 1).min(files.len() - 1),
+            None if delta < 0 => files.len() - 1,
+            None => 0,
+        };
+        if let Some(row) = list.row_at_index(files[to] as i32) {
+            list.select_row(Some(&row));
+            row.grab_focus();
+        }
+    }
+
     /// The file selected in the list, if one is and the list has the
     /// keyboard.
-    pub fn selected(&self) -> Option<(Section, File)> {
+    pub fn selected(&self) -> Option<Selected> {
         let row = self.inner.list.selected_row()?;
         let focused = self
             .inner
             .widget
             .root()
             .and_then(|root| root.focus())
-            .is_some_and(|focus| focus.is_ancestor(&self.inner.list) || focus == row);
+            .is_some_and(|focus| focus == row || focus.is_ancestor(&row));
         if !focused {
             return None;
         }
-        self.inner
-            .rows
-            .borrow()
-            .get(usize::try_from(row.index()).ok()?)
-            .cloned()
-            .flatten()
+        self.selected_row(&row)
     }
 
-    /// Asks git again how the repository stands, and lists it.
+    /// The file `row` is, and where git acts on it.
+    fn selected_row(&self, row: &gtk::ListBoxRow) -> Option<Selected> {
+        let line = self
+            .inner
+            .lines
+            .borrow()
+            .get(usize::try_from(row.index()).ok()?)
+            .cloned()?;
+        let Line::File {
+            repository,
+            section,
+            file,
+        } = line
+        else {
+            return None;
+        };
+        let root = self
+            .inner
+            .model
+            .borrow()
+            .repositories
+            .get(repository)?
+            .root()
+            .to_owned();
+        Some(Selected {
+            workspace: self.workspace_of(repository)?,
+            root,
+            section,
+            file,
+        })
+    }
+
+    /// Asks git again how each folder's repository stands, and lists them.
     pub fn refresh(&self) {
+        let folders = self.inner.folders.borrow().clone();
+        for (place, (workspace, _)) in folders.into_iter().enumerate() {
+            self.ask_status(place, workspace);
+        }
+    }
+
+    /// Asks git how the folder `workspace`, at place `place`, stands.
+    fn ask_status(&self, place: usize, workspace: u64) {
         let weak = Rc::downgrade(&self.inner);
         git::ask(
             &self.inner.engine,
             "git.status",
-            json!({ "workspace": self.inner.workspace }),
+            json!({ "workspace": workspace }),
             move |answer| {
                 let Some(inner) = weak.upgrade() else { return };
+                // Not if the folder went, or moved, while git was asked.
+                if inner.folders.borrow().get(place).map(|(each, _)| *each) != Some(workspace) {
+                    return;
+                }
                 let changes = Changes::new(&answer.unwrap_or(Value::Null));
-                Self { inner }.show(changes);
+                if let Some(status) = inner.statuses.borrow_mut().get_mut(place) {
+                    *status = Some(changes);
+                }
+                Self { inner }.show();
             },
         );
     }
 
     /// Commits what is staged with the message in the field, or with
-    /// `amend` puts it into the last commit.
+    /// `amend` puts it into the last commit: in the repository chosen.
     pub fn commit(&self, amend: bool) {
         let buffer = self.inner.message.buffer();
         let message = buffer
@@ -249,7 +478,15 @@ impl ChangesPanel {
             );
             return;
         }
-        if !amend && self.inner.changes.borrow().staged.is_empty() {
+        let Some(workspace) = self.chosen_workspace() else {
+            gitui::alert(
+                &self.inner.widget,
+                "Not in a git repository",
+                "No folder of this window is in a git repository.",
+            );
+            return;
+        };
+        if !amend && self.changes().staged.is_empty() {
             gitui::alert(
                 &self.inner.widget,
                 "Nothing is staged",
@@ -262,7 +499,7 @@ impl ChangesPanel {
             &self.inner.widget,
             &self.inner.engine,
             "git.commit",
-            json!({ "workspace": self.inner.workspace, "message": message, "amend": amend }),
+            json!({ "workspace": workspace, "message": message, "amend": amend }),
             move |_| {
                 if let Some(inner) = weak.upgrade() {
                     inner.message.buffer().set_text("");
@@ -271,17 +508,38 @@ impl ChangesPanel {
         );
     }
 
-    /// Stages, unstages or discards a file, as its section says.
-    pub fn file_act(&self, section: Section, file: &File, discard: bool) {
-        let (name, args) = match (section, discard) {
-            (Section::Unstaged, true) => ("git.discard", json!({ "paths": [file.path] })),
-            (Section::Staged, false) => ("git.unstage", json!({ "paths": [file.path] })),
-            (_, false) => ("git.stage", json!({ "paths": [file.path] })),
+    /// Stages, unstages or discards a file, as its section says, in its
+    /// repository.
+    pub fn file_act(&self, selected: &Selected, discard: bool) {
+        let path = &selected.file.path;
+        let name = match (selected.section, discard) {
+            (Section::Unstaged, true) => "git.discard",
+            (Section::Staged, false) => "git.unstage",
+            (_, false) => "git.stage",
             _ => return,
         };
-        let mut args = args;
-        args["workspace"] = json!(self.inner.workspace);
+        let args = json!({ "workspace": selected.workspace, "paths": [path] });
         gitui::act(&self.inner.widget, &self.inner.engine, name, args, |_| {});
+    }
+
+    /// Stages (or with `unstage`, unstages) everything of the repository
+    /// at place `repository`.
+    fn all_act(&self, repository: usize, unstage: bool) {
+        let Some(workspace) = self.workspace_of(repository) else {
+            return;
+        };
+        let name = if unstage {
+            "git.unstage_all"
+        } else {
+            "git.stage_all"
+        };
+        gitui::act(
+            &self.inner.widget,
+            &self.inner.engine,
+            name,
+            json!({ "workspace": workspace }),
+            |_| {},
+        );
     }
 
     fn ask(&self, asked: Asked) {
@@ -290,67 +548,120 @@ impl ChangesPanel {
         }
     }
 
-    fn show(&self, changes: Changes) {
+    /// The line over the list: where the checkout is, or in a window of
+    /// several, where commits go.
+    fn say_head(&self) {
+        let model = self.inner.model.borrow();
+        self.inner.head.set_text(&model.head());
+        // The heading of the repository chosen is drawn whole, the others
+        // fainter.
+        for (index, line) in self.inner.lines.borrow().iter().enumerate() {
+            if let Line::Repository(repository) = line
+                && let Some(row) = self.inner.list.row_at_index(index as i32)
+            {
+                if model.chosen == Some(*repository) {
+                    row.add_css_class("drift-repository-chosen");
+                } else {
+                    row.remove_css_class("drift-repository-chosen");
+                }
+            }
+        }
+    }
+
+    /// Lists what is known of each folder's repository now.
+    fn show(&self) {
         let inner = &self.inner;
         // The file selected stays selected, if it is still listed.
         let kept = inner
             .list
             .selected_row()
-            .and_then(|row| usize::try_from(row.index()).ok())
-            .and_then(|index| inner.rows.borrow().get(index).cloned().flatten());
-        inner.list.remove_all();
-        let mut rows = Vec::new();
-        inner.head.set_text(&if changes.repository {
-            changes.head.summary()
-        } else {
-            "Not in a git repository".to_owned()
-        });
-        inner
-            .empty
-            .set_visible(changes.repository && changes.is_clean());
-        let sections = [
-            (Section::Conflicted, "Conflicts", &changes.conflicted, None),
-            (
-                Section::Staged,
-                "Staged Changes",
-                &changes.staged,
-                Some(("list-remove-symbolic", "win.git.unstage-all", "Unstage All")),
-            ),
-            (
-                Section::Unstaged,
-                "Changes",
-                &changes.unstaged,
-                Some(("list-add-symbolic", "win.git.stage-all", "Stage All")),
-            ),
-        ];
-        let mut select = None;
-        for (section, title, files, all) in sections {
-            if files.is_empty() {
-                continue;
-            }
-            inner.list.append(&heading(title, files.len(), all));
-            rows.push(None);
-            for file in files {
-                if kept
-                    .as_ref()
-                    .is_some_and(|(at, kept)| *at == section && kept.path == file.path)
-                {
-                    select = Some(rows.len());
-                }
-                inner.list.append(&self.file_row(section, file));
-                rows.push(Some((section, file.clone())));
+            .and_then(|row| self.selected_row(&row));
+        {
+            let statuses = inner.statuses.borrow();
+            let mut model = inner.model.borrow_mut();
+            if statuses.len() > 1 {
+                let found = git_folders::repositories(&statuses);
+                let front = statuses
+                    .get(inner.front.get())
+                    .cloned()
+                    .flatten()
+                    .filter(|status| status.repository)
+                    .map(|status| status.root);
+                model.update(found, front.as_deref());
+            } else {
+                model.update_one(statuses.first().cloned().flatten().unwrap_or_default());
             }
         }
-        inner.rows.replace(rows);
+        inner.list.remove_all();
+        let model = inner.model.borrow().clone();
+        let lines = model.lines();
+        let some_repository = model
+            .repositories
+            .iter()
+            .any(|repository| repository.changes.repository);
+        inner.empty.set_visible(some_repository && model.is_clean());
+        for line in &lines {
+            let row = match line {
+                Line::Repository(index) => {
+                    let repository = &model.repositories[*index];
+                    repository_heading(&repository.title, &repository.summary())
+                }
+                Line::Heading {
+                    repository,
+                    section,
+                    count,
+                } => self.heading(*repository, *section, *count),
+                Line::File {
+                    repository,
+                    section,
+                    file,
+                } => self.file_row(*repository, *section, file),
+            };
+            inner.list.append(&row);
+        }
+        let select = kept.and_then(|kept| {
+            ChangesList::line_of(&lines, &model, &kept.root, kept.section, &kept.file.path)
+        });
+        inner.lines.replace(lines);
         if let Some(index) = select
             && let Some(row) = inner.list.row_at_index(index as i32)
         {
             inner.list.select_row(Some(&row));
         }
-        inner.changes.replace(changes);
+        self.say_head();
     }
 
-    fn file_row(&self, section: Section, file: &File) -> gtk::ListBoxRow {
+    /// A section's heading in the repository at place `repository`: its
+    /// title, how many files, and a button for all of them.
+    fn heading(&self, repository: usize, section: Section, count: usize) -> gtk::ListBoxRow {
+        let label = gtk::Label::new(Some(&format!("{}  {count}", section.title())));
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        label.add_css_class("drift-git-section");
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        line.append(&label);
+        let all = match section {
+            Section::Staged => Some(("list-remove-symbolic", "Unstage All", true)),
+            Section::Unstaged => Some(("list-add-symbolic", "Stage All", false)),
+            Section::Conflicted => None,
+        };
+        if let Some((icon, tip, unstage)) = all {
+            let button = gtk::Button::from_icon_name(icon);
+            button.set_tooltip_text(Some(tip));
+            button.add_css_class("flat");
+            button.add_css_class("drift-git-row-button");
+            let panel = self.clone();
+            button.connect_clicked(move |_| panel.all_act(repository, unstage));
+            line.append(&button);
+        }
+        let row = gtk::ListBoxRow::new();
+        row.set_child(Some(&line));
+        row.set_selectable(false);
+        row.set_activatable(false);
+        row
+    }
+
+    fn file_row(&self, repository: usize, section: Section, file: &File) -> gtk::ListBoxRow {
         let letter = gtk::Label::new(Some(&file.kind.letter().to_string()));
         letter.add_css_class("drift-git-letter");
         letter.add_css_class(&format!("drift-mark-{}", file.kind.color()));
@@ -382,7 +693,28 @@ impl ChangesPanel {
             button.add_css_class("drift-git-row-button");
             let panel = self.clone();
             let file = file.clone();
-            button.connect_clicked(move |_| panel.file_act(section, &file, discard));
+            button.connect_clicked(move |_| {
+                let Some(workspace) = panel.workspace_of(repository) else {
+                    return;
+                };
+                let root = panel
+                    .inner
+                    .model
+                    .borrow()
+                    .repositories
+                    .get(repository)
+                    .map(|each| each.root().to_owned())
+                    .unwrap_or_default();
+                panel.file_act(
+                    &Selected {
+                        workspace,
+                        root,
+                        section,
+                        file: file.clone(),
+                    },
+                    discard,
+                );
+            });
             line.append(&button);
         }
         let row = gtk::ListBoxRow::new();
@@ -411,15 +743,29 @@ impl ChangesPanel {
             ) {
                 return glib::Propagation::Proceed;
             }
-            let Some((section, file)) = panel.selected() else {
+            // The arrows go from file to file, over the headings.
+            if matches!(key, gdk::Key::Up | gdk::Key::Down) {
+                panel.move_selection(if key == gdk::Key::Up { -1 } else { 1 });
+                return glib::Propagation::Stop;
+            }
+            let Some(selected) = panel.selected() else {
                 return glib::Propagation::Proceed;
             };
             match key {
-                gdk::Key::space => panel.file_act(section, &file, false),
-                gdk::Key::Delete | gdk::Key::BackSpace => panel.file_act(section, &file, true),
-                gdk::Key::Right => panel.ask(Asked::Changes(file.path.clone())),
+                gdk::Key::space => panel.file_act(&selected, false),
+                gdk::Key::Delete | gdk::Key::BackSpace => panel.file_act(&selected, true),
+                gdk::Key::Right => panel.ask(Asked::Changes(
+                    selected.workspace,
+                    PathBuf::from(&selected.root),
+                    selected.file.path.clone(),
+                )),
                 gdk::Key::Return | gdk::Key::KP_Enter => {
-                    let root = panel.inner.changes.borrow().root.clone();
+                    let Selected {
+                        root,
+                        section,
+                        file,
+                        ..
+                    } = selected;
                     if section != Section::Staged || file.kind.letter() != 'D' {
                         panel.ask(Asked::Open(Path::new(&root).join(&file.path)));
                     }
@@ -454,25 +800,26 @@ impl ChangesPanel {
     }
 }
 
-/// A section's heading: its title, how many files, and a button for all.
-fn heading(title: &str, count: usize, all: Option<(&str, &str, &str)>) -> gtk::ListBoxRow {
-    let label = gtk::Label::new(Some(&format!("{title}  {count}")));
-    label.set_xalign(0.0);
-    label.set_hexpand(true);
-    label.add_css_class("drift-git-section");
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    line.append(&label);
-    if let Some((icon, action, tip)) = all {
-        let button = gtk::Button::from_icon_name(icon);
-        button.set_action_name(Some(action));
-        button.set_tooltip_text(Some(tip));
-        button.add_css_class("flat");
-        button.add_css_class("drift-git-row-button");
-        line.append(&button);
-    }
+/// A repository's heading in a window of several folders: its name, and
+/// where its checkout is. A click chooses it: commits go there.
+fn repository_heading(title: &str, summary: &str) -> gtk::ListBoxRow {
+    let name = gtk::Label::new(Some(title));
+    name.set_xalign(0.0);
+    name.add_css_class("drift-repository-title");
+    let said = gtk::Label::new(Some(summary));
+    said.set_xalign(0.0);
+    said.set_hexpand(true);
+    said.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    said.add_css_class("dim-label");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    line.append(&name);
+    line.append(&said);
     let row = gtk::ListBoxRow::new();
     row.set_child(Some(&line));
     row.set_selectable(false);
-    row.set_activatable(false);
+    row.set_tooltip_text(Some(
+        "Commits go to the repository chosen: click to choose this one",
+    ));
+    row.add_css_class("drift-repository");
     row
 }

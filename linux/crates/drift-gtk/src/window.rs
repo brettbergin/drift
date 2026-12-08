@@ -190,15 +190,16 @@ struct Inner {
     wrap: Cell<bool>,
     /// The window was closed: it is no longer one of the session's.
     closed: Cell<bool>,
-    /// The folder the file finder looks through, opened in the engine:
-    /// its number and its path. Until windows have folders of their own
-    /// (L2), it is the repository the first file with a path is in, or
-    /// that file's folder.
+    /// The folder in front, opened in the engine: its number and its
+    /// path. On a window of folders, the one the file in front is in, or
+    /// the first (`note_folder_in_front`); on a window of none, the
+    /// repository the first file with a path is in, or that file's
+    /// folder.
     folder: RefCell<Option<(u64, PathBuf)>>,
     /// The documents git marks the lines of (`gitmarks`).
     tracked: RefCell<std::collections::HashSet<Doc>>,
-    /// The folder whose repository the window listens to for marks.
-    git_listening: Cell<Option<u64>>,
+    /// The folders whose repositories the window listens to for marks.
+    git_listening: RefCell<std::collections::HashSet<u64>>,
     /// The documents the control socket has been told this window has
     /// tabs on, with their files then (`features_side`).
     announced: RefCell<HashMap<Doc, Option<PathBuf>>>,
@@ -381,7 +382,7 @@ impl Window {
                 closed: Cell::new(false),
                 folder: RefCell::new(None),
                 tracked: RefCell::default(),
-                git_listening: Cell::new(None),
+                git_listening: RefCell::new(std::collections::HashSet::new()),
                 announced: RefCell::default(),
                 said: RefCell::new(None),
                 feature_status,
@@ -993,6 +994,7 @@ impl Window {
         };
         self.inner.current.replace(Some(editor.clone()));
         self.inner.find.follow_document();
+        self.note_folder_in_front();
         let Some(info) = self.info(editor.doc()) else {
             return;
         };
@@ -2258,7 +2260,7 @@ impl Window {
     }
 
     /// The folder whose repository the window listens to for marks.
-    pub(crate) fn git_listening(&self) -> &Cell<Option<u64>> {
+    pub(crate) fn git_listening(&self) -> &RefCell<std::collections::HashSet<u64>> {
         &self.inner.git_listening
     }
 
@@ -2365,6 +2367,28 @@ impl Window {
     /// on, with the folder's tree down its left. `icons` is the folder the
     /// file pictures are in.
     pub fn open_folder(&self, path: &Path, icons: &Path) {
+        // Every folder goes, which is worth asking about when there are
+        // several (the Mac's question and words).
+        if self.folders().len() > 1 {
+            let (heading, body, go) = drift_shell::window_folders::CLOSE_FOLDERS;
+            let alert = adw::AlertDialog::new(Some(heading), Some(body));
+            alert.add_responses(&[("cancel", "Cancel"), ("open", go)]);
+            alert.set_default_response(Some("open"));
+            alert.set_close_response("cancel");
+            let (this, path, icons) = (self.clone(), path.to_path_buf(), icons.to_path_buf());
+            alert.connect_response(None, move |_, response| {
+                if response == "open" {
+                    this.open_folder_asked(&path, &icons);
+                }
+            });
+            alert.present(Some(&self.window));
+            return;
+        }
+        self.open_folder_asked(path, icons);
+    }
+
+    /// Open Folder, once a window of several folders has said yes.
+    fn open_folder_asked(&self, path: &Path, icons: &Path) {
         // A task running in the folder going is asked about first.
         if self.inner.task_panel.running().is_some() && self.inner.folder.borrow().is_some() {
             let (path, icons) = (path.to_path_buf(), icons.to_path_buf());
@@ -2410,7 +2434,7 @@ impl Window {
         self.inner.side.set(Page::Files, sidebar.widget());
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);
-        self.set_changes_panel(sidebar.workspace());
+        self.set_changes_panel();
         let outline = crate::outline::OutlinePage::new(self);
         self.inner.side.set(Page::Outline, outline.widget());
         self.inner.outline.replace(Some(outline));
@@ -2504,21 +2528,6 @@ impl Window {
         });
         self.inner.git_view.replace(Some(view.clone()));
         view
-    }
-
-    /// Shows what has changed of the file at `path` (from the top of the
-    /// repository) in the window beside this one.
-    pub(crate) fn show_file_changes(&self, path: String) {
-        let Some((workspace, _)) = self.workspace() else {
-            return;
-        };
-        let root = self
-            .changes_panel()
-            .map(|panel| PathBuf::from(panel.changes().root))
-            .filter(|root| !root.as_os_str().is_empty())
-            .or_else(|| self.folder())
-            .unwrap_or_default();
-        self.git_view().show_changes(workspace, root, path);
     }
 
     /// Opens the file at `path` at its line `line` (from 0), and brings

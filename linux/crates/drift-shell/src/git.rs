@@ -249,6 +249,10 @@ pub struct DiffLine {
     pub new: Option<u64>,
     /// What changed within it, in characters (not bytes): drawn stronger.
     pub within: Vec<(usize, usize)>,
+    /// What each stretch of it is in its file's language, in characters,
+    /// with the role's name: none until the diff is colored
+    /// (`diff_colors::color`).
+    pub colors: Vec<(usize, usize, String)>,
 }
 
 /// A stretch that changed.
@@ -344,6 +348,7 @@ impl Diff {
                             old: old_number,
                             new: new_number,
                             within,
+                            colors: Vec::new(),
                         }
                     })
                     .collect();

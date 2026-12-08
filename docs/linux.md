@@ -232,10 +232,26 @@ Each is usable on its own; screenshots go in the PR that lands it.
     and all. The file finder (`workspace.find` with `workspaces`) and
     Find in Files (`search.start` with `workspaces`) look through every
     folder, each result naming its folder; Replace All replaces in each
-    folder, and one Undo puts them all back. Git's changes panel and
-    Flow work on the first folder, as the Mac's work on the one in
-    front. The paths and labels are `drift_shell::window_folders` (the
-    Mac's `WindowFolders`). The session keeps a window's folders in
+    folder, and one Undo puts them all back. git and Flow go by the
+    folder in front, as on the Mac: the one the file in front is in, or
+    the first (`window_folders::in_front`). git's commands and Flow work
+    on it; the changes panel has a section for each repository the
+    folders are in, headed by its name and where its checkout is
+    ("api  main, 2 ahead, 3 changed"), what is staged or discarded
+    going to the file's repository and a commit to the one chosen
+    ("Commits go to api" over the list; a click on a heading or a file
+    chooses),
+    which starts as the folder in front's (`drift_shell::git_folders`,
+    the Mac's `GitRepositories` and `ChangesList`); every folder's files
+    get their tree marks and their margin marks from their own
+    repository; and Flow's paths go only with the folder they were
+    found in. A file opened from outside the window (the command line,
+    `drift ctl app.open`, File > Open) goes to the window whose folder
+    holds it, else the window in front (`drift_shell::open_route`, the
+    Mac's `OpenRoute`). Open Folder in a window of several asks first,
+    in the Mac's words: "Close every folder of this window?" The paths
+    and labels are `drift_shell::window_folders` (the Mac's
+    `WindowFolders`). The session keeps a window's folders in
     order, with what was open in each one's tree (L3 below).
   - **Revert to Saved** reads the file again, asking first when that
     loses changes; **Open Recent...** is a picker of the folders and
@@ -248,9 +264,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
     `share/drift` by `make linux-install`); **Minimize** and **Zoom**
     (maximize, again to restore) are window commands.
   - Not yet: dragging files within the tree or in from elsewhere (move
-    and copy in), renaming in place in the row (a small prompt asks),
-    and the question before Open Folder replaces a window's several
-    folders.
+    and copy in), and renaming in place in the row (a small prompt
+    asks).
 - L4, first part: the command palette (Ctrl+Shift+P), the file finder
   (Ctrl+P), and `keys.toml`.
   - **A command is an action named after it.** `file.save_as` is the
@@ -537,8 +552,13 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Push Tag, Show Submodules and Update Submodules are pickers from the
   palette; New Branch and New Worktree have the Mac's second rows (start
   from another branch; put the folder somewhere else). Space in Show
-  Function History shows the version's commit. Not done: windows of
-  several folders, so the changes panel has one repository.
+  Function History shows the version's commit. A file's changes and a
+  commit's are drawn as the Mac draws them: each line in its language's
+  colors (each side parsed as a text of its own, as the Mac does), and
+  the characters that changed in a line paired with one on the other
+  side marked behind in green or red (`drift_shell::diff_colors`). Blame
+  File opens on the caret's line, chosen and in sight. Windows of
+  several folders: L2 above.
 - L7: Flow, done (`drift-gtk/src/flow/`, the models in
   `drift-shell::flow`, `flow_graph`, `arch`, `history`, ported from the
   Mac's `Flow`, `FlowList`, `FlowGraph`, `ArchRules` and
