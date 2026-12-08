@@ -11,7 +11,7 @@
 //! drawing is `drift_shell::flow`, `flow_graph`, `arch`, and `history`.
 
 mod graph;
-mod history;
+pub(crate) mod history;
 mod panel;
 mod rules;
 
@@ -96,6 +96,15 @@ struct State {
 }
 
 impl Flows {
+    /// The folder flow looked through, by the engine's number, if it has.
+    pub fn folder(&self) -> Option<u64> {
+        self.state
+            .borrow()
+            .workspace
+            .as_ref()
+            .map(|(workspace, _)| *workspace)
+    }
+
     /// Lets go of the window's looks: called as the window goes.
     pub fn close(&self, engine: &Shared) {
         rules::unwatch(self);
@@ -124,6 +133,7 @@ impl Flows {
         if let Some(graph) = state.graph.take() {
             graph.window.close();
         }
+        state.workspace = None;
     }
 }
 

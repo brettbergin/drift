@@ -4,8 +4,9 @@
 //!
 //! A window on one folder is as it always was. With two or more, the tree
 //! has a top row for each (`Sidebar`), the file finder and Find in Files
-//! look through them all, and what works on one folder (git's changes
-//! panel, Flow) works on the first.
+//! look through them all, the changes panel has a section for each
+//! repository, and what works on one folder (git's commands, Flow) works
+//! on the folder in front: the one the file in front is in, or the first.
 //!
 //! What session restore reads and sets of a window is here too:
 //! [`Window::folders`], [`Window::sidebar_width`] and
@@ -332,28 +333,71 @@ impl Window {
     // MARK: Keeping up
 
     /// The folders changed (one added, one taken out, a new order): the
-    /// search covers them all, and what works on one folder (the changes
-    /// panel, Flow) is on the first.
+    /// search covers them all, the changes panel lists the repositories
+    /// of them all, and what works on one folder follows the folder in
+    /// front. What Flow found goes only with the folder it looked through.
     pub(super) fn folders_changed(&self) {
-        let Some(sidebar) = self.inner.sidebar.borrow().clone() else {
+        if self.inner.sidebar.borrow().is_none() {
             return;
-        };
-        let folders = sidebar.folders();
+        }
         if let Some(search) = self.inner.search.borrow().as_ref() {
             search.set_folders(self.search_folders());
         }
-        let first = folders
-            .first()
-            .map(|(workspace, root, _)| (*workspace, root.clone()));
-        let moved = *self.inner.folder.borrow() != first;
-        self.inner.folder.replace(first.clone());
-        if moved && let Some((workspace, _)) = first {
+        let folders = self.git_folders();
+        let flowed = self.inner.flows.folder();
+        if flowed.is_some_and(|flowed| !folders.iter().any(|(each, _)| *each == flowed)) {
             self.inner.flows.close(&self.engine());
             self.inner.side.remove(Page::Flows);
-            self.set_changes_panel(workspace);
         }
+        if let Some(changes) = self.inner.changes.borrow().as_ref() {
+            changes.set_folders(folders);
+        }
+        // Which is in front may have changed with them.
+        self.inner.folder.replace(None);
+        self.note_folder_in_front();
         self.update();
         crate::session::book();
+    }
+
+    /// The window's folders, each by the engine's number and its path, in
+    /// order: what git is asked about.
+    pub(crate) fn git_folders(&self) -> Vec<(u64, PathBuf)> {
+        self.inner
+            .sidebar
+            .borrow()
+            .as_ref()
+            .map(|sidebar| {
+                sidebar
+                    .folders()
+                    .into_iter()
+                    .map(|(workspace, root, _)| (workspace, root))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Takes note of which folder is in front: the one the file in front
+    /// is in, or the first (the Mac's `noteFolderInFront`). git's
+    /// commands, the status line's branch and Flow work on it; the changes
+    /// panel, while no repository is chosen in it, chooses its.
+    pub(crate) fn note_folder_in_front(&self) {
+        let folders = self.git_folders();
+        if folders.is_empty() {
+            return;
+        }
+        let roots: Vec<PathBuf> = folders.iter().map(|(_, root)| root.clone()).collect();
+        let path = self.front_path();
+        let Some(index) = window_folders::in_front(&roots, path.as_deref()) else {
+            return;
+        };
+        let front = folders[index].clone();
+        if self.inner.folder.borrow().as_ref() == Some(&front) {
+            return;
+        }
+        self.inner.folder.replace(Some(front));
+        if let Some(changes) = self.inner.changes.borrow().as_ref() {
+            changes.set_front(index);
+        }
     }
 
     /// The folders Find in Files looks through, each named as the tree's
@@ -390,12 +434,14 @@ impl Window {
             .unwrap_or_default()
     }
 
-    /// Puts the changes panel of the folder `workspace` down the side.
-    pub(super) fn set_changes_panel(&self, workspace: u64) {
-        let changes = ChangesPanel::new(&self.inner.engine, workspace);
+    /// Puts the changes panel of the window's folders down the side.
+    pub(super) fn set_changes_panel(&self) {
+        let changes = ChangesPanel::new(&self.inner.engine, self.git_folders());
         let this = self.clone();
         changes.connect(move |asked| match asked {
-            Asked::Changes(path) => this.show_file_changes(path),
+            Asked::Changes(workspace, root, path) => {
+                this.git_view().show_changes(workspace, root, path);
+            }
             Asked::Open(path) => this.open_file(&path),
         });
         self.inner.side.set(Page::Changes, changes.widget());

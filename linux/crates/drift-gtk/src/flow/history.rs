@@ -108,7 +108,7 @@ struct Shown {
 }
 
 /// A stretch of a line, from character to character, and its role.
-type Stretch = (usize, usize, &'static str);
+pub(crate) type Stretch = (usize, usize, &'static str);
 
 /// Past this much text a version is not colored: not worth the wait.
 const MOST_COLORED: usize = 400_000;
@@ -130,13 +130,20 @@ fn colors(window: &Window, history: &FunctionHistory) -> Vec<Vec<Vec<Stretch>>> 
             if text.is_empty() || text.len() > MOST_COLORED {
                 return Vec::new();
             }
-            colored(window, &text, &version.path).unwrap_or_default()
+            colored(&window.engine(), &text, &version.path).unwrap_or_default()
         })
         .collect()
 }
 
-fn colored(window: &Window, text: &str, like: &str) -> Option<Vec<Vec<Stretch>>> {
-    let engine = window.engine();
+/// What each stretch of `text` is in the language a file called `like`
+/// would be in, a list for each of its lines: the text is put in a
+/// document of no file and read back once parsed (the Mac's
+/// `syntaxRoles(of:like:)`). Also how the git views color a diff.
+pub(crate) fn colored(
+    engine: &crate::engine::Shared,
+    text: &str,
+    like: &str,
+) -> Option<Vec<Vec<Stretch>>> {
     let made = engine
         .run("doc.new", json!({ "text": text, "like": like }))
         .ok()?;
