@@ -7,6 +7,24 @@
 
 use serde_json::Value;
 
+/// What the changes panel says while `git.enabled` is false, as the Mac's
+/// does.
+pub const TURNED_OFF: &str = "git is turned off in the settings";
+
+/// Whether `command` needs git, and so is off while `git.enabled` is
+/// false: every Git command but Show Changes (whose panel says git is
+/// off), and Flow's that compare with a commit or ask when a path came
+/// in. The Mac's `validateMenuItem`, where each needs `gitStatus`, which
+/// is nil with git off.
+#[must_use]
+pub fn needs_git(command: &str) -> bool {
+    (command.starts_with("git.") && command != "git.changes")
+        || matches!(
+            command,
+            "flow.changed" | "flow.changed_since" | "flow.origin"
+        )
+}
+
 /// Where the checkout is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Head {
@@ -1461,6 +1479,29 @@ pub fn refusal(error: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_git_off_only_its_commands_are_off() {
+        let catalog = crate::commands::catalog();
+        let off: Vec<&str> = catalog
+            .iter()
+            .map(|command| command.id.as_str())
+            .filter(|id| needs_git(id))
+            .collect();
+        assert!(off.contains(&"git.commit"));
+        assert!(off.contains(&"git.blame_line"));
+        assert!(off.contains(&"flow.changed"));
+        assert!(off.contains(&"flow.changed_since"));
+        assert!(off.contains(&"flow.origin"));
+        assert!(!off.contains(&"git.changes"), "its panel says git is off");
+        assert!(!off.contains(&"flow.find"));
+        assert!(!off.contains(&"file.save"));
+        assert!(
+            off.iter()
+                .all(|id| id.starts_with("git.") || id.starts_with("flow.")),
+            "{off:?}"
+        );
+    }
     use serde_json::json;
 
     #[test]

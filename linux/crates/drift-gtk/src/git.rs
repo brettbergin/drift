@@ -6,7 +6,7 @@
 //! each "this repository may have changed" to whoever listens for that
 //! folder. Polling runs on the main loop while an answer is awaited.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -42,6 +42,19 @@ struct Waiting {
 
 thread_local! {
     static WAITING: RefCell<Waiting> = RefCell::new(Waiting::default());
+    /// `git.enabled`: while false, git is asked nothing.
+    static ENABLED: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Whether drift asks git anything (`git.enabled`).
+pub fn enabled() -> bool {
+    ENABLED.with(Cell::get)
+}
+
+/// Turns asking git on or off. Off, every [`ask`] is answered at once
+/// with `git_off`, and nothing is polled.
+pub fn set_enabled(on: bool) {
+    ENABLED.with(|enabled| enabled.set(on));
 }
 
 /// Runs the git command `name` with `args`, and calls `answered` with its
@@ -53,6 +66,13 @@ pub fn ask(
     args: Value,
     answered: impl FnOnce(Result<Value, Value>) + 'static,
 ) -> Option<u64> {
+    if !enabled() {
+        answered(Err(json!({
+            "code": "git_off",
+            "message": drift_shell::git::TURNED_OFF,
+        })));
+        return None;
+    }
     let request = match engine.run(name, args) {
         Ok(started) => started.get("request").and_then(Value::as_u64),
         Err(failure) => {
@@ -116,6 +136,9 @@ pub fn listen_lines(marked: impl Fn(u64) -> bool + 'static) {
 /// Says that the text of a tracked document has changed: polling, which
 /// has the engine compare it with the index, goes on until it is done.
 pub fn text_changed(engine: &Shared) {
+    if !enabled() {
+        return;
+    }
     WAITING.with(|waiting| waiting.borrow_mut().expects_lines = true);
     poll_soon(engine);
 }

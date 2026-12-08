@@ -96,11 +96,31 @@ pub fn settings_changed() {
         return;
     };
     configure(&engine);
+    if !wanted() {
+        // Every server is let go, as the Mac's `useLanguageServers` does.
+        if let Err(failure) = engine.run("lsp.stop", json!({})) {
+            crate::log::problem("language servers could not be stopped", &failure.message);
+        }
+        with(|servers| {
+            servers.serving.clear();
+            servers.live.clear();
+        });
+        redraw(None);
+        return;
+    }
     reopen_all();
+}
+
+/// Whether documents are shown to servers: `languages.servers`.
+fn wanted() -> bool {
+    crate::config::loaded().settings.language_servers
 }
 
 /// Shows the document of `editor` to its server, if it has one.
 fn open(editor: &EditorView) {
+    if !wanted() {
+        return;
+    }
     let engine = editor.engine();
     let doc = editor.doc();
     let answer = match engine.run("lsp.open", json!({ "view": editor.view() })) {

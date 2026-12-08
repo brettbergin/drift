@@ -182,8 +182,25 @@ pub fn reload() {
         }
     });
     apply();
+    let uses_git = self::loaded().settings.uses_git;
+    if uses_git != crate::git::enabled() {
+        crate::git::set_enabled(uses_git);
+        for window in crate::window::all() {
+            window.git_turned();
+        }
+    }
     crate::lsp::settings_changed();
     crate::control::settings_changed();
+}
+
+/// Styles the chrome again: the font size keys changed how big it is.
+pub fn restyle() {
+    LIVE.with(|live| {
+        if let Some(live) = live.borrow().as_ref() {
+            live.css
+                .load_from_string(&css(&live.colors, &live.loaded.settings));
+        }
+    });
 }
 
 /// Whether the system is in dark mode. Without a system preference (no
@@ -201,11 +218,15 @@ fn apply() {
         let live = live.as_mut()?;
         let (colors, note) = live.loaded.colors(dark);
         live.colors = colors.clone();
-        live.css
-            .load_from_string(&css(&colors, &live.loaded.settings));
         let look = look_of(&live.loaded.settings);
         let changed = live.look.as_ref().is_none_or(|old| !same_look(old, &look));
         live.look = Some(look.clone());
+        if changed {
+            // Before the chrome is styled, which scales with it.
+            metrics::set_look(look.clone());
+        }
+        live.css
+            .load_from_string(&css(&colors, &live.loaded.settings));
         Some((colors, note, changed.then_some(look)))
     }) else {
         return;
@@ -226,9 +247,7 @@ fn apply() {
             manager.set_color_scheme(scheme);
         }
     }
-    if let Some(look) = look {
-        metrics::set_look(look);
-    }
+    let _ = look;
     for window in gtk::Window::list_toplevels() {
         if let Ok(window) = window.downcast::<gtk::Window>() {
             each_editor(window.upcast_ref(), &|editor| {
@@ -334,7 +353,7 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          button.drift-tab-close:hover {{ opacity: 1; }}
          box.drift-pins {{ padding-left: 8px; }}
          button.drift-pin {{ min-height: 0; padding: 0 6px; margin: 2px 0; border-radius: 4px;
-            font-family: monospace; font-size: 0.8em; color: {foreground}; }}
+            font-size: 0.8em; color: {foreground}; }}
          {pin_colors}
          .drift-picker {{ background-color: {background}; color: {foreground}; }}
          .drift-picker-entry {{ margin: 10px; }}
@@ -348,7 +367,8 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          {tasks}
          {sidebar}
          {git}
-         {flow}",
+         {flow}
+         {chrome}",
         pin_colors = (1..=drift_shell::pins::SLOTS)
             .map(|slot| {
                 let color = theme.palette[drift_shell::pins::palette_index(slot)];
@@ -365,5 +385,9 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
         sidebar = crate::sidebar::style(theme),
         git = crate::gitview::style(theme),
         flow = crate::flow::style(theme),
+        chrome = drift_shell::chrome::css(
+            &settings.font_families,
+            drift_shell::chrome::scale(metrics::look().font_size, metrics::settled_size()),
+        ),
     )
 }

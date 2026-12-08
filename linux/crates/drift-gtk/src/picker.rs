@@ -86,6 +86,7 @@ pub fn present_as(parent: &impl IsA<gtk::Widget>, source: Source, placeholder: &
     body.append(&entry);
     body.append(&scroller);
     body.add_css_class("drift-picker");
+    body.add_css_class(drift_shell::chrome::CLASS);
 
     let dialog = adw::Dialog::new();
     dialog.set_content_width(680);

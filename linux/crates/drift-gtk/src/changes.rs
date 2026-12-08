@@ -552,7 +552,12 @@ impl ChangesPanel {
     /// several, where commits go.
     fn say_head(&self) {
         let model = self.inner.model.borrow();
-        self.inner.head.set_text(&model.head());
+        // With git.enabled false git was asked nothing: the panel says so.
+        self.inner.head.set_text(&if git::enabled() {
+            model.head()
+        } else {
+            drift_shell::git::TURNED_OFF.to_owned()
+        });
         // The heading of the repository chosen is drawn whole, the others
         // fainter.
         for (index, line) in self.inner.lines.borrow().iter().enumerate() {
