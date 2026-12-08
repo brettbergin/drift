@@ -990,7 +990,8 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                     let inside_the_source = at == 0
                         && source.bytes.start <= site.bytes.start
                         && site.bytes.end <= source.bytes.end;
-                    if site.bytes.end <= since
+                    if site.fixed
+                        || site.bytes.end <= since
                         || inside_the_source
                         || (at == 0 && !reaches(source, site))
                         || *count >= bounds.each
