@@ -60,6 +60,12 @@ pub struct EditorView {
     /// The lines flow's open path passes through in this document, as
     /// the engine keeps its marks (`marks.list`, owner `drift.flow`).
     pub(crate) tints: RefCell<Tints>,
+    /// The name under the pointer while Ctrl is held, which a click goes
+    /// to the definition of: its line and where it starts and ends.
+    pub(crate) link: Cell<Option<(u64, u64, u64)>>,
+    /// A peek at a definition, laid over the lines under the caret's
+    /// line (`crate::peek`), with how tall it is.
+    pub(crate) peek: RefCell<Option<(gtk::Widget, i32)>>,
     /// Drawn faded toward the background: a pane of a split window
     /// without the keyboard (`appearance.unfocused_pane_opacity`).
     pub(crate) faded: Cell<bool>,
@@ -91,6 +97,8 @@ impl Default for EditorView {
             hover_gutter: Cell::new(false),
             blocks: RefCell::default(),
             tints: RefCell::default(),
+            link: Cell::new(None),
+            peek: RefCell::default(),
             faded: Cell::new(false),
         }
     }
@@ -154,6 +162,15 @@ impl WidgetImpl for EditorView {
             }
             child = widget.next_sibling();
         }
+        // A peek lies under the caret's line, as wide as the text.
+        if let Some((peek, tall)) = self.peek.borrow().as_ref() {
+            let under = self
+                .caret_point()
+                .map_or(0.0, |(_, y, height)| y + height)
+                .round() as i32;
+            let _ = peek.measure(gtk::Orientation::Vertical, width);
+            peek.size_allocate(&gtk::Allocation::new(0, under, width, *tall), -1);
+        }
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -180,6 +197,27 @@ impl WidgetImpl for EditorView {
                     f64::from(editor.height()),
                 );
             }
+        }
+        if let Some((peek, _)) = self.peek.borrow().as_ref() {
+            // Its ground, a little apart from the file's, hides the
+            // lines it lies over.
+            if let Some(bounds) = peek.compute_bounds(&*self.obj())
+                && let Some(theme) = self
+                    .state
+                    .borrow()
+                    .as_ref()
+                    .map(|state| state.theme.clone())
+            {
+                fill(
+                    snapshot,
+                    theme.background.mixed(theme.foreground, 0.07),
+                    f64::from(bounds.x()),
+                    f64::from(bounds.y()),
+                    f64::from(bounds.width()),
+                    f64::from(bounds.height()),
+                );
+            }
+            self.obj().snapshot_child(peek, snapshot);
         }
     }
 }
@@ -1202,6 +1240,37 @@ impl EditorView {
                 italic.set_end_index(end);
                 attributes.insert(italic);
             }
+        }
+        // The name a click with Ctrl goes to the definition of: in the
+        // link color, underlined.
+        if let Some((line, start, end)) = self.link.get()
+            && line == row.line.number
+            && end > row.start
+        {
+            let start = byte_of_column(
+                text,
+                u32::try_from(start.saturating_sub(row.start)).unwrap_or(u32::MAX),
+            ) as u32;
+            let end =
+                byte_of_column(text, u32::try_from(end - row.start).unwrap_or(u32::MAX)) as u32;
+            let color = theme.role_color("link");
+            let (r, g, b) = (
+                u16::from(color.r) * 257,
+                u16::from(color.g) * 257,
+                u16::from(color.b) * 257,
+            );
+            let mut foreground = pango::AttrColor::new_foreground(r, g, b);
+            let mut under = pango::AttrInt::new_underline(pango::Underline::Single);
+            let mut under_color = pango::AttrColor::new_underline_color(r, g, b);
+            for attribute in [&mut foreground, &mut under_color] {
+                attribute.set_start_index(start);
+                attribute.set_end_index(end);
+            }
+            under.set_start_index(start);
+            under.set_end_index(end);
+            attributes.insert(foreground);
+            attributes.insert(under);
+            attributes.insert(under_color);
         }
         layout.set_attributes(Some(&attributes));
         let line_height = metrics.line_height;

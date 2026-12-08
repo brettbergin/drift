@@ -998,6 +998,7 @@ impl Window {
     /// `keys.toml` gives keys.
     fn add_actions(&self) {
         crate::lsp::add_actions(self);
+        crate::navigate::add_actions(self);
         let window = &self.window;
         let add = |command: &str, run: Box<dyn Fn(&Self)>| {
             let action = gio::SimpleAction::new(&commands::action_name(command), None);
@@ -2064,6 +2065,9 @@ impl Window {
     /// Shows the file at `path` with the caret at `line` and `column`, its
     /// line in sight; and gives the editor the keyboard if `focus`.
     pub(crate) fn go_to(&self, path: &Path, line: u64, column: u64, focus: bool) {
+        if focus {
+            crate::navigate::record(self);
+        }
         self.open_file(path);
         let Some(editor) = self.editor() else {
             return;
@@ -2295,6 +2299,7 @@ impl Window {
     /// Opens the file at `path` at its line `line` (from 0), and brings
     /// this window forward.
     pub(crate) fn goto(&self, path: &Path, line: u64) {
+        crate::navigate::record(self);
         self.open_file(path);
         if let Some(editor) = self.editor() {
             let _ = editor.command("cursor.set", json!({ "line": line, "column": 0 }));
@@ -2319,6 +2324,26 @@ impl Window {
         search.focus_field(seed.as_deref());
     }
 
+    /// The search panel, shown where the tree was; `None` while the
+    /// window is on no folder.
+    pub(crate) fn show_search_panel(&self) -> Option<crate::search_panel::SearchPanel> {
+        let search = self.inner.search.borrow().clone()?;
+        self.inner.split.set_show_sidebar(true);
+        self.inner.side.show(Page::Search);
+        Some(search)
+    }
+
+    /// Shows the tab of `doc`, if the window has one, in the first pane
+    /// that holds it. Whether it had one.
+    pub(crate) fn reveal_doc(&self, doc: Doc) -> bool {
+        let Some(pane) = self.inner.tabs.borrow().holders(doc).first().copied() else {
+            return false;
+        };
+        self.inner.tabs.borrow_mut().select(pane, doc);
+        self.render();
+        true
+    }
+
     /// Show Files: the folder's tree, where the search panel was, with
     /// the keyboard in it.
     fn show_files(&self) {
@@ -2335,6 +2360,9 @@ impl Window {
     fn show_match(&self, path: &Path, hit: &drift_shell::search::Hit, focus: bool) {
         // A tab already showing is not laid out again, which would take
         // the keyboard from the results.
+        if focus {
+            crate::navigate::record(self);
+        }
         let showing = self
             .editor()
             .is_some_and(|editor| self.path_of(editor.doc()).as_deref() == Some(path));

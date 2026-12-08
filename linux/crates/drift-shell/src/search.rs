@@ -298,6 +298,71 @@ impl Results {
     }
 }
 
+/// What a language server said of where a name is used, as a finished
+/// `search.poll` answer, for the search panel to list: the places by
+/// file in the order given, each with its whole line (`read` reads a
+/// file; one it cannot read shows the server's text). Paths are from
+/// `root`, or whole for files outside it.
+pub fn places_answer(
+    places: &[crate::lsp::Location],
+    root: &std::path::Path,
+    read: impl Fn(&str) -> Option<String>,
+) -> Value {
+    let mut files: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut texts: std::collections::HashMap<&str, Option<Vec<String>>> =
+        std::collections::HashMap::new();
+    let mut matches = 0u64;
+    for place in places {
+        let lines = texts.entry(place.path.as_str()).or_insert_with(|| {
+            read(&place.path).map(|text| text.lines().map(str::to_owned).collect())
+        });
+        let span = place.span;
+        let line = lines
+            .as_ref()
+            .and_then(|lines| lines.get(usize::try_from(span.line).unwrap_or(usize::MAX)))
+            .cloned();
+        let (text, text_column) = match line {
+            Some(line) => (line, span.column),
+            None => (place.text.clone().unwrap_or_default(), 0),
+        };
+        let length = if span.end_line == span.line {
+            span.end_column.saturating_sub(span.column)
+        } else {
+            (text.encode_utf16().count() as u64).saturating_sub(text_column)
+        };
+        let hit = serde_json::json!({
+            "line": span.line,
+            "column": span.column,
+            "length": length,
+            "text": text,
+            "text_column": text_column,
+        });
+        let shown = std::path::Path::new(&place.path)
+            .strip_prefix(root)
+            .map_or_else(
+                |_| place.path.clone(),
+                |path| path.to_string_lossy().into_owned(),
+            );
+        match files.iter_mut().find(|(path, _)| *path == shown) {
+            Some((_, hits)) => hits.push(hit),
+            None => files.push((shown, vec![hit])),
+        }
+        matches += 1;
+    }
+    let count = files.len() as u64;
+    let files: Vec<Value> = files
+        .into_iter()
+        .map(|(path, hits)| serde_json::json!({ "path": path, "hits": hits }))
+        .collect();
+    serde_json::json!({
+        "done": true,
+        "searched_files": count,
+        "matched_files": count,
+        "matches": matches,
+        "files": files,
+    })
+}
+
 fn plural(count: u64, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
@@ -657,6 +722,40 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_servers_places_are_listed_as_a_search_would_be() {
+        let place = |path: &str, line, column, end_column| crate::lsp::Location {
+            path: path.to_owned(),
+            span: crate::lsp::Span {
+                line,
+                column,
+                end_line: line,
+                end_column,
+            },
+            text: Some("run()".to_owned()),
+        };
+        let places = [
+            place("/r/src/a.rs", 1, 4, 7),
+            place("/r/src/a.rs", 0, 0, 3),
+            place("/lib/b.rs", 0, 2, 5),
+        ];
+        let answer = places_answer(&places, std::path::Path::new("/r"), |path| {
+            (path == "/r/src/a.rs").then(|| "run\n    run()\n".to_owned())
+        });
+        let mut results = Results::default();
+        assert_eq!(results.take(&answer), 2);
+        assert_eq!(results.files[0].path, "src/a.rs");
+        assert_eq!(results.files[1].path, "/lib/b.rs");
+        let hit = &results.files[0].hits[0];
+        assert_eq!(
+            (hit.text.as_str(), hit.text_column, hit.length),
+            ("    run()", 4, 3)
+        );
+        // A file that cannot be read shows what the server said.
+        assert_eq!(results.files[1].hits[0].text, "run()");
+        assert_eq!(results.summary(), "3 results in 2 files");
+    }
 
     fn answer() -> Value {
         json!({
