@@ -1057,6 +1057,12 @@ impl Window {
         Rc::clone(&self.inner.flows)
     }
 
+    /// The folder the window is on or has opened already, without opening
+    /// one: what a check made by itself looks through.
+    pub(crate) fn workspace_opened(&self) -> Option<(u64, PathBuf)> {
+        self.inner.folder.borrow().clone()
+    }
+
     /// Says `text` in the status line, until something else is said.
     pub(crate) fn say(&self, text: &str) {
         self.inner.said.set_text(text);

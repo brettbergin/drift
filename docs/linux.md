@@ -268,3 +268,52 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (call hierarchy), the fallback to the folder's index of names when no
   server answers, Ctrl+click to a definition, the jump list (Back), and
   references in a search panel (L5) in place of a list.
+- L7: Flow, mostly done (`drift-gtk/src/flow/`, the models in
+  `drift-shell::flow`, `flow_graph`, `arch`, `history`, ported from the
+  Mac's `Flow`, `FlowList`, `FlowGraph`, `ArchRules` and
+  `FunctionHistory`). Flow > in the main menu, or the palette:
+  - **Find Flows** looks through the window's folder and lists the
+    paths down the side, as a page of its own beside Files and Search.
+    Each open path has its steps under it, source to sink, each with
+    how it was worked out and its line. The arrows move, Right and
+    Left open and close, Space toggles, Return on a step goes to it,
+    Escape gives the editor the keyboard; a right-click offers the
+    rest (open or close all, go to source or sink, review, when it
+    came in, copy, write out). **Next Step** and **Previous Step** (F9,
+    Shift+F9) walk the path. Every line of the open path is tinted
+    across in each file it passes through, with a dot in the margin,
+    the step the list is on more strongly; the marks are the engine's
+    (`marks.set`, owner `drift.flow`), so they stay on their text as
+    lines are typed above them, and go when the side shows something
+    else. A save looks again a second later.
+  - **What Reaches Here** and **Where Does This Go** ask about the
+    function the caret is in; the panel says what was asked.
+  - **Show Flow Graph**: a box for each function, sources along the
+    top; a line is a call, dashed hands back, dotted is written
+    inside. The path the list is on is picked out, the step it is at in
+    the caret's color; a click on a box goes to the function, on a line
+    to the hop; the arrows walk.
+  - **When Did This Path Come In?** (`flow.origin`) says the commit,
+    who and when, in the status line and over the list. **Show
+    Function History** (`git.history`) opens the function the caret is
+    in a version at a time, along a slider (Left and Right), the lines
+    each version wrote marked; Return goes to the function.
+  - **Architecture rules**: a folder whose `.drift/flow.toml` requires
+    anything is checked when a file of it opens, half a second after
+    typing stops (four seconds at most while it goes on), and on save.
+    What breaks a rule is underlined at its sink (the engine marks it
+    as a warning, so it is a problem like a server's), a new break and
+    the last one going are said in the status line, and the rules'
+    standing is under the flow list. **Check Architecture Rules** lists
+    what breaks one; choosing one goes to its sink. **Mark as a
+    Check...**, **Mark as a Source** and **Mark as a Sink** write the
+    folder's rules through `flow.mark`; **Mark Path Reviewed, Fine...**,
+    **Needs Fixing...** and **Clear Path Review** go through
+    `flow.review`. **Write Out as a Report** and **as SARIF** open a
+    new tab.
+  - Still owed in L7: Flows Touched by My Change and Changed Since a
+    Branch, Mark This Definition, Remove a Mark, What Flow Looks For
+    (the catalog), the Architecture Rules page in Settings, a look again
+    when files change on disk (only a save does now), syntax colors in
+    a function's history, and showing an origin's commit (waits on L6's
+    commit view).

@@ -190,7 +190,9 @@ pub struct Spot {
 pub fn function_around(at: Spot, outline: &[Symbol]) -> Option<&Symbol> {
     outline
         .iter()
-        .filter(|s| s.kind != "heading" && s.start.line < s.end.line && s.start <= at && at <= s.end)
+        .filter(|s| {
+            s.kind != "heading" && s.start.line < s.end.line && s.start <= at && at <= s.end
+        })
         .max_by_key(|s| s.depth)
 }
 

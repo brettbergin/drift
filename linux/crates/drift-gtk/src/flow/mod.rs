@@ -1033,7 +1033,14 @@ fn book_check(window: &Window, wait: Duration) {
 /// Checks what the folder requires of its paths, if it requires anything;
 /// and, if `listing`, lists what breaks a rule once the check is done.
 fn check(window: &Window, listing: bool) {
-    let Some((workspace, root)) = window.workspace() else {
+    // A check made by itself does not open a folder: the window's file
+    // finder opens it when it is first asked, and lists it then.
+    let folder = if listing {
+        window.workspace()
+    } else {
+        window.workspace_opened()
+    };
+    let Some((workspace, root)) = folder else {
         if listing {
             window.say("Architecture rules are a folder's: open one, or a file in one");
         }
