@@ -707,7 +707,7 @@ Flow Configuration: Everything that sets what flow looks for in a folder, for a 
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{path, exists, version, problem, disable, tests, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`""` for none), and what is wrong with it; the names it switches off; whether tests are read; the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, from, on, overridden}`, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, problem}` of the reviews; and every problem with the rules.
+- Gives: `{path, exists, version, problem, disable, tests, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`""` for none), and what is wrong with it; the names it switches off; whether tests are read; the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, from, on, overridden}`, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -726,6 +726,22 @@ Change Flow Configuration: Changes a folder's `.drift/flow.toml` an entry at a t
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
 | `edits` | array of object | yes | The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?}`), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from, to, through?, message?}`) and `was`; `unrequire` with a `name`. |
 | `version` | string |  | The file's version as `flow.config` said it. If the file has been changed since, nothing is changed (`changed`). |
+
+### `flow.config_try`
+
+Try a Flow Rule: Finds the places one rule, not yet written, would find in a folder's files of one language, with the packs' rules as they are: what a console shows while a rule is typed. Nothing is written.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{places, truncated, problem}`: each place as `{file, line, column, end_line, end_column, text}`, at most 200; whether there were more (or more than 5000 files); and why the rule finds nothing, if it cannot (no query and no symbols, a query that is wrong, a language with no catalog).
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `as` | string | yes | `source`, `sink`, or `mark`. One of `source`, `sink`, `mark`. |
+| `language` | string | yes | The pack whose files are read: `python`. |
+| `query` | string |  | A query over the language's trees that captures each place as `@source`, `@sink`, or `@mark`. |
+| `symbols` | array of string |  | Names whose calls are its places: `*.execute`. |
 
 ### `flow.export`
 

@@ -1389,7 +1389,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The open folder, by the number `workspace.open` gave it.",
         )],
-        result: "`{path, exists, version, problem, disable, tests, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`\"\"` for none), and what is wrong with it; the names it switches off; whether tests are read; the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, from, on, overridden}`, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, problem}` of the reviews; and every problem with the rules.",
+        result: "`{path, exists, version, problem, disable, tests, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`\"\"` for none), and what is wrong with it; the names it switches off; whether tests are read; the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, from, on, overridden}`, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.",
     },
     Described {
         name: "flow.config_edit",
@@ -1415,6 +1415,28 @@ const ALL: &[Described] = &[
             ),
         ],
         result: "`{path, changed, version}`: the rules file, whether it was written, and its version now.",
+    },
+    Described {
+        name: "flow.config_try",
+        about: "Finds the places one rule, not yet written, would find in a folder's files of one language, with the packs' rules as they are: what a console shows while a rule is typed. Nothing is written.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req("as", STRING, "`source`, `sink`, or `mark`.").one_of(&["source", "sink", "mark"]),
+            req("language", STRING, "The pack whose files are read: `python`."),
+            opt(
+                "query",
+                STRING,
+                "A query over the language's trees that captures each place as `@source`, `@sink`, or `@mark`.",
+            ),
+            opt("symbols", ARRAY, "Names whose calls are its places: `*.execute`.").items(STRING),
+        ],
+        result: "`{places, truncated, problem}`: each place as `{file, line, column, end_line, end_column, text}`, at most 200; whether there were more (or more than 5000 files); and why the rule finds nothing, if it cannot (no query and no symbols, a query that is wrong, a language with no catalog).",
     },
     Described {
         name: "flow.export",

@@ -191,7 +191,7 @@ fn the_config_says_every_rule_and_where_it_comes_from() {
     assert_eq!(config["requirements"][0]["unknown"], json!([]));
     assert_eq!(
         config["reviews"],
-        json!({"fine": 0, "fix": 0, "problem": null})
+        json!({"fine": 0, "fix": 0, "paths": [], "problem": null})
     );
     let version = config["version"].as_str().expect("a version").to_string();
     assert_eq!(version.len(), 16);
@@ -353,5 +353,89 @@ fn the_folders_look_table_says_how_far_a_look_goes() {
     assert_eq!(
         paths(&looked(&mut engine, workspace, json!({"depth": 1}))),
         1
+    );
+}
+
+#[test]
+fn a_rule_can_be_tried_before_it_is_written() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let tried = run(
+        &mut engine,
+        "flow.config_try",
+        json!({"workspace": workspace, "as": "sink", "language": "python", "symbols": ["*.run_query"]}),
+    );
+    assert_eq!(tried["problem"], Value::Null);
+    assert_eq!(tried["truncated"], json!(false));
+    let places = tried["places"].as_array().expect("places");
+    assert_eq!(places.len(), 1, "{tried}");
+    assert_eq!(places[0]["file"], json!("app.py"));
+    assert_eq!(places[0]["line"], json!(7));
+    assert_eq!(places[0]["text"], json!("return db.run_query(q)"));
+    // By a query too.
+    let queried = run(
+        &mut engine,
+        "flow.config_try",
+        json!({"workspace": workspace, "as": "source", "language": "python",
+               "query": "(attribute attribute: (identifier) @a (#eq? @a \"args\")) @source"}),
+    );
+    assert_eq!(
+        queried["places"].as_array().map(Vec::len),
+        Some(1),
+        "{queried}"
+    );
+    // Nothing is written.
+    assert_eq!(tree.read(".drift/flow.toml"), "");
+}
+
+#[test]
+fn a_rule_that_cannot_be_tried_says_why() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let nothing = run(
+        &mut engine,
+        "flow.config_try",
+        json!({"workspace": workspace, "as": "sink", "language": "python"}),
+    );
+    assert!(
+        nothing["problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("would find nothing")),
+        "{nothing}"
+    );
+    let wrong = run(
+        &mut engine,
+        "flow.config_try",
+        json!({"workspace": workspace, "as": "sink", "language": "python", "query": "(no_such_node) @sink"}),
+    );
+    assert!(wrong["problem"].is_string(), "{wrong}");
+    assert_eq!(wrong["places"], json!([]));
+    let unknown = run(
+        &mut engine,
+        "flow.config_try",
+        json!({"workspace": workspace, "as": "sink", "language": "cobol", "symbols": ["x"]}),
+    );
+    assert!(
+        unknown["problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("cobol")),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn the_config_lists_what_was_said_of_paths() {
+    let tree = app();
+    tree.write(
+        ".drift/flow-reviews.toml",
+        "[[path]]\nfingerprint = \"3f0c2a9b81d4e677\"\ntitle = \"A to B\"\nverdict = \"fine\"\nnote = \"checked\"\n",
+    );
+    let (mut engine, workspace) = tree.open();
+    let config = run(&mut engine, "flow.config", json!({"workspace": workspace}));
+    assert_eq!(
+        config["reviews"],
+        json!({"fine": 1, "fix": 0, "problem": null, "paths": [
+            {"fingerprint": "3f0c2a9b81d4e677", "title": "A to B", "verdict": "fine", "note": "checked"}
+        ]})
     );
 }
