@@ -2,7 +2,8 @@
 
 Flow finds the ways, by calls, from where a stranger's data comes into
 a program (a source) to where it must not reach unchecked (a sink). It
-is reachability, not proof: it follows calls, never values. A path
+is reachability, not proof: between functions it follows calls, not
+values, and in one function it follows names only roughly. A path
 says "this function reads a request, and by these calls what it has
 can be handed to that query". It does not say the data arrives, or
 arrives unchecked, and a check on the way does not remove the path.
@@ -95,6 +96,17 @@ file. Data moves from one place to another in three ways:
 
 A path is a source, some of those hops, and a sink in the place they
 end at. Each hop says how it was worked out and how far to trust it.
+
+In one function, without a hop, the sink must be handed something of
+the source: the source is written inside it (`eval "$@"`), or it
+names what the source's data was put in. That is read from the text,
+roughly, the same way in every language: `q = source` (also `:=`,
+`for q in source`, `with source as q`), then each later statement
+that puts a name holding it in another, or adds it to a list
+(`parts.append(q)`). A file read and a second file opened by a fixed
+name in the same function is no path. Where a source is put in
+nothing that can be told (`read -r line`, an extractor in a
+handler's parameters), the names written in it are taken to hold it.
 
 - **A call to an imported name goes where the import says.** If the
   calling file imports the name (`from store import run`, `import
@@ -613,10 +625,10 @@ A path, as `flow.poll` gives it:
              "file": "app.py", "function": "search",
              "function_at": {"line": 5, "column": 4, "end_line": 5, "end_column": 10},
              "at": {"line": 6, "column": 8, "end_line": 6, "end_column": 20},
-             "text": "q = request.args.get('q')"},
+             "text": "q = request.args.get('q')", "indent": 4},
   "hops": [{"kind": "calls", "file": "app.py",
             "at": {"line": 7, "column": 11, "end_line": 7, "end_column": 23},
-            "text": "return db.run_query(q)",
+            "text": "return db.run_query(q)", "indent": 4,
             "from": "search", "to": "run_query", "to_file": "store/db.py",
             "to_at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13},
             "resolved": {"how": "name", "candidates": 1, "same_file": false},
@@ -625,7 +637,7 @@ A path, as `flow.poll` gives it:
            "function": "run_query",
            "function_at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13},
            "at": {"line": 1, "column": 4, "end_line": 1, "end_column": 18},
-           "text": "cursor.execute(q)"},
+           "text": "cursor.execute(q)", "indent": 4},
   "confidence": 0.6,
   "fingerprint": "3f0c2a9b81d4e677",
   "review": {"verdict": "fine", "note": "q is checked first"}
@@ -637,7 +649,9 @@ that was compared has `"changed": {"touched": true, "new": false}`
 too, and the look's `since` is `{"name": "main", "commit": "..."}`.
 
 Lines count from 0 and columns are UTF-16 units, as everywhere in the
-engine. `function` is the function's name, `""` for one with no name,
+engine. `text` is the line without the space around it, cut short if
+it is long; `indent` is how much space was taken from its start, so
+`at`'s columns less `indent` are where the step is in `text`. `function` is the function's name, `""` for one with no name,
 and `null` for the top of a file; `function_at` is where its name is,
 or all of it if it has none, and `null` for the top of a file. That,
 not the name, is what tells one function from another. A hop's `kind` is `calls`,

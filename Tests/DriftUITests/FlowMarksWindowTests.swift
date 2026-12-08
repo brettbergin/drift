@@ -203,6 +203,141 @@ struct FlowMarksWindowTests {
         #expect(plain.r < 0.02 && plain.g < 0.02 && plain.b < 0.02, "a line that is no step is not tinted: \(plain)")
     }
 
+    /// The window, with the path that is all on one line open instead:
+    /// `    return eval(request.args['x'])`, line 11 of app.py.
+    private func oneLineWindow() throws -> EditorWindowController {
+        let controller = try window()
+        let list = controller.flowPanel.list
+        list.closeAll()
+        list.select(0)
+        list.toggleSelected()
+        #expect(list.flows.open == 0)
+        #expect(list.flows.paths[0].isOnOneLine)
+        controller.openFile("app.py")
+        return controller
+    }
+
+    @Test("On a path all on one line, the step the list is on is its own text, boxed, and moves along the line from source to sink")
+    func oneLineSpans() throws {
+        let controller = try oneLineWindow()
+        let list = controller.flowPanel.list
+        let steps = list.flows.paths[0].steps
+        try #require(steps.count == 2)
+        let (source, sink) = (steps[0].at, steps[1].at)
+        #expect(source.line == 11 && sink.line == 11)
+        let line = "    return eval(request.args['x'])" as NSString
+        func text(_ at: Flow.Place) -> String {
+            line.substring(with: NSRange(location: Int(at.column), length: Int(at.endColumn - at.column)))
+        }
+        #expect(text(source).hasPrefix("request"), "\(text(source))")
+        #expect(text(sink).hasPrefix("eval"), "\(text(sink))")
+        // The path's own row: both boxed, neither filled.
+        #expect(controller.editor.flowSpans.map(\.selected) == [false, false])
+        list.select(1)
+        let onSource = controller.editor.flowSpans
+        #expect(onSource.last == FlowMarks.Span(
+            line: 11, column: source.column, endColumn: source.endColumn, kind: .source, selected: true
+        ), "\(onSource)")
+        #expect(onSource.filter(\.selected).count == 1)
+        list.select(2)
+        let onSink = controller.editor.flowSpans
+        #expect(onSink.last == FlowMarks.Span(
+            line: 11, column: sink.column, endColumn: sink.endColumn, kind: .sink, selected: true
+        ), "\(onSink)")
+        #expect(onSink.filter(\.selected).count == 1)
+        // The margin's line is the same either way: it is the box that
+        // moves.
+        #expect(controller.editor.flowMarks == [11: .source])
+        #expect(controller.editor.flowSelectedLine == 11)
+        // The list says the path is on one line, and shows each step's
+        // own text in its line, bold.
+        #expect(list.flows.paths[0].summary.contains("on one line"))
+        for step in steps {
+            let code = list.code(of: step)
+            let span = try #require(step.shownSpan)
+            let font = code.attribute(.font, at: span.lowerBound, effectiveRange: nil) as? NSFont
+            #expect(font?.fontDescriptor.symbolicTraits.contains(.bold) == true, "\(step.title)")
+            let before = code.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+            #expect(before?.fontDescriptor.symbolicTraits.contains(.bold) == false)
+            #expect((code.string as NSString).substring(with: NSRange(span)) == text(step.at).prefix(span.count).description)
+        }
+    }
+
+    @Test("A step's text follows its line through an edit above it, and is left out once an edit leaves its line too short")
+    func spansFollowEdits() throws {
+        let controller = try oneLineWindow()
+        controller.flowPanel.list.select(2)
+        let sink = try #require(controller.editor.flowSpans.last)
+        controller.goTo(TextPosition(line: 0, column: 0))
+        controller.editor.insertText("# one\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(controller.editor.flowSpans.last?.line == 12)
+        #expect(controller.editor.flowSpans.last?.column == sink.column)
+        // The line cut short: the editor draws no box past its end.
+        let cut = FlowMarks.Span(line: 12, column: sink.column, endColumn: sink.endColumn, kind: .sink, selected: true)
+        #expect(cut.columns(on: sink.column + 1) == nil)
+    }
+
+    @Test("The box of the step the list is on is drawn over its own text, and moves to the sink's when the list does")
+    func drawnSpans() throws {
+        let controller = try oneLineWindow()
+        var theme = EditorTheme.standard
+        theme.background = .black
+        theme.text = .clear
+        theme.currentLine = .clear
+        theme.syntax = Array(repeating: NSColor.clear, count: SyntaxRole.allCases.count)
+        theme.bracketMark = .clear
+        theme.changeMarks = [.clear, .clear, .clear]
+        theme.selection = .clear
+        // A sink pure red, a source pure blue.
+        theme.problemMarks = [
+            NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1), NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1),
+            NSColor.clear, NSColor.clear,
+        ]
+        theme.caret = .clear
+        controller.theme = theme
+        controller.goTo(TextPosition(line: 0, column: 0))
+        let list = controller.flowPanel.list
+        let steps = list.flows.paths[0].steps
+        let (source, sink) = (steps[0].at, steps[1].at)
+
+        /// The color at the middle of column `column` of line 11.
+        func at(_ column: UInt64) throws -> (r: CGFloat, g: CGFloat, b: CGFloat) {
+            let view = controller.editor
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / bitmap.size.width
+            let x = view.textOrigin.x + (CGFloat(column) + 0.5) * view.characterWidth
+            let y = view.textOrigin.y + 11.5 * view.lineHeight
+            let color = try #require(bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
+            return (color.redComponent, color.greenComponent, color.blueComponent)
+        }
+        // Where only the sink is (`eval`), and where the source is.
+        let onlySink = sink.column + 1
+        try #require(onlySink < source.column)
+        let middle = (source.column + source.endColumn) / 2
+        let lineEnd: UInt64 = 60
+
+        list.select(1)
+        let sourceBoxed = try at(middle), sinkPlain = try at(onlySink), past = try at(lineEnd)
+        #expect(sourceBoxed.b > past.b + 0.2, "the source's text is filled blue: \(sourceBoxed) against \(past)")
+        #expect(sinkPlain.r < 0.05, "the sink's text is not filled: \(sinkPlain)")
+
+        list.select(2)
+        let sinkBoxed = try at(onlySink), sourceNow = try at(middle)
+        #expect(sinkBoxed.r > 0.2, "the sink's text is filled red: \(sinkBoxed)")
+        #expect(sourceNow.b < sourceBoxed.b - 0.2, "the source's text is no longer filled: \(sourceNow) against \(sourceBoxed)")
+
+        // A picture of it in the look a person sees, when asked for
+        // (DRIFT_FLOW_PICTURE=path.png).
+        let snapshot = controller.editor
+        if let picture = ProcessInfo.processInfo.environment["DRIFT_FLOW_PICTURE"],
+           let bitmap = snapshot.bitmapImageRepForCachingDisplay(in: snapshot.bounds) {
+            controller.theme = .standard
+            snapshot.cacheDisplay(in: snapshot.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: picture))
+        }
+    }
+
     @Test("Flow's marks are not taken for a feature's: no feature's dot or note is made of them")
     func notAFeatures() {
         let listed: JSONValue = .object([

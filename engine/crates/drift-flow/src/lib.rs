@@ -20,9 +20,11 @@
 //!   sanitizer), or that there is none. A path that does not is
 //!   [`Broken`].
 //!
-//! This is reachability, not proof. Nothing here follows a value: a
-//! path says that calls lead from a function that reads a stranger's
-//! data to one that does something dangerous with what it is handed,
+//! This is reachability, not proof. Between functions nothing here
+//! follows a value; in one function a source's data is followed by
+//! name, roughly, so that a sink there is reached only if it is
+//! handed something of it. A path says that calls lead from a function
+//! that reads a stranger's data to one that does something dangerous with what it is handed,
 //! and how each step of it was worked out.
 
 mod ask;
@@ -32,6 +34,7 @@ mod check;
 mod export;
 mod facts;
 mod graph;
+mod link;
 mod readers;
 mod review;
 
@@ -40,7 +43,7 @@ pub use catalog::{Catalog, Defined, Project, Requirement, Rule, names, names_rul
 pub use catalogs::Catalogs;
 pub use check::{Broken, Checked, check};
 pub use export::{markdown, sarif};
-pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, shown};
+pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, indent, shown};
 pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
 };

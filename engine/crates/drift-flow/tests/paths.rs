@@ -604,8 +604,8 @@ const TWO_BY_TWO: &str = "\
 def search():
     a = request.args.get('a')
     b = request.form.get('b')
-    cursor.execute(a)
-    eval(b)
+    cursor.execute(a + b)
+    eval(b + a)
 ";
 
 #[test]

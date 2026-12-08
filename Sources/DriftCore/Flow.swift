@@ -35,8 +35,13 @@ public enum Flow {
         /// Where that function is, if it is in one.
         public var functionAt: Place?
         public var at: Place
-        /// Its line, to show.
+        /// Its line, to show: without the space around it, and cut
+        /// short if it is long.
         public var text: String
+        /// How much space was taken from the start of its line to
+        /// show it, in UTF-16 units. Nil from an engine that did not
+        /// say.
+        public var indent: UInt64?
     }
 
     /// What a hop is.
@@ -70,6 +75,10 @@ public enum Flow {
         public var at: Place
         /// Its line, to show.
         public var text: String
+        /// How much space was taken from the start of its line to
+        /// show it, in UTF-16 units. Nil from an engine that did not
+        /// say.
+        public var indent: UInt64?
         /// The functions it goes from and to: empty for one with no
         /// name, nil for the top of a file.
         public var from: String?
@@ -243,9 +252,25 @@ public enum Flow {
         public var file: String
         public var at: Place
         public var text: String
+        /// How much space was taken from the start of its line to
+        /// show it as `text`, in UTF-16 units. Nil if that is not
+        /// known.
+        public var indent: UInt64?
 
         /// Where it is, as a person writes it: `app.py:7`.
         public var place: String { "\(file):\(at.line + 1)" }
+
+        /// The part of `text` it is, in UTF-16 units of `text`: to the
+        /// end of `text` if it goes on past its line, and only as much
+        /// as is shown of a line cut short. Nil if that is not known,
+        /// or none of it is shown.
+        public var shownSpan: Range<Int>? {
+            guard let indent, at.column >= indent else { return nil }
+            let length = text.utf16.count
+            let start = Int(clamping: at.column - indent)
+            let end = at.endLine > at.line ? length : min(length, Int(clamping: at.endColumn) - Int(clamping: indent))
+            return start < end ? start..<end : nil
+        }
     }
 
     /// A function as a sentence names it: its name, or what it is if
@@ -306,17 +331,26 @@ extension Flow.Path {
 
     /// How long it is and how far to trust it, in a few words.
     public var summary: String {
-        let long = switch hops.count {
+        let hopped = switch hops.count {
         case 0: "in one function"
         case 1: "1 hop"
         default: "\(hops.count) hops"
         }
+        // A path all on one line is said to be: stepping through it
+        // moves along the line, not from line to line.
+        let long = isOnOneLine ? "\(hopped), on one line" : hopped
         // To two places, as the engine's own report says it.
         let hundredths = Int((confidence * 100).rounded())
         // A path that is listed is trusted some, however little.
         if hundredths == 0 { return "\(long), trust under 0.01" }
         let cents = hundredths % 100
         return "\(long), trust \(hundredths / 100).\(cents < 10 ? "0" : "")\(cents)"
+    }
+
+    /// Whether every step of it is on one line of one file.
+    public var isOnOneLine: Bool {
+        let steps = steps
+        return steps.allSatisfy { $0.file == source.file && $0.at.line == source.at.line && $0.at.endLine == source.at.line }
     }
 
     /// What was said of it, in a few words: "fine: checked first". Nil
@@ -355,13 +389,17 @@ extension Flow.Path {
     public var steps: [Flow.Step] {
         let first = Flow.Step(
             kind: .source, title: "Source: \(source.rule)", detail: Flow.placed(source), file: source.file, at: source.at,
-            text: source.text
+            text: source.text, indent: source.indent
         )
         let between = hops.map { hop in
-            Flow.Step(kind: .hop, title: hop.title, detail: hop.workedOut, file: hop.file, at: hop.at, text: hop.text)
+            Flow.Step(
+                kind: .hop, title: hop.title, detail: hop.workedOut, file: hop.file, at: hop.at, text: hop.text,
+                indent: hop.indent
+            )
         }
         let last = Flow.Step(
-            kind: .sink, title: "Sink: \(sink.rule)", detail: Flow.placed(sink), file: sink.file, at: sink.at, text: sink.text
+            kind: .sink, title: "Sink: \(sink.rule)", detail: Flow.placed(sink), file: sink.file, at: sink.at,
+            text: sink.text, indent: sink.indent
         )
         return [first] + between + [last]
     }

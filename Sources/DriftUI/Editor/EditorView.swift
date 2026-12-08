@@ -1370,6 +1370,12 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                     }
                 }
 
+                for (span, columns) in flowSpans(on: number, length: line.length) {
+                    let start = offset(of: columns.lowerBound, on: shapedLine)
+                    let end = offset(of: columns.upperBound, on: shapedLine)
+                    drawFlowSpan(span, in: CGRect(x: lineX + start, y: lineTop, width: end - start, height: lineHeight), context)
+                }
+
                 context.textPosition = CGPoint(x: lineX, y: baseline)
                 CTLineDraw(shapedLine, context)
 
@@ -1508,6 +1514,15 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
                         let end = layout.x(of: to, row: row)
                         draw(mark, in: CGRect(x: origin.x + start, y: rowTop, width: end - start, height: lineHeight), context)
                     }
+                    for (span, spanned) in flowSpans(on: number, length: line.length) {
+                        // The part of the step's text on this row.
+                        let from = max(Int(clamping: spanned.lowerBound), columns.lowerBound)
+                        let to = min(Int(clamping: spanned.upperBound), columns.upperBound)
+                        guard from < to else { continue }
+                        let start = layout.x(of: from, row: row)
+                        let end = layout.x(of: to, row: row)
+                        drawFlowSpan(span, in: CGRect(x: origin.x + start, y: rowTop, width: end - start, height: lineHeight), context)
+                    }
 
                     context.textPosition = CGPoint(x: rowX, y: baseline)
                     CTLineDraw(shapedRow, context)
@@ -1589,6 +1604,46 @@ public final class EditorView: NSView, @preconcurrency NSTextInputClient, NSMenu
     /// on: drawn more strongly than the rest. Nil if none in this file.
     public var flowSelectedLine: UInt64? {
         didSet { if flowSelectedLine != oldValue { needsDisplay = true } }
+    }
+
+    /// The text of each step of the flow path that is open that is in
+    /// this file: boxed in the color of what it is, the step the flow
+    /// list is on filled, so that walking a path that stays on one line
+    /// is seen to move along it. Drawn in this order.
+    public var flowSpans: [FlowMarks.Span] = [] {
+        didSet { if flowSpans != oldValue { needsDisplay = true } }
+    }
+
+    /// How strongly a step's text is boxed: the fill and the edge of the
+    /// step the flow list is on, and the edge of any other.
+    static let flowSpanStrength: (fill: CGFloat, edge: CGFloat, other: CGFloat) = (0.5, 1, 0.6)
+
+    /// The spans of `flowSpans` on line `line`, `length` UTF-16 units
+    /// long, and the columns of each: what no longer fits the line is
+    /// left out.
+    private func flowSpans(on line: UInt64, length: UInt64) -> [(span: FlowMarks.Span, columns: Range<UInt64>)] {
+        guard !flowSpans.isEmpty, flowMarks[line] != nil else { return [] }
+        return flowSpans.compactMap { span in
+            guard span.line == line, let columns = span.columns(on: length) else { return nil }
+            return (span, columns)
+        }
+    }
+
+    /// Boxes the text of a step, `rect` across it: filled if it is the
+    /// step the flow list is on, edged if it is another.
+    private func drawFlowSpan(_ span: FlowMarks.Span, in rect: CGRect, _ context: CGContext) {
+        let color = FlowListView.color(for: span.kind, in: theme)
+        let box = rect.insetBy(dx: -1, dy: 0.5)
+        let path = CGPath(roundedRect: box, cornerWidth: 3, cornerHeight: 3, transform: nil)
+        if span.selected {
+            context.setFillColor(color.withAlphaComponent(Self.flowSpanStrength.fill).cgColor)
+            context.addPath(path)
+            context.fillPath()
+        }
+        context.setStrokeColor(color.withAlphaComponent(span.selected ? Self.flowSpanStrength.edge : Self.flowSpanStrength.other).cgColor)
+        context.setLineWidth(span.selected ? 1.5 : 1)
+        context.addPath(CGPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 3, cornerHeight: 3, transform: nil))
+        context.strokePath()
     }
 
     /// The lines features have marked (`marks.set`), and what each
