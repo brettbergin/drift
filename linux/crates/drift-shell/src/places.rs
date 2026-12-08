@@ -62,6 +62,20 @@ pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     set("HOME").map(|home| Path::new(&home).join(".config/drift"))
 }
 
+/// The folder a file's project is: the nearest folder above it that is
+/// a git repository's (has `.git`), or else the folder the file is in.
+/// What the file finder looks through for a window on no folder.
+#[must_use]
+pub fn project_folder(file: &Path) -> Option<PathBuf> {
+    let folder = file.parent()?;
+    folder
+        .ancestors()
+        .find(|above| above.join(".git").exists())
+        .unwrap_or(folder)
+        .to_path_buf()
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +121,22 @@ mod tests {
             config_dir(env),
             Some(PathBuf::from("/home/a/.config/drift"))
         );
+    }
+
+    #[test]
+    fn a_file_s_project_is_its_repository_or_its_folder() {
+        let root = std::env::temp_dir().join(format!("drift-project-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("repo/.git")).expect("folders");
+        std::fs::create_dir_all(root.join("repo/src/deep")).expect("folders");
+        std::fs::create_dir_all(root.join("loose")).expect("folders");
+        assert_eq!(
+            project_folder(&root.join("repo/src/deep/a.rs")),
+            Some(root.join("repo"))
+        );
+        assert_eq!(
+            project_folder(&root.join("loose/a.txt")),
+            Some(root.join("loose"))
+        );
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 }

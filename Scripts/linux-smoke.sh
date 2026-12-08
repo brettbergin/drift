@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Linux app's smoke run (make linux-smoke, docs/linux.md): start the
 # built app on a file under a virtual display, type into it, save, and
-# check what reached the disk; then write a picture of the window.
+# check what reached the disk; then write a picture of the window; then
+# run a command from the palette and open a file from the finder.
 #
 #   Scripts/linux-smoke.sh BINARY OUT_DIR
 #
@@ -50,6 +51,19 @@ if [[ "$(cat "$file")" != "$expected" ]]; then
     cat -A "$file" >&2
     exit 1
 fi
+
+# Split Right: the new pane is another view of the same document, its
+# caret where the first one's was; what is typed there is saved the same.
+xdotool key --delay 60 ctrl+d
+sleep 0.3
+xdotool type --delay 30 '!'
+xdotool key --delay 40 ctrl+s
+sleep 0.5
+if [[ "$(cat "$file")" != "$expected!" ]]; then
+    echo "linux-smoke: what was typed in the split pane was not saved:" >&2
+    cat -A "$file" >&2
+    exit 1
+fi
 xdotool key --delay 40 ctrl+z ctrl+z
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke.png" 2>/dev/null || true
@@ -65,4 +79,62 @@ if [[ "$pixel" != *"#FFFFFF"* ]]; then
     echo "linux-smoke: config.toml was not taken in live: $pixel" >&2
     exit 1
 fi
-echo "linux-smoke: typed, saved and read back, and settings taken in live; picture in $out/linux-smoke.png"
+
+# The command palette runs a command by its name.
+xdotool key --delay 40 ctrl+Home ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'toggle comment'
+xdotool key --delay 40 Return
+sleep 0.3
+xdotool key --delay 40 ctrl+s
+sleep 0.5
+if [[ "$(head -n 1 "$file")" != "// fn main() {" ]]; then
+    echo "linux-smoke: the palette did not run Toggle Comment:" >&2
+    head -n 1 "$file" | cat -A >&2
+    exit 1
+fi
+
+# The file finder opens a file of the folder by some of its name.
+printf 'other\n' >"$work/other.txt"
+xdotool key --delay 40 ctrl+p
+sleep 0.5
+xdotool type --delay 30 'othtx'
+sleep 0.5
+xdotool key --delay 40 Return
+for _ in $(seq 25); do
+    xdotool search --name "other.txt" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "other.txt" >/dev/null || {
+    echo "linux-smoke: the file finder did not open other.txt" >&2
+    exit 1
+}
+echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"
+
+# The folder tree: a folder named on the command line opens with its tree,
+# and a click on a file's row opens the file in the window.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+folder="$work/tree"
+mkdir -p "$folder/src"
+printf 'tree\n' >"$folder/only.txt"
+printf 'fn f() {}\n' >"$folder/src/lib.rs"
+dbus-launch --exit-with-session "$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name " - drift" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+window=$(xdotool search --name " - drift" | head -1)
+[[ -n "$window" ]] || { echo "linux-smoke: no window on the folder" >&2; exit 1; }
+sleep 0.8
+# Rows: src, then only.txt, from the top of the tree under the header bar.
+xdotool mousemove --window "$window" 90 80 click 1
+for _ in $(seq 25); do
+    xdotool search --name "only.txt" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "only.txt" >/dev/null || { echo "linux-smoke: a click in the tree opened nothing" >&2; exit 1; }
+sleep 0.3
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-tree.png" 2>/dev/null || true
+echo "linux-smoke: a folder's tree opened a file on a click; picture in $out/linux-smoke-tree.png"

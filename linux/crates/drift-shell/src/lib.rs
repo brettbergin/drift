@@ -3,10 +3,17 @@
 //! shell for another platform could share it.
 
 pub mod columns;
+pub mod commands;
 pub mod folds;
+pub mod fuzzy;
+pub mod icons;
+pub mod keys;
+pub mod panes;
 pub mod places;
 pub mod settings;
+pub mod tabs;
 pub mod theme;
 pub mod toml;
 pub mod toml_edit;
+pub mod tree;
 pub mod wrap;

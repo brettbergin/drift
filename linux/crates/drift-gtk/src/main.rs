@@ -1,7 +1,8 @@
 //! drift for Linux: the GTK 4 and libadwaita shell (docs/linux.md).
 //!
-//! `drift [FILE...]` opens each file in a window of its own, or an empty
-//! document without one. `DRIFT_SCREENSHOT=out.png` writes the first
+//! `drift [FILE...]` opens the files as tabs of one window, or an empty
+//! document without any; a folder named opens a window on that folder,
+//! with its tree. `DRIFT_SCREENSHOT=out.png` writes the first
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
 
@@ -9,9 +10,14 @@ mod config;
 mod editor;
 mod engine;
 mod findbar;
+mod git;
+mod keys;
 mod log;
+mod palette;
+mod picker;
 mod screenshot;
 mod settings_window;
+mod sidebar;
 mod window;
 
 use std::cell::RefCell;
@@ -37,6 +43,8 @@ fn source_root() -> PathBuf {
 struct App {
     app: adw::Application,
     engine: Shared,
+    /// The folder the file pictures are in (`icons/`).
+    icons: PathBuf,
     windows: RefCell<Vec<Window>>,
 }
 
@@ -83,14 +91,22 @@ impl App {
                 return;
             }
         };
-        // A blank window takes the file; otherwise it gets a window of its own.
-        let blank = self
-            .windows
-            .borrow()
-            .iter()
-            .find(|window| window.is_blank())
-            .cloned();
-        match blank {
+        // A tab on the file already is shown, and its window brought forward.
+        let windows = self.windows.borrow().clone();
+        for window in &windows {
+            if let Some(shown) = window.reveal(|shown| same_file(shown, path)) {
+                let opened = doc.get("id").and_then(Value::as_u64);
+                if opened.is_some_and(|opened| opened != shown) {
+                    let _ = self.engine.run("doc.close", json!({ "doc": opened }));
+                }
+                window.window.present();
+                return;
+            }
+        }
+        // A tab of the window in front, in place of a blank tab showing
+        // there; a window of its own if there is none.
+        let window = self.front().or_else(|| windows.last().cloned());
+        match window {
             Some(window) => {
                 window.show(&doc);
                 window.window.present();
@@ -99,6 +115,56 @@ impl App {
                 self.open_window(&doc);
             }
         }
+    }
+
+    /// The window in front, if it is one of drift's.
+    fn front(&self) -> Option<Window> {
+        let active = self.app.active_window()?;
+        self.windows
+            .borrow()
+            .iter()
+            .find(|window| window.window.upcast_ref::<gtk::Window>() == &active)
+            .cloned()
+    }
+
+    /// Puts a window on the folder at `path`: the one already on it if
+    /// there is one, else the window in front, else a new one.
+    fn open_folder(self: &Rc<Self>, path: &Path) {
+        let wanted = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let on_it = self
+            .windows
+            .borrow()
+            .iter()
+            .find(|window| window.folder().is_some_and(|folder| folder == wanted))
+            .cloned();
+        if let Some(window) = on_it {
+            window.window.present();
+            return;
+        }
+        let window = match self.front() {
+            Some(window) => window,
+            None => match self.engine.run("doc.new", json!({})) {
+                Ok(doc) => self.open_window(&doc),
+                Err(failure) => {
+                    log::problem("a new document could not be made", &failure.message);
+                    return;
+                }
+            },
+        };
+        window.open_folder(path, &self.icons);
+        window.window.present();
+    }
+
+    fn choose_folder(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Open Folder");
+        let app = Rc::clone(self);
+        let parent = self.app.active_window();
+        dialog.select_folder(parent.as_ref(), None::<&gio::Cancellable>, move |chosen| {
+            if let Some(path) = chosen.ok().and_then(|folder| folder.path()) {
+                app.open_folder(&path);
+            }
+        });
     }
 
     fn choose_and_open(self: &Rc<Self>) {
@@ -128,12 +194,14 @@ fn add_actions(app: &Rc<App>) {
         app.app.add_action(&action);
     };
     let this = Rc::clone(app);
-    action("new", Box::new(move || this.new_document()));
+    action("file.new", Box::new(move || this.new_document()));
     let this = Rc::clone(app);
-    action("open", Box::new(move || this.choose_and_open()));
+    action("file.open", Box::new(move || this.choose_and_open()));
+    let this = Rc::clone(app);
+    action("file.open-folder", Box::new(move || this.choose_folder()));
     let this = Rc::clone(app);
     action(
-        "quit",
+        "app.quit",
         Box::new(move || {
             for window in this.windows.borrow().clone() {
                 window.window.close();
@@ -142,12 +210,12 @@ fn add_actions(app: &Rc<App>) {
     );
     let this = Rc::clone(app);
     action(
-        "settings",
+        "app.settings",
         Box::new(move || settings_window::present(this.app.active_window().as_ref())),
     );
     let this = Rc::clone(app);
     action(
-        "about",
+        "app.about",
         Box::new(move || {
             let about = adw::AboutDialog::builder()
                 .application_name("drift")
@@ -159,24 +227,26 @@ fn add_actions(app: &Rc<App>) {
             about.present(this.app.active_window().as_ref());
         }),
     );
-    app.app.set_accels_for_action("app.new", &["<Control>n"]);
-    app.app.set_accels_for_action("app.open", &["<Control>o"]);
-    app.app.set_accels_for_action("app.quit", &["<Control>q"]);
-    app.app
-        .set_accels_for_action("app.settings", &["<Control>comma"]);
-    app.app.set_accels_for_action("win.save", &["<Control>s"]);
-    app.app
-        .set_accels_for_action("win.save-as", &["<Control><Shift>s"]);
-    app.app.set_accels_for_action("win.close", &["<Control>w"]);
-    app.app.set_accels_for_action("win.find", &["<Control>f"]);
-    app.app
-        .set_accels_for_action("win.soft-wrap", &["<Alt>z", "<Control><Shift><Alt>l"]);
-    app.app
-        .set_accels_for_action("win.find-replace", &["<Control>h", "<Control><Alt>f"]);
-    app.app
-        .set_accels_for_action("win.find-next", &["<Control>g", "F3"]);
-    app.app
-        .set_accels_for_action("win.find-previous", &["<Control><Shift>g", "<Shift>F3"]);
+    // A file to open by its path: the file finder's choice.
+    let open_path = gio::SimpleAction::new("open-path", Some(glib::VariantTy::STRING));
+    let this = Rc::clone(app);
+    open_path.connect_activate(move |_, path| {
+        if let Some(path) = path.and_then(glib::Variant::get::<String>) {
+            this.open_path(Path::new(&path));
+        }
+    });
+    app.app.add_action(&open_path);
+    // Every command's key, from keys.toml and the defaults.
+    keys::Keys::install(&app.app);
+}
+
+/// Whether two paths name one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
 }
 
 fn main() -> glib::ExitCode {
@@ -203,6 +273,7 @@ fn main() -> glib::ExitCode {
         let shared = Rc::new(App {
             app: app.clone(),
             engine: Shared::new(&resources),
+            icons: resources.icons.clone(),
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);
@@ -220,11 +291,16 @@ fn main() -> glib::ExitCode {
     let opened = Rc::clone(&state);
     app.connect_open(move |_, files, _| {
         if let Some(app) = opened.borrow().as_ref() {
-            for file in files {
-                match file.path() {
-                    Some(path) => app.open_path(&path),
-                    None => log::problem("only local files can be opened", ""),
-                }
+            // Folders first: a file named with one opens in its window.
+            let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
+            if paths.len() < files.len() {
+                log::problem("only local files can be opened", "");
+            }
+            for path in paths.iter().filter(|path| path.is_dir()) {
+                app.open_folder(path);
+            }
+            for path in paths.iter().filter(|path| !path.is_dir()) {
+                app.open_path(path);
             }
             if app.windows.borrow().is_empty() {
                 app.new_document();

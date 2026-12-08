@@ -74,7 +74,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
 |---|---|---|
 | L0 | **An editor window** | Window with a header bar; open a file (argument or Ctrl+O); text drawn by our view with line numbers and syntax colors from the engine; typing, deleting, arrows, Home/End, page keys, mouse placement and drag selection, undo/redo, cut/copy/paste, save (Ctrl+S); the Drift Dark theme |
 | L1 | **The editor, whole** | Multiple cursors, input methods (preedit), find and replace in a file, folding gutter, git change marks beside lines, long lines in slices, soft wrap with the row estimate, bracket marks, font size keys, every editor command in keys.md |
-| L2 | **Folder tree with icons** | Open a folder (argument or Ctrl+Shift+O), `workspace.children` tree in a sidebar with the Material icons from `icons/`, open on click, file watching, git status colors in the tree, sidebar width remembered |
+| L2 | **Folder tree with icons** | Open a folder (argument or Open Folder...), `workspace.children` tree in a sidebar with the Material icons from `icons/`, open on click, file watching, git status colors in the tree, sidebar width remembered |
 | L3 | **Tabs and split panes** | Tab bar per pane, pane grid (split right/down, move, close, zoom), the same session restore as the Mac |
 | L4 | **Commands and keys** | Command palette, file finder (`workspace.find`), `keys.toml`, a menu per area in the header bar, jump list, breadcrumbs, outline |
 | L5 | **Search** | Search across folders with the Mac's options, results panel, replace across files with undo |
@@ -119,8 +119,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (`drift-shell::wrap`) and laid out exactly within a block, so a
   scroll finds its place without laying out the lines above it. Up and
   Down move by rows through wrapped lines; a long line wraps in slices.
-  Still owed in L1: every editor command in keys.md (with L4's key
-  table).
+  Still owed in L1: the rest of the editor commands in keys.md, each
+  an action as L4 below says.
 - L9, settings: `config.toml`, `theme.toml` and `themes/` are read
   from the settings folder (`DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`
   or `~/.config/drift`) at start and again the moment one is saved
@@ -143,6 +143,64 @@ Each is usable on its own; screenshots go in the PR that lands it.
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.
+- L2: mostly done. Open Folder... (Ctrl+Alt+Shift+O; Ctrl+Shift+O is
+  Go to Symbol, as on the Mac) or a folder on the
+  command line puts the window on a folder, with its tree down the left
+  in a sidebar (Ctrl+B shows and hides it): the engine's
+  `workspace.children`, a folder read when first opened, each row with
+  its picture from `icons/` by the Mac's lookup (`drift_shell::icons`),
+  and a dot in green, blue or red where git says it was added, changed
+  or deleted (`drift_shell::tree::Marks`, the Mac's `TreeMarks`). A click
+  on a file opens it as a tab of the window, or shows its tab. The open
+  folders are watched (GIO file monitors) and read again, and git asked
+  again, a moment after something in them changes. Still owed: the
+  sidebar's width remembered, and the tree's own commands (new, rename,
+  trash, reveal).
+- L4, first part: the command palette (Ctrl+Shift+P), the file finder
+  (Ctrl+P), and `keys.toml`.
+  - **A command is an action named after it.** `file.save_as` is the
+    `gio` action `file.save-as` (actions take no `_`), in the app's
+    group (`app.`) for `app.*`, `file.new` and `file.open`, in the
+    window's (`win.`) for the rest (`drift-gtk/src/keys.rs`). The
+    commands, titles and Mac keys come from the table in docs/keys.md
+    (`drift-shell::commands`), so a slice that adds a command adds
+    only the action: the palette offers it while it is enabled, and it
+    gets its key. Do not set accelerators by hand.
+  - **Keys.** `keys.toml` is read as on the Mac (`drift-shell::keys`)
+    and again when it is saved; a mistake is reported with its line.
+    `cmd` is Ctrl, `ctrl` is Ctrl too, both together are Ctrl+Super,
+    and `opt` is Alt. The Mac's defaults that would share a key here
+    have Linux defaults of their own (`LINUX_DEFAULTS`): Go to Line is
+    Ctrl+I, Back Ctrl+Alt+-, Show Callers Ctrl+Alt+H, Format Document
+    Ctrl+Alt+Shift+F, Show Changes Ctrl+Alt+Shift+G, Replace Ctrl+H,
+    Soft Wrap Ctrl+Alt+Shift+L; Hide and Hide Others have none. A test
+    holds every default to one command a key.
+  - A window's keys come before its widgets' (GTK runs application
+    accelerators in the capture phase), so the edit commands act on a
+    text field when one has the keyboard (the find bar, a picker), and
+    the editor keeps only keys that are no command's (Ctrl+Y, Ctrl+L,
+    Ctrl+[ and ], the keypad's font keys). F3 and Alt+Z are gone with
+    the hand-set accelerators: one key a command, as on the Mac.
+  - The finder looks through the window's folder; until windows have
+    folders (L2) that is the git repository the file is in, or its
+    folder. A file it opens is a tab of the window (L3).
+  - Still owed in L4: a menu per area in the header bar, the jump
+    list, breadcrumbs, the outline.
+- L3: tabs and panes, partly. Each pane has a tab bar; files open as
+  tabs of the window in front (a blank tab gives its place up, and a
+  file open already has its tab shown). Split Right (Ctrl+D) and Split
+  Down (Ctrl+Shift+D) show what was showing in a new pane, through
+  another view of the document (`view.open`), so each pane has its
+  caret; dividers drag. Close (Ctrl+W) closes the pane with the
+  keyboard while split, else the tab; Close Tab is the tab's X. Focus
+  moves with Ctrl+Alt+arrows or a click; Show Next/Previous Tab go
+  through a pane's tabs; Zoom Pane (Ctrl+Shift+Return) and Equalize
+  Panes are commands. The find bar finds in the focused pane and marks
+  every pane; Soft Wrap is for every pane of a window. The logic is
+  `drift_shell::panes` (the Mac's PaneLayout) and `drift_shell::tabs`
+  (PaneTabs, with the tab each pane shows and the focus). Still owed:
+  dragging tabs between panes and windows, moving dividers by key,
+  Move Tab to New Window, and the session restore.
 - L10, first part: the app's icon (`linux/data/icons`), desktop file
   and AppStream metadata (both validate), `make linux-install`
   (PREFIX, ~/.local by default; the app finds its packs, grammars and
