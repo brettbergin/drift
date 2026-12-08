@@ -3,6 +3,8 @@
 
 use serde::Deserialize;
 
+use crate::config::Look;
+
 /// One kind of source or sink: what it is called, and how its places
 /// are found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -193,6 +195,8 @@ struct ProjectFile {
     #[serde(default)]
     disable: Vec<String>,
     #[serde(default)]
+    look: Look,
+    #[serde(default)]
     tests: bool,
     #[serde(default, rename = "source")]
     sources: Vec<ProjectRuleFile>,
@@ -299,6 +303,8 @@ pub struct Project {
     disable: Vec<String>,
     /// Whether its languages' test files are looked through.
     tests: bool,
+    /// How far a look goes, where it says.
+    look: Look,
     sources: Vec<ProjectRule>,
     sinks: Vec<ProjectRule>,
     marks: Vec<ProjectRule>,
@@ -370,6 +376,7 @@ impl Project {
         Ok(Self {
             disable: file.disable,
             tests: file.tests,
+            look: file.look.checked()?,
             sources: rules("source", file.sources)?,
             sinks: rules("sink", file.sinks)?,
             marks: rules("mark", file.marks)?,
@@ -405,6 +412,35 @@ impl Project {
     #[must_use]
     pub fn tests(&self) -> bool {
         self.tests
+    }
+
+    /// How far a look goes, where the folder says (`[look]`).
+    #[must_use]
+    pub fn look(&self) -> Look {
+        self.look
+    }
+
+    /// The names of the rules it switches off, as it writes them.
+    #[must_use]
+    pub fn disable(&self) -> &[String] {
+        &self.disable
+    }
+
+    /// Its own rules, in the order it writes them: its sources, then
+    /// its sinks, then its marks, each with `source`, `sink`, or
+    /// `mark`, and the language it is for (None: every language).
+    pub fn rules(&self) -> impl Iterator<Item = (&'static str, Option<&str>, &Rule)> {
+        fn of<'a>(
+            what: &'static str,
+            rules: &'a [ProjectRule],
+        ) -> impl Iterator<Item = (&'static str, Option<&'a str>, &'a Rule)> {
+            rules
+                .iter()
+                .map(move |(language, rule)| (what, language.as_deref(), rule))
+        }
+        of("source", &self.sources)
+            .chain(of("sink", &self.sinks))
+            .chain(of("mark", &self.marks))
     }
 
     /// `catalog`, which is `language`'s, with this project's rules for

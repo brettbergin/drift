@@ -23,6 +23,7 @@ mod describe;
 mod document;
 mod estimate;
 mod flow;
+mod flow_config;
 mod flow_origin;
 mod fold;
 mod git;
@@ -229,6 +230,7 @@ impl Engine {
             .chain(workspace::COMMANDS)
             .chain(search::COMMANDS)
             .chain(flow::COMMANDS)
+            .chain(flow_config::COMMANDS)
             .chain(arch::COMMANDS)
             .chain(flow_origin::COMMANDS)
             .chain(fold::COMMANDS)

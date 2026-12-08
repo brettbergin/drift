@@ -31,6 +31,7 @@ mod ask;
 mod catalog;
 mod catalogs;
 mod check;
+mod config;
 mod export;
 mod facts;
 mod graph;
@@ -42,6 +43,7 @@ pub use ask::{Asked, AskedOf, ask, function_at, function_named};
 pub use catalog::{Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
 pub use check::{Broken, Checked, check};
+pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use export::{markdown, sarif};
 pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, indent, shown};
 pub use graph::{

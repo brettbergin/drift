@@ -63,11 +63,11 @@ use crate::{CommandError, CommandSpec, Engine};
 /// Where a folder keeps its own rules, from its root.
 pub(crate) const PROJECT: &str = ".drift/flow.toml";
 /// Where it keeps what has been said of its paths.
-const REVIEWS: &str = ".drift/flow-reviews.toml";
+pub(crate) const REVIEWS: &str = ".drift/flow-reviews.toml";
 
 /// What has been said of the paths of the folder at `root`: nothing,
 /// if it has no such file.
-fn reviews_of(root: &Path) -> Result<Reviews, String> {
+pub(crate) fn reviews_of(root: &Path) -> Result<Reviews, String> {
     match fs::read_to_string(root.join(REVIEWS)) {
         Ok(text) => Reviews::parse(&text).map_err(|why| format!("{REVIEWS}: {why}")),
         Err(_) => Ok(Reviews::default()),
@@ -90,9 +90,9 @@ fn reviewed(look: &Look, found: &Found) -> (Found, Option<String>) {
 
 /// The most that may be asked for of each bound: more is not looking
 /// further, it is not coming back.
-const MOST_DEPTH: usize = 32;
-const MOST_EACH: usize = 20;
-const MOST_PATHS: usize = 5000;
+const MOST_DEPTH: usize = drift_flow::Look::MOST_DEPTH;
+const MOST_EACH: usize = drift_flow::Look::MOST_EACH;
+const MOST_PATHS: usize = drift_flow::Look::MOST_PATHS;
 /// The most calls a look may be told a server's answer for.
 const MOST_CALLS: usize = 100_000;
 
@@ -250,6 +250,16 @@ pub(crate) fn catalogs_for(root: &Path, packs: &Packs) -> (Catalogs, Vec<String>
 /// Whether the folder at `root` says in its own rules that its tests
 /// are looked through. Rules that cannot be read say nothing of it:
 /// what is wrong with them is said where the rules are read.
+/// How far the folder at `root` says a look goes (`[look]`): nothing,
+/// if its rules cannot be read.
+pub(crate) fn look_wanted(root: &Path) -> drift_flow::Look {
+    fs::read_to_string(root.join(PROJECT))
+        .ok()
+        .and_then(|text| Project::parse(&text).ok())
+        .map(|project| project.look())
+        .unwrap_or_default()
+}
+
 pub(crate) fn tests_wanted(root: &Path) -> bool {
     fs::read_to_string(root.join(PROJECT))
         .ok()
@@ -757,14 +767,6 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
             format!("calls: a look is told of at most {MOST_CALLS}"),
         ));
     }
-    let usual = Bounds::default();
-    let bounds = Bounds {
-        depth: depth.unwrap_or(usual.depth).min(MOST_DEPTH),
-        returns: returns.unwrap_or(usual.returns).min(MOST_DEPTH),
-        each: each.unwrap_or(usual.each).clamp(1, MOST_EACH),
-        limit: limit.unwrap_or(usual.limit).clamp(1, MOST_PATHS),
-        ..usual
-    };
     // What is open and not saved is read as it is now.
     let unsaved: HashMap<String, String> = engine
         .open_under(workspace)?
@@ -781,6 +783,16 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         folder.files(),
         folder.is_indexing(),
     );
+    // What is asked goes over what the folder says, and that over the
+    // usual.
+    let usual = look_wanted(&root).over(Bounds::default());
+    let bounds = Bounds {
+        depth: depth.unwrap_or(usual.depth).min(MOST_DEPTH),
+        returns: returns.unwrap_or(usual.returns).min(MOST_DEPTH),
+        each: each.unwrap_or(usual.each).clamp(1, MOST_EACH),
+        limit: limit.unwrap_or(usual.limit).clamp(1, MOST_PATHS),
+        ..usual
+    };
     let packs = engine.languages.borrow().packs().clone();
     let known: Vec<Known> = calls
         .into_iter()

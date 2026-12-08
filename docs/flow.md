@@ -345,6 +345,20 @@ says for that one look.
 | `each`      | 3     | Paths kept from one source to one sink: the shortest   |
 | `limit`     | 500   | Paths kept in all                                      |
 
+A folder can say its own in its rules, which a look goes by when
+`flow.start` does not say otherwise (what it says goes over the
+folder's, and the folder's over the usual); a requirement is checked
+by them too:
+
+```toml
+[look]
+depth = 12
+limit = 900
+```
+
+A bound out of its range (depth and returns 0 to 32, each 1 to 20,
+limit 1 to 5000) is refused, as a word the file does not know is.
+
 A look that stops at a bound says so (`truncated`). A file over 2 MB
 is not read. A script with no ending to its name is read by what its
 first line says runs it (`#!/usr/bin/env python3`).
@@ -582,6 +596,35 @@ can ask what its edit broke before it goes on. What is asked reads
 the files as they are and the open text as it is; nothing is refused
 yet on the answer.
 
+## The configuration as one thing
+
+What sets what flow looks for in a folder is in several places: each
+pack's `flow.toml`, the folder's `.drift/flow.toml` (its own rules,
+what it switches off, `tests`, `[look]`, its marks and requirements),
+and `.drift/flow-reviews.toml`. `flow.config` says all of it at once,
+for a window to show as one thing (the Flow Console): every rule with
+where it comes from (`pack` or `folder`), whether it is switched off,
+and whether one of the folder's takes a pack's rule's place; what the
+folder requires, and what each requirement names that nothing is; the
+bounds a look goes by, those the folder sets, and the most each may
+be; and how many paths have been said to be fine or to need a fix.
+
+`flow.config_edit` changes the folder's file an entry at a time, as
+text (`edit` in `engine/crates/drift-flow/src/config.rs`). What it
+does not change stays as it is written: comments, order, spacing, and
+every other entry, so that the file can be kept by hand and from a
+window both. A rule or a requirement is known by its name, and a new
+one goes under the last of its kind; `disable` is made above the first
+table if there is none, and goes with the last name taken out of it;
+`[look]` is made over the rules, and goes with its last bound. The
+edits are made together: if one cannot be (a rule to change that is
+not there, a `disable` that is not a list of names) or what they make
+is a file a look would refuse (a rule with nothing to find, a query
+with no language, two of one name), nothing is written and the answer
+says why (`bad_rules`). Handed the `version` `flow.config` gave, an
+edit to a file changed since is refused (`changed`), so that a window
+does not write over a change made by hand that it has not seen.
+
 ## Commands
 
 | Command        | Arguments                                         | Answer |
@@ -593,6 +636,8 @@ yet on the answer.
 | `flow.mark`    | `workspace`, `name`, `as` (`source`, `sink`, or `mark`), `kind?` (for a mark: what it is for), `defined?` (`{file, line}`) | `{path, changed, defined}` |
 | `flow.review`  | `workspace`, `fingerprint`, `verdict?` (`fine` or `fix`; left out takes it back), `note?`, `title?` | `{path, changed}` |
 | `flow.catalog` | `workspace`                                       | `{languages, disabled, requirements, problems}`: for each language, its family and the rules in force, its `marks` among them; each rule the folder switches off, as `{name, language, kind, framework, as}`; and what the folder requires |
+| `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
+| `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 | `flow.origin`  | `flow`, `fingerprint`                             | `{origin}`: a number for the look for where that path came in |
 | `flow.origin_poll` | `origin`                                      | `{done, cancelled, searched, checked, commit, before, uncommitted, first, problems}`: `commit` is null until it is done |

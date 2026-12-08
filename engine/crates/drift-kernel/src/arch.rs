@@ -37,7 +37,9 @@ use serde_json::{Value, json};
 
 use crate::commands::parse;
 use crate::document::Document;
-use crate::flow::{KeptFiles, Look, PROJECT, Shared, catalogs_for, read_folder, tests_wanted};
+use crate::flow::{
+    KeptFiles, Look, PROJECT, Shared, catalogs_for, look_wanted, read_folder, tests_wanted,
+};
 use crate::{CommandError, CommandSpec, Engine};
 
 /// The layer of a buffer's tracked ranges that holds what breaks a
@@ -106,7 +108,8 @@ fn check_folder(
         shared.finish(|progress| progress.cancelled = true);
         return;
     };
-    let mut checked = check(&read, &requirements, &Bounds::default(), &[]);
+    let bounds = look_wanted(root).over(Bounds::default());
+    let mut checked = check(&read, &requirements, &bounds, &[]);
     // The line of each hop, from the few files the paths go through.
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     for hop in checked
@@ -201,6 +204,7 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         .checks
         .retain(|_, check| check.workspace != workspace);
     let id = engine.next_id();
+    let bounds = look_wanted(&root).over(drift_flow::Bounds::default());
     engine.checks.insert(
         id,
         Check {
@@ -209,7 +213,7 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 root,
                 shared,
                 tests: None,
-                bounds: drift_flow::Bounds::default(),
+                bounds,
             },
             taken: false,
         },
