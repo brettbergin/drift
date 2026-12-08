@@ -12,8 +12,12 @@ CONFIG ?= debug
 # looks programs up with the PATH it started with, hence the full path.
 export PATH := $(PATH):/opt/homebrew/opt/rustup/bin:$(HOME)/.cargo/bin
 CARGO := $(shell PATH="$(PATH)" command -v cargo)
+# The Flatpak builds with the SDK's Rust, inside its sandbox, so it alone
+# needs no cargo here.
 ifeq ($(CARGO),)
+ifneq ($(if $(MAKECMDGOALS),$(filter-out linux-flatpak,$(MAKECMDGOALS)),build),)
 $(error cargo not found: install Rust with `brew install rustup && rustup toolchain install stable`)
+endif
 endif
 
 CARGO_FLAGS := --manifest-path engine/Cargo.toml
