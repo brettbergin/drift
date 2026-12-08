@@ -401,6 +401,8 @@ impl Window {
         if let Some(changes) = self.inner.changes.borrow().as_ref() {
             changes.set_front(index);
         }
+        // What that folder requires of its paths, as it is now.
+        crate::flow::folder_in_front(self);
     }
 
     /// The folders Find in Files looks through, each named as the tree's
