@@ -1,15 +1,18 @@
 //! drift for Linux: the GTK 4 and libadwaita shell (docs/linux.md).
 //!
 //! `drift [FILE...]` opens each file in a window of its own, or an empty
-//! document without one. `DRIFT_SCREENSHOT=out.png` writes the first
+//! document without one; a folder named opens a window on that folder,
+//! with its tree. `DRIFT_SCREENSHOT=out.png` writes the first
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
 
 mod editor;
 mod engine;
 mod findbar;
+mod git;
 mod log;
 mod screenshot;
+mod sidebar;
 mod window;
 
 use std::cell::RefCell;
@@ -37,6 +40,8 @@ struct App {
     app: adw::Application,
     engine: Shared,
     theme: ThemeColors,
+    /// The folder the file pictures are in (`icons/`).
+    icons: PathBuf,
     windows: RefCell<Vec<Window>>,
 }
 
@@ -101,6 +106,56 @@ impl App {
         }
     }
 
+    /// The window in front, if it is one of drift's.
+    fn front(&self) -> Option<Window> {
+        let active = self.app.active_window()?;
+        self.windows
+            .borrow()
+            .iter()
+            .find(|window| window.window.upcast_ref::<gtk::Window>() == &active)
+            .cloned()
+    }
+
+    /// Puts a window on the folder at `path`: the one already on it if
+    /// there is one, else the window in front, else a new one.
+    fn open_folder(self: &Rc<Self>, path: &Path) {
+        let wanted = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let on_it = self
+            .windows
+            .borrow()
+            .iter()
+            .find(|window| window.folder().is_some_and(|folder| folder == wanted))
+            .cloned();
+        if let Some(window) = on_it {
+            window.window.present();
+            return;
+        }
+        let window = match self.front() {
+            Some(window) => window,
+            None => match self.engine.run("doc.new", json!({})) {
+                Ok(doc) => self.open_window(&doc),
+                Err(failure) => {
+                    log::problem("a new document could not be made", &failure.message);
+                    return;
+                }
+            },
+        };
+        window.open_folder(path, &self.icons);
+        window.window.present();
+    }
+
+    fn choose_folder(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Open Folder");
+        let app = Rc::clone(self);
+        let parent = self.app.active_window();
+        dialog.select_folder(parent.as_ref(), None::<&gio::Cancellable>, move |chosen| {
+            if let Some(path) = chosen.ok().and_then(|folder| folder.path()) {
+                app.open_folder(&path);
+            }
+        });
+    }
+
     fn choose_and_open(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Open");
@@ -132,6 +187,8 @@ fn add_actions(app: &Rc<App>) {
     let this = Rc::clone(app);
     action("open", Box::new(move || this.choose_and_open()));
     let this = Rc::clone(app);
+    action("open-folder", Box::new(move || this.choose_folder()));
+    let this = Rc::clone(app);
     action(
         "quit",
         Box::new(move || {
@@ -156,6 +213,10 @@ fn add_actions(app: &Rc<App>) {
     );
     app.app.set_accels_for_action("app.new", &["<Control>n"]);
     app.app.set_accels_for_action("app.open", &["<Control>o"]);
+    app.app
+        .set_accels_for_action("app.open-folder", &["<Control><Shift>o"]);
+    app.app
+        .set_accels_for_action("win.sidebar", &["<Control>b"]);
     app.app.set_accels_for_action("app.quit", &["<Control>q"]);
     app.app.set_accels_for_action("win.save", &["<Control>s"]);
     app.app
@@ -187,7 +248,9 @@ fn style(theme: &ThemeColors) {
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
          drifteditor:focus-visible {{ outline: none; }}
          @define-color accent_bg_color {focus};
-         @define-color accent_color {focus};"
+         @define-color accent_color {focus};
+         {sidebar}",
+        sidebar = sidebar::style(theme),
     );
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
@@ -220,6 +283,7 @@ fn main() -> glib::ExitCode {
             app: app.clone(),
             engine: Shared::new(&resources),
             theme,
+            icons: resources.icons.clone(),
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);
@@ -237,11 +301,16 @@ fn main() -> glib::ExitCode {
     let opened = Rc::clone(&state);
     app.connect_open(move |_, files, _| {
         if let Some(app) = opened.borrow().as_ref() {
-            for file in files {
-                match file.path() {
-                    Some(path) => app.open_path(&path),
-                    None => log::problem("only local files can be opened", ""),
-                }
+            // Folders first: a file named with one opens in its window.
+            let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
+            if paths.len() < files.len() {
+                log::problem("only local files can be opened", "");
+            }
+            for path in paths.iter().filter(|path| path.is_dir()) {
+                app.open_folder(path);
+            }
+            for path in paths.iter().filter(|path| !path.is_dir()) {
+                app.open_path(path);
             }
             if app.windows.borrow().is_empty() {
                 app.new_document();

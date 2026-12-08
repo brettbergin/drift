@@ -117,3 +117,16 @@ Each is usable on its own; screenshots go in the PR that lands it.
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.
+- L2: mostly done. Ctrl+Shift+O (Open Folder...) or a folder on the
+  command line puts the window on a folder, with its tree down the left
+  in a sidebar (Ctrl+B shows and hides it): the engine's
+  `workspace.children`, a folder read when first opened, each row with
+  its picture from `icons/` by the Mac's lookup (`drift_shell::icons`),
+  and a dot in green, blue or red where git says it was added, changed
+  or deleted (`drift_shell::tree::Marks`, the Mac's `TreeMarks`). A click
+  on a file opens it in the window; one with unsaved changes keeps its
+  window, and the file opens in another until tabs come (L3). The open
+  folders are watched (GIO file monitors) and read again, and git asked
+  again, a moment after something in them changes. Still owed: the
+  sidebar's width remembered, and the tree's own commands (new, rename,
+  trash, reveal).

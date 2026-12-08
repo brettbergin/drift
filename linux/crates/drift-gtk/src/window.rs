@@ -1,10 +1,10 @@
-//! A drift window: a header bar, one editor, and a status line.
+//! A drift window: a header bar, one editor, a status line, and, once the
+//! window is on a folder, the folder's tree down its left.
 //!
-//! L0 shows one document a window. Tabs, panes and the folder tree come in
-//! later milestones (docs/linux.md).
+//! One document a window still: tabs and panes come in L3 (docs/linux.md).
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
+use crate::sidebar::Sidebar;
 use drift_shell::theme::ThemeColors;
 
 /// A window and what it shows.
@@ -24,6 +25,9 @@ pub struct Window {
     scroller: gtk::ScrolledWindow,
     title: adw::WindowTitle,
     status: gtk::Label,
+    split: adw::OverlaySplitView,
+    sidebar: Rc<RefCell<Option<Sidebar>>>,
+    sidebar_button: gtk::ToggleButton,
     engine: Shared,
     theme: ThemeColors,
     find: FindBar,
@@ -58,10 +62,16 @@ impl Window {
         open.set_tooltip_text(Some("Open a File (Ctrl+O)"));
         open.set_action_name(Some("app.open"));
         header.pack_start(&open);
+        let sidebar_button = gtk::ToggleButton::new();
+        sidebar_button.set_icon_name("sidebar-show-symbolic");
+        sidebar_button.set_tooltip_text(Some("Sidebar (Ctrl+B)"));
+        sidebar_button.set_visible(false);
+        header.pack_start(&sidebar_button);
         let menu = gio::Menu::new();
         let file = gio::Menu::new();
         file.append(Some("New Window"), Some("app.new"));
         file.append(Some("Open..."), Some("app.open"));
+        file.append(Some("Open Folder..."), Some("app.open-folder"));
         file.append(Some("Save"), Some("win.save"));
         file.append(Some("Save As..."), Some("win.save-as"));
         menu.append_section(None, &file);
@@ -84,9 +94,22 @@ impl Window {
         status.set_xalign(1.0);
         status.add_css_class("drift-status");
 
+        // The tree goes beside the editor once the window is on a folder.
+        let split = adw::OverlaySplitView::new();
+        split.set_content(Some(&scroller));
+        split.set_show_sidebar(false);
+        split.set_min_sidebar_width(180.0);
+        split.set_max_sidebar_width(420.0);
+        split.set_sidebar_width_fraction(0.22);
+        split
+            .bind_property("show-sidebar", &sidebar_button, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
-        body.set_content(Some(&scroller));
+        body.set_content(Some(&split));
         body.add_bottom_bar(&find.revealer);
         body.add_bottom_bar(&status);
 
@@ -101,6 +124,9 @@ impl Window {
             scroller,
             title,
             status,
+            split,
+            sidebar: Rc::new(RefCell::new(None)),
+            sidebar_button,
             engine: engine.clone(),
             theme: theme.clone(),
             find,
@@ -133,12 +159,22 @@ impl Window {
             .and_then(Value::as_str)
             .unwrap_or("Untitled");
         let dirty = info.get("dirty").and_then(Value::as_bool).unwrap_or(false);
-        let folder = info
+        let parent = info
             .get("path")
             .and_then(Value::as_str)
-            .and_then(|path| Path::new(path).parent())
-            .map(home_relative)
-            .unwrap_or_default();
+            .and_then(|path| Path::new(path).parent());
+        // Inside the window's folder, the file's place in it; else its
+        // folder from home.
+        let folder = match (parent, self.sidebar.borrow().as_ref()) {
+            (Some(parent), Some(sidebar)) => match parent.strip_prefix(sidebar.root()) {
+                Ok(rest) if rest.as_os_str().is_empty() => sidebar.name().to_owned(),
+                Ok(rest) => format!("{}/{}", sidebar.name(), rest.display()),
+                Err(_) => home_relative(parent),
+            },
+            (Some(parent), None) => home_relative(parent),
+            (None, Some(sidebar)) => sidebar.name().to_owned(),
+            (None, None) => String::new(),
+        };
         self.title.set_title(&if dirty {
             format!("{name} \u{2022}")
         } else {
@@ -183,6 +219,20 @@ impl Window {
         let this = self.clone();
         save_as.connect_activate(move |_, _| this.save(true));
         self.window.add_action(&save_as);
+        let sidebar = gio::SimpleAction::new("sidebar", None);
+        let this = self.clone();
+        sidebar.connect_activate(move |_, _| {
+            if this.sidebar.borrow().is_some() {
+                this.split.set_show_sidebar(!this.split.shows_sidebar());
+            }
+        });
+        self.window.add_action(&sidebar);
+        let this = self.clone();
+        self.window.connect_destroy(move |_| {
+            if let Some(sidebar) = this.sidebar.take() {
+                sidebar.close();
+            }
+        });
         let close = gio::SimpleAction::new("close", None);
         let this = self.clone();
         close.connect_activate(move |_, _| this.window.close());
@@ -238,6 +288,79 @@ impl Window {
         let _ = self.engine.run("doc.close", json!({ "doc": old }));
         self.update();
         editor.grab_focus();
+    }
+
+    /// Puts the window on the folder at `path`, in place of the one it was
+    /// on, with the folder's tree down its left. `icons` is the folder the
+    /// file pictures are in.
+    pub fn open_folder(&self, path: &Path, icons: &Path) {
+        let sidebar = match Sidebar::open(&self.engine, &self.theme, icons, path) {
+            Ok(sidebar) => sidebar,
+            Err(message) => {
+                crate::log::problem("a folder could not be opened", &message);
+                let alert =
+                    adw::AlertDialog::new(Some("The folder could not be opened"), Some(&message));
+                alert.add_response("ok", "OK");
+                alert.present(Some(&self.window));
+                return;
+            }
+        };
+        if let Some(old) = self.sidebar.replace(Some(sidebar.clone())) {
+            old.close();
+        }
+        let this = self.clone();
+        sidebar.connect_open(move |path| this.open_file(path));
+        self.split.set_sidebar(Some(sidebar.widget()));
+        // Under Xvfb, libadwaita 1.5 warns of a width that is not one while
+        // the sidebar slides in (its animation's progress is not a number
+        // for some frames); where it lands is right.
+        self.split.set_show_sidebar(true);
+        self.sidebar_button.set_visible(true);
+        self.update();
+    }
+
+    /// The folder the window is on, if it is on one.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.sidebar
+            .borrow()
+            .as_ref()
+            .map(|sidebar| sidebar.root().to_path_buf())
+    }
+
+    /// Shows the file at `path`, as a click in the tree asks. The window
+    /// shows one document, so one with unsaved changes is kept, and the
+    /// file opens in a window of its own (tabs come in L3).
+    fn open_file(&self, path: &Path) {
+        let current = self
+            .engine
+            .run("doc.info", json!({ "doc": self.editor().doc() }))
+            .ok()
+            .and_then(|info| info.get("path").and_then(Value::as_str).map(PathBuf::from));
+        if current.as_deref() == Some(path) {
+            self.editor().grab_focus();
+            return;
+        }
+        if self.dirty() {
+            if let Some(app) = self.window.application() {
+                app.open(&[gio::File::for_path(path)], "");
+            }
+            return;
+        }
+        match self
+            .engine
+            .run("doc.open", json!({ "path": path.to_string_lossy() }))
+        {
+            Ok(doc) => self.show(&doc),
+            Err(failure) => {
+                crate::log::problem("a file could not be opened", &failure.message);
+                let alert = adw::AlertDialog::new(
+                    Some("The file could not be opened"),
+                    Some(&failure.message),
+                );
+                alert.add_response("ok", "OK");
+                alert.present(Some(&self.window));
+            }
+        }
     }
 
     fn save(&self, choose: bool) {

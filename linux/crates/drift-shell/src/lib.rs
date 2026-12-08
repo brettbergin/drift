@@ -4,5 +4,7 @@
 
 pub mod columns;
 pub mod folds;
+pub mod icons;
 pub mod places;
 pub mod theme;
+pub mod tree;
