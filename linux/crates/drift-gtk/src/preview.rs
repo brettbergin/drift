@@ -43,7 +43,7 @@ thread_local! {
 
 /// A stretch of a fenced block, in characters from its start, and its
 /// role's name.
-type Colored = (usize, usize, &'static str);
+pub(crate) type Colored = (usize, usize, &'static str);
 
 /// What each stretch of one fenced block is.
 type FenceColors = Rc<Vec<Colored>>;
@@ -380,7 +380,9 @@ impl Preview {
                 Style::Block(language) => {
                     // Colored as its language, where a pack is that.
                     let code: String = characters[run.start..run.end].iter().collect();
-                    for (start, end, role) in self.fence_colors(language.as_deref(), &code).iter() {
+                    for (start, end, role) in
+                        fence_colors(&self.engine, language.as_deref(), &code).iter()
+                    {
                         buffer.apply_tag(
                             &role_tag(role),
                             &iter(run.start + start),
@@ -416,103 +418,6 @@ impl Preview {
             };
             buffer.apply_tag(&tag, &start, &end);
         }
-    }
-
-    /// What each stretch of `code`, a fenced block that names `language`,
-    /// is: the engine's colors for it, from a document of its own in the
-    /// pack the fence names. Nothing where no pack is that language.
-    fn fence_colors(&self, language: Option<&str>, code: &str) -> Rc<Vec<Colored>> {
-        let packs = PACKS.with(|packs| {
-            packs
-                .borrow_mut()
-                .get_or_insert_with(|| self.packs())
-                .clone()
-        });
-        let Some(pack) = markdown::pack_for_fence(language, &packs) else {
-            return Rc::new(Vec::new());
-        };
-        let key = (pack, code.to_owned());
-        if let Some(known) = FENCES.with(|fences| fences.borrow().get(&key).cloned()) {
-            return known;
-        }
-        let colored = Rc::new(self.color(&key.0, code).unwrap_or_default());
-        FENCES.with(|fences| {
-            let mut fences = fences.borrow_mut();
-            // Kept for what is being typed now, not for ever.
-            if fences.len() > 512 {
-                fences.clear();
-            }
-            fences.insert(key, Rc::clone(&colored));
-        });
-        colored
-    }
-
-    fn packs(&self) -> Vec<LanguageNames> {
-        let Ok(answer) = self.engine.run("syntax.languages", json!({})) else {
-            return Vec::new();
-        };
-        let text = |value: &Value| value.as_str().map(str::to_owned);
-        answer
-            .get("languages")
-            .and_then(Value::as_array)
-            .map(|languages| {
-                languages
-                    .iter()
-                    .filter_map(|language| {
-                        Some(LanguageNames {
-                            name: text(language.get("name")?)?,
-                            names: language
-                                .get("names")
-                                .and_then(Value::as_array)
-                                .map(|names| names.iter().filter_map(text).collect())
-                                .unwrap_or_default(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    fn color(&self, pack: &str, code: &str) -> Option<Vec<Colored>> {
-        let made = self.engine.run("doc.new", json!({ "text": code })).ok()?;
-        let doc = made.get("id").and_then(Value::as_u64)?;
-        let view = made.get("view").and_then(Value::as_u64)?;
-        let colored = (|| {
-            self.engine
-                .run("doc.set_language", json!({ "doc": doc, "language": pack }))
-                .ok()?;
-            self.engine.run("syntax.wait", json!({ "doc": doc })).ok()?;
-            let lines = code.split('\n').count();
-            let engine = self.engine.borrow();
-            let viewport = engine.viewport(view, 0, u32::try_from(lines).unwrap_or(u32::MAX))?;
-            let mut colored = Vec::new();
-            let mut line_start = 0;
-            for line in &viewport.lines {
-                let text = viewport.text(line);
-                // UTF-16 columns to characters from the block's start.
-                let at = |units: u32| {
-                    let mut seen = 0u32;
-                    line_start
-                        + text
-                            .chars()
-                            .take_while(|c| {
-                                seen += c.len_utf16() as u32;
-                                seen <= units
-                            })
-                            .count()
-                };
-                for style in viewport.styles(line) {
-                    let role = self.engine.role(style.role);
-                    if role != "plain" {
-                        colored.push((at(style.start), at(style.end), role));
-                    }
-                }
-                line_start += text.chars().count() + 1;
-            }
-            Some(colored)
-        })();
-        let _ = self.engine.run("doc.close", json!({ "doc": doc }));
-        colored
     }
 
     /// How wide `text` is in `font`, in pixels.
@@ -599,6 +504,107 @@ fn following(adjustment: &gtk::Adjustment, placed: &Cell<Option<f64>>) -> bool {
     placed
         .get()
         .is_some_and(|value| (adjustment.value() - value).abs() < 0.5)
+}
+
+/// What each stretch of `code`, a fenced block that names `language`,
+/// is: the engine's colors for it, from a document of its own in the
+/// pack the fence names. Nothing where no pack is that language.
+pub(crate) fn fence_colors(
+    engine: &Shared,
+    language: Option<&str>,
+    code: &str,
+) -> Rc<Vec<Colored>> {
+    let packs = PACKS.with(|packs| {
+        packs
+            .borrow_mut()
+            .get_or_insert_with(|| known_packs(engine))
+            .clone()
+    });
+    let Some(pack) = markdown::pack_for_fence(language, &packs) else {
+        return Rc::new(Vec::new());
+    };
+    let key = (pack, code.to_owned());
+    if let Some(known) = FENCES.with(|fences| fences.borrow().get(&key).cloned()) {
+        return known;
+    }
+    let colored = Rc::new(color(engine, &key.0, code).unwrap_or_default());
+    FENCES.with(|fences| {
+        let mut fences = fences.borrow_mut();
+        // Kept for what is being typed now, not for ever.
+        if fences.len() > 512 {
+            fences.clear();
+        }
+        fences.insert(key, Rc::clone(&colored));
+    });
+    colored
+}
+
+fn known_packs(engine: &Shared) -> Vec<LanguageNames> {
+    let Ok(answer) = engine.run("syntax.languages", json!({})) else {
+        return Vec::new();
+    };
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    answer
+        .get("languages")
+        .and_then(Value::as_array)
+        .map(|languages| {
+            languages
+                .iter()
+                .filter_map(|language| {
+                    Some(LanguageNames {
+                        name: text(language.get("name")?)?,
+                        names: language
+                            .get("names")
+                            .and_then(Value::as_array)
+                            .map(|names| names.iter().filter_map(text).collect())
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn color(engine: &Shared, pack: &str, code: &str) -> Option<Vec<Colored>> {
+    let made = engine.run("doc.new", json!({ "text": code })).ok()?;
+    let doc = made.get("id").and_then(Value::as_u64)?;
+    let view = made.get("view").and_then(Value::as_u64)?;
+    let colored = (|| {
+        engine
+            .run("doc.set_language", json!({ "doc": doc, "language": pack }))
+            .ok()?;
+        engine.run("syntax.wait", json!({ "doc": doc })).ok()?;
+        let lines = code.split('\n').count();
+        let borrowed = engine.borrow();
+        let viewport = borrowed.viewport(view, 0, u32::try_from(lines).unwrap_or(u32::MAX))?;
+        let mut colored = Vec::new();
+        let mut line_start = 0;
+        for line in &viewport.lines {
+            let text = viewport.text(line);
+            // UTF-16 columns to characters from the block's start.
+            let at = |units: u32| {
+                let mut seen = 0u32;
+                line_start
+                    + text
+                        .chars()
+                        .take_while(|c| {
+                            seen += c.len_utf16() as u32;
+                            seen <= units
+                        })
+                        .count()
+            };
+            for style in viewport.styles(line) {
+                let role = engine.role(style.role);
+                if role != "plain" {
+                    colored.push((at(style.start), at(style.end), role));
+                }
+            }
+            line_start += text.chars().count() + 1;
+        }
+        Some(colored)
+    })();
+    let _ = engine.run("doc.close", json!({ "doc": doc }));
+    colored
 }
 
 /// Draws every preview again whose file, font, or colors have changed:

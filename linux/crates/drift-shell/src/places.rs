@@ -12,6 +12,9 @@ pub struct Resources {
     pub grammars: PathBuf,
     /// The file icons (`icons/` in the repository).
     pub icons: PathBuf,
+    /// What drift gets language servers from (`servers/` in the
+    /// repository, holding `npm`, drift's own lockfile).
+    pub servers: PathBuf,
     /// The licenses of what drift is built from (`THIRD_PARTY_NOTICES.txt`
     /// at the top of the repository, `share/drift` installed).
     pub notices: PathBuf,
@@ -32,6 +35,7 @@ pub fn find_resources(
         packs: root.join("packs"),
         grammars: root.join("grammars"),
         icons: root.join("icons"),
+        servers: root.join("servers"),
         notices: root.join("THIRD_PARTY_NOTICES.txt"),
     };
     if let Some(root) = env("DRIFT_RESOURCES").filter(|value| !value.is_empty()) {
@@ -49,8 +53,25 @@ pub fn find_resources(
         packs: source_root.join("packs"),
         grammars: source_root.join("build/grammars"),
         icons: source_root.join("icons"),
+        servers: source_root.join("servers"),
         notices: source_root.join("THIRD_PARTY_NOTICES.txt"),
     }
+}
+
+/// The folder drift keeps what it gets for itself in (the language
+/// servers of `server_supply`): `DRIFT_DATA_DIR`, or
+/// `$XDG_DATA_HOME/drift`, or `~/.local/share/drift`. The Mac's is
+/// `~/Library/Application Support/drift`.
+#[must_use]
+pub fn data_dir(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |name: &str| env(name).filter(|value| !value.is_empty());
+    if let Some(dir) = set("DRIFT_DATA_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(dir) = set("XDG_DATA_HOME") {
+        return Some(Path::new(&dir).join("drift"));
+    }
+    set("HOME").map(|home| Path::new(&home).join(".local/share/drift"))
 }
 
 /// The folder drift's settings files are in: `DRIFT_CONFIG_DIR`, or
@@ -103,6 +124,24 @@ mod tests {
 
     fn no_env(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn what_drift_gets_is_kept_in_xdg_data() {
+        let env = |name: &str| match name {
+            "XDG_DATA_HOME" => Some("/x".to_owned()),
+            "HOME" => Some("/h".to_owned()),
+            _ => None,
+        };
+        assert_eq!(data_dir(env), Some(PathBuf::from("/x/drift")));
+        let home = |name: &str| (name == "HOME").then(|| "/h".to_owned());
+        assert_eq!(data_dir(home), Some(PathBuf::from("/h/.local/share/drift")));
+        let own = |name: &str| (name == "DRIFT_DATA_DIR").then(|| "/d".to_owned());
+        assert_eq!(data_dir(own), Some(PathBuf::from("/d")));
+        assert_eq!(
+            find_resources(no_env, None, Path::new("/src/drift")).servers,
+            Path::new("/src/drift/servers")
+        );
     }
 
     #[test]

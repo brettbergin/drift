@@ -524,6 +524,154 @@ pub fn markup(text: &str, markdown: bool, max_lines: usize) -> String {
     kept.join("\n")
 }
 
+/// A stretch of a fenced block colored as its language: in characters
+/// from the block's start, its color as markup writes one (`#rrggbb`),
+/// and whether the theme slants its role (a parameter).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paint {
+    /// Where it starts.
+    pub start: usize,
+    /// Where it ends, past its last character.
+    pub end: usize,
+    /// Its color.
+    pub color: String,
+    /// Whether it is slanted.
+    pub slanted: bool,
+}
+
+/// How a panel by the caret draws what a server wrote.
+pub struct TipLook<'a> {
+    /// The font code is in: the editor's (a list of families).
+    pub code_font: &'a str,
+    /// The color of a link.
+    pub link: &'a str,
+    /// What each stretch of a fenced block that names a language (or
+    /// none) is colored, and slanted, as.
+    pub fence: &'a dyn Fn(Option<&str>, &str) -> Vec<Paint>,
+}
+
+/// What a character of a tip is drawn as.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Drawn {
+    code: bool,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    color: Option<String>,
+}
+
+/// What a server said, in Pango markup, as the Mac's `TipStyle` draws
+/// it: Markdown read as the preview reads it (`markdown::styled`), so
+/// prose is in the panel's font and code in the editor's, a fenced block
+/// colored as the pack its fence names (and slanted where the theme
+/// slants a role), lists a line an item, tables set in columns of the
+/// editor's font, headings and strong text bold, emphasis slanted, and a
+/// link in the link color, underlined. Text that is not Markdown is all
+/// code. At most `max_lines` lines are kept.
+#[must_use]
+pub fn tip_markup(text: &str, markdown: bool, max_lines: usize, look: &TipLook<'_>) -> String {
+    let styled = if markdown {
+        crate::markdown::styled(text)
+    } else {
+        let text = text.trim_matches('\n').to_owned();
+        let length = text.chars().count();
+        crate::markdown::Styled {
+            text,
+            runs: vec![crate::markdown::Run {
+                start: 0,
+                end: length,
+                style: crate::markdown::Style::Code,
+            }],
+        }
+    };
+    let mut characters: Vec<char> = styled.text.chars().collect();
+    let mut cut = false;
+    if let Some((at, _)) = characters
+        .iter()
+        .enumerate()
+        .filter(|(_, character)| **character == '\n')
+        .nth(max_lines.saturating_sub(1))
+    {
+        characters.truncate(at);
+        cut = true;
+    }
+    let length = characters.len();
+    let mut drawn = vec![Drawn::default(); length];
+    let mut each = |start: usize, end: usize, change: &dyn Fn(&mut Drawn)| {
+        for one in &mut drawn[start.min(length)..end.min(length)] {
+            change(one);
+        }
+    };
+    use crate::markdown::Style;
+    // Code first, which other styles are made bold or slanted in.
+    let mut runs: Vec<&crate::markdown::Run> = styled.runs.iter().collect();
+    runs.sort_by_key(|run| !matches!(run.style, Style::Code | Style::Block(_) | Style::Table));
+    for run in runs {
+        match &run.style {
+            Style::Code | Style::Table => each(run.start, run.end, &|one| one.code = true),
+            Style::Block(language) => {
+                each(run.start, run.end, &|one| one.code = true);
+                let code: String = styled
+                    .text
+                    .chars()
+                    .skip(run.start)
+                    .take(run.end - run.start)
+                    .collect();
+                for paint in (look.fence)(language.as_deref(), &code) {
+                    let end = (run.start + paint.end).min(run.end);
+                    each(run.start + paint.start, end, &|one| {
+                        one.color = Some(paint.color.clone());
+                        one.italic |= paint.slanted;
+                    });
+                }
+            }
+            Style::Strong | Style::Heading => each(run.start, run.end, &|one| one.bold = true),
+            Style::Emphasis => each(run.start, run.end, &|one| one.italic = true),
+            Style::Link(_) => each(run.start, run.end, &|one| {
+                one.underline = true;
+                one.color = Some(look.link.to_owned());
+            }),
+            Style::Item { .. } | Style::WrapsUnder(_) => {}
+        }
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    while at < length {
+        let what = &drawn[at];
+        let mut end = at + 1;
+        while end < length && drawn[end] == *what {
+            end += 1;
+        }
+        let words: String = characters[at..end].iter().collect();
+        let mut attributes = String::new();
+        if what.code {
+            attributes.push_str(&format!(" font_family=\"{}\"", escape(look.code_font)));
+        }
+        if what.bold {
+            attributes.push_str(" weight=\"bold\"");
+        }
+        if what.italic {
+            attributes.push_str(" style=\"italic\"");
+        }
+        if what.underline {
+            attributes.push_str(" underline=\"single\"");
+        }
+        if let Some(color) = &what.color {
+            attributes.push_str(&format!(" foreground=\"{}\"", escape(color)));
+        }
+        if attributes.is_empty() {
+            out.push_str(&escape(&words));
+        } else {
+            out.push_str(&format!("<span{attributes}>{}</span>", escape(&words)));
+        }
+        at = end;
+    }
+    if cut {
+        out.push_str("\n\u{2026}");
+    }
+    out
+}
+
 /// One line of Markdown's text: code spans and strong text marked, the
 /// rest escaped.
 fn inline(line: &str) -> String {
@@ -745,6 +893,67 @@ mod tests {
         );
         assert_eq!(signature_parts(&signature, None).0, signature.label);
         assert_eq!(signature_parts(&signature, Some(7)).1, "");
+    }
+
+    #[test]
+    fn a_tip_is_drawn_as_the_mac_draws_it() {
+        let fence = |language: Option<&str>, code: &str| {
+            assert_eq!(language, Some("rust"));
+            assert_eq!(code, "fn f(x: u8)");
+            vec![
+                Paint {
+                    start: 0,
+                    end: 2,
+                    color: "#ff0000".to_owned(),
+                    slanted: false,
+                },
+                Paint {
+                    start: 5,
+                    end: 6,
+                    color: "#00ff00".to_owned(),
+                    slanted: true,
+                },
+            ]
+        };
+        let look = TipLook {
+            code_font: "Mono",
+            link: "#0000ff",
+            fence: &fence,
+        };
+        let text = "```rust\nfn f(x: u8)\n```\n\nSee **this** and `that`:\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 22 |\n\n[home](https://x.org)";
+        let markup = tip_markup(text, true, 20, &look);
+        assert!(
+            markup.starts_with(
+                "<span font_family=\"Mono\" foreground=\"#ff0000\">fn</span><span font_family=\"Mono\"> f(</span><span font_family=\"Mono\" style=\"italic\" foreground=\"#00ff00\">x</span>"
+            ),
+            "{markup}"
+        );
+        assert!(
+            markup.contains(
+                "See <span weight=\"bold\">this</span> and <span font_family=\"Mono\">that</span>:"
+            ),
+            "{markup}"
+        );
+        assert!(
+            markup.contains("\u{2022} one\n"),
+            "a list's items are a line each: {markup}"
+        );
+        assert!(
+            markup.contains(
+                "<span font_family=\"Mono\" weight=\"bold\">a  b</span>\n<span font_family=\"Mono\">1  22</span>"
+            ),
+            "a table is set in columns of the editor's font: {markup}"
+        );
+        assert!(
+            markup.ends_with("<span underline=\"single\" foreground=\"#0000ff\">home</span>"),
+            "{markup}"
+        );
+        // Plain text is all code, escaped; and cut to its lines.
+        let plain = tip_markup("a < b\nc\nd", false, 2, &look);
+        assert_eq!(
+            plain,
+            "<span font_family=\"Mono\">a &lt; b\nc</span>\n\u{2026}"
+        );
     }
 
     #[test]

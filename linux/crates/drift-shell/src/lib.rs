@@ -38,6 +38,7 @@ pub mod pins;
 pub mod places;
 pub mod recent;
 pub mod search;
+pub mod server_supply;
 pub mod session;
 pub mod settings;
 pub mod side_views;

@@ -609,6 +609,12 @@ fn main() -> glib::ExitCode {
             std::env::current_exe().ok().as_deref(),
             &source_root(),
         );
+        if let Some(data) = places::data_dir(|name| std::env::var(name).ok()) {
+            lsp::set_supply(drift_shell::server_supply::ServerSupply::standard(
+                &data,
+                &resources.servers,
+            ));
+        }
         config::start();
         // Installed, the icon is in the icon theme; run from a checkout, it
         // is beside the desktop file.

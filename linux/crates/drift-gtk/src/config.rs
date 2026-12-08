@@ -368,7 +368,8 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          {sidebar}
          {git}
          {flow}
-         {chrome}",
+         {chrome}
+         .drift-chrome popover.drift-lsp-note label, .drift-chrome popover.drift-lsp-signature label, .drift-chrome label.drift-lsp-prose {{ font-family: {prose}; }}",
         pin_colors = (1..=drift_shell::pins::SLOTS)
             .map(|slot| {
                 let color = theme.palette[drift_shell::pins::palette_index(slot)];
@@ -385,6 +386,12 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
         sidebar = crate::sidebar::style(theme),
         git = crate::gitview::style(theme),
         flow = crate::flow::style(theme),
+        // What a server says is prose in the system's font, its code in
+        // drift's (markup), as the Mac's panels have it.
+        prose = gtk::Settings::default()
+            .and_then(|settings| settings.gtk_font_name())
+            .and_then(|name| gtk::pango::FontDescription::from_string(&name).family())
+            .map_or_else(|| "sans-serif".to_owned(), |family| format!("\"{family}\"")),
         chrome = drift_shell::chrome::css(
             &settings.font_families,
             drift_shell::chrome::scale(metrics::look().font_size, metrics::settled_size()),
