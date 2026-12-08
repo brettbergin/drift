@@ -135,10 +135,14 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Settings window's General page. The Settings window (Ctrl+, or the
   menu) has the Mac's pages (Editor, Appearance, Syntax Colors, Git,
   Languages, Extensions, Updates) and writes the same files only on
-  Apply (Ctrl+Enter), keeping their comments. Still owed in L9:
-  `background_opacity`, `unfocused_pane_opacity` and `divider_color`
-  are written but not yet drawn (they wait on L3's panes), the Keys
-  page (with L4's key table), and the Project and Architecture Rules
+  Apply (Ctrl+Enter), keeping their comments.
+  `background_opacity` is the window's background, under every pane
+  (the panes draw none of their own), where a compositor can show
+  through it; without one it is drawn whole. A pane without the
+  keyboard in a split window is drawn under the background at
+  `1 - unfocused_pane_opacity`, as the Mac fades it; `divider_color` is
+  the line between panes, or one from the theme. Still owed in L9: the
+  Keys page (with L4's key table), and the Project and Architecture Rules
   pages.
 - L9, Markdown preview: Toggle Markdown Preview (Ctrl+Shift+V, View in
   the menu) opens "Preview: <file>" in the pane on the file's right,
@@ -154,8 +158,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   port of `MarkdownPreview` and the hover's reader), shown in a
   read-only `GtkTextView` (each pane its own view of one buffer), not
   in the editor widget. There is no pinned side panel, on purpose.
-  Dragging the preview between panes or windows comes with tab drag
-  (owed in L3).
+  It drags like any tab (L3 below), and to another window takes its
+  file with it.
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.
@@ -214,9 +218,26 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Panes are commands. The find bar finds in the focused pane and marks
   every pane; Soft Wrap is for every pane of a window. The logic is
   `drift_shell::panes` (the Mac's PaneLayout) and `drift_shell::tabs`
-  (PaneTabs, with the tab each pane shows and the focus). Still owed:
-  dragging tabs between panes and windows, moving dividers by key,
-  Move Tab to New Window, and the session restore.
+  (PaneTabs, with the tab each pane shows and the focus).
+  A tab drags (`GtkDragSource`, in-app only): along its bar it goes in
+  the gap it is let go at; onto another pane's bar, it moves there
+  (its editor, carets, folds and scroll with it, and a pane left with
+  nothing closes); near the edge of a pane, a pane is made on that side
+  for it (the edge shows where while it is over it); onto another drift
+  window's bar or pane edge, the document moves there with its unsaved
+  text, undo, carets and scroll, and a window left with nothing closes.
+  Let go of anywhere else (the desktop, the middle of a pane, its own
+  window included) it becomes a window of its own, on the same folder,
+  as on the Mac; so does Move Tab to New Window (`tab.to_new_window`),
+  which is off while the window has one document. A Markdown preview
+  drags the same way between panes; dragged to another window, or to
+  one of its own, it takes its file along and is shown there. GTK
+  cannot place a window, so a torn-off window goes where the desktop
+  puts a new one, not under the pointer. Move Divider Left, Right, Up
+  and Down (`pane.divider_*`, Ctrl+Alt+Shift+arrows, since
+  Ctrl+Super+arrows are the desktop's) move the nearest divider across
+  that way 10 points, stopping 80 short of squeezing a pane
+  (`PaneLayout::resize`). Still owed: the session restore.
 - L10, first part: the app's icon (`linux/data/icons`), desktop file
   and AppStream metadata (both validate), `make linux-install`
   (PREFIX, ~/.local by default; the app finds its packs, grammars and

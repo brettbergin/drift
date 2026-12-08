@@ -60,6 +60,9 @@ pub struct EditorView {
     /// The lines flow's open path passes through in this document, as
     /// the engine keeps its marks (`marks.list`, owner `drift.flow`).
     pub(crate) tints: RefCell<Tints>,
+    /// Drawn faded toward the background: a pane of a split window
+    /// without the keyboard (`appearance.unfocused_pane_opacity`).
+    pub(crate) faded: Cell<bool>,
 }
 
 /// Flow's marks on a document's lines: each line's step and whether the
@@ -88,6 +91,7 @@ impl Default for EditorView {
             hover_gutter: Cell::new(false),
             blocks: RefCell::default(),
             tints: RefCell::default(),
+            faded: Cell::new(false),
         }
     }
 }
@@ -155,6 +159,28 @@ impl WidgetImpl for EditorView {
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
         self.refresh_tints();
         self.draw(snapshot);
+        // A pane without the keyboard fades toward the background, as on
+        // the Mac: the background over it, as clear as the setting says.
+        let opacity = crate::config::unfocused_pane_opacity();
+        if self.faded.get() && opacity < 1.0 {
+            let editor = self.obj();
+            let background = self
+                .state
+                .borrow()
+                .as_ref()
+                .map(|state| state.theme.background);
+            if let Some(background) = background {
+                fill_alpha(
+                    snapshot,
+                    background,
+                    (1.0 - opacity) as f32,
+                    0.0,
+                    0.0,
+                    f64::from(editor.width()),
+                    f64::from(editor.height()),
+                );
+            }
+        }
     }
 }
 
@@ -1061,8 +1087,8 @@ impl EditorView {
         let (scroll_x, scroll_y) = self.scroll_offsets();
         let guard = self.state.borrow();
         let Some(state) = guard.as_ref() else { return };
-        let theme = &state.theme;
-        fill(snapshot, theme.background, 0.0, 0.0, width, height);
+        // The window draws the background under every pane, as clear as
+        // `appearance.background_opacity` says.
         let engine = state.engine.borrow();
         let Some(viewport) = engine.viewport_for(state.scope, state.view, first_line, rows) else {
             return;
@@ -1383,12 +1409,11 @@ impl EditorView {
         metrics: &Metrics,
         viewport: &Viewport,
         tops: &[f64],
-        height: f64,
+        _height: f64,
     ) {
         let theme = &state.theme;
         let gutter = metrics.gutter_width(viewport.total_lines);
         let subtext = theme.color(Accent::Subtext.source());
-        fill(snapshot, theme.background, 0.0, 0.0, gutter, height);
         let hovering = self.hover_gutter.get();
         for (line, &top) in viewport.lines.iter().zip(tops) {
             let current = line.number == viewport.primary_line;
