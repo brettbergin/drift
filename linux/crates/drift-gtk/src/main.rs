@@ -16,7 +16,9 @@ mod log;
 mod palette;
 mod picker;
 mod screenshot;
+mod search_panel;
 mod settings_window;
+mod side;
 mod sidebar;
 mod window;
 
