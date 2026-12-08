@@ -1178,9 +1178,14 @@ impl Window {
         &self.inner.git_listening
     }
 
-    /// Whether `doc` is a file.
-    pub(crate) fn has_path(&self, doc: Doc) -> bool {
-        self.path_of(doc).is_some()
+    /// The file `doc` is, if it is one.
+    pub(crate) fn path(&self, doc: Doc) -> Option<PathBuf> {
+        self.path_of(doc)
+    }
+
+    /// Whether the window has a folder open in the engine already.
+    pub(crate) fn has_folder(&self) -> bool {
+        self.inner.folder.borrow().is_some()
     }
 
     fn redraw_editors(&self) {

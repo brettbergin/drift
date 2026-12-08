@@ -22,6 +22,9 @@ use crate::{git, gitui};
 use drift_shell::git::{self as model, Diff, LineKind};
 use drift_shell::theme::{Rgb, ThemeColors};
 
+/// Saves the open file at a path, if it has unsaved text.
+type SaveFirst = Box<dyn Fn(&std::path::Path)>;
+
 /// Where the view sends the person: a file's line, from 0.
 pub type Goto = Box<dyn Fn(PathBuf, u64)>;
 
@@ -51,7 +54,7 @@ struct Inner {
     nav: RefCell<Option<Nav>>,
     /// Saves the open file at a path first, if it has unsaved text: git
     /// settles a conflict in the file on disk.
-    save_first: RefCell<Option<Box<dyn Fn(&std::path::Path)>>>,
+    save_first: RefCell<Option<SaveFirst>>,
 }
 
 /// One hunk (or one place in conflict) of a file's changes, for the
@@ -376,13 +379,7 @@ impl GitView {
             ] {
                 let button = gtk::Button::with_label(title);
                 button.add_css_class("flat");
-                button.set_tooltip_text(Some(&format!(
-                    "{}",
-                    key.to_upper()
-                        .name()
-                        .map(|name| name.to_string())
-                        .unwrap_or_default()
-                )));
+                button.set_tooltip_text(key.to_upper().name().as_deref());
                 let weak = Rc::downgrade(&self.inner);
                 let (path, key_of) = (path.to_owned(), region.key.clone());
                 let whole = root.join(&path);

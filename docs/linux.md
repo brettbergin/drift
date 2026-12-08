@@ -268,7 +268,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (call hierarchy), the fallback to the folder's index of names when no
   server answers, Ctrl+click to a definition, the jump list (Back), and
   references in a search panel (L5) in place of a list.
-- L6, git: mostly done. A window on a folder has two sidebar pages,
+- L6, git: done. A window on a folder has two sidebar pages,
   Files and Changes, with a switcher over them (another panel adds a
   page to the same `ViewStack`). Show Changes (Ctrl+Alt+Shift+G) shows
   the changes panel: the branch with Fetch, Pull and Push beside it, a
@@ -296,13 +296,28 @@ Each is usable on its own; screenshots go in the PR that lands it.
   caret's line's commit there. Everything asks git through
   `git::ask` and the one `git.poll` loop (which now hands progress
   events to whoever asked, `git::ask_watching`); what git's answers
-  say is read in `drift_shell::git`, with tests. Still owed: the
-  history's graph drawn beside the log, Show Function History, the
-  change marks beside lines with Next/Previous Change and Stage/Discard
-  Change, a conflict shown a place at a time (Take Ours/Theirs by
-  block), Stash Selected Files, tags and submodules, the keyboard
-  inside a file's changes (arrows by hunk, Space and Delete), and
-  blame read again as the text changes.
+  say is read in `drift_shell::git`, with tests. Since then
+  (`drift-gtk/src/gitmarks.rs`, `gittags.rs`): every file of a window
+  in a repository is tracked (`git.track`), so the margin marks new,
+  changed and removed lines as they are typed, and the repository
+  changing tracks them again; Next and Previous Change (F7, Shift+F7)
+  go round them, and Stage Change and Discard Change act on the run of
+  lines the caret is in (saving first). The history draws its graph
+  beside the log (`drift_shell::git::graph`), and Return goes to the
+  chosen commit's files. A file's changes take the keyboard: Up and
+  Down go from hunk to hunk, Space stages or unstages, Delete discards,
+  Return opens the file at the hunk, Right goes into the hunk's lines
+  (Shift to choose more, Left or Escape back out). A file in conflict
+  is shown a place at a time, ours, what was there before, and theirs,
+  with Take Ours, Take Theirs and Take Both (O, T, B), in the file on
+  disk. Blame is read again a moment after its text changes, and Blame
+  File again puts it away. Stash Selected Files, Show Tags, New Tag
+  (its second row makes an annotated tag), Delete Tag, Check Out Tag,
+  Push Tag, Show Submodules and Update Submodules are pickers from the
+  palette; New Branch and New Worktree have the Mac's second rows (start
+  from another branch; put the folder somewhere else). Space in Show
+  Function History shows the version's commit. Not done: windows of
+  several folders, so the changes panel has one repository.
 - L7: Flow, mostly done (`drift-gtk/src/flow/`, the models in
   `drift-shell::flow`, `flow_graph`, `arch`, `history`, ported from the
   Mac's `Flow`, `FlowList`, `FlowGraph`, `ArchRules` and

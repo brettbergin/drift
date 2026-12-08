@@ -21,12 +21,17 @@ use drift_shell::git::{self as model, Diff};
 /// first time a window does so, it listens for its repository changing,
 /// and for marks being made again.
 pub fn track(window: &Window, doc: u64) {
+    // A window with no folder opens one for a file in a repository only:
+    // one opened early would not have files made since in its finder.
+    let Some(path) = window.path(doc) else {
+        return;
+    };
+    if !window.has_folder() && !path.ancestors().any(|above| above.join(".git").exists()) {
+        return;
+    }
     let Some((workspace, _)) = window.workspace() else {
         return;
     };
-    if !window.has_path(doc) {
-        return;
-    }
     window.tracked().borrow_mut().insert(doc);
     listen(window, workspace);
     git::ask(

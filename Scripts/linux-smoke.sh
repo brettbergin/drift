@@ -181,6 +181,30 @@ done
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-changes.png" 2>/dev/null || true
 echo "linux-smoke: the changes panel staged a file; picture in $out/linux-smoke-changes.png"
 
+# git's marks: a line typed into lib.rs (in front since the search) is a
+# change of its own, which Stage Change stages from the editor, saving the
+# file first.
+xdotool mousemove --window "$window" 700 300 click 1
+sleep 0.3
+xdotool key --delay 40 ctrl+End
+xdotool type --delay 30 'fn g() {}'
+sleep 0.5
+xdotool key --delay 60 ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'stage change'
+xdotool key --delay 60 Return
+for _ in $(seq 25); do
+    git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs && break
+    sleep 0.2
+done
+git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs || {
+    echo "linux-smoke: Stage Change did not stage the line typed in src/lib.rs:" >&2
+    git -C "$folder" status --porcelain >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-stage-change.png" 2>/dev/null || true
+echo "linux-smoke: Stage Change staged a line typed; picture in $out/linux-smoke-stage-change.png"
+
 # Markdown preview: Ctrl+Shift+V opens "Preview: readme.md" in a pane on the
 # right, drawing the file's unsaved text as what it says. Its text is copied
 # from there and pasted back into the file, which is saved and read.
