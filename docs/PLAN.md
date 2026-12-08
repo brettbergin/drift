@@ -212,6 +212,11 @@ Rules that hold the design together:
 | Which picture a name gets in the folder tree     | The pictures themselves and their table of names (Material Icon Theme, MIT; `docs/icons.md`): a mark is recognized because it is the one everybody uses, so drawing our own would defeat it | Another editor's own icons    |
 
 AppKit, CoreText, and Metal are the platform, not a framework choice.
+On Linux, GTK 4, Pango, and libadwaita (through the gtk4-rs bindings:
+`gtk4`, `libadwaita`) are the platform in the same sense: windows,
+menus, input methods, and text shaping. The editor there is still a
+view of ours drawn with Pango, never `GtkTextView` or GtkSourceView
+(docs/linux.md).
 Adding a dependency outside the middle column needs a line in this table
 and a reason.
 

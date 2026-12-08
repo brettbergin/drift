@@ -1,0 +1,111 @@
+//! Where drift's files are on Linux: the language packs, their built
+//! grammars, the icons, and the settings folder.
+
+use std::path::{Path, PathBuf};
+
+/// Where the packs and grammars are, and how that was decided.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resources {
+    /// The language packs (`packs/` in the repository).
+    pub packs: PathBuf,
+    /// Their built grammars (`build/grammars` after `make grammars`).
+    pub grammars: PathBuf,
+    /// The file icons (`icons/` in the repository).
+    pub icons: PathBuf,
+}
+
+/// Finds drift's resources. In order: `DRIFT_RESOURCES` naming a folder
+/// that holds `packs`, `grammars` and `icons`; an installed layout,
+/// `../share/drift` beside the executable (what a Flatpak or an AppImage
+/// has); and a checkout of the repository, `source_root`, for builds run
+/// from it. `env` reads an environment variable.
+#[must_use]
+pub fn find_resources(
+    env: impl Fn(&str) -> Option<String>,
+    executable: Option<&Path>,
+    source_root: &Path,
+) -> Resources {
+    let laid_out = |root: &Path| Resources {
+        packs: root.join("packs"),
+        grammars: root.join("grammars"),
+        icons: root.join("icons"),
+    };
+    if let Some(root) = env("DRIFT_RESOURCES").filter(|value| !value.is_empty()) {
+        return laid_out(Path::new(&root));
+    }
+    if let Some(share) = executable
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .map(|prefix| prefix.join("share/drift"))
+        .filter(|share| share.join("packs").is_dir())
+    {
+        return laid_out(&share);
+    }
+    Resources {
+        packs: source_root.join("packs"),
+        grammars: source_root.join("build/grammars"),
+        icons: source_root.join("icons"),
+    }
+}
+
+/// The folder drift's settings files are in: `DRIFT_CONFIG_DIR`, or
+/// `$XDG_CONFIG_HOME/drift`, or `~/.config/drift` (docs/config.md).
+#[must_use]
+pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |name: &str| env(name).filter(|value| !value.is_empty());
+    if let Some(dir) = set("DRIFT_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(dir) = set("XDG_CONFIG_HOME") {
+        return Some(Path::new(&dir).join("drift"));
+    }
+    set("HOME").map(|home| Path::new(&home).join(".config/drift"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn a_checkout_is_the_fallback() {
+        let found = find_resources(no_env, None, Path::new("/src/drift"));
+        assert_eq!(found.packs, Path::new("/src/drift/packs"));
+        assert_eq!(found.grammars, Path::new("/src/drift/build/grammars"));
+        assert_eq!(found.icons, Path::new("/src/drift/icons"));
+    }
+
+    #[test]
+    fn the_environment_wins() {
+        let env = |name: &str| (name == "DRIFT_RESOURCES").then(|| "/opt/drift".to_owned());
+        let found = find_resources(env, None, Path::new("/src/drift"));
+        assert_eq!(found.grammars, Path::new("/opt/drift/grammars"));
+    }
+
+    #[test]
+    fn an_installed_layout_is_beside_the_executable() {
+        let prefix = std::env::temp_dir().join(format!("drift-places-{}", std::process::id()));
+        std::fs::create_dir_all(prefix.join("share/drift/packs")).expect("folders");
+        let found = find_resources(no_env, Some(&prefix.join("bin/drift")), Path::new("/src"));
+        assert_eq!(found.packs, prefix.join("share/drift/packs"));
+        std::fs::remove_dir_all(&prefix).expect("clean up");
+    }
+
+    #[test]
+    fn settings_follow_xdg() {
+        let env = |name: &str| match name {
+            "XDG_CONFIG_HOME" => Some("/x".to_owned()),
+            "HOME" => Some("/home/a".to_owned()),
+            _ => None,
+        };
+        assert_eq!(config_dir(env), Some(PathBuf::from("/x/drift")));
+        let env = |name: &str| (name == "HOME").then(|| "/home/a".to_owned());
+        assert_eq!(
+            config_dir(env),
+            Some(PathBuf::from("/home/a/.config/drift"))
+        );
+    }
+}

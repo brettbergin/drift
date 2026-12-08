@@ -1,0 +1,108 @@
+# drift on Linux
+
+A Linux drift is a second shell over the same engine: Rust, GTK 4 and
+libadwaita (gtk4-rs), in `linux/`. It reaches parity with the Mac app
+milestone by milestone (L0 to L10 below), each milestone a few small
+PRs. The Mac app, the engine, and `make check` do not change for it.
+
+## Decisions
+
+- **GTK 4 and libadwaita are the platform, as AppKit is on the Mac.**
+  They give windows, header bars, menus, popovers, the file chooser,
+  dark and light, input methods, and accessibility. They are not a
+  framework choice in the sense of PLAN.md section 5: the editor is
+  still ours. It is a widget of our own that draws with Pango through
+  `GtkSnapshot` and takes text through `GtkIMContext`, as the Mac's
+  draws with CoreText and takes text through `NSTextInputClient`.
+  `GtkTextView` and GtkSourceView are never the editor, for the same
+  reason `NSTextView` is not.
+- **The engine is linked as Rust, not through the C ABI.** The shell
+  depends on `drift-kernel` by path and calls `Engine::run` (the same
+  named commands, with `serde_json::Value` arguments) and
+  `Engine::viewport`. There is no FFI, no hand-written command mirror,
+  and no ABI version to keep in step: the compiler holds the two sides
+  together. The engine is not thread-safe, so the shell keeps it in an
+  `Rc<RefCell<Engine>>` on the GTK main thread, as the Mac keeps it on
+  the main thread.
+- **Background work is polled, as on the Mac.** Parsing, search, git,
+  LSP, and Flow already run on the engine's own threads and are asked
+  for with `*.poll` commands and the viewport's `pending` flag. The
+  shell polls from `glib::timeout_add_local` while something is pending.
+  No async runtime.
+- **The Linux shell is its own Cargo workspace** (`linux/Cargo.toml`),
+  not a member of `engine/`. `cargo test --workspace` in `engine/`
+  stays as it is, on the Mac and in CI, and needs no GTK.
+- **Logic that is not drawing lives in `drift-shell`**, a crate with no
+  GTK in it: themes and roles, settings and keys files, the key map,
+  pane layout, the file tree's model, tabs. It is tested with plain
+  `cargo test`. `drift-gtk` (the `drift` binary) stays thin, as
+  `DriftUI` does. If a Windows shell ever comes, `drift-shell` is what
+  it shares.
+- **Files and conventions are the Mac's.** `~/.config/drift/`
+  (`config.toml`, `keys.toml`, `theme.toml`, `themes/`) is already the
+  Mac's place for them. The language packs, grammars, and icons are
+  the same files. Cmd becomes Ctrl in the default keys; `keys.toml`
+  reads `cmd` as Ctrl on Linux.
+- **Targets: GTK 4.14 and libadwaita 1.5** (Ubuntu 24.04 LTS, Debian
+  13, Fedora 40 and later), x86-64 and arm64.
+- **Packaging: Flatpak first** (GNOME runtime, Flathub-ready manifest),
+  **then an AppImage** for distributions without Flatpak. A Flatpak is
+  updated by Flatpak; the AppImage updates itself from GitHub releases
+  with the same signed manifest the Mac's updater checks.
+
+## Layout
+
+```
+linux/
+  Cargo.toml            the Linux workspace
+  crates/drift-shell/   logic with no GTK: theme, settings, keys, tree, tabs, panes
+  crates/drift-gtk/     the GTK app (binary `drift`)
+  data/                 .desktop file, icon, AppStream metadata
+  flatpak/              the Flatpak manifest
+```
+
+`make linux` builds it, `make linux-run` runs it, `make linux-check`
+is its gate (fmt, clippy with warnings as errors, tests, and a headless
+smoke run that opens a window under a virtual display and screenshots
+it). None of these are part of `make check`.
+
+## Milestones
+
+Each is usable on its own; screenshots go in the PR that lands it.
+
+| | Milestone | What it takes |
+|---|---|---|
+| L0 | **An editor window** | Window with a header bar; open a file (argument or Ctrl+O); text drawn by our view with line numbers and syntax colors from the engine; typing, deleting, arrows, Home/End, page keys, mouse placement and drag selection, undo/redo, cut/copy/paste, save (Ctrl+S); the Drift Dark theme |
+| L1 | **The editor, whole** | Multiple cursors, input methods (preedit), find and replace in a file, folding gutter, git change marks beside lines, long lines in slices, soft wrap with the row estimate, bracket marks, font size keys, every editor command in keys.md |
+| L2 | **Folder tree with icons** | Open a folder (argument or Ctrl+Shift+O), `workspace.children` tree in a sidebar with the Material icons from `icons/`, open on click, file watching, git status colors in the tree, sidebar width remembered |
+| L3 | **Tabs and split panes** | Tab bar per pane, pane grid (split right/down, move, close, zoom), the same session restore as the Mac |
+| L4 | **Commands and keys** | Command palette, file finder (`workspace.find`), `keys.toml`, a menu per area in the header bar, jump list, breadcrumbs, outline |
+| L5 | **Search** | Search across folders with the Mac's options, results panel, replace across files with undo |
+| L6 | **Git** | Changes panel (stage, unstage, discard, by hunk and line), commit, branches, stashes, worktrees, blame, history, function history, diff views, fetch/pull/push |
+| L7 | **Flow** | Find flows, where does this go, the flow graph, archaeology, architecture rules, review |
+| L8 | **Language servers** | Diagnostics, hover, completion, signature help, definition, references, rename, code actions, format |
+| L9 | **Settings and preview** | `config.toml` and `theme.toml` read live, the Settings window (libadwaita preferences) writing the same files, every theme, the Markdown preview tab |
+| L10 | **Shipping** | Flatpak and AppImage, signed releases, the AppImage's self-update, Linux CI job on the existing runner, Quick Look's place taken by nothing (there is no system previewer to join) |
+
+## What stays shared, and who changes it
+
+- **Engine changes** made for Linux go through the engine's own tests
+  and the Mac's `make check`. A new or changed command also needs its
+  line in the Swift mirror (`Sources/DriftCore/EngineSession.swift`),
+  which only a Mac can check: such a PR is handed to the Mac session
+  and not merged from a Linux thread.
+- **Swift is never touched** from Linux work.
+- The engine has macOS-only pieces behind small adapters already (it
+  builds and tests in Linux CI); Linux gaps found there are engine PRs
+  of their own.
+
+## Status
+
+- L0: done. One document a window, drawn by drift's own view with
+  syntax colors and line numbers; typing (input methods included),
+  the arrow, word, line, page and document motions, Shift to select,
+  mouse placement, drag, double- and triple-click, Alt+click for
+  another cursor, undo and redo, cut, copy and paste, indent and
+  outdent, toggle comment, select next occurrence, save, save as, and
+  a prompt for unsaved changes on close. `make linux-smoke` types into
+  it and checks what is saved.

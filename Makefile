@@ -26,7 +26,8 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types feature notices icons
+	release release-key publish check-update grammars pack-types feature notices icons \
+	linux linux-run linux-test linux-lint linux-smoke linux-check
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -185,6 +186,31 @@ lint:
 	shellcheck Scripts/*.sh Scripts/drift
 
 check: lint test app smoke bench
+
+# drift for Linux (docs/linux.md): GTK 4 and libadwaita over the same engine,
+# a Cargo workspace of its own in linux/. None of this is part of `make check`,
+# and it needs GTK 4.14 and libadwaita 1.5 headers (Debian/Ubuntu:
+# libgtk-4-dev libadwaita-1-dev); the smoke run also needs xvfb, xdotool,
+# dbus-x11 and imagemagick.
+LINUX_FLAGS := --manifest-path linux/Cargo.toml
+
+linux: grammars
+	$(CARGO) build $(LINUX_FLAGS) $(if $(filter release,$(CONFIG)),--release)
+
+linux-run: linux
+	linux/target/$(CONFIG)/drift $(FILE)
+
+linux-test: grammars
+	$(CARGO) test $(LINUX_FLAGS) --workspace
+
+linux-lint:
+	$(CARGO) fmt $(LINUX_FLAGS) --all -- --check
+	$(CARGO) clippy $(LINUX_FLAGS) --workspace --all-targets -- -D warnings
+
+linux-smoke: linux
+	Scripts/linux-smoke.sh linux/target/$(CONFIG)/drift build/linux
+
+linux-check: linux-lint linux-test linux-smoke
 
 clean:
 	$(CARGO) clean $(CARGO_FLAGS)
