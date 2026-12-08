@@ -382,7 +382,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   from another branch; put the folder somewhere else). Space in Show
   Function History shows the version's commit. Not done: windows of
   several folders, so the changes panel has one repository.
-- L7: Flow, mostly done (`drift-gtk/src/flow/`, the models in
+- L7: Flow, done (`drift-gtk/src/flow/`, the models in
   `drift-shell::flow`, `flow_graph`, `arch`, `history`, ported from the
   Mac's `Flow`, `FlowList`, `FlowGraph`, `ArchRules` and
   `FunctionHistory`). Flow > in the main menu, or the palette:
@@ -427,9 +427,29 @@ Each is usable on its own; screenshots go in the PR that lands it.
     **Needs Fixing...** and **Clear Path Review** go through
     `flow.review`. **Write Out as a Report** and **as SARIF** open a
     new tab.
-  - Still owed in L7: Flows Touched by My Change and Changed Since a
-    Branch, Mark This Definition, Remove a Mark, What Flow Looks For
-    (the catalog), the Architecture Rules page in Settings, a look again
-    when files change on disk (only a save does now), syntax colors in
-    a function's history, and Space in the history to show a version's
-    commit.
+  - **Flows Touched by My Change** and **Flows Changed Since a
+    Branch...** compare a look with the last commit, or with where the
+    checkout left a chosen branch (`flow.start`'s `since`), and list only
+    the paths the change touches; looks made after, by hand or by
+    themselves, are compared too until **Show All Flows**.
+  - **Mark This Definition as a Source** / **as a Sink** marks the one
+    thing the name at the caret is, where the folder's index of names
+    says it is defined (`symbols.definitions`, one chosen from several).
+    **Remove a Mark...** lists what is marked, the name at the caret
+    first, and takes the chosen rule out of `.drift/flow.toml`. **What
+    Flow Looks For...** lists the rules in force, those switched off
+    first; choosing one switches it off or on in `disable`. Both edit
+    the text and nothing else of it (`drift_shell::flow_rules`, a port of
+    `FlowRules`).
+  - The list's right-click menu is the row's own, as the Mac's
+    `FlowMenu`: on a step, what reaches it, where it goes, mark the name
+    there, copy its place.
+  - A look is made again when the folder changes on disk (a GIO watch of
+    each folder that holds a file of it, and git's own changes), a moment
+    after it is left alone and ten seconds at most (`flow::Refresh`); the
+    rules are checked again too.
+  - A function's history is colored as the editor colors the language of
+    the file each version was in.
+  - **Settings > Architecture Rules** shows the window's folder's marks
+    and requirements, with how each stands, and writes them on Apply
+    (`drift_shell::arch_edit`, a port of `ArchRuleEdit`).

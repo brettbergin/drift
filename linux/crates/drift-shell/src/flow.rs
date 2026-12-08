@@ -915,6 +915,526 @@ impl Origin {
     }
 }
 
+// MARK: The list's own menu
+
+/// What an item of the flow list's menu does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAction {
+    /// Opens or closes a path.
+    Toggle(usize),
+    OpenAll,
+    CloseAll,
+    /// Goes to a step of a path.
+    GoTo(usize, usize),
+    ShowGraph,
+    /// Says what a path is, or takes that back.
+    Review(usize, Option<Verdict>),
+    /// Looks about one function, as `flow.start`'s `ask`.
+    Ask(serde_json::Value),
+    /// Marks the name at a step as a source or a sink.
+    Mark(usize, usize, &'static str),
+    Copy(String),
+    ExportReport,
+    ExportSarif,
+}
+
+/// An item of the flow list's menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuItem {
+    pub title: String,
+    pub action: MenuAction,
+    pub enabled: bool,
+}
+
+fn item(title: impl Into<String>, action: MenuAction) -> Option<MenuItem> {
+    Some(MenuItem {
+        title: title.into(),
+        action,
+        enabled: true,
+    })
+}
+
+fn item_if(title: impl Into<String>, action: MenuAction, enabled: bool) -> Option<MenuItem> {
+    Some(MenuItem {
+        title: title.into(),
+        action,
+        enabled,
+    })
+}
+
+/// Asks about the function `end` is in, by its name if it has one.
+fn ask_about(what: What, end: &End) -> serde_json::Value {
+    let at = end.function_at.unwrap_or(end.at);
+    let mut ask = serde_json::json!({
+        "what": what.word(), "file": end.file, "line": at.line, "column": at.column,
+    });
+    if let Some(name) = end.function.as_deref().filter(|name| !name.is_empty()) {
+        ask["name"] = name.into();
+    }
+    ask
+}
+
+/// Asks about the function `step` is in.
+fn ask_at(what: What, step: &Step) -> serde_json::Value {
+    serde_json::json!({
+        "what": what.word(), "file": step.file, "line": step.at.line, "column": step.at.column,
+    })
+}
+
+impl Path {
+    /// The path as text, to copy: its title, what it is, and each step.
+    pub fn text(&self) -> String {
+        let mut lines = vec![self.title(), self.listed_summary()];
+        for (index, step) in self.steps().iter().enumerate() {
+            lines.push(format!(
+                "{}. {}, {}, {}",
+                index + 1,
+                step.title,
+                step.detail,
+                step.place()
+            ));
+        }
+        lines.join("\n")
+    }
+}
+
+impl FlowList {
+    /// The menu for row `row`: `None` between groups. Empty for a heading,
+    /// or a row that is not there. A port of the Mac's `FlowMenu`.
+    pub fn menu(&self, row: usize) -> Vec<Option<MenuItem>> {
+        let (number, step_number) = match self.rows().get(row) {
+            None | Some(Row::Heading(_)) => return Vec::new(),
+            Some(Row::Path(path)) => (*path, None),
+            Some(Row::Step { path, step }) => (*path, Some(*step)),
+        };
+        let path = &self.paths[number];
+        let steps = path.steps();
+        let is_open = self.opened.contains(&number);
+        let mut items = Vec::new();
+        if let Some(step) = step_number {
+            items.push(item("Go to Step", MenuAction::GoTo(number, step)));
+        }
+        let toggle = match (step_number, is_open) {
+            (Some(_), _) => "Collapse Path",
+            (None, true) => "Collapse",
+            (None, false) => "Expand",
+        };
+        items.extend([
+            item(toggle, MenuAction::Toggle(number)),
+            item_if(
+                "Expand All",
+                MenuAction::OpenAll,
+                self.opened.len() < self.paths.len(),
+            ),
+            item_if(
+                "Collapse All",
+                MenuAction::CloseAll,
+                !self.opened.is_empty(),
+            ),
+            None,
+            item("Go to Source", MenuAction::GoTo(number, 0)),
+            item(
+                "Go to Sink",
+                MenuAction::GoTo(number, steps.len().saturating_sub(1)),
+            ),
+            item("Show Flow Graph", MenuAction::ShowGraph),
+            None,
+            item(
+                "Mark Reviewed, Fine...",
+                MenuAction::Review(number, Some(Verdict::Fine)),
+            ),
+            item(
+                "Mark Needs Fixing...",
+                MenuAction::Review(number, Some(Verdict::Fix)),
+            ),
+            item_if(
+                "Clear Review",
+                MenuAction::Review(number, None),
+                path.review.is_some(),
+            ),
+            None,
+        ]);
+        if let Some(step) = step_number.and_then(|step| steps.get(step).map(|s| (step, s))) {
+            let (index, step) = step;
+            items.extend([
+                item(
+                    "What Reaches Here",
+                    MenuAction::Ask(ask_at(What::Reaches, step)),
+                ),
+                item(
+                    "Where Does This Go",
+                    MenuAction::Ask(ask_at(What::Goes, step)),
+                ),
+                item(
+                    "Mark the Name Here as a Source",
+                    MenuAction::Mark(number, index, "source"),
+                ),
+                item(
+                    "Mark the Name Here as a Sink",
+                    MenuAction::Mark(number, index, "sink"),
+                ),
+            ]);
+        } else {
+            items.extend([
+                item_if(
+                    format!("What Reaches {}", named(path.sink.function.as_deref())),
+                    MenuAction::Ask(ask_about(What::Reaches, &path.sink)),
+                    path.sink.function.is_some(),
+                ),
+                item_if(
+                    format!("Where {} Goes", named(path.source.function.as_deref())),
+                    MenuAction::Ask(ask_about(What::Goes, &path.source)),
+                    path.source.function.is_some(),
+                ),
+            ]);
+        }
+        items.extend([None, item("Copy Path", MenuAction::Copy(path.text()))]);
+        if let Some(step) = step_number.and_then(|step| steps.get(step)) {
+            items.push(item("Copy Location", MenuAction::Copy(step.place())));
+        }
+        items.extend([
+            None,
+            item("Write Out All as a Report", MenuAction::ExportReport),
+            item("Write Out All as SARIF", MenuAction::ExportSarif),
+        ]);
+        items
+    }
+}
+
+// MARK: Against a change
+
+/// Those of `paths` a change touches: a step on a line it wrote, or a path
+/// that was not there before it. None of paths that were not compared.
+pub fn touched_by_change(paths: &[Path]) -> Vec<Path> {
+    paths
+        .iter()
+        .filter(|path| path.changed.is_some_and(|c| c.touched || c.new))
+        .cloned()
+        .collect()
+}
+
+impl Progress {
+    /// The paths that are listed: all of them, or, of a look that was
+    /// compared and `only_changed`, those the change touches.
+    pub fn listed(&self, only_changed: bool) -> Vec<Path> {
+        if only_changed && self.since.is_some() {
+            touched_by_change(&self.paths)
+        } else {
+            self.paths.clone()
+        }
+    }
+
+    /// What the panel says of a look: `said`, or, of a compared look
+    /// whose touched paths alone are listed, how many of them the change
+    /// touches. "1 of 3 paths touched by what is not committed, in 4
+    /// files".
+    pub fn summary(&self, only_changed: bool) -> String {
+        let said = self.said();
+        let Some(since) = self.since.as_ref().filter(|_| only_changed) else {
+            return said;
+        };
+        if !self.done || self.cancelled || self.asked.is_some() {
+            return said;
+        }
+        // Since the last commit is what is not committed.
+        let change = if since.name == "HEAD" {
+            "what is not committed".to_owned()
+        } else {
+            format!("what changed since {}", since.name)
+        };
+        let touched = touched_by_change(&self.paths).len();
+        let rest = said.find(", in ").map_or("", |at| &said[at..]);
+        format!(
+            "{touched} of {} touched by {change}{rest}",
+            paths_said(self.paths.len())
+        )
+    }
+}
+
+/// When what flow found is looked for again by itself, after the folder
+/// changed on disk: a moment after it was last changed, once however much
+/// changed in between, never while a look is under way, and not put off
+/// for ever by a folder that never stops changing. A port of the Mac's
+/// `FlowRefresh`; times are milliseconds from any fixed moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refresh {
+    /// How long the folder is to have been left alone.
+    pub quiet: u64,
+    /// The longest a change waits, however the folder goes on changing.
+    pub longest: u64,
+    first: Option<u64>,
+    last: Option<u64>,
+}
+
+impl Default for Refresh {
+    fn default() -> Self {
+        Self::new(1_000, 10_000)
+    }
+}
+
+impl Refresh {
+    /// One that waits `quiet` after the last change, `longest` at most.
+    pub fn new(quiet: u64, longest: u64) -> Self {
+        Self {
+            quiet,
+            longest,
+            first: None,
+            last: None,
+        }
+    }
+
+    /// Whether something changed that has not been looked for.
+    pub fn is_waiting(&self) -> bool {
+        self.first.is_some()
+    }
+
+    /// When a look is due. None if nothing is waiting.
+    pub fn due(&self) -> Option<u64> {
+        let (first, last) = (self.first?, self.last?);
+        Some((last + self.quiet).min(first + self.longest))
+    }
+
+    /// Something under the folder changed, at `now`.
+    pub fn changed(&mut self, now: u64) {
+        self.first.get_or_insert(now);
+        self.last = Some(now);
+    }
+
+    /// Whether to look now, `looking` being whether a look is under way:
+    /// if so, what was waiting has been taken. A look under way may have
+    /// read a file before it changed, so what waits stays waiting.
+    pub fn take(&mut self, now: u64, looking: bool) -> bool {
+        match self.due() {
+            Some(due) if !looking && now >= due => {
+                self.forget();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A look was started some other way: nothing is waiting.
+    pub fn forget(&mut self) {
+        self.first = None;
+        self.last = None;
+    }
+}
+
+// MARK: What is looked for
+
+/// A rule that is looked for: what it is called, its kind, and the
+/// framework it is of, if it is of one.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Rule {
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub framework: Option<String>,
+}
+
+/// What is looked for in one language.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Language {
+    pub pack: String,
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub sources: Vec<Rule>,
+    #[serde(default)]
+    pub sinks: Vec<Rule>,
+    #[serde(default)]
+    pub marks: Option<Vec<Rule>>,
+}
+
+/// A rule the folder switches off.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Disabled {
+    pub name: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub framework: Option<String>,
+    #[serde(rename = "as")]
+    pub what: String,
+}
+
+/// What is looked for in a folder (`flow.catalog`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Catalog {
+    #[serde(default)]
+    pub languages: Vec<Language>,
+    #[serde(default)]
+    pub disabled: Option<Vec<Disabled>>,
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+/// A row of What Flow Looks For: a rule, what is said beside it, and
+/// whether choosing it switches it off (else on).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogRow {
+    pub name: String,
+    pub detail: String,
+    pub switch_off: bool,
+}
+
+/// What What Flow Looks For lists: the rules switched off first (what is
+/// come back for; `written` are the names in the file's `disable`, of which
+/// one the engine says nothing of is listed by itself), then every rule in
+/// force, language by language, its sources and then its sinks.
+pub fn catalog_rows(catalog: &Catalog, written: &[String]) -> Vec<CatalogRow> {
+    let off = |name: &str, detail: String| CatalogRow {
+        name: name.to_owned(),
+        detail,
+        switch_off: false,
+    };
+    let said = catalog.disabled.clone().unwrap_or_default();
+    let mut rows: Vec<CatalogRow> = said
+        .iter()
+        .map(|rule| {
+            let detail = [
+                Some(rule.language.as_str()),
+                Some(rule.what.as_str()),
+                Some(rule.kind.as_str()),
+                rule.framework.as_deref(),
+                Some("switched off"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("   ");
+            off(&rule.name, detail)
+        })
+        .collect();
+    rows.extend(
+        written
+            .iter()
+            .filter(|name| !said.iter().any(|rule| &rule.name == *name))
+            .map(|name| off(name, "switched off".to_owned())),
+    );
+    for language in &catalog.languages {
+        for (rules, what) in [(&language.sources, "source"), (&language.sinks, "sink")] {
+            rows.extend(rules.iter().map(|rule| {
+                let detail = [
+                    Some(language.pack.as_str()),
+                    Some(what),
+                    Some(rule.kind.as_str()),
+                    rule.framework.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("   ");
+                CatalogRow {
+                    name: rule.name.clone(),
+                    detail,
+                    switch_off: true,
+                }
+            }));
+        }
+    }
+    rows
+}
+
+/// What marking a name did (`flow.mark`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Marked {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub changed: bool,
+    #[serde(default)]
+    pub defined: Option<bool>,
+}
+
+impl Marked {
+    /// What a window says of marking `name`, defined in `file`, as a
+    /// `what`: whether the mark is of that one or of the name.
+    pub fn said(&self, name: &str, file: &str, what: &str) -> String {
+        let one = format!("the one in {file}");
+        match (self.defined == Some(true), self.changed) {
+            (true, true) => format!("Marked {name}, {one}, as a {what}"),
+            (true, false) => format!("{name}, {one}, is marked as a {what} already"),
+            (false, true) => format!(
+                "Marked {name} as a {what} by name: the engine cannot tell {one} from others of its name"
+            ),
+            (false, false) => format!("{name} is marked as a {what} already, by name"),
+        }
+    }
+}
+
+// MARK: Which definition
+
+/// A definition of a name in the folder (`symbols.definitions`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Definition {
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub path: String,
+    pub line: u64,
+    #[serde(default)]
+    pub column: u64,
+}
+
+/// What to do about the definitions of a name asked for from a place.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DefinitionChoice {
+    /// Nothing in the folder defines it.
+    None,
+    /// The caret is on its only definition.
+    Here,
+    /// The one meant.
+    Go(Definition),
+    /// One of several, to be chosen.
+    Choose(Vec<Definition>),
+}
+
+impl DefinitionChoice {
+    /// What to do about `definitions`, asked from `line`/`column` (UTF-16)
+    /// in the file at `path` (from the folder's root; None for a document
+    /// that is not one of the folder's files). A port of the Mac's
+    /// `DefinitionChoice.among`.
+    pub fn among(definitions: Vec<Definition>, path: Option<&str>, at: (u64, u64)) -> Self {
+        if definitions.is_empty() {
+            return Self::None;
+        }
+        // Asked from a definition, it is not that one that is wanted.
+        let others: Vec<Definition> = definitions
+            .into_iter()
+            .filter(|definition| {
+                let Some(path) = path else { return true };
+                if definition.path != path || definition.line != at.0 {
+                    return true;
+                }
+                let end = definition.column + definition.name.encode_utf16().count() as u64;
+                !(definition.column..=end).contains(&at.1)
+            })
+            .collect();
+        match others.len() {
+            0 => Self::Here,
+            1 => Self::Go(others[0].clone()),
+            _ => {
+                let local: Vec<&Definition> = others
+                    .iter()
+                    .filter(|d| Some(d.path.as_str()) == path)
+                    .collect();
+                if local.len() == 1 {
+                    Self::Go(local[0].clone())
+                } else {
+                    Self::Choose(others)
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1120,5 +1640,189 @@ pub(crate) mod tests {
             looking.said(|_| String::new()),
             "Looking back through 100 commits: read the folder at 3"
         );
+    }
+
+    #[test]
+    fn only_the_paths_a_change_touches_are_listed() {
+        let mut progress: Progress = serde_json::from_value(json!({
+            "done": true, "files": 4, "read": 4,
+            "paths": [], "since": { "name": "HEAD", "commit": "abc" }
+        }))
+        .unwrap();
+        let mut path = path("handle", &[("run", "a.py")], "SQL execution");
+        let mut touched = path.clone();
+        touched.changed = Some(Changed {
+            touched: true,
+            new: false,
+        });
+        let mut new = path.clone();
+        new.changed = Some(Changed {
+            touched: false,
+            new: true,
+        });
+        path.changed = Some(Changed::default());
+        progress.paths = vec![path, touched.clone(), new.clone()];
+        assert_eq!(progress.listed(true), vec![touched, new]);
+        assert_eq!(progress.listed(false).len(), 3);
+        assert_eq!(
+            progress.summary(true),
+            "2 of 3 paths touched by what is not committed, in 4 files"
+        );
+        progress.since = Some(Since {
+            name: "main".into(),
+            commit: "abc".into(),
+        });
+        assert!(
+            progress
+                .summary(true)
+                .contains("touched by what changed since main")
+        );
+        assert_eq!(progress.summary(false), progress.said());
+        progress.since = None;
+        assert_eq!(progress.listed(true).len(), 3, "not compared: all");
+    }
+
+    #[test]
+    fn a_change_is_looked_for_once_the_folder_is_quiet() {
+        let mut refresh = Refresh::new(1_000, 10_000);
+        assert!(!refresh.take(100_000, false));
+        refresh.changed(0);
+        assert_eq!(refresh.due(), Some(1_000));
+        assert!(!refresh.take(500, false));
+        assert!(!refresh.take(1_000, true), "not while looking");
+        assert!(refresh.is_waiting());
+        assert!(refresh.take(1_000, false));
+        assert!(!refresh.is_waiting());
+        // A folder that never stops changing is looked at by the longest.
+        for moment in (0..20_000).step_by(500) {
+            refresh.changed(50_000 + moment);
+        }
+        assert_eq!(refresh.due(), Some(60_000));
+    }
+
+    #[test]
+    fn what_flow_looks_for_lists_what_is_off_first() {
+        let catalog: Catalog = serde_json::from_value(json!({
+            "languages": [{ "pack": "python", "family": "python",
+                "sources": [{ "name": "Flask request", "kind": "request", "framework": "flask" }],
+                "sinks": [{ "name": "SQL execution", "kind": "sql" }] }],
+            "disabled": [{ "name": "Template rendering", "language": "python", "kind": "template", "as": "sink" }],
+            "problems": []
+        }))
+        .unwrap();
+        let rows = catalog_rows(&catalog, &["Template rendering".into(), "Gone".into()]);
+        let said: Vec<(&str, &str, bool)> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.detail.as_str(), r.switch_off))
+            .collect();
+        assert_eq!(
+            said,
+            vec![
+                (
+                    "Template rendering",
+                    "python   sink   template   switched off",
+                    false
+                ),
+                ("Gone", "switched off", false),
+                ("Flask request", "python   source   request   flask", true),
+                ("SQL execution", "python   sink   sql", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn marking_a_definition_says_what_was_marked() {
+        let marked = |defined, changed| Marked {
+            path: String::new(),
+            changed,
+            defined,
+        };
+        assert_eq!(
+            marked(Some(true), true).said("run", "db.py", "sink"),
+            "Marked run, the one in db.py, as a sink"
+        );
+        assert_eq!(
+            marked(None, true).said("run", "db.py", "sink"),
+            "Marked run as a sink by name: the engine cannot tell the one in db.py from others of its name"
+        );
+        assert_eq!(
+            marked(Some(true), false).said("run", "db.py", "source"),
+            "run, the one in db.py, is marked as a source already"
+        );
+    }
+
+    #[test]
+    fn which_definition_is_meant() {
+        let def = |path: &str, line| Definition {
+            name: "run".into(),
+            kind: "function".into(),
+            path: path.into(),
+            line,
+            column: 4,
+        };
+        assert_eq!(
+            DefinitionChoice::among(vec![], Some("a.py"), (0, 0)),
+            DefinitionChoice::None
+        );
+        assert_eq!(
+            DefinitionChoice::among(vec![def("a.py", 3)], Some("a.py"), (3, 5)),
+            DefinitionChoice::Here
+        );
+        assert_eq!(
+            DefinitionChoice::among(vec![def("a.py", 3)], Some("b.py"), (0, 0)),
+            DefinitionChoice::Go(def("a.py", 3))
+        );
+        assert_eq!(
+            DefinitionChoice::among(vec![def("a.py", 3), def("b.py", 1)], Some("b.py"), (9, 0)),
+            DefinitionChoice::Go(def("b.py", 1))
+        );
+        assert_eq!(
+            DefinitionChoice::among(vec![def("a.py", 3), def("c.py", 1)], Some("b.py"), (9, 0)),
+            DefinitionChoice::Choose(vec![def("a.py", 3), def("c.py", 1)])
+        );
+    }
+
+    #[test]
+    fn the_lists_menu_offers_what_can_be_done_to_a_row() {
+        let mut list = FlowList::default();
+        list.update(vec![path("handle", &[("run", "a.py")], "SQL execution")]);
+        let rows = list.rows();
+        let path_row = rows
+            .iter()
+            .position(|row| matches!(row, Row::Path(_)))
+            .unwrap();
+        let titles = |items: Vec<Option<MenuItem>>| -> Vec<String> {
+            items
+                .into_iter()
+                .map(|item| item.map_or("-".to_owned(), |item| item.title))
+                .collect()
+        };
+        let on_path = titles(list.menu(path_row));
+        assert_eq!(on_path[0], "Collapse", "the first path is open");
+        assert!(
+            on_path.contains(&"Where handle Goes".to_owned()),
+            "{on_path:?}"
+        );
+        assert!(on_path.contains(&"Copy Path".to_owned()));
+        assert!(!on_path.contains(&"Copy Location".to_owned()));
+        let step_row = rows
+            .iter()
+            .position(|row| matches!(row, Row::Step { .. }))
+            .unwrap();
+        let on_step = list.menu(step_row);
+        assert_eq!(on_step[0].as_ref().unwrap().title, "Go to Step");
+        let said = titles(on_step);
+        assert!(said.contains(&"Mark the Name Here as a Sink".to_owned()));
+        assert!(said.contains(&"Copy Location".to_owned()));
+        let clear = list
+            .menu(path_row)
+            .into_iter()
+            .flatten()
+            .find(|item| item.title == "Clear Review")
+            .unwrap();
+        assert!(!clear.enabled, "nothing was said of it");
+        if let Some(heading) = rows.iter().position(|row| matches!(row, Row::Heading(_))) {
+            assert!(list.menu(heading).is_empty());
+        }
     }
 }

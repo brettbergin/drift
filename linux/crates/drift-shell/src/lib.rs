@@ -3,10 +3,12 @@
 //! shell for another platform could share it.
 
 pub mod arch;
+pub mod arch_edit;
 pub mod columns;
 pub mod commands;
 pub mod flow;
 pub mod flow_graph;
+pub mod flow_rules;
 pub mod folds;
 pub mod fuzzy;
 pub mod git;

@@ -26,6 +26,8 @@ pub struct Handlers {
     pub toggle: Box<dyn Fn(usize)>,
     /// Escape: the editor is to have the keyboard.
     pub leave: Box<dyn Fn()>,
+    /// A right-click on this row: the menu of what can be done to it.
+    pub menu: Box<dyn Fn(usize) -> Option<gio::Menu>>,
 }
 
 /// The panel.
@@ -120,6 +122,7 @@ impl Panel {
             open,
             toggle,
             leave,
+            menu,
         } = handlers;
         let quiet = std::rc::Rc::clone(&syncing);
         list.connect_row_selected(move |_, row| {
@@ -151,38 +154,10 @@ impl Panel {
         });
         list.add_controller(keys);
 
-        // A right-click: what can be done to the path there.
-        let menu = gio::Menu::new();
-        let walk = gio::Menu::new();
-        walk.append(Some("Open All Paths"), Some("win.flow-open-all"));
-        walk.append(Some("Close All Paths"), Some("win.flow-close-all"));
-        walk.append(Some("Go to Source"), Some("win.flow-go-source"));
-        walk.append(Some("Go to Sink"), Some("win.flow-go-sink"));
-        walk.append(Some("Show Flow Graph"), Some("win.flow.graph"));
-        menu.append_section(None, &walk);
-        let say = gio::Menu::new();
-        say.append(
-            Some("Mark Path Reviewed, Fine..."),
-            Some("win.flow.review-fine"),
-        );
-        say.append(
-            Some("Mark Path Needs Fixing..."),
-            Some("win.flow.review-fix"),
-        );
-        say.append(Some("Clear Path Review"), Some("win.flow.review-clear"));
-        say.append(Some("When Did This Path Come In?"), Some("win.flow.origin"));
-        menu.append_section(None, &say);
-        let out = gio::Menu::new();
-        out.append(Some("Copy Path"), Some("win.flow-copy-path"));
-        out.append(
-            Some("Write Out as a Report"),
-            Some("win.flow.export-report"),
-        );
-        out.append(Some("Write Out as SARIF"), Some("win.flow.export-sarif"));
-        menu.append_section(None, &out);
+        // A right-click: what can be done to the path or step there.
         // Not the list's child: the list takes all of its children out
         // each time its rows are made again.
-        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        let popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         popover.set_parent(&root);
         popover.set_has_arrow(false);
         let click = gtk::GestureClick::new();
@@ -190,11 +165,16 @@ impl Panel {
         let list_for_click = list.clone();
         let root_for_click = root.clone();
         click.connect_pressed(move |_, _, x, y| {
-            if let Some(row) = list_for_click.row_at_y(y as i32)
-                && row.is_selectable()
-            {
+            let Some(row) = list_for_click.row_at_y(y as i32) else {
+                return;
+            };
+            if row.is_selectable() {
                 list_for_click.select_row(Some(&row));
             }
+            let Some(model) = menu(row.index().max(0) as usize) else {
+                return;
+            };
+            popover.set_menu_model(Some(&model));
             let point = list_for_click
                 .compute_point(&root_for_click, &graphene::Point::new(x as f32, y as f32))
                 .map_or((x, y), |point| (f64::from(point.x()), f64::from(point.y())));
