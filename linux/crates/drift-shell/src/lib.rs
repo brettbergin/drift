@@ -6,6 +6,7 @@ pub mod columns;
 pub mod commands;
 pub mod folds;
 pub mod fuzzy;
+pub mod git;
 pub mod icons;
 pub mod keys;
 pub mod panes;

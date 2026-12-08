@@ -532,8 +532,9 @@ pub fn style(theme: &ThemeColors) -> String {
     let selected = hex(theme.background.mixed(theme.foreground, 0.14));
     let mark = |mark: tree::Mark| hex(theme.palette[mark.palette()]);
     format!(
-        ".drift-sidebar, .drift-sidebar listview {{ background-color: {background}; }}
-         .drift-sidebar {{ border-right: 1px solid {rule}; }}
+        ".drift-sidebar, .drift-sidebar listview, .drift-sidebar-box {{ background-color: {background}; }}
+         .drift-sidebar-box {{ border-right: 1px solid {rule}; }}
+         .drift-sidebar-box viewswitcher {{ margin: 4px 6px; }}
          .drift-tree row {{ padding: 2px 8px; border-radius: 5px; margin: 0 5px; }}
          .drift-tree row:hover {{ background-color: alpha({selected}, 0.5); }}
          .drift-tree row:selected {{ background-color: {selected}; }}

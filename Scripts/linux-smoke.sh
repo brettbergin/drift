@@ -119,6 +119,12 @@ folder="$work/tree"
 mkdir -p "$folder/src"
 printf 'tree\n' >"$folder/only.txt"
 printf 'fn f() {}\n' >"$folder/src/lib.rs"
+# A repository with src/lib.rs committed and only.txt new, for the changes
+# panel below; git runs with no settings of the person's.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git -C "$folder" init -q
+git -C "$folder" add src/lib.rs
+git -C "$folder" -c user.name=smoke -c user.email=smoke@example.com commit -qm first
 dbus-launch --exit-with-session "$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
@@ -128,8 +134,9 @@ done
 window=$(xdotool search --name " - drift" | head -1)
 [[ -n "$window" ]] || { echo "linux-smoke: no window on the folder" >&2; exit 1; }
 sleep 0.8
-# Rows: src, then only.txt, from the top of the tree under the header bar.
-xdotool mousemove --window "$window" 90 80 click 1
+# Rows: src, then only.txt, from the top of the tree under the header bar
+# and the sidebar's switcher (Files, Changes).
+xdotool mousemove --window "$window" 90 130 click 1
 for _ in $(seq 25); do
     xdotool search --name "only.txt" >/dev/null 2>&1 && break
     sleep 0.2
@@ -138,3 +145,20 @@ xdotool search --name "only.txt" >/dev/null || { echo "linux-smoke: a click in t
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-tree.png" 2>/dev/null || true
 echo "linux-smoke: a folder's tree opened a file on a click; picture in $out/linux-smoke-tree.png"
+
+# The changes panel: Show Changes puts the keyboard on the first file
+# changed, only.txt, which Space stages.
+xdotool key --delay 60 ctrl+alt+shift+g
+sleep 1
+xdotool key --delay 60 space
+for _ in $(seq 25); do
+    [[ "$(git -C "$folder" status --porcelain)" == "A  only.txt" ]] && break
+    sleep 0.2
+done
+[[ "$(git -C "$folder" status --porcelain)" == "A  only.txt" ]] || {
+    echo "linux-smoke: Space in the changes panel did not stage only.txt:" >&2
+    git -C "$folder" status --porcelain >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-changes.png" 2>/dev/null || true
+echo "linux-smoke: the changes panel staged a file; picture in $out/linux-smoke-changes.png"

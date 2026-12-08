@@ -294,7 +294,9 @@ fn css(theme: &ThemeColors) -> String {
          .drift-picker-key {{ font-size: 0.9em; }}
          @define-color accent_bg_color {focus};
          @define-color accent_color {focus};
-         {sidebar}",
+         {sidebar}
+         {git}",
         sidebar = crate::sidebar::style(theme),
+        git = crate::gitview::style(theme),
     )
 }
