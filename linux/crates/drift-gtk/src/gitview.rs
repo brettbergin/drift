@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::engine::Shared;
 use crate::{git, gitui};
+use drift_shell::diff_colors;
 use drift_shell::git::{self as model, Diff, LineKind};
 use drift_shell::theme::{Rgb, ThemeColors};
 
@@ -27,6 +28,10 @@ type SaveFirst = Box<dyn Fn(&std::path::Path)>;
 
 /// Where the view sends the person: a file's line, from 0.
 pub type Goto = Box<dyn Fn(PathBuf, u64)>;
+
+/// Past this much text a side of a file's changes is not colored: the
+/// colors are not worth the wait (the Mac's limit).
+const MOST_COLORED: usize = 400_000;
 
 /// How many commits the history reads at a time.
 const PAGE: u64 = 200;
@@ -48,6 +53,9 @@ struct Inner {
     goto: RefCell<Option<Goto>>,
     /// The blame shown, to read again when its text changes.
     blaming: RefCell<Option<Blaming>>,
+    /// The line (from 0) chosen in blame: the caret's when it was asked
+    /// for, then the one the arrows or a click chose.
+    blame_line: Cell<u64>,
     /// Reading blame again, a moment after the text last changed.
     reblame: RefCell<Option<glib::SourceId>>,
     /// The keyboard's place in a file's changes, while they are shown.
@@ -132,6 +140,7 @@ impl GitView {
                 generation: Cell::new(0),
                 goto: RefCell::new(None),
                 blaming: RefCell::new(None),
+                blame_line: Cell::new(0),
                 reblame: RefCell::new(None),
                 nav: RefCell::new(None),
                 save_first: RefCell::new(None),
@@ -280,6 +289,9 @@ impl GitView {
                         return;
                     };
                     let view = Self { inner };
+                    let mut colored = [staged, unstaged];
+                    view.color(&mut colored, &path);
+                    let [staged, unstaged] = colored;
                     let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
                     column.add_css_class("drift-diff");
                     let mut any = false;
@@ -552,6 +564,27 @@ impl GitView {
         true
     }
 
+    /// Colors the lines of `diffs`, of the file `path`, as the editor
+    /// colors its language: each side of the changes as a text of its own.
+    fn color(&self, diffs: &mut [Diff], path: &str) {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let engine = self.inner.engine.clone();
+        diff_colors::color(diffs, |text| {
+            if text.len() > MOST_COLORED {
+                return Vec::new();
+            }
+            crate::flow::history::colored(&engine, text, name)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|line| {
+                    line.into_iter()
+                        .map(|(start, end, role)| (start, end, role.to_owned()))
+                        .collect()
+                })
+                .collect()
+        });
+    }
+
     /// Adds the hunks of `diff` to `column`, with buttons as `side` says.
     fn diff_into(
         &self,
@@ -785,14 +818,19 @@ impl GitView {
                             }
                             area.append(&section_title(&path));
                             match answer {
-                                Ok(diff) => drop(Self { inner }.diff_into(
-                                    &area,
-                                    &Diff::new(&diff),
-                                    Side::Commit,
-                                    workspace,
-                                    &root,
-                                    &path,
-                                )),
+                                Ok(diff) => {
+                                    let view = Self { inner };
+                                    let mut colored = [Diff::new(&diff)];
+                                    view.color(&mut colored, &path);
+                                    drop(view.diff_into(
+                                        &area,
+                                        &colored[0],
+                                        Side::Commit,
+                                        workspace,
+                                        &root,
+                                        &path,
+                                    ));
+                                }
                                 Err(error) => area.append(&dim(&model::refusal(&error))),
                             }
                         },
@@ -808,16 +846,19 @@ impl GitView {
     /// repository at `root`), each beside the commit that last changed
     /// it, in runs. `doc` is the open document they are, saved or not,
     /// and `lines` reads its text, a line to an entry. It is read again a
-    /// moment after the text changes ([`Self::edited`]).
+    /// moment after the text changes ([`Self::edited`]). It opens on
+    /// line `line` (from 0), the caret's, chosen and in sight.
     pub fn show_blame(
         &self,
         workspace: u64,
         root: PathBuf,
         path: String,
         doc: u64,
+        line: u64,
         lines: Rc<dyn Fn() -> Vec<String>>,
     ) {
         let generation = self.start("Blame", &path);
+        self.inner.blame_line.set(line);
         let blaming = Blaming {
             generation,
             workspace,
@@ -922,6 +963,14 @@ impl GitView {
                         rows.push((Some(line), run.commit.clone()));
                     }
                 }
+                // The line chosen (the caret's at first) is chosen again,
+                // or the last if the text is shorter now.
+                let chosen = view.inner.blame_line.get();
+                let at = rows
+                    .iter()
+                    .position(|(line, _)| *line == Some(chosen))
+                    .or_else(|| rows.iter().rposition(|(line, _)| line.is_some()));
+                let lines_of: Vec<Option<u64>> = rows.iter().map(|(line, _)| *line).collect();
                 // Return or a double click on a line goes to it; on a
                 // run's heading, shows its commit.
                 let weak = Rc::downgrade(&view.inner);
@@ -958,10 +1007,43 @@ impl GitView {
                             .is_some_and(|child| child.has_css_class("drift-blame"))
                     })
                     .map(|old| old.vadjustment().value());
+                let weak = Rc::downgrade(&view.inner);
+                list.connect_row_selected(move |_, row| {
+                    let Some(inner) = weak.upgrade() else { return };
+                    if let Some(line) = row
+                        .and_then(|row| usize::try_from(row.index()).ok())
+                        .and_then(|at| lines_of.get(at).copied().flatten())
+                    {
+                        inner.blame_line.set(line);
+                    }
+                });
                 let scroller = scrolled(&list);
                 view.show_body(generation, &scroller);
-                if let Some(was) = was {
-                    glib::idle_add_local_once(move || scroller.vadjustment().set_value(was));
+                let row = at.and_then(|at| list.row_at_index(i32::try_from(at).ok()?));
+                if let Some(row) = &row {
+                    list.select_row(Some(row));
+                    row.grab_focus();
+                }
+                match was {
+                    Some(was) => {
+                        glib::idle_add_local_once(move || scroller.vadjustment().set_value(was));
+                    }
+                    // Shown first: the line in sight, a third of the way
+                    // down, once the list is laid out.
+                    None => {
+                        if let Some(row) = row {
+                            glib::idle_add_local_once(move || {
+                                let Some(bounds) = row.compute_bounds(
+                                    &scroller.child().unwrap_or_else(|| row.clone().upcast()),
+                                ) else {
+                                    return;
+                                };
+                                let adjustment = scroller.vadjustment();
+                                let page = adjustment.page_size();
+                                adjustment.set_value(f64::from(bounds.y()) - page / 3.0);
+                            });
+                        }
+                    }
                 }
             },
         );
@@ -1217,23 +1299,21 @@ fn line_row(line: &model::DiffLine) -> gtk::ListBoxRow {
         number(line.old),
         number(line.new)
     );
-    let mut strong = false;
-    for (at, character) in line.text.chars().enumerate() {
-        let inside = line
-            .within
-            .iter()
-            .any(|(start, end)| at >= *start && at < *end);
-        if inside != strong {
-            markup.push_str(if inside { "<b>" } else { "</b>" });
-            strong = inside;
-        }
-        markup.push_str(&glib::markup_escape_text(
-            character.encode_utf8(&mut [0; 4]),
-        ));
-    }
-    if strong {
-        markup.push_str("</b>");
-    }
+    // Each line in its language's colors, what changed in it marked
+    // behind in the side's color, as the Mac draws a line.
+    let theme = crate::config::colors();
+    let tint = match line.kind {
+        LineKind::Added => theme.palette[2],
+        LineKind::Removed => theme.palette[1],
+        LineKind::Context => theme.foreground,
+    };
+    markup.push_str(&diff_colors::markup(
+        &line.text,
+        &line.colors,
+        &line.within,
+        &theme,
+        tint,
+    ));
     let label = gtk::Label::new(None);
     label.set_markup(&markup);
     label.set_xalign(0.0);

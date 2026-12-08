@@ -757,14 +757,21 @@ fn blame(window: &Window) {
             return;
         };
         let doc = editor.doc();
+        let (line, _) = editor.caret();
         let weak = this.downgrade();
         let lines = std::rc::Rc::new(move || {
             weak.upgrade()
                 .map(|window| lines_of(&window, doc))
                 .unwrap_or_default()
         });
-        this.git_view()
-            .show_blame(workspace, PathBuf::from(changes.root), path, doc, lines);
+        this.git_view().show_blame(
+            workspace,
+            PathBuf::from(changes.root),
+            path,
+            doc,
+            line,
+            lines,
+        );
     });
 }
 

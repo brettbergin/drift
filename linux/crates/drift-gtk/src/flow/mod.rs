@@ -11,7 +11,7 @@
 //! drawing is `drift_shell::flow`, `flow_graph`, `arch`, and `history`.
 
 mod graph;
-mod history;
+pub(crate) mod history;
 mod panel;
 mod rules;
 

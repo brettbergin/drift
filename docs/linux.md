@@ -523,8 +523,13 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Push Tag, Show Submodules and Update Submodules are pickers from the
   palette; New Branch and New Worktree have the Mac's second rows (start
   from another branch; put the folder somewhere else). Space in Show
-  Function History shows the version's commit. Not done: windows of
-  several folders, so the changes panel has one repository.
+  Function History shows the version's commit. A file's changes and a
+  commit's are drawn as the Mac draws them: each line in its language's
+  colors (each side parsed as a text of its own, as the Mac does), and
+  the characters that changed in a line paired with one on the other
+  side marked behind in green or red (`drift_shell::diff_colors`). Blame
+  File opens on the caret's line, chosen and in sight. Windows of
+  several folders: L2 above.
 - L7: Flow, done (`drift-gtk/src/flow/`, the models in
   `drift-shell::flow`, `flow_graph`, `arch`, `history`, ported from the
   Mac's `Flow`, `FlowList`, `FlowGraph`, `ArchRules` and

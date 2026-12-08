@@ -10,6 +10,7 @@ pub mod commands;
 pub mod control;
 pub mod control_server;
 pub mod ctl;
+pub mod diff_colors;
 pub mod feature_list;
 pub mod feature_programs;
 pub mod features;
