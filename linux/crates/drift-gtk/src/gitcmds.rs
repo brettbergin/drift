@@ -71,13 +71,21 @@ pub fn add_actions(window: &Window) {
     add("git.worktree_lock", |w| worktrees(w, Worktrees::Lock));
     add("git.worktree_unlock", |w| worktrees(w, Worktrees::Unlock));
     add("git.worktree_prune", |w| on_repo(w, "git.worktree_prune"));
+    add("git.next_change", |w| {
+        crate::gitmarks::go_to_change(w, false)
+    });
+    add("git.previous_change", |w| {
+        crate::gitmarks::go_to_change(w, true)
+    });
+    add("git.stage_change", crate::gitmarks::stage_change);
+    add("git.discard_change", crate::gitmarks::discard_change);
 }
 
 // MARK: Where a command acts
 
 /// Asks how the repository of the window stands, and runs `then` with the
 /// folder's number and that; says so if there is none.
-fn repo(window: &Window, then: impl FnOnce(u64, Changes) + 'static) {
+pub(crate) fn repo(window: &Window, then: impl FnOnce(u64, Changes) + 'static) {
     let Some((workspace, _)) = window.workspace() else {
         window.say_briefly("Open a folder or a file in a git repository first.");
         return;
@@ -100,7 +108,7 @@ fn repo(window: &Window, then: impl FnOnce(u64, Changes) + 'static) {
 
 /// The file in front, by its path from the top of the repository at
 /// `root`, if it is in it.
-fn front_file(window: &Window, root: &str) -> Option<String> {
+pub(crate) fn front_file(window: &Window, root: &str) -> Option<String> {
     let path = window.front_path()?;
     let root = Path::new(root);
     let inside = path
@@ -134,7 +142,7 @@ fn target(window: &Window, then: impl FnOnce(u64, Changes, Option<Section>, Stri
 
 /// Saves the file in front first if it has unsaved text: git acts on
 /// what is on disk.
-fn saved_first(window: &Window) {
+pub(crate) fn saved_first(window: &Window) {
     if let Some(editor) = window.front_editor()
         && let Ok(info) = window
             .engine()
@@ -686,14 +694,15 @@ fn blame(window: &Window) {
             this.say_briefly("The file in front is not in the repository.");
             return;
         };
-        let lines = lines_of(&this, editor.doc());
-        this.git_view().show_blame(
-            workspace,
-            PathBuf::from(changes.root),
-            path,
-            editor.doc(),
-            lines,
-        );
+        let doc = editor.doc();
+        let weak = this.downgrade();
+        let lines = std::rc::Rc::new(move || {
+            weak.upgrade()
+                .map(|window| lines_of(&window, doc))
+                .unwrap_or_default()
+        });
+        this.git_view()
+            .show_blame(workspace, PathBuf::from(changes.root), path, doc, lines);
     });
 }
 

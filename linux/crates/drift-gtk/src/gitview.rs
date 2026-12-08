@@ -43,7 +43,25 @@ struct Inner {
     /// before does nothing.
     generation: Cell<u64>,
     goto: RefCell<Option<Goto>>,
+    /// The blame shown, to read again when its text changes.
+    blaming: RefCell<Option<Blaming>>,
+    /// Reading blame again, a moment after the text last changed.
+    reblame: RefCell<Option<glib::SourceId>>,
 }
+
+/// The blame being shown: of what, and how to read its text again.
+#[derive(Clone)]
+struct Blaming {
+    generation: u64,
+    workspace: u64,
+    root: PathBuf,
+    path: String,
+    doc: u64,
+    lines: Rc<dyn Fn() -> Vec<String>>,
+}
+
+/// How long after the text last changed blame is read again.
+const REBLAME: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Which changes of a file a diff is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,6 +111,8 @@ impl GitView {
                 engine: engine.clone(),
                 generation: Cell::new(0),
                 goto: RefCell::new(None),
+                blaming: RefCell::new(None),
+                reblame: RefCell::new(None),
             }),
         }
     }
@@ -428,18 +448,66 @@ impl GitView {
 
     // MARK: Blame
 
-    /// Shows the lines `lines` of the file at `path` (from the top of the
+    /// Shows the lines of the file at `path` (from the top of the
     /// repository at `root`), each beside the commit that last changed
-    /// it, in runs. `doc` is the open document they are, saved or not.
+    /// it, in runs. `doc` is the open document they are, saved or not,
+    /// and `lines` reads its text, a line to an entry. It is read again a
+    /// moment after the text changes ([`Self::edited`]).
     pub fn show_blame(
         &self,
         workspace: u64,
         root: PathBuf,
         path: String,
         doc: u64,
-        lines: Vec<String>,
+        lines: Rc<dyn Fn() -> Vec<String>>,
     ) {
         let generation = self.start("Blame", &path);
+        let blaming = Blaming {
+            generation,
+            workspace,
+            root,
+            path,
+            doc,
+            lines,
+        };
+        self.inner.blaming.replace(Some(blaming.clone()));
+        self.read_blame(blaming);
+    }
+
+    /// The text of `doc` has changed: blame of it, if that is shown, is
+    /// read again a moment after it last does.
+    pub fn edited(&self, doc: u64) {
+        let Some(blaming) = self.inner.blaming.borrow().clone() else {
+            return;
+        };
+        if blaming.doc != doc || !self.current(blaming.generation) {
+            return;
+        }
+        if let Some(waiting) = self.inner.reblame.take() {
+            waiting.remove();
+        }
+        let weak = Rc::downgrade(&self.inner);
+        let id = glib::timeout_add_local_once(REBLAME, move || {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.reblame.replace(None);
+            let view = Self { inner };
+            if view.current(blaming.generation) && view.inner.window.is_visible() {
+                view.read_blame(blaming);
+            }
+        });
+        self.inner.reblame.replace(Some(id));
+    }
+
+    fn read_blame(&self, blaming: Blaming) {
+        let Blaming {
+            generation,
+            workspace,
+            root,
+            path,
+            doc,
+            lines,
+        } = blaming;
+        let lines = lines();
         let weak = Rc::downgrade(&self.inner);
         let whole = root.join(&path);
         git::ask(
@@ -507,7 +575,22 @@ impl GitView {
                         None => {}
                     }
                 });
-                view.show_body(generation, &scrolled(&list));
+                // Read again, it stays where it was scrolled to.
+                let was = view
+                    .inner
+                    .body
+                    .child()
+                    .and_downcast::<gtk::ScrolledWindow>()
+                    .filter(|old| {
+                        old.child()
+                            .is_some_and(|child| child.has_css_class("drift-blame"))
+                    })
+                    .map(|old| old.vadjustment().value());
+                let scroller = scrolled(&list);
+                view.show_body(generation, &scroller);
+                if let Some(was) = was {
+                    glib::idle_add_local_once(move || scroller.vadjustment().set_value(was));
+                }
             },
         );
     }
@@ -538,17 +621,22 @@ impl GitView {
         self.show_body(generation, &paned);
 
         let ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        // The graph beside each commit, of every branch only: a file's
+        // history leaves out the commits between. All as wide as the
+        // widest row read.
+        let graph = path.is_none().then(|| Rc::new(Graph::default()));
         let reading = Rc::new(Cell::new(false));
         let ended = Rc::new(Cell::new(false));
         let waiting = Rc::new(RefCell::new(Value::Array(Vec::new())));
         let more: Rc<dyn Fn()> = {
             let weak = Rc::downgrade(&self.inner);
-            let (list, ids, reading, ended, waiting) = (
+            let (list, ids, reading, ended, waiting, graph) = (
                 list.clone(),
                 Rc::clone(&ids),
                 Rc::clone(&reading),
                 Rc::clone(&ended),
                 Rc::clone(&waiting),
+                graph.clone(),
             );
             Rc::new(move || {
                 let Some(inner) = weak.upgrade() else { return };
@@ -566,12 +654,13 @@ impl GitView {
                 if let Some(path) = &path {
                     args["path"] = json!(path);
                 }
-                let (list, ids, reading, ended, waiting) = (
+                let (list, ids, reading, ended, waiting, graph) = (
                     list.clone(),
                     Rc::clone(&ids),
                     Rc::clone(&reading),
                     Rc::clone(&ended),
                     Rc::clone(&waiting),
+                    graph.clone(),
                 );
                 git::ask(&inner.engine, "git.log", args, move |answer| {
                     reading.set(false);
@@ -586,8 +675,14 @@ impl GitView {
                     waiting.replace(answer.get("waiting").cloned().unwrap_or(Value::Null));
                     let now = gitui::now();
                     let first_page = ids.borrow().is_empty();
-                    for commit in commits {
-                        list.append(&commit_row(&commit, now));
+                    let rows = model::graph(&answer);
+                    for (at, commit) in commits.into_iter().enumerate() {
+                        let line = commit_row(&commit, now);
+                        if let Some(graph) = &graph {
+                            let row = rows.get(at).cloned().unwrap_or_default();
+                            line.prepend(&graph.area(row));
+                        }
+                        list.append(&line);
                         ids.borrow_mut().push(commit.id);
                     }
                     if first_page && let Some(first) = list.row_at_index(0) {
@@ -614,6 +709,83 @@ impl GitView {
             };
             Self { inner }.commit_into(&details, workspace, root.clone(), id);
         });
+    }
+}
+
+/// The graph of a log, a drawing beside each commit: a dot for the
+/// commit, its lines of history coming down into it and going on from it.
+#[derive(Default)]
+struct Graph {
+    /// The most columns a row read needs.
+    columns: Cell<usize>,
+    /// Each row's drawing, to widen when a wider row is read.
+    areas: RefCell<Vec<gtk::DrawingArea>>,
+}
+
+/// How wide a column of the graph is.
+const LANE: f64 = 14.0;
+
+impl Graph {
+    /// The drawing of `row`.
+    fn area(&self, row: model::GraphRow) -> gtk::DrawingArea {
+        let area = gtk::DrawingArea::new();
+        area.set_vexpand(true);
+        area.set_valign(gtk::Align::Fill);
+        area.add_css_class("drift-graph");
+        let colors = crate::config::colors();
+        // The ANSI colors that are not black or white, round.
+        let palette: Vec<Rgb> = [4, 2, 5, 3, 6, 1, 12, 10, 13, 11, 14, 9]
+            .iter()
+            .map(|&at| colors.palette[at])
+            .collect();
+        let color = move |column: usize| palette[column % palette.len()];
+        let wide = row.width();
+        area.set_draw_func(move |_, cairo, _, height| {
+            let height = f64::from(height);
+            let x = |column: usize| 6.0 + (column as f64 + 0.5) * LANE;
+            let y = |level: model::Level| match level {
+                model::Level::Top => 0.0,
+                model::Level::Middle => height / 2.0,
+                model::Level::Bottom => height,
+            };
+            cairo.set_line_width(1.5);
+            let paint = |cairo: &gtk::cairo::Context, rgb: Rgb| {
+                cairo.set_source_rgb(
+                    f64::from(rgb.r) / 255.0,
+                    f64::from(rgb.g) / 255.0,
+                    f64::from(rgb.b) / 255.0,
+                );
+            };
+            for stroke in row.strokes() {
+                let (from_x, from_y) = (x(stroke.from.0), y(stroke.from.1));
+                let (to_x, to_y) = (x(stroke.to.0), y(stroke.to.1));
+                cairo.move_to(from_x, from_y);
+                if (from_x - to_x).abs() < f64::EPSILON {
+                    cairo.line_to(to_x, to_y);
+                } else {
+                    let half = (to_y - from_y) / 2.0;
+                    cairo.curve_to(from_x, from_y + half, to_x, to_y - half, to_x, to_y);
+                }
+                paint(cairo, color(stroke.color_column()));
+                let _ = cairo.stroke();
+            }
+            paint(cairo, color(row.column));
+            cairo.arc(x(row.column), height / 2.0, 3.5, 0.0, std::f64::consts::TAU);
+            let _ = cairo.fill();
+        });
+        if wide > self.columns.get() {
+            self.columns.set(wide);
+            for each in self.areas.borrow().iter() {
+                each.set_content_width(Self::width(wide));
+            }
+        }
+        area.set_content_width(Self::width(self.columns.get()));
+        self.areas.borrow_mut().push(area.clone());
+        area
+    }
+
+    fn width(columns: usize) -> i32 {
+        i32::try_from(columns).unwrap_or(1) * LANE as i32 + 10
     }
 }
 
@@ -729,7 +901,8 @@ pub fn style(theme: &ThemeColors) -> String {
          .drift-hunk row:selected {{ background-color: alpha(@accent_bg_color, 0.35); }}
          .drift-git-section {{ font-weight: bold; font-size: 0.85em; opacity: 0.75; margin-top: 6px; }}
          .drift-blame-run {{ font-size: 0.85em; font-weight: bold; padding: 6px 6px 2px; }}
-         .drift-blame row, .drift-log row {{ min-height: 0; padding: 1px 8px; }}
+         .drift-blame row {{ min-height: 0; padding: 1px 8px; }}
+         .drift-log row {{ min-height: 24px; padding: 0 8px; }}
          .drift-ref {{ font-size: 0.8em; padding: 0 5px; border-radius: 4px;
             background-color: alpha(@accent_bg_color, 0.3); }}
          .drift-changes-panel {{ padding: 6px 6px 0; }}

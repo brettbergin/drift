@@ -258,6 +258,9 @@ pub struct Hunk {
     pub header: String,
     /// Its lines, in order.
     pub lines: Vec<DiffLine>,
+    /// Its first line on the new side, from 1 (0 for a hunk of a file
+    /// with no lines now).
+    pub new_start: u64,
 }
 
 /// A file's changes, one side of them.
@@ -344,7 +347,11 @@ impl Diff {
                         }
                     })
                     .collect();
-                Hunk { header, lines }
+                Hunk {
+                    header,
+                    lines,
+                    new_start,
+                }
             })
             .collect();
         Self {
@@ -360,6 +367,131 @@ impl Diff {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         }
+    }
+}
+
+impl Diff {
+    /// The change that line `line` of the file as it is now (from 0) is
+    /// in: one of its new or changed lines, or, for lines that are gone,
+    /// the line they were above. Its hunk, and which of the hunk's lines
+    /// it is (counting every line of the hunk from 0). None if the line is
+    /// in no change.
+    #[must_use]
+    pub fn change_at(&self, line: u64) -> Option<(usize, Vec<usize>)> {
+        // A run being read: its lines, where it starts in the file, and
+        // how many lines of the file it is.
+        struct Run {
+            lines: Vec<usize>,
+            start: u64,
+            count: u64,
+        }
+        let holds = |run: &Run| {
+            if run.count > 0 {
+                (run.start..run.start + run.count).contains(&line)
+            } else {
+                line == run.start
+            }
+        };
+        for (number, hunk) in self.hunks.iter().enumerate() {
+            let mut next = hunk.new_start.max(1) - 1;
+            let mut run: Option<Run> = None;
+            for (index, each) in hunk.lines.iter().enumerate() {
+                if each.kind == LineKind::Context {
+                    if let Some(ended) = run.take()
+                        && holds(&ended)
+                    {
+                        return Some((number, ended.lines));
+                    }
+                    next += 1;
+                    continue;
+                }
+                let open = run.get_or_insert(Run {
+                    lines: Vec::new(),
+                    start: next,
+                    count: 0,
+                });
+                open.lines.push(index);
+                if each.kind == LineKind::Added {
+                    open.count += 1;
+                    next += 1;
+                }
+            }
+            if let Some(ended) = run
+                && holds(&ended)
+            {
+                return Some((number, ended.lines));
+            }
+        }
+        None
+    }
+}
+
+/// What a run of a document's changed lines is (`git.lines`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineChangeKind {
+    /// New lines, where there were none.
+    Added,
+    /// Lines in place of other lines.
+    Modified,
+    /// Lines that are gone: the run is the line they were above.
+    Removed,
+}
+
+/// A run of a document's lines that is not as the index has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineChange {
+    /// What it is.
+    pub kind: LineChangeKind,
+    /// Its first line, from 0; for lines that are gone, the line they
+    /// were above.
+    pub line: u64,
+    /// How many lines it is: none for lines that are gone.
+    pub count: u64,
+}
+
+/// `git.lines`' answer: the runs of changed lines, in order.
+#[must_use]
+pub fn line_changes(answer: &Value) -> Vec<LineChange> {
+    let mut changes: Vec<LineChange> = answer
+        .get("changes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|change| {
+            let kind = match change.get("kind")?.as_str()? {
+                "added" => LineChangeKind::Added,
+                "modified" => LineChangeKind::Modified,
+                "removed" => LineChangeKind::Removed,
+                _ => return None,
+            };
+            Some(LineChange {
+                kind,
+                line: change.get("line")?.as_u64()?,
+                count: change.get("count").and_then(Value::as_u64).unwrap_or(0),
+            })
+        })
+        .collect();
+    changes.sort_by_key(|change| change.line);
+    changes
+}
+
+/// The line of the next change after `caret` (round to the first after
+/// the last), or of the one before it when `back`. None if there is none.
+#[must_use]
+pub fn next_change(changes: &[LineChange], caret: u64, back: bool) -> Option<u64> {
+    if back {
+        changes
+            .iter()
+            .rev()
+            .find(|change| change.line < caret)
+            .or(changes.last())
+            .map(|change| change.line)
+    } else {
+        changes
+            .iter()
+            .find(|change| change.line > caret)
+            .or(changes.first())
+            .map(|change| change.line)
     }
 }
 
@@ -512,6 +644,116 @@ impl Commit {
             subject: text("subject"),
         }
     }
+}
+
+/// Where a stroke of the graph starts or ends, down a row: its top, the
+/// commit's dot, or its bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// The row's top.
+    Top,
+    /// The commit's dot.
+    Middle,
+    /// The row's bottom.
+    Bottom,
+}
+
+/// A line of the graph inside one row, from a column at one level to a
+/// column at another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stroke {
+    /// Where it starts.
+    pub from: (usize, Level),
+    /// Where it ends.
+    pub to: (usize, Level),
+}
+
+impl Stroke {
+    /// The column whose color it is: the one it goes down in.
+    #[must_use]
+    pub fn color_column(&self) -> usize {
+        if self.from.1 == Level::Middle {
+            self.to.0
+        } else {
+            self.from.0
+        }
+    }
+}
+
+/// Where one commit sits in a drawing of the log (`git.log`'s `graph`):
+/// its column, the columns whose lines come down into it, those that pass
+/// it by, and those its lines go on down in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphRow {
+    /// The commit's column.
+    pub column: usize,
+    /// Lines that come down into the commit.
+    pub joins: Vec<usize>,
+    /// Lines that pass it by.
+    pub through: Vec<usize>,
+    /// Lines that go on down from it.
+    pub forks: Vec<usize>,
+}
+
+impl GraphRow {
+    /// The row's strokes: each line passing straight down, each coming
+    /// into the commit from the top, and each going on from it to the
+    /// bottom.
+    #[must_use]
+    pub fn strokes(&self) -> Vec<Stroke> {
+        let through = self.through.iter().map(|&at| Stroke {
+            from: (at, Level::Top),
+            to: (at, Level::Bottom),
+        });
+        let joins = self.joins.iter().map(|&at| Stroke {
+            from: (at, Level::Top),
+            to: (self.column, Level::Middle),
+        });
+        let forks = self.forks.iter().map(|&at| Stroke {
+            from: (self.column, Level::Middle),
+            to: (at, Level::Bottom),
+        });
+        through.chain(joins).chain(forks).collect()
+    }
+
+    /// How many columns the row needs.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        std::iter::once(self.column)
+            .chain(self.joins.iter().copied())
+            .chain(self.through.iter().copied())
+            .chain(self.forks.iter().copied())
+            .max()
+            .map_or(1, |most| most + 1)
+    }
+}
+
+/// `git.log`'s graph, a row to a commit.
+#[must_use]
+pub fn graph(log: &Value) -> Vec<GraphRow> {
+    let columns = |row: &Value, key: &str| -> Vec<usize> {
+        row.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|at| usize::try_from(at.as_u64()?).ok())
+            .collect()
+    };
+    log.get("graph")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|row| GraphRow {
+            column: row
+                .get("column")
+                .and_then(Value::as_u64)
+                .and_then(|at| usize::try_from(at).ok())
+                .unwrap_or(0),
+            joins: columns(row, "joins"),
+            through: columns(row, "through"),
+            forks: columns(row, "forks"),
+        })
+        .collect()
 }
 
 /// `git.log`'s commits.
@@ -997,6 +1239,58 @@ mod tests {
         );
         // Bytes 3..4 of "téwo" are the "w": characters 2..3.
         assert_eq!(hunk.lines[1].within, [(2, 3)]);
+    }
+
+    #[test]
+    fn the_change_at_a_line_is_its_run() {
+        let diff = Diff::new(&diff());
+        // Line 4 (from 1) is "too", line 3 from 0: the run of lines 1
+        // and 2 of the hunk.
+        assert_eq!(diff.change_at(3), Some((0, vec![1, 2])));
+        assert_eq!(diff.change_at(2), None);
+        assert_eq!(diff.change_at(4), None);
+        // Lines gone: the run is the line they were above.
+        let gone = Diff::new(&json!({"hunks": [{
+            "old_start": 1, "old_count": 2, "new_start": 1, "new_count": 1,
+            "lines": [
+                {"kind": "context", "text": "a"},
+                {"kind": "removed", "text": "b"},
+            ]
+        }]}));
+        assert_eq!(gone.change_at(1), Some((0, vec![1])));
+        assert_eq!(gone.change_at(0), None);
+    }
+
+    #[test]
+    fn a_graph_row_is_strokes() {
+        let rows = graph(&json!({"graph": [
+            {"column": 1, "joins": [1, 2], "through": [0], "forks": [1, 3]}
+        ]}));
+        let row = &rows[0];
+        assert_eq!(row.width(), 4);
+        let strokes = row.strokes();
+        assert_eq!(strokes.len(), 5);
+        assert_eq!(strokes[0].from, (0, Level::Top));
+        assert_eq!(strokes[0].to, (0, Level::Bottom));
+        assert_eq!(strokes[2].to, (1, Level::Middle));
+        assert_eq!(strokes[2].color_column(), 2);
+        assert_eq!(strokes[4].color_column(), 3);
+        assert_eq!(GraphRow::default().width(), 1);
+    }
+
+    #[test]
+    fn changes_go_round() {
+        let changes = line_changes(&json!({"tracked": true, "current": true, "changes": [
+            {"kind": "modified", "line": 9, "count": 2},
+            {"kind": "added", "line": 2, "count": 1},
+            {"kind": "removed", "line": 20, "count": 0},
+        ]}));
+        assert_eq!(changes[0].kind, LineChangeKind::Added);
+        assert_eq!(next_change(&changes, 2, false), Some(9));
+        assert_eq!(next_change(&changes, 20, false), Some(2));
+        assert_eq!(next_change(&changes, 9, true), Some(2));
+        assert_eq!(next_change(&changes, 1, true), Some(20));
+        assert_eq!(next_change(&[], 1, true), None);
     }
 
     #[test]
