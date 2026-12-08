@@ -57,6 +57,17 @@ pub struct EditorView {
     /// Soft wrap's estimate, summed, and what it was made for: the
     /// text's revision, the columns, and the folds.
     blocks: RefCell<Option<MadeBlocks>>,
+    /// The width last laid out at, and whether the caret was in sight
+    /// when the view was last drawn: in wrapped text a new width is new
+    /// rows, and a caret that was in sight stays in sight (a pane split,
+    /// a window narrowed), as on the Mac.
+    sized_width: Cell<i32>,
+    caret_seen: Cell<bool>,
+    /// The caret was to be brought into sight before the view had room
+    /// to wrap in: it is, once it has.
+    reveal_when_sized: Cell<bool>,
+    /// Told how long each snapshot took, in ms: the benchmark's.
+    pub(crate) on_draw: RefCell<Option<OnDraw>>,
     /// The lines flow's open path passes through in this document, as
     /// the engine keeps its marks (`marks.list`, owner `drift.flow`).
     pub(crate) tints: RefCell<Tints>,
@@ -99,6 +110,10 @@ impl Default for EditorView {
             pending_redraw: Cell::new(false),
             hover_gutter: Cell::new(false),
             blocks: RefCell::default(),
+            sized_width: Cell::new(0),
+            caret_seen: Cell::new(false),
+            reveal_when_sized: Cell::new(false),
+            on_draw: RefCell::default(),
             tints: RefCell::default(),
             link: Cell::new(None),
             peek: RefCell::default(),
@@ -157,6 +172,14 @@ impl WidgetImpl for EditorView {
     fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
         self.parent_size_allocate(width, height, baseline);
         self.configure_adjustments();
+        let resized = self.sized_width.replace(width) != width;
+        if resized && width > 0 && height > 0 {
+            let wraps = self.wrap_columns(&self.metrics()).is_some();
+            if wraps && (self.caret_seen.get() || self.reveal_when_sized.get()) {
+                self.scroll_to_caret();
+            }
+            self.reveal_when_sized.set(false);
+        }
         // A popover is placed by the widget it points from.
         let mut child = self.obj().first_child();
         while let Some(widget) = child {
@@ -177,8 +200,23 @@ impl WidgetImpl for EditorView {
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
+        let started = self
+            .on_draw
+            .borrow()
+            .is_some()
+            .then(std::time::Instant::now);
+        self.snapshot_now(snapshot);
+        if let (Some(started), Some(on_draw)) = (started, self.on_draw.borrow().as_ref()) {
+            on_draw(started.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+}
+
+impl EditorView {
+    fn snapshot_now(&self, snapshot: &gtk::Snapshot) {
         self.refresh_tints();
         self.draw(snapshot);
+        self.note_caret_seen();
         // A pane without the keyboard fades toward the background, as on
         // the Mac: the background over it, as clear as the setting says.
         let opacity = crate::config::unfocused_pane_opacity();
@@ -226,6 +264,9 @@ impl WidgetImpl for EditorView {
 }
 
 impl ScrollableImpl for EditorView {}
+
+/// Told how long a snapshot took, in ms.
+pub(crate) type OnDraw = Box<dyn Fn(f64)>;
 
 /// Where a line is drawn and what it is drawn from.
 struct Row<'a> {
@@ -537,7 +578,24 @@ impl EditorView {
         self.scroll_to_caret();
     }
 
+    /// Notes whether the caret is in sight, in wrapped text, for a
+    /// change of width to keep it there.
+    fn note_caret_seen(&self) {
+        let height = f64::from(self.obj().height());
+        let wraps = self.wrap_columns(&self.metrics()).is_some();
+        let seen = wraps
+            && self
+                .caret_point()
+                .is_some_and(|(_, top, tall)| top >= 0.0 && top + tall <= height);
+        self.caret_seen.set(seen);
+    }
+
     pub(crate) fn scroll_to_caret(&self) {
+        let editor = self.obj();
+        if editor.width() <= 0 || editor.height() <= 0 {
+            // No room yet to know the rows by: once there is.
+            self.reveal_when_sized.set(true);
+        }
         self.configure_adjustments();
         let (line, column, view, engine) = {
             let state = self.state.borrow();
@@ -854,6 +912,12 @@ impl EditorView {
             .as_ref()
             .map_or(first_row, |state| state.folds.line_at(first_row));
         (first_row, first_line, rows)
+    }
+
+    /// Forgets soft wrap's estimate: the text is other text now, which
+    /// may have the revision the old text had.
+    pub(crate) fn forget_lines(&self) {
+        self.blocks.replace(None);
     }
 
     /// Soft wrap's estimate for `columns`, made again when the text, the

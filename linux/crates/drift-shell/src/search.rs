@@ -218,7 +218,16 @@ pub struct Results {
     pub progress: Progress,
     /// Of a search across folders, how many files each folder has given.
     pub each: Option<Vec<usize>>,
+    /// The files listed that have changed since they were searched, by
+    /// their paths here (`mark_stale`).
+    pub stale: std::collections::BTreeSet<String>,
+    /// Whether a file the search found nothing in has changed since.
+    pub changed_elsewhere: bool,
 }
+
+/// The words for a list that may no longer be right, as on the Mac
+/// (`SearchResults.staleNotice`).
+pub const STALE_NOTICE: &str = "Results may be out of date";
 
 impl Results {
     /// Results of a search across `folders` folders at once.
@@ -269,6 +278,61 @@ impl Results {
         let count = new.len();
         self.files.extend(new);
         count
+    }
+
+    /// Takes in `search.stale`'s answer: which files listed have
+    /// changed since the search looked, and whether any it found nothing
+    /// in has. Of a search across folders, each folder's paths are put
+    /// under its place, as the list has them. Whether anything is other
+    /// than it was, so the list is drawn again.
+    pub fn mark_stale(&mut self, answer: &Value) -> bool {
+        let paths = |value: &Value, key: &str| -> Vec<String> {
+            value
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut stale = std::collections::BTreeSet::new();
+        let mut elsewhere = false;
+        if let Some(folders) = answer.get("folders").and_then(Value::as_array) {
+            for (place, folder) in folders.iter().enumerate() {
+                stale.extend(
+                    paths(folder, "files")
+                        .into_iter()
+                        .map(|path| format!("{place}/{path}")),
+                );
+                elsewhere |= !paths(folder, "unmatched_changed").is_empty();
+            }
+        } else {
+            stale.extend(paths(answer, "files"));
+            elsewhere = !paths(answer, "unmatched_changed").is_empty();
+        }
+        if stale == self.stale && elsewhere == self.changed_elsewhere {
+            return false;
+        }
+        self.stale = stale;
+        self.changed_elsewhere = elsewhere;
+        true
+    }
+
+    /// Whether the list may no longer be right: a file listed has
+    /// changed since it was searched, or one that had no match has.
+    #[must_use]
+    pub fn is_stale(&self) -> bool {
+        !self.stale.is_empty() || self.changed_elsewhere
+    }
+
+    /// Whether the file of `row` has changed since it was searched.
+    #[must_use]
+    pub fn is_stale_row(&self, row: Row) -> bool {
+        let (Row::File(file) | Row::Hit(file, _)) = row;
+        self.files
+            .get(file)
+            .is_some_and(|file| self.stale.contains(&file.path))
     }
 
     /// How many files the panel has: where to poll from next.
@@ -871,6 +935,34 @@ pub fn seed(selected: &[String], regex: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_files_are_marked_by_their_paths_here() {
+        let mut results = Results::default();
+        results.take(&json!({"files": [
+            {"path": "a.rs", "hits": [{"line": 0, "column": 0, "length": 1, "text": "a"}]},
+            {"path": "b.rs", "hits": [{"line": 0, "column": 0, "length": 1, "text": "b"}]},
+        ], "done": true}));
+        assert!(!results.is_stale());
+        assert!(results.mark_stale(&json!({"files": ["b.rs"], "unmatched_changed": []})));
+        assert!(results.is_stale());
+        assert!(!results.is_stale_row(Row::File(0)));
+        assert!(results.is_stale_row(Row::Hit(1, 0)));
+        // Asked again with nothing new: nothing to draw.
+        assert!(!results.mark_stale(&json!({"files": ["b.rs"], "unmatched_changed": []})));
+        // A file with no match changed: the list may be missing one.
+        assert!(results.mark_stale(&json!({"files": [], "unmatched_changed": ["c.rs"]})));
+        assert!(results.is_stale());
+        assert!(results.stale.is_empty());
+
+        let mut across = Results::across(2);
+        assert!(across.mark_stale(&json!({"folders": [
+            {"workspace": 1, "files": [], "unmatched_changed": []},
+            {"workspace": 2, "files": ["x.rs"], "unmatched_changed": []},
+        ]})));
+        assert!(across.stale.contains("1/x.rs"));
+        assert!(!across.changed_elsewhere);
+    }
 
     #[test]
     fn a_servers_places_are_listed_as_a_search_would_be() {

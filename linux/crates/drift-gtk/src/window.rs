@@ -28,6 +28,7 @@ use crate::sidebar::Sidebar;
 use crate::{keys, palette};
 use side_split::SideSplit;
 
+mod disk;
 mod features_side;
 mod folders;
 mod side_split;
@@ -218,6 +219,16 @@ struct Inner {
     menu_bar: gtk::PopoverMenuBar,
     /// What the Features menu held when the menus were last made.
     features_menu: RefCell<String>,
+    /// The documents whose files are still being read (`disk`).
+    loading: RefCell<std::collections::BTreeSet<Doc>>,
+    /// Whether they are being asked after.
+    load_polling: Cell<bool>,
+    /// The documents asked about once already, their files having
+    /// changed on disk under unsaved changes.
+    asked_disk: RefCell<std::collections::HashSet<Doc>>,
+    /// Whether the window's folder is a worktree git made (its `.git` is
+    /// a file), which closes when the folder is gone.
+    worktree: Cell<bool>,
 }
 
 thread_local! {
@@ -300,7 +311,18 @@ impl Window {
 
         let status = gtk::Label::new(None);
         status.set_xalign(1.0);
+        // What does not fit loses its start, as on the Mac: the git
+        // summary at its end stays.
+        status.set_ellipsize(gtk::pango::EllipsizeMode::Start);
         status.add_css_class("drift-status");
+        // Which drift is running, at the very left, as on the Mac; an
+        // update's button goes after it.
+        let version = gtk::Label::new(
+            drift_shell::status_line::version_label(drift_kernel::version()).as_deref(),
+        );
+        version.add_css_class("drift-status");
+        version.add_css_class("drift-version");
+        version.set_tooltip_text(Some("The version of drift that is running"));
         let git_status = gtk::Label::new(None);
         git_status.set_xalign(0.0);
         git_status.set_hexpand(true);
@@ -309,6 +331,7 @@ impl Window {
         let pins = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         pins.add_css_class("drift-pins");
         let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        status_line.append(&version);
         status_line.append(&pins);
         status_line.append(&git_status);
         status_line.append(&status);
@@ -395,6 +418,10 @@ impl Window {
                 announced: RefCell::default(),
                 said: RefCell::new(None),
                 feature_status,
+                loading: RefCell::default(),
+                load_polling: Cell::new(false),
+                asked_disk: RefCell::default(),
+                worktree: Cell::new(false),
                 feature_panel: RefCell::new(None),
                 looked_at: Cell::new(None),
                 menu_bar: menu_bar.clone(),
@@ -438,6 +465,14 @@ impl Window {
         this.render();
         this.show_pins();
         this.features_changed();
+        let weak = this.downgrade();
+        this.window.connect_is_active_notify(move |window| {
+            if window.is_active()
+                && let Some(this) = weak.upgrade()
+            {
+                this.became_active();
+            }
+        });
         this
     }
 
@@ -550,6 +585,7 @@ impl Window {
     /// views no longer needed, and lays the panes out again.
     fn render(&self) {
         self.reconcile();
+        self.watch_loading();
         let inner = &self.inner;
         if let Some(child) = inner.grid.first_child() {
             inner.grid.remove(&child);
@@ -1124,34 +1160,24 @@ impl Window {
             line,
             u64::from(column),
         );
-        let language = info
-            .get("language_title")
-            .and_then(Value::as_str)
-            .unwrap_or("Plain Text");
-        let ending = info
-            .get("line_ending")
-            .and_then(Value::as_str)
-            .unwrap_or("lf")
-            .to_uppercase();
-        let encoding = info
-            .get("encoding")
-            .and_then(Value::as_str)
-            .unwrap_or("utf-8")
-            .to_uppercase();
-        let cursors = info.get("cursors").and_then(Value::as_u64).unwrap_or(1);
-        let cursors = if cursors > 1 {
-            format!("{cursors} cursors    ")
-        } else {
-            String::new()
-        };
-        let mut problems = crate::lsp::summary(&self.inner.engine, editor.doc());
-        if !problems.is_empty() {
-            problems.push_str("    ");
-        }
-        self.inner.status.set_text(&format!(
-            "{problems}{cursors}Ln {}, Col {}    {language}    {encoding}    {ending}",
-            line + 1,
-            column + 1
+        let problems = crate::lsp::summary(&self.inner.engine, editor.doc());
+        let path = info.get("path").and_then(Value::as_str).map(PathBuf::from);
+        let git = self
+            .inner
+            .sidebar
+            .borrow()
+            .as_ref()
+            .and_then(|sidebar| sidebar.git_summary(path.as_deref()));
+        self.inner.status.set_text(&drift_shell::status_line::rest(
+            &problems,
+            // The pane's own carets and selection.
+            &drift_shell::status_line::document(
+                &self
+                    .engine()
+                    .run("doc.info", json!({ "view": editor.view() }))
+                    .unwrap_or_else(|_| info.clone()),
+            ),
+            git.as_deref(),
         ));
         self.follow_caret(&editor, &info);
     }
@@ -2492,6 +2518,23 @@ impl Window {
         sidebar.connect_reorder(move |from, to| this.move_folder(from, to));
         let this = self.clone();
         sidebar.connect_drop(move |paths, folder| this.tree_drop(&paths, &folder));
+        let weak = self.downgrade();
+        sidebar.connect_git_said(move || {
+            if let Some(this) = weak.upgrade() {
+                this.update();
+            }
+        });
+        // git may have written files: a discard, a branch switched to, a
+        // pull, a stash popped.
+        let weak = self.downgrade();
+        sidebar.connect_git_changed(move || {
+            if let Some(this) = weak.upgrade() {
+                this.reload_changed_files();
+            }
+        });
+        self.inner
+            .worktree
+            .set(sidebar.root().join(".git").is_file());
         self.inner.side.set(Page::Files, sidebar.widget());
         self.inner.side.set(Page::Search, search.widget());
         self.inner.side.show(Page::Files);
@@ -2523,6 +2566,11 @@ impl Window {
     /// Says `text` at the left of the status line (empty clears it).
     pub(crate) fn say(&self, text: &str) {
         self.inner.git_status.set_text(text);
+    }
+
+    /// What the left of the status line says now.
+    pub(crate) fn said(&self) -> String {
+        self.inner.git_status.text().to_string()
     }
 
     /// Says `text` there for a few seconds.
@@ -3014,6 +3062,9 @@ impl Window {
         match self.engine().run("doc.save", args) {
             Ok(_) => {
                 self.update();
+                if let Some(search) = self.inner.search.borrow().clone() {
+                    search.check_stale();
+                }
                 crate::flow::saved(self);
                 crate::control::saved(
                     doc,

@@ -119,6 +119,9 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (`drift-shell::wrap`) and laid out exactly within a block, so a
   scroll finds its place without laying out the lines above it. Up and
   Down move by rows through wrapped lines; a long line wraps in slices.
+  A caret in sight stays in sight when the pane's width changes (a
+  split, a narrower window), and one brought into sight before the
+  pane had a width is shown once it has one, as on the Mac.
 - L1: done. Every editor command in keys.md is an action. Use
   Selection for Find (Ctrl+E) takes one selection on one line as what
   Find Next looks for, without the bar; Find in Selection (Ctrl+Alt+L,
@@ -711,6 +714,56 @@ Each is usable on its own; screenshots go in the PR that lands it.
   feature that finds the Linux socket. One page down the side holds
   the feature panel shown last, where the Mac has a button for each.
 
+- The status line, files changed under a window, and the benchmark,
+  done (`drift_shell::status_line`, `drift-gtk/src/window/disk.rs`,
+  `drift_shell::bench`).
+  - **The status line** says, as the Mac's: `vX.Y.Z` at its very left
+    (an update's button goes after it), then the pins, then what was
+    said; at its right what is wrong in the file, then "Ln 12, Col 4",
+    "N cursors" or "N selected", "Spaces: 4" or "Tabs", the encoding
+    ("UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE", "Latin-1"), the
+    line ending ("LF", "CRLF", "Mixed"), the language, "binary" and
+    "deleted on disk", and git's summary of the checkout the file is in
+    ("main, 2 ahead, 1 behind, 1 conflict, 3 changed",
+    `Changes::status_summary`). What does not fit loses its start.
+  - **Large files**: a file of 32 MB or more opens at once with its
+    first lines and is read behind its tab (`doc.loading`, asked every
+    50 ms); the status line says "Loading big.log 42%" until it is all
+    there, and then it can be typed in and saved. A load that fails
+    says "big.log could not be read: why".
+  - **Files changed on disk**: when the window comes to the front, each
+    open file that changed on disk and has nothing unsaved is read
+    again; the file in front, changed under unsaved changes, asks once
+    '"x" changed on disk. / Keep My Changes / Reload'. Files git wrote
+    through drift (a pull, a checkout, a stash popped, a discard) are
+    read again the same way. A worktree's window (its folder's `.git` is
+    a file) closes when its folder is gone, or says "This worktree's
+    folder is gone: save what is open somewhere else" while something
+    in it is unsaved. git's status and the changes panel are asked
+    again too.
+  - **Out-of-date search results**: on coming to the front and after a
+    save, `search.stale` is asked; the rows of a file that changed since
+    it was searched are drawn fainter, and "Results may be out of date"
+    shows over the list with a Search Again button.
+  - **The benchmark**: `drift --benchmark FILE --report REPORT [--wrap]
+    [--at LINE:COLUMN] [--no-limits]` opens FILE in a window of its
+    own (no session, no socket) and, a frame at a time, settles,
+    scrolls for two seconds at ten screens a second, jumps to 150
+    random places and types 150 characters, as the Mac's
+    `EditorBenchmark`; the report has the Mac's keys and `"platform":
+    "linux"`. `make linux-bench` builds a release binary and runs it on
+    `build/bench/source-100k.py` unwrapped and wrapped under Xvfb
+    (`Scripts/linux-bench.sh`), failing on a missed limit
+    (`drift_shell::bench::LIMITS`: open 300 ms, first frame 1500 ms,
+    scroll draw p99 16 ms and 80 frames dropped, jump draw p99 40 ms,
+    key to drawn p99 80 ms, about twice what a release build measured
+    under Xvfb, where the CPU draws every frame; a draw is the editor's
+    snapshot, which GTK renders after). Typing in wrapped text is the
+    slowest part (p50 about 18 ms against 4 ms unwrapped): the row
+    estimate of the whole file is asked again at each new revision. It is not part of `make linux-check`, which the
+    numbers of a shared machine would make flaky. The Mac's preview,
+    finder, search, index and flow benchmarks are not ported.
+
 ## Parity gaps (audit of 2026-12-08)
 
 What the Mac app does that drift for Linux does not yet, from
@@ -727,6 +780,10 @@ meaning and stay without one.
   a server is only found on `PATH`.
 
 **Everything else** (thread "Audit and close Linux parity gaps")
+- The thin bar along the top of each pane on a large file being read
+  (the status line's "Loading N%" note is there), and the Mac's
+  benchmarks other than the editor's (the preview, the file finder,
+  the folder search, the index, flows).
 - Shipping (L10): the Flatpak and AppImage need Flathub and
   linuxdeploy, which the cloud threads cannot reach: later, from a
   machine that can.

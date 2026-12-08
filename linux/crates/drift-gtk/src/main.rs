@@ -6,8 +6,10 @@
 //! front (Add Folder to Window), in the drift already running if there
 //! is one. `DRIFT_SCREENSHOT=out.png` writes the first
 //! window to a picture once it has drawn, and quits: what the smoke run
-//! and the pictures in pull requests use.
+//! and the pictures in pull requests use. `drift --benchmark FILE
+//! --report REPORT` measures the editor (`bench`, `make linux-bench`).
 
+mod bench;
 mod changes;
 mod config;
 mod control;
@@ -63,7 +65,7 @@ use window::Window;
 const APP_ID: &str = "io.github.brettbergin.drift";
 
 /// The repository this was built from, for running from a checkout.
-fn source_root() -> PathBuf {
+pub(crate) fn source_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
@@ -574,6 +576,15 @@ fn update_now() -> i32 {
 }
 
 fn main() -> glib::ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match drift_shell::bench::Options::parse(&arguments) {
+        Some(Ok(options)) => return bench::run(options),
+        Some(Err(why)) => {
+            eprintln!("drift: {why}");
+            return glib::ExitCode::from(64);
+        }
+        None => {}
+    }
     if let Some(status) = command_line() {
         return glib::ExitCode::from(u8::try_from(status).unwrap_or(1));
     }

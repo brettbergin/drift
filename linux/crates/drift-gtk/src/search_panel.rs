@@ -64,6 +64,9 @@ struct Inner {
     include: gtk::Entry,
     exclude: gtk::Entry,
     summary: gtk::Label,
+    /// "Results may be out of date", and Search Again.
+    stale: gtk::Box,
+    search_again: gtk::Button,
     list: gtk::ListView,
     store: gio::ListStore,
     selection: gtk::SingleSelection,
@@ -147,12 +150,28 @@ impl SearchPanel {
         summary.set_wrap(true);
         summary.add_css_class("drift-search-summary");
 
+        // Said when a file has changed since it was searched, as on the
+        // Mac, with a button that searches again.
+        let stale_label = gtk::Label::new(Some(drift_shell::search::STALE_NOTICE));
+        stale_label.set_xalign(0.0);
+        stale_label.set_hexpand(true);
+        stale_label.set_wrap(true);
+        stale_label.add_css_class("drift-search-summary");
+        let search_again = gtk::Button::with_label("Search Again");
+        search_again.add_css_class("flat");
+        search_again.add_css_class("drift-search-again");
+        let stale = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        stale.append(&stale_label);
+        stale.append(&search_again);
+        stale.set_visible(false);
+
         let controls = gtk::Box::new(gtk::Orientation::Vertical, 4);
         controls.add_css_class("drift-search-controls");
         controls.append(&find_row);
         controls.append(&replace_row);
         controls.append(&more);
         controls.append(&summary);
+        controls.append(&stale);
 
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let selection = gtk::SingleSelection::new(Some(store.clone()));
@@ -187,6 +206,8 @@ impl SearchPanel {
                 include,
                 exclude,
                 summary,
+                stale,
+                search_again,
                 list,
                 store,
                 selection,
@@ -405,6 +426,12 @@ impl SearchPanel {
         inner.field.add_controller(keys);
 
         let weak = Rc::downgrade(inner);
+        inner.search_again.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.start();
+            }
+        });
+        let weak = Rc::downgrade(inner);
         inner.replace_all.connect_clicked(move |_| {
             if let Some(inner) = weak.upgrade() {
                 Self { inner }.ask_replace();
@@ -556,6 +583,7 @@ impl SearchPanel {
         let query = self.query_now();
         inner.generation.set(inner.generation.get() + 1);
         inner.note.replace(None);
+        inner.stale.set_visible(false);
         inner.results.replace(Results::default());
         inner.left_out.replace(LeftOut::default());
         inner.store.remove_all();
@@ -672,6 +700,50 @@ impl SearchPanel {
             .replace_all
             .set_sensitive(results.progress.matches > 0);
         !results.progress.done
+    }
+
+    /// Asks whether the files searched are still as they were, and says
+    /// so if any is not: when the window comes to the front, and after a
+    /// save. The rows of a listed file that has changed are drawn
+    /// fainter; a file that had no match and has changed may have one
+    /// now, and has no row to show it.
+    pub fn check_stale(&self) {
+        let inner = &self.inner;
+        let Some(search) = inner.search.get() else {
+            return;
+        };
+        {
+            let results = inner.results.borrow();
+            if !results.progress.done || results.files.is_empty() {
+                return;
+            }
+        }
+        let Ok(answer) = inner
+            .engine
+            .run("search.stale", json!({ "search": search }))
+        else {
+            return;
+        };
+        if !inner.results.borrow_mut().mark_stale(&answer) {
+            return;
+        }
+        inner.stale.set_visible(inner.results.borrow().is_stale());
+        // Every row is made again, fainter or not: the list would keep
+        // the rows it has for the same items. The selection stays.
+        let selected = inner.selection.selected();
+        let rows: Vec<glib::BoxedAnyObject> = inner
+            .results
+            .borrow()
+            .rows()
+            .into_iter()
+            .map(glib::BoxedAnyObject::new)
+            .collect();
+        inner.filling.set(true);
+        inner.store.splice(0, inner.store.n_items(), &rows);
+        if selected != gtk::INVALID_LIST_POSITION {
+            inner.selection.set_selected(selected);
+        }
+        inner.filling.set(false);
     }
 
     /// Shows the selected row's match in the editor.
@@ -937,6 +1009,10 @@ impl Inner {
         };
         if left_out {
             format!("<span strikethrough=\"true\" alpha=\"50%\">{text}</span>")
+        } else if results.is_stale_row(row) {
+            // A match in a file that has changed since may not be there
+            // any more: fainter, as on the Mac.
+            format!("<span alpha=\"45%\">{text}</span>")
         } else {
             text
         }

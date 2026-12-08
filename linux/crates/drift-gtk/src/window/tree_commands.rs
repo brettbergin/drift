@@ -640,7 +640,7 @@ impl Window {
     }
 
     /// What a tab of `doc` is called.
-    fn title_of(&self, doc: Doc) -> String {
+    pub(super) fn title_of(&self, doc: Doc) -> String {
         self.info(doc)
             .and_then(|info| info.get("name").and_then(Value::as_str).map(str::to_owned))
             .unwrap_or_else(|| "Untitled".to_owned())
@@ -728,7 +728,7 @@ impl Window {
         alert.present(Some(&self.window));
     }
 
-    fn revert_now(&self, doc: Doc) {
+    pub(super) fn revert_now(&self, doc: Doc) {
         if let Err(failure) = self.engine().run("doc.reload", json!({ "doc": doc })) {
             self.tell(
                 &format!("drift could not reload \"{}\".", self.title_of(doc)),
@@ -736,24 +736,7 @@ impl Window {
             );
             return;
         }
-        // Every view of it takes in where its carets are now.
-        let editors: Vec<_> = self
-            .inner
-            .shown
-            .borrow()
-            .iter()
-            .filter(|((_, shown), _)| *shown == doc)
-            .map(|(_, shown)| shown.editor.clone())
-            .collect();
-        for editor in editors {
-            let _ = editor.command("view.state", json!({}));
-        }
-        self.update();
-        crate::control::reloaded(
-            doc,
-            self.path_of(doc)
-                .map(|path| path.to_string_lossy().into_owned()),
-        );
+        self.documents_reloaded(&[doc]);
     }
 }
 

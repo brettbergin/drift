@@ -4,6 +4,7 @@
 
 pub mod arch;
 pub mod arch_edit;
+pub mod bench;
 pub mod breadcrumbs;
 pub mod columns;
 pub mod commands;
@@ -39,6 +40,7 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod side_views;
+pub mod status_line;
 pub mod tab_titles;
 pub mod tabs;
 pub mod tasks;

@@ -384,6 +384,33 @@ if [[ "$(cat "$readme")" != "$expected" ]]; then
 fi
 echo "linux-smoke: a Markdown preview opened beside its file and showed its unsaved text; picture in $out/linux-smoke-preview.png"
 
+# A large file: one of 32 MB or more is read behind its tab ("Loading
+# N%" in the status line), and once it is all there it takes what is typed
+# at its end and saves, which it could not while only its first lines were.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+big="$work/big.log"
+head -n 600000 < <(yes 'a line of a large log, long enough to be counted in megabytes') >"$big"
+rm -rf "$work/state"
+dbus-launch --exit-with-session "$binary" "$big" >"$out/smoke-large.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name "big.log" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+sleep 3
+xdotool key --delay 40 ctrl+End
+xdotool type --delay 30 'end'
+xdotool key --delay 40 ctrl+s
+sleep 1
+if [[ "$(tail -n 1 "$big")" != "end" || "$(wc -l <"$big")" -ne 600000 ]]; then
+    echo "linux-smoke: the large file did not save what was typed once read:" >&2
+    tail -c 80 "$big" | cat -A >&2
+    exit 1
+fi
+rm -f "$big"
+echo "linux-smoke: a large file was read behind its tab, typed in and saved"
+
 # The session: a window split on two files, with an untitled document
 # typed in, is quit with Ctrl+Q (which asks nothing about the untitled
 # one) and comes back when drift starts with nothing named.
