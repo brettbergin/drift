@@ -27,7 +27,7 @@ impl Page {
     pub const ALL: [Self; 4] = [Self::Files, Self::Search, Self::Changes, Self::Flows];
 
     /// Its name in the stack.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Files => "files",
             Self::Search => "search",

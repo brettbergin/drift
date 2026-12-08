@@ -166,6 +166,20 @@ impl FindBar {
         })
     }
 
+    /// What the bar is looking for, as a pin picks it out: `None` while it
+    /// is put away or empty.
+    pub fn looking_for(&self) -> Option<drift_shell::pins::Query> {
+        if !self.revealer.reveals_child() {
+            return None;
+        }
+        drift_shell::pins::Query::from_args(&self.options())
+    }
+
+    /// Whether `widget` is part of the bar: the keyboard is in it.
+    pub fn holds(&self, widget: &gtk::Widget) -> bool {
+        widget.is_ancestor(&self.revealer)
+    }
+
     /// Shows the bar with the keyboard in it; with `replacing`, the
     /// replace row too. What is selected on one line is what it looks for.
     pub fn show(&self, replacing: bool) {

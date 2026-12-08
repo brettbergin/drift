@@ -237,7 +237,25 @@ Each is usable on its own; screenshots go in the PR that lands it.
   and Down (`pane.divider_*`, Ctrl+Alt+Shift+arrows, since
   Ctrl+Super+arrows are the desktop's) move the nearest divider across
   that way 10 points, stopping 80 short of squeezing a pane
-  (`PaneLayout::resize`). Still owed: the session restore.
+  (`PaneLayout::resize`).
+  The session (`drift-shell::session`, the Mac's `Session`): what is
+  open is kept as it changes, half a second after, in
+  `$XDG_STATE_HOME/drift/session.json` (`~/.local/state/drift/`, or
+  `DRIFT_SESSION_FILE`), and comes back when drift starts: each
+  window's size, tabs in order, how it was split, what each pane held
+  and showed and where it was in each (caret, scroll, folds), the pane
+  with the keyboard, soft wrap, its folder, what was down its side and
+  whether the side showed, what its search panel asked for (looked for
+  again), what the search panels had looked for, and the pins. A
+  document never saved comes back with it: its text is kept in a draft
+  beside the session (`drafts/`), written when it changes and at most
+  twice a second, so Quit (Ctrl+Q) and closing the last window ask
+  nothing about it; closing a window otherwise still asks. A file or
+  folder gone since is left out; a Markdown preview is not kept. The
+  last window closing is drift quitting, so it comes back too.
+  Still owed: several folders a window and the tree's open folders and
+  width in the session (with the parity thread's several-folder
+  windows), and the jump list (with L4's).
 - L10, first part: the app's icon (`linux/data/icons`), desktop file
   and AppStream metadata (both validate), `make linux-install`
   (PREFIX, ~/.local by default; the app finds its packs, grammars and
@@ -263,8 +281,13 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Replace All asks first (`search.replace`), then Undo puts the files
   back (`search.undo`). The up and down arrows in the field step
   through what was looked for. The logic is `drift_shell::search`.
-  Still owed: a window of several folders (L2 opens one), the
-  history kept across sessions, and pinning a search.
+  What was looked for is kept with the session. Pin Selection
+  (Ctrl+Shift+H) pins what is selected, or with the keyboard in the
+  find bar or the search panel what that looks for: it stays picked out
+  in every file in a color of its own, eight at once, each with a chip
+  at the left of the status line that lets go of it on a click; Clear
+  Pins lets go of all (`drift-shell::pins`). Pins are kept with the
+  session. Still owed: a window of several folders (L2 opens one).
 - L8: language servers, mostly done. A document is shown to its
   language's server as its editor is made (`lsp.open`; the server is
   the one its pack names, found on `PATH`), and `config.toml`'s
