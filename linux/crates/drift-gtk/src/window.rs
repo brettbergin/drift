@@ -19,17 +19,22 @@ use serde_json::{Value, json};
 use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
+use crate::preview::{Preview, PreviewView};
 use crate::search_panel::SearchPanel;
 use crate::side::{Page, Side};
 use crate::sidebar::Sidebar;
 use crate::{keys, palette};
 use drift_shell::commands;
+use drift_shell::markdown::{self, Placement, Toggle};
 use drift_shell::panes::{Axis, Direction, Node, Pane};
 use drift_shell::tabs::WindowTabs;
 use drift_shell::theme::ThemeColors;
 
 /// A document: the engine's number for it.
 type Doc = u64;
+
+/// Panes and the tabs they hold.
+type Views = Vec<(Pane, Doc)>;
 
 /// One pane's view of one document.
 struct Shown {
@@ -58,6 +63,11 @@ struct Inner {
     /// Each document's first view, which `doc.open` made and which goes
     /// only with the document.
     first_views: RefCell<HashMap<Doc, u64>>,
+    /// The window's Markdown previews, by their tabs' numbers
+    /// (`markdown::FIRST_NUMBER` on): each of one document's.
+    previews: RefCell<HashMap<Doc, Rc<Preview>>>,
+    /// Each pane's view of each preview it holds.
+    preview_views: RefCell<HashMap<(Pane, Doc), PreviewView>>,
     /// The name on each tab, kept up to date as documents change.
     labels: RefCell<HashMap<(Pane, Doc), gtk::Label>>,
     /// Each pane's tab bar, to mark the pane with the keyboard.
@@ -179,6 +189,8 @@ impl Window {
                 tabs: RefCell::new(WindowTabs::new(id)),
                 shown: RefCell::new(HashMap::new()),
                 first_views: RefCell::new(HashMap::from([(id, view)])),
+                previews: RefCell::new(HashMap::new()),
+                preview_views: RefCell::new(HashMap::new()),
                 labels: RefCell::new(HashMap::new()),
                 bars: RefCell::new(HashMap::new()),
                 current,
@@ -200,15 +212,50 @@ impl Window {
         self.inner.engine.clone()
     }
 
-    /// The editor of the pane with the keyboard.
+    /// The editor of the pane with the keyboard. In a Markdown preview,
+    /// an editor of the preview's file: what acts on a document acts on
+    /// that file, as on the Mac.
     pub(crate) fn editor(&self) -> Option<EditorView> {
         let tabs = self.inner.tabs.borrow();
         let doc = tabs.current()?;
+        if let Some(source) = self.source_of(doc) {
+            return self.editor_of(source, Some(tabs.focus()));
+        }
         self.inner
             .shown
             .borrow()
             .get(&(tabs.focus(), doc))
             .map(|shown| shown.editor.clone())
+    }
+
+    /// An editor of `doc`: the one a pane shows (`prefer` first), or else
+    /// any.
+    fn editor_of(&self, doc: Doc, prefer: Option<Pane>) -> Option<EditorView> {
+        let tabs = self.inner.tabs.borrow();
+        let shown = self.inner.shown.borrow();
+        let mut holders = tabs.holders(doc);
+        holders.sort_by_key(|pane| (Some(*pane) != prefer, tabs.showing(*pane) != Some(doc)));
+        holders
+            .into_iter()
+            .find_map(|pane| shown.get(&(pane, doc)))
+            .map(|shown| shown.editor.clone())
+    }
+
+    /// The document `tab` previews, if it is a preview.
+    fn source_of(&self, tab: Doc) -> Option<Doc> {
+        if !markdown::is_preview_number(tab) {
+            return None;
+        }
+        self.inner
+            .previews
+            .borrow()
+            .get(&tab)
+            .map(|preview| preview.source)
+    }
+
+    /// The document of `tab`: its own, or the one it previews.
+    fn document_of(&self, tab: Doc) -> Doc {
+        self.source_of(tab).unwrap_or(tab)
     }
 
     fn info(&self, doc: Doc) -> Option<Value> {
@@ -270,6 +317,12 @@ impl Window {
             detach(&shown.scroller);
             shown.editor.set_theme(colors.clone());
         }
+        for view in inner.preview_views.borrow().values() {
+            detach(&view.scroller);
+        }
+        for preview in inner.previews.borrow().values() {
+            preview.draw();
+        }
         inner.labels.borrow_mut().clear();
         inner.bars.borrow_mut().clear();
         let layout = inner.tabs.borrow().layout().clone();
@@ -279,13 +332,37 @@ impl Window {
         };
         inner.grid.append(&widget);
         self.update();
+        self.grab_focus();
+    }
+
+    /// Gives the keyboard to what the pane with it shows.
+    fn grab_focus(&self) {
+        let (focus, current) = {
+            let tabs = self.inner.tabs.borrow();
+            (tabs.focus(), tabs.current())
+        };
+        if let Some(current) = current
+            && markdown::is_preview_number(current)
+        {
+            if let Some(view) = self.inner.preview_views.borrow().get(&(focus, current)) {
+                view.text.grab_focus();
+            }
+            return;
+        }
         if let Some(editor) = self.editor() {
             editor.grab_focus();
         }
     }
 
     fn reconcile(&self) {
-        let wanted = self.inner.tabs.borrow().views();
+        let (wanted, previews): (Views, Views) = self
+            .inner
+            .tabs
+            .borrow()
+            .views()
+            .into_iter()
+            .partition(|(_, tab)| !markdown::is_preview_number(*tab));
+        self.reconcile_previews(&previews);
         // Let go of what no pane holds now.
         let gone: Vec<(Pane, Doc)> = self
             .inner
@@ -324,6 +401,12 @@ impl Window {
             scroller.set_vexpand(true);
             scroller.set_child(Some(&editor));
             self.watch(&editor, pane);
+            // Its previews follow where it is scrolled to.
+            let this = self.clone();
+            let scrolled = editor.clone();
+            scroller.vadjustment().connect_value_changed(move |_| {
+                this.editor_scrolled(&scrolled);
+            });
             self.inner.shown.borrow_mut().insert(
                 (pane, doc),
                 Shown {
@@ -332,6 +415,68 @@ impl Window {
                     view,
                 },
             );
+        }
+    }
+
+    /// Makes a view for each pane and preview that has none, and lets go
+    /// of those no pane holds now.
+    fn reconcile_previews(&self, wanted: &[(Pane, Doc)]) {
+        let gone: Vec<(Pane, Doc)> = self
+            .inner
+            .preview_views
+            .borrow()
+            .keys()
+            .filter(|key| !wanted.contains(key))
+            .copied()
+            .collect();
+        for key in gone {
+            if let Some(view) = self.inner.preview_views.borrow_mut().remove(&key) {
+                detach(&view.scroller);
+                if let Some(preview) = self.inner.previews.borrow().get(&key.1) {
+                    preview.drop_view(&view);
+                }
+            }
+        }
+        for &(pane, tab) in wanted {
+            if self.inner.preview_views.borrow().contains_key(&(pane, tab)) {
+                continue;
+            }
+            let Some(preview) = self.inner.previews.borrow().get(&tab).cloned() else {
+                continue;
+            };
+            let this = self.clone();
+            let view = preview.view(move || {
+                let moved = this.inner.tabs.borrow().focus() != pane;
+                if moved && this.inner.tabs.borrow_mut().set_focus(pane) {
+                    this.update();
+                }
+            });
+            self.inner
+                .preview_views
+                .borrow_mut()
+                .insert((pane, tab), view);
+        }
+    }
+
+    /// `editor` was scrolled: each preview of its document puts the line
+    /// at the top of it at its own top. Scrolling a preview moves no file.
+    fn editor_scrolled(&self, editor: &EditorView) {
+        let doc = editor.doc();
+        let previews: Vec<Rc<Preview>> = self
+            .inner
+            .previews
+            .borrow()
+            .values()
+            .filter(|preview| preview.source == doc)
+            .cloned()
+            .collect();
+        if previews.is_empty() {
+            return;
+        }
+        // Asked of the editor only when a preview wants it.
+        let line = editor.top_line();
+        for preview in previews {
+            preview.follow(line);
         }
     }
 
@@ -372,8 +517,20 @@ impl Window {
     fn watch(&self, editor: &EditorView, pane: Pane) {
         let this = self.clone();
         editor.connect_changed(move |changed| {
-            // Other panes on the same document draw what changed.
+            // Other panes on the same document draw what changed, and its
+            // previews what it says now.
             let doc = changed.doc();
+            let previews: Vec<Rc<Preview>> = this
+                .inner
+                .previews
+                .borrow()
+                .values()
+                .filter(|preview| preview.source == doc)
+                .cloned()
+                .collect();
+            for preview in previews {
+                preview.draw();
+            }
             for ((_, shown_doc), shown) in this.inner.shown.borrow().iter() {
                 if *shown_doc == doc && shown.editor != *changed {
                     shown.editor.queue_draw();
@@ -475,6 +632,10 @@ impl Window {
             && let Some(shown) = self.inner.shown.borrow().get(&(pane, doc))
         {
             column.append(&shown.scroller);
+        } else if let Some(doc) = showing
+            && let Some(view) = self.inner.preview_views.borrow().get(&(pane, doc))
+        {
+            column.append(&view.scroller);
         }
         column.upcast()
     }
@@ -520,8 +681,16 @@ impl Window {
                 bar.remove_css_class("drift-tabbar-focused");
             }
         }
-        for ((_, doc), label) in self.inner.labels.borrow().iter() {
-            let Some(info) = self.info(*doc) else {
+        for ((_, tab), label) in self.inner.labels.borrow().iter() {
+            if let Some(source) = self.source_of(*tab) {
+                let name = self
+                    .info(source)
+                    .and_then(|info| info.get("name").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_else(|| "Untitled".to_owned());
+                label.set_text(&markdown::title(&name));
+                continue;
+            }
+            let Some(info) = self.info(*tab) else {
                 continue;
             };
             let name = info
@@ -679,9 +848,7 @@ impl Window {
                         .is_some();
                     if moved {
                         this.update();
-                        if let Some(editor) = this.editor() {
-                            editor.grab_focus();
-                        }
+                        this.grab_focus();
                     }
                 }),
             );
@@ -807,6 +974,7 @@ impl Window {
             }),
         );
         add("go.file", Box::new(palette::file_finder));
+        add("view.markdown_preview", Box::new(Self::toggle_preview));
         add(
             "view.sidebar",
             Box::new(|this| {
@@ -864,9 +1032,12 @@ impl Window {
             .connect_close_request(move |_| this.close_request());
     }
 
-    /// The text field that has the keyboard, if one has it.
+    /// The text field that has the keyboard, if one has it: the find
+    /// bar's, a picker's, or a Markdown preview's text, which copies and
+    /// selects what it shows.
     fn field(&self) -> Option<gtk::Widget> {
-        GtkWindowExt::focus(&self.window).filter(|focus| focus.is::<gtk::Text>())
+        GtkWindowExt::focus(&self.window)
+            .filter(|focus| focus.is::<gtk::Text>() || focus.is::<gtk::TextView>())
     }
 
     /// The file `doc` is, if it has one.
@@ -1130,10 +1301,33 @@ impl Window {
 
     fn close_tab_now(&self, pane: Pane, doc: Doc) {
         let closed = self.inner.tabs.borrow_mut().close_tab(pane, doc);
-        if closed.left_window {
+        if closed.left_window && markdown::is_preview_number(doc) {
+            self.drop_preview(doc);
+        } else if closed.left_window {
             self.drop_doc_views(doc);
             self.inner.first_views.borrow_mut().remove(&doc);
             let _ = self.engine().run("doc.close", json!({ "doc": doc }));
+            // Its previews close with it.
+            let previews: Vec<Doc> = self
+                .inner
+                .previews
+                .borrow()
+                .values()
+                .filter(|preview| preview.source == doc)
+                .map(|preview| preview.id)
+                .collect();
+            for preview in previews {
+                let holders = self.inner.tabs.borrow().holders(preview);
+                for holder in holders {
+                    let closed = self.inner.tabs.borrow_mut().close_tab(holder, preview);
+                    if closed.window_empty {
+                        self.inner.shown.borrow_mut().clear();
+                        self.window.destroy();
+                        return;
+                    }
+                }
+                self.drop_preview(preview);
+            }
         }
         if closed.window_empty {
             self.inner.shown.borrow_mut().clear();
@@ -1141,6 +1335,112 @@ impl Window {
             return;
         }
         self.render();
+    }
+
+    /// Forgets the preview `tab`, which no pane holds now.
+    fn drop_preview(&self, tab: Doc) {
+        self.inner
+            .preview_views
+            .borrow_mut()
+            .retain(|(_, shown), view| {
+                if *shown == tab {
+                    detach(&view.scroller);
+                }
+                *shown != tab
+            });
+        self.inner.previews.borrow_mut().remove(&tab);
+    }
+
+    // MARK: Markdown preview
+
+    /// Toggle Markdown Preview: in a preview, closes it; in a Markdown
+    /// file, opens its preview in the pane on the right, or closes the one
+    /// it has. Nothing for a file that is not Markdown.
+    fn toggle_preview(&self) {
+        let Some(current) = self.inner.tabs.borrow().current() else {
+            return;
+        };
+        let focused = markdown::is_preview_number(current).then_some(current);
+        let doc = self.document_of(current);
+        let language = self.info(doc).and_then(|info| {
+            info.get("language")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        let existing = self.preview_of(doc);
+        match markdown::toggle(focused, language.as_deref(), existing) {
+            Toggle::Open => {
+                if self.open_preview(doc).is_none() {
+                    self.window.error_bell();
+                }
+            }
+            Toggle::Close(preview) => self.close_preview(preview),
+            Toggle::Nothing => self.window.error_bell(),
+        }
+    }
+
+    /// The preview of `doc` in this window, if it has one.
+    pub fn preview_of(&self, doc: Doc) -> Option<Doc> {
+        self.inner
+            .previews
+            .borrow()
+            .values()
+            .find(|preview| preview.source == doc)
+            .map(|preview| preview.id)
+    }
+
+    /// Opens a preview of `doc` in the pane on the right of the one that
+    /// shows it, or a pane made there, and answers with its tab; the file
+    /// keeps the keyboard. Its preview if it has one already.
+    pub fn open_preview(&self, doc: Doc) -> Option<Doc> {
+        if let Some(had) = self.preview_of(doc) {
+            return Some(had);
+        }
+        let source = {
+            let tabs = self.inner.tabs.borrow();
+            let holders = tabs.holders(doc);
+            if tabs.showing(tabs.focus()) == Some(doc) {
+                tabs.focus()
+            } else {
+                holders
+                    .iter()
+                    .copied()
+                    .find(|pane| tabs.showing(*pane) == Some(doc))
+                    .or_else(|| holders.first().copied())?
+            }
+        };
+        let preview = Preview::new(&self.engine(), doc);
+        let id = preview.id;
+        let placed = {
+            let mut tabs = self.inner.tabs.borrow_mut();
+            match markdown::placement(source, tabs.layout()) {
+                Placement::Pane(beside) => tabs.place(id, beside, Some(doc)),
+                Placement::SplitRight => tabs
+                    .split_off(source, Direction::Right, id, Some(doc))
+                    .is_some(),
+            }
+        };
+        if !placed {
+            return None;
+        }
+        self.inner
+            .previews
+            .borrow_mut()
+            .insert(id, Rc::clone(&preview));
+        self.render();
+        // At the place the file is scrolled to.
+        if let Some(editor) = self.editor_of(doc, Some(source)) {
+            preview.follow(editor.top_line());
+        }
+        Some(id)
+    }
+
+    /// Closes the preview `tab` in every pane that holds it.
+    fn close_preview(&self, tab: Doc) {
+        let holders = self.inner.tabs.borrow().holders(tab);
+        for pane in holders {
+            self.close_tab_now(pane, tab);
+        }
     }
 
     /// Forgets every view of `doc`, which is about to close with its views.
@@ -1154,9 +1454,10 @@ impl Window {
     }
 
     fn save(&self, choose: bool) {
-        let Some(doc) = self.inner.tabs.borrow().current() else {
+        let Some(tab) = self.inner.tabs.borrow().current() else {
             return;
         };
+        let doc = self.document_of(tab);
         if choose {
             self.save_as(doc, || {});
         } else {
@@ -1220,8 +1521,18 @@ impl Window {
     }
 
     fn close_everything(&self) {
-        let docs: Vec<Doc> = self.inner.tabs.borrow().order().to_vec();
+        let docs: Vec<Doc> = self
+            .inner
+            .tabs
+            .borrow()
+            .order()
+            .iter()
+            .copied()
+            .filter(|tab| !markdown::is_preview_number(*tab))
+            .collect();
         self.inner.shown.borrow_mut().clear();
+        self.inner.preview_views.borrow_mut().clear();
+        self.inner.previews.borrow_mut().clear();
         for doc in docs {
             let _ = self.engine().run("doc.close", json!({ "doc": doc }));
         }
@@ -1300,6 +1611,10 @@ fn main_menu() -> gio::Menu {
     view_section.append(Some("Find..."), Some("win.find.show"));
     view_section.append(Some("Find and Replace..."), Some("win.find.replace"));
     view_section.append(Some("Soft Wrap"), Some("win.view.soft-wrap"));
+    view_section.append(
+        Some("Toggle Markdown Preview"),
+        Some("win.view.markdown-preview"),
+    );
     menu.append_section(None, &view_section);
     let panes = gio::Menu::new();
     panes.append(Some("Split Right"), Some("win.pane.split-right"));

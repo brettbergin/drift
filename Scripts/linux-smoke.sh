@@ -6,6 +6,9 @@
 #
 #   Scripts/linux-smoke.sh BINARY OUT_DIR
 #
+# Then a Markdown file's preview: Ctrl+Shift+V opens it beside the file, it
+# shows what is typed before it is saved, and what it shows is copied back.
+#
 # Needs Xvfb, xdotool and dbus-launch (Debian/Ubuntu: xvfb xdotool dbus-x11).
 # Nothing here touches the person's own display or settings: the app runs
 # on a display of its own with a settings folder of its own.
@@ -154,3 +157,35 @@ xdotool search --name "lib.rs" >/dev/null || { echo "linux-smoke: a search opene
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-search.png" 2>/dev/null || true
 echo "linux-smoke: a search in files showed its match; picture in $out/linux-smoke-search.png"
+
+# Markdown preview: Ctrl+Shift+V opens "Preview: readme.md" in a pane on the
+# right, drawing the file's unsaved text as what it says. Its text is copied
+# from there and pasted back into the file, which is saved and read.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+readme="$work/readme.md"
+printf '# Title\n\nSome **bold** text.\n' >"$readme"
+dbus-launch --exit-with-session "$binary" "$readme" >"$out/smoke-preview.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name "readme.md" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "readme.md" >/dev/null || { echo "linux-smoke: no window on readme.md" >&2; exit 1; }
+sleep 0.5
+xdotool key --delay 40 ctrl+End Return
+xdotool type --delay 30 'unsaved line'
+xdotool key --delay 60 ctrl+shift+v
+sleep 0.5
+xdotool key --delay 60 ctrl+alt+Right ctrl+a ctrl+c
+sleep 0.2
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-preview.png" 2>/dev/null || true
+xdotool key --delay 60 ctrl+alt+Left ctrl+End Return ctrl+v ctrl+s
+sleep 0.5
+expected=$(printf '# Title\n\nSome **bold** text.\n\nunsaved line\nTitle\n\nSome bold text.\n\nunsaved line')
+if [[ "$(cat "$readme")" != "$expected" ]]; then
+    echo "linux-smoke: the preview did not show the file as what it says:" >&2
+    cat -A "$readme" >&2
+    exit 1
+fi
+echo "linux-smoke: a Markdown preview opened beside its file and showed its unsaved text; picture in $out/linux-smoke-preview.png"

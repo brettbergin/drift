@@ -9,6 +9,7 @@ pub mod fuzzy;
 pub mod icons;
 pub mod keys;
 pub mod lsp;
+pub mod markdown;
 pub mod panes;
 pub mod places;
 pub mod search;

@@ -701,6 +701,47 @@ impl EditorView {
         });
     }
 
+    /// The line of the document at the top of the view, with the part of
+    /// it scrolled past as a fraction: what a Markdown preview follows.
+    pub(crate) fn top_line(&self) -> f64 {
+        let metrics = self.metrics();
+        let (_, scroll_y) = self.scroll_offsets();
+        let row = ((scroll_y - metrics.look.padding_y) / metrics.line_height).max(0.0);
+        let whole = row.floor() as u64;
+        if let Some(blocks) = self
+            .wrap_columns(&metrics)
+            .and_then(|columns| self.blocks(columns))
+            && !blocks.is_empty()
+        {
+            // A block's lines share its rows: its first line, as far
+            // through as its rows are.
+            let block = blocks.at_row(whole);
+            let first = blocks.first_row(block);
+            let next = if block + 1 < blocks.len() {
+                blocks.first_row(block + 1)
+            } else {
+                blocks.total()
+            };
+            let lines = if block + 1 < blocks.len() {
+                blocks.first_line(block + 1) - blocks.first_line(block)
+            } else {
+                self.total_lines().saturating_sub(blocks.first_line(block))
+            };
+            let through = if next > first {
+                (row - first as f64) / (next - first) as f64
+            } else {
+                0.0
+            };
+            return blocks.first_line(block) as f64 + through.clamp(0.0, 1.0) * lines as f64;
+        }
+        let line = self
+            .state
+            .borrow()
+            .as_ref()
+            .map_or(whole, |state| state.folds.line_at(whole));
+        line as f64 + (row - whole as f64)
+    }
+
     /// The first row in sight, and the lines on the rows from it.
     fn rows_in_sight(&self, metrics: &Metrics, height: f64) -> (u64, u64, u32) {
         let (_, scroll_y) = self.scroll_offsets();

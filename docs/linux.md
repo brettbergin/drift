@@ -138,8 +138,24 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Apply (Ctrl+Enter), keeping their comments. Still owed in L9:
   `background_opacity`, `unfocused_pane_opacity` and `divider_color`
   are written but not yet drawn (they wait on L3's panes), the Keys
-  page (with L4's key table), the Project and Architecture Rules
-  pages, and the Markdown preview tab.
+  page (with L4's key table), and the Project and Architecture Rules
+  pages.
+- L9, Markdown preview: Toggle Markdown Preview (Ctrl+Shift+V, View in
+  the menu) opens "Preview: <file>" in the pane on the file's right,
+  made if there is none, and the file keeps the keyboard; pressed
+  again, in the file or in the preview, it closes it. The preview is a
+  tab of the window like any other, tied to one file: it draws that
+  file's text as it is typed, saved or not, at the editor's font size
+  and in the theme's colors, its fenced blocks colored by the pack
+  their fence names; it follows the editor's top line one way
+  (scrolling the preview moves no file); a link opens in the browser;
+  it closes with the file's tab, and is never kept with a session. The
+  Markdown is read as the Mac reads it (`drift-shell::markdown`, a
+  port of `MarkdownPreview` and the hover's reader), shown in a
+  read-only `GtkTextView` (each pane its own view of one buffer), not
+  in the editor widget. There is no pinned side panel, on purpose.
+  Dragging the preview between panes or windows comes with tab drag
+  (owed in L3).
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.

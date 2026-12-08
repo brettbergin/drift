@@ -16,6 +16,7 @@ mod log;
 mod lsp;
 mod palette;
 mod picker;
+mod preview;
 mod screenshot;
 mod search_panel;
 mod settings_window;
