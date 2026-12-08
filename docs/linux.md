@@ -158,17 +158,46 @@ Each is usable on its own; screenshots go in the PR that lands it.
   taken in; theme.toml's colors and slants paint the roles. A mistake
   is said on standard error with its file and line, and on the
   Settings window's General page. The Settings window (Ctrl+, or the
-  menu) has the Mac's pages (Editor, Appearance, Syntax Colors, Git,
-  Languages, Extensions, Updates) and writes the same files only on
-  Apply (Ctrl+Enter), keeping their comments.
+  menu) has the Mac's pages (Editor, Keys, Appearance, Syntax Colors,
+  Git, Languages, Extensions, Updates, Project, Architecture Rules) and
+  writes the same files only on Apply (Ctrl+Enter), keeping their
+  comments.
+  The Keys page lists every command with its key and its name in
+  keys.toml, narrowed by a search: click a command (or Record Key) and
+  press the new key, which the command that had it loses, saying so; No
+  Key and Reset; Ctrl is written as `cmd`, so the file reads the same on a
+  Mac. The Project page is a folder of the window in front (a chooser
+  with several): its `.drift/servers.toml` as a list of named values,
+  its `flow.toml`'s `tests` and `disable`, buttons that open flow.toml,
+  flow-reviews.toml and servers.toml (made empty if need be), and the way
+  to its Architecture Rules. Languages lists each server the packs name,
+  its command to type over (emptied, the pack's own) and how it stands
+  (got by drift, installed where, or how to get it), then the
+  `servers.*` values; Extensions lists each feature's declared settings
+  at their own value until the file gives another. What each shows and
+  writes is `drift-shell::settings_pages` (the Mac's `KeyAssignment`,
+  `SettingsEntriesView`, `SettingsKeysView`).
+  Settings honored: `git.enabled = false` asks git nothing (`git::ask`
+  answers at once), untracks open documents, takes the tree's and the
+  margin's marks away, has the changes panel say "git is turned off in
+  the settings", closes the views beside the window, and turns every Git
+  command but Show Changes off, with Flows Touched by My Change, Flows
+  Changed Since a Branch and When Did This Path Come In
+  (`drift-shell::git::needs_git`); on again, git is asked again.
+  `languages.servers = false` shows no document to a server and lets
+  every server go. The Appearance font is drift's font everywhere: the
+  side, the tabs, the panels, the status line and the pickers are drawn
+  in the fonts `appearance.font_family` names (the system's monospaced
+  one with none installed), and grow and shrink with the font size keys
+  from the settings' size (`drift-shell::chrome`, the Mac's
+  `EditorTheme.mono` and `scale`); the find bar and the header bar keep
+  their size, and what a server says is prose in the system's font.
   `background_opacity` is the window's background, under every pane
   (the panes draw none of their own), where a compositor can show
   through it; without one it is drawn whole. A pane without the
   keyboard in a split window is drawn under the background at
   `1 - unfocused_pane_opacity`, as the Mac fades it; `divider_color` is
-  the line between panes, or one from the theme. Still owed in L9: the
-  Keys page (with L4's key table), and the Project and Architecture Rules
-  pages.
+  the line between panes, or one from the theme.
 - L9, Markdown preview: Toggle Markdown Preview (Ctrl+Shift+V, View in
   the menu) opens "Preview: <file>" in the pane on the file's right,
   made if there is none, and the file keeps the keyboard; pressed
@@ -511,16 +540,33 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Pins lets go of all (`drift-shell::pins`). Pins are kept with the
   session.
   A window of several folders searches them all (L2 above).
-- L8: language servers, mostly done. A document is shown to its
+- L8: language servers, done. A document is shown to its
   language's server as its editor is made (`lsp.open`; the server is
-  the one its pack names, found on `PATH`), and `config.toml`'s
+  the one its pack names, found on `PATH`, then in what drift got
+  itself), and `config.toml`'s
   `[servers.<name>]` is given to the engine (`lsp.configure`) at the
   start and whenever the settings folder changes. `drift-gtk/src/lsp.rs`
   polls `lsp.poll` while a server lives and hands each answer to whoever
   asked; what servers answer is read in `drift-shell::lsp` (tested
   there): the completion list narrowed as you type, a signature with
-  its parameter picked out, Markdown put in Pango markup, problems in
-  order. Over the editor, in popovers of its own: a hover when the
+  its parameter picked out, problems in order. A hover, a completion's
+  docs and a signature's are drawn as the Mac's `TipStyle` draws them
+  (`drift-shell::lsp::tip_markup`): Markdown read as the preview reads
+  it, fenced blocks colored by the pack their fence names and slanted
+  where the theme slants a role (a parameter), lists a line an item,
+  tables in columns, prose in the system's font and code in drift's.
+  A server found nowhere whose pack says how drift gets it (`provide`)
+  is got once, with `languages.get_servers` on, away from the main
+  thread, into `$XDG_DATA_HOME/drift/servers` (`~/.local/share`;
+  `DRIFT_DATA_DIR` to name it): npm servers from drift's own lockfile
+  (`servers/npm`, installed in `share/drift`) run with the Node drift
+  pins (nodejs.org's Linux tarball, its checksum checked), go and gem
+  servers with the Go and Ruby 3 installed. Its program is a script in
+  that folder's `bin`, looked in after the search path, so one you
+  installed is used first. The status line says "Getting pyright, which
+  drift does once...", then "pyright is ready." or why not, in the
+  Mac's words (`drift-shell::server_supply`, the Mac's `ServerSupply`,
+  tested with a feed and a Node of its own). Over the editor, in popovers of its own: a hover when the
   pointer rests on a name or on Show Hover (Ctrl+Shift+I), with what is
   wrong there; the completion list as a name is typed, after a key the
   server names (`.`), or on Ctrl+Space (arrows move, Return or Tab
@@ -774,10 +820,6 @@ by their name in docs/keys.md: 4 of its 182 have no action on Linux
 yet. Three of those, `app.hide`, `app.hide_others` and
 `file.open_in_full_window` (Quick Edit, from Finder), have no Linux
 meaning and stay without one.
-
-**Language servers** (thread "Finish Linux language server features")
-- Servers fetched on first need as the Mac does (`ServerSupply`); now
-  a server is only found on `PATH`.
 
 **Everything else** (thread "Audit and close Linux parity gaps")
 - The thin bar along the top of each pane on a large file being read
