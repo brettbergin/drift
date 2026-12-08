@@ -349,6 +349,12 @@ impl EditorView {
         self.imp().scroll_to_caret();
     }
 
+    /// Calls `drawn` with how long each drawing of the view took, in ms
+    /// (the benchmark's measure); None stops.
+    pub fn set_on_draw(&self, drawn: Option<imp::OnDraw>) {
+        self.imp().on_draw.replace(drawn);
+    }
+
     /// The document's text was put in place of what it had (its file
     /// read again, or a large file read whole): what was known of its
     /// lines goes, and the caret and folds are where the engine has

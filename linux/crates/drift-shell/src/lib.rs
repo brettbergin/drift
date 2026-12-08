@@ -4,6 +4,7 @@
 
 pub mod arch;
 pub mod arch_edit;
+pub mod bench;
 pub mod breadcrumbs;
 pub mod columns;
 pub mod commands;

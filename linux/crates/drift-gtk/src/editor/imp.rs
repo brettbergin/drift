@@ -66,6 +66,8 @@ pub struct EditorView {
     /// The caret was to be brought into sight before the view had room
     /// to wrap in: it is, once it has.
     reveal_when_sized: Cell<bool>,
+    /// Told how long each snapshot took, in ms: the benchmark's.
+    pub(crate) on_draw: RefCell<Option<OnDraw>>,
     /// The lines flow's open path passes through in this document, as
     /// the engine keeps its marks (`marks.list`, owner `drift.flow`).
     pub(crate) tints: RefCell<Tints>,
@@ -111,6 +113,7 @@ impl Default for EditorView {
             sized_width: Cell::new(0),
             caret_seen: Cell::new(false),
             reveal_when_sized: Cell::new(false),
+            on_draw: RefCell::default(),
             tints: RefCell::default(),
             link: Cell::new(None),
             peek: RefCell::default(),
@@ -197,6 +200,20 @@ impl WidgetImpl for EditorView {
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
+        let started = self
+            .on_draw
+            .borrow()
+            .is_some()
+            .then(std::time::Instant::now);
+        self.snapshot_now(snapshot);
+        if let (Some(started), Some(on_draw)) = (started, self.on_draw.borrow().as_ref()) {
+            on_draw(started.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+}
+
+impl EditorView {
+    fn snapshot_now(&self, snapshot: &gtk::Snapshot) {
         self.refresh_tints();
         self.draw(snapshot);
         self.note_caret_seen();
@@ -247,6 +264,9 @@ impl WidgetImpl for EditorView {
 }
 
 impl ScrollableImpl for EditorView {}
+
+/// Told how long a snapshot took, in ms.
+pub(crate) type OnDraw = Box<dyn Fn(f64)>;
 
 /// Where a line is drawn and what it is drawn from.
 struct Row<'a> {

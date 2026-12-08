@@ -27,7 +27,7 @@ TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
 	release release-key publish check-update grammars pack-types feature notices icons \
-	linux linux-run linux-test linux-lint linux-smoke linux-check linux-install linux-dist \
+	linux linux-run linux-test linux-lint linux-smoke linux-check linux-bench linux-install linux-dist \
 	linux-update-check
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
@@ -212,6 +212,15 @@ linux-smoke: linux
 	Scripts/linux-smoke.sh linux/target/$(CONFIG)/drift build/linux
 
 linux-check: linux-lint linux-test linux-smoke
+
+# The editor measured against its limits under a virtual display, as make
+# bench on the Mac: a release build scrolls, jumps and types, unwrapped
+# and wrapped (Scripts/linux-bench.sh). Not part of linux-check: it takes
+# a release build and half a minute of a quiet machine. NO_LIMITS=1 says
+# the numbers without failing.
+linux-bench:
+	$(MAKE) linux CONFIG=release
+	Scripts/linux-bench.sh linux/target/release/drift $(if $(NO_LIMITS),--no-limits)
 
 # Installs the app under PREFIX (~/.local unless set): the binary, the packs,
 # grammars and icons it reads, and its desktop file, metadata and icon.
