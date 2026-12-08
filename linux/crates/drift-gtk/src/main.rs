@@ -14,10 +14,14 @@ mod flow;
 mod git;
 mod keys;
 mod log;
+mod lsp;
 mod palette;
 mod picker;
+mod preview;
 mod screenshot;
+mod search_panel;
 mod settings_window;
+mod side;
 mod sidebar;
 mod window;
 

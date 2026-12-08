@@ -1,0 +1,717 @@
+//! The search panel, a page of the side beside the tree (`find.in_files`
+//! in docs/keys.md): a search of the window's folder as you type, with
+//! the Mac's options, its results by file, and Replace All with an undo.
+//!
+//! The engine searches on its own threads (`search.start`); the panel
+//! polls it from the main loop while it runs (`search.poll`). What the
+//! answers mean, the rows, what is left out of Replace All and the words
+//! around it are `drift_shell::search`; this file draws them.
+//!
+//! In the results, the arrows show each match in the editor, Return or a
+//! click opens it with the keyboard there, and Delete leaves a match (or,
+//! on a file's row, the whole file) out of Replace All, or takes it back.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+use serde_json::{Value, json};
+
+use crate::engine::Shared;
+use drift_shell::search::{self, History, Hit, LeftOut, Query, Results, Row};
+
+/// How often a running search is asked what it has found.
+const POLL: Duration = Duration::from_millis(40);
+
+/// How long typing rests before the search starts.
+const SETTLE: u32 = 200;
+
+/// How many letters of a line a row shows before its match.
+const LEAD: usize = 24;
+
+/// Called with a match's file, the match, and whether the keyboard goes
+/// to the editor.
+type OpenMatch = Box<dyn Fn(&Path, &Hit, bool)>;
+/// Called once files have been written under open documents.
+type Written = Box<dyn Fn()>;
+
+/// The panel. Cheap to clone.
+#[derive(Clone)]
+pub struct SearchPanel {
+    inner: Rc<Inner>,
+}
+
+struct Inner {
+    engine: Shared,
+    workspace: u64,
+    root: PathBuf,
+    widget: gtk::Box,
+    field: gtk::SearchEntry,
+    case: gtk::ToggleButton,
+    word: gtk::ToggleButton,
+    regex: gtk::ToggleButton,
+    replace: gtk::Entry,
+    replace_all: gtk::Button,
+    undo: gtk::Button,
+    include: gtk::Entry,
+    exclude: gtk::Entry,
+    summary: gtk::Label,
+    list: gtk::ListView,
+    store: gio::ListStore,
+    selection: gtk::SingleSelection,
+    results: RefCell<Results>,
+    left_out: RefCell<LeftOut>,
+    query: RefCell<Query>,
+    /// The search running, by the engine's number.
+    search: Cell<Option<u64>>,
+    /// Counts searches, so a poll of one called off stops.
+    generation: Cell<u64>,
+    history: RefCell<History>,
+    /// The last replace, to undo.
+    last_replace: Cell<Option<u64>>,
+    /// Set while the panel fills its own fields, so that is no search.
+    filling: Cell<bool>,
+    /// What the last replace or undo did, said before the summary until
+    /// the next search is typed.
+    note: RefCell<Option<String>>,
+    open: RefCell<Option<OpenMatch>>,
+    written: RefCell<Option<Written>>,
+}
+
+fn toggle(label: &str, tooltip: &str) -> gtk::ToggleButton {
+    let button = gtk::ToggleButton::with_label(label);
+    button.set_tooltip_text(Some(tooltip));
+    button.add_css_class("flat");
+    button.add_css_class("drift-search-option");
+    button.set_valign(gtk::Align::Center);
+    button
+}
+
+impl SearchPanel {
+    /// A panel searching the open folder `workspace`, whose root is
+    /// `root`.
+    pub fn new(engine: &Shared, workspace: u64, root: &Path) -> Self {
+        let field = gtk::SearchEntry::new();
+        field.set_placeholder_text(Some("Search"));
+        field.set_search_delay(SETTLE);
+        field.set_hexpand(true);
+        let case = toggle("Aa", "Match Case");
+        let word = toggle("W", "Whole Words");
+        let regex = toggle(".*", "Regular Expression");
+        let find_row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        find_row.append(&field);
+        find_row.append(&case);
+        find_row.append(&word);
+        find_row.append(&regex);
+
+        let replace = gtk::Entry::new();
+        replace.set_placeholder_text(Some("Replace"));
+        replace.set_hexpand(true);
+        let replace_all = gtk::Button::from_icon_name("edit-find-replace-symbolic");
+        replace_all.set_tooltip_text(Some("Replace All"));
+        replace_all.add_css_class("flat");
+        replace_all.set_sensitive(false);
+        let undo = gtk::Button::from_icon_name("edit-undo-symbolic");
+        undo.set_tooltip_text(Some("Undo Replace in Files"));
+        undo.add_css_class("flat");
+        undo.set_visible(false);
+        let replace_row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        replace_row.append(&replace);
+        replace_row.append(&replace_all);
+        replace_row.append(&undo);
+
+        let include = gtk::Entry::new();
+        include.set_placeholder_text(Some("Files to include, as src/**, *.rs"));
+        let exclude = gtk::Entry::new();
+        exclude.set_placeholder_text(Some("Files to exclude"));
+        let filters = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        filters.append(&include);
+        filters.append(&exclude);
+        let more = gtk::Expander::new(Some("Files"));
+        more.set_child(Some(&filters));
+        more.add_css_class("drift-search-files");
+
+        let summary = gtk::Label::new(None);
+        summary.set_xalign(0.0);
+        summary.set_wrap(true);
+        summary.add_css_class("drift-search-summary");
+
+        let controls = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        controls.add_css_class("drift-search-controls");
+        controls.append(&find_row);
+        controls.append(&replace_row);
+        controls.append(&more);
+        controls.append(&summary);
+
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let selection = gtk::SingleSelection::new(Some(store.clone()));
+        selection.set_autoselect(false);
+        selection.set_can_unselect(true);
+        let list = gtk::ListView::new(Some(selection.clone()), None::<gtk::ListItemFactory>);
+        list.set_single_click_activate(true);
+        list.add_css_class("drift-tree");
+        list.add_css_class("drift-search-results");
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
+        scroller.set_vexpand(true);
+        scroller.set_child(Some(&list));
+
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        widget.add_css_class("drift-sidebar");
+        widget.append(&controls);
+        widget.append(&scroller);
+
+        let panel = Self {
+            inner: Rc::new(Inner {
+                engine: engine.clone(),
+                workspace,
+                root: root.to_path_buf(),
+                widget,
+                field,
+                case,
+                word,
+                regex,
+                replace,
+                replace_all,
+                undo,
+                include,
+                exclude,
+                summary,
+                list,
+                store,
+                selection,
+                results: RefCell::new(Results::default()),
+                left_out: RefCell::new(LeftOut::default()),
+                query: RefCell::new(Query::default()),
+                search: Cell::new(None),
+                generation: Cell::new(0),
+                history: RefCell::new(History::default()),
+                last_replace: Cell::new(None),
+                filling: Cell::new(false),
+                note: RefCell::new(None),
+                open: RefCell::new(None),
+                written: RefCell::new(None),
+            }),
+        };
+        panel.build();
+        panel
+    }
+
+    /// What the side shows.
+    pub fn widget(&self) -> &gtk::Box {
+        &self.inner.widget
+    }
+
+    /// Calls `open` with a match to show: its file's whole path, the
+    /// match, and whether the keyboard goes to the editor.
+    pub fn connect_open(&self, open: impl Fn(&Path, &Hit, bool) + 'static) {
+        self.inner.open.replace(Some(Box::new(open)));
+    }
+
+    /// Calls `written` after a replace or its undo wrote files.
+    pub fn connect_written(&self, written: impl Fn() + 'static) {
+        self.inner.written.replace(Some(Box::new(written)));
+    }
+
+    /// Puts the keyboard in the search field, with `seed` in it if given,
+    /// all of it selected.
+    pub fn focus_field(&self, seed: Option<&str>) {
+        if let Some(seed) = seed.filter(|seed| !seed.is_empty()) {
+            self.inner.field.set_text(seed);
+        }
+        self.inner.field.grab_focus();
+        self.inner.field.select_region(0, -1);
+    }
+
+    /// Calls off whatever search is running.
+    pub fn close(&self) {
+        self.cancel();
+    }
+
+    fn build(&self) {
+        let inner = &self.inner;
+        let weak = Rc::downgrade(inner);
+        let restart = move || {
+            if let Some(inner) = weak.upgrade() {
+                let panel = Self { inner };
+                if !panel.inner.filling.get() {
+                    panel.start();
+                }
+            }
+        };
+        let again = restart.clone();
+        inner.field.connect_search_changed(move |_| again());
+        for button in [&inner.case, &inner.word, &inner.regex] {
+            let again = restart.clone();
+            button.connect_toggled(move |_| again());
+        }
+        for entry in [&inner.replace, &inner.include, &inner.exclude] {
+            let again = restart.clone();
+            entry.connect_changed(move |_| again());
+        }
+
+        // Return in the field takes the keyboard to the first result and
+        // shows it; Escape gives the keyboard back to the editor.
+        let weak = Rc::downgrade(inner);
+        inner.field.connect_activate(move |field| {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.history.borrow_mut().add(&field.text());
+            let panel = Self { inner };
+            if panel.inner.store.n_items() > 0 {
+                panel.select(0);
+                panel.show_selected(false);
+            }
+        });
+        // The arrows step through what was looked for before.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(inner);
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let Some(inner) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if !modifiers.is_empty() {
+                return glib::Propagation::Proceed;
+            }
+            let shown = inner.field.text().to_string();
+            let step = match key {
+                gdk::Key::Up => inner.history.borrow_mut().older(&shown),
+                gdk::Key::Down => inner.history.borrow_mut().newer(&shown),
+                _ => return glib::Propagation::Proceed,
+            };
+            if let Some(text) = step {
+                inner.field.set_text(&text);
+                inner.field.set_position(-1);
+            }
+            glib::Propagation::Stop
+        });
+        inner.field.add_controller(keys);
+
+        let weak = Rc::downgrade(inner);
+        inner.replace_all.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.ask_replace();
+            }
+        });
+        let weak = Rc::downgrade(inner);
+        inner.undo.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.undo();
+            }
+        });
+
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup(|_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let label = gtk::Label::new(None);
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            item.set_child(Some(&label));
+        });
+        let weak = Rc::downgrade(inner);
+        factory.connect_bind(move |_, item| {
+            let Some(inner) = weak.upgrade() else { return };
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let Some(label) = item.child().and_downcast::<gtk::Label>() else {
+                return;
+            };
+            let Some(row) = item.item().as_ref().and_then(row_of) else {
+                return;
+            };
+            label.set_markup(&inner.markup(row));
+            let file = matches!(row, Row::File(_));
+            label.set_margin_start(if file { 0 } else { 18 });
+        });
+        inner.list.set_factory(Some(&factory));
+
+        let weak = Rc::downgrade(inner);
+        inner.selection.connect_selected_notify(move |_| {
+            let Some(inner) = weak.upgrade() else { return };
+            // A selection the keyboard moved is shown; the panel's own
+            // filling is not.
+            if inner.list.has_focus() || inner.list.focus_child().is_some() {
+                Self { inner }.show_selected(false);
+            }
+        });
+        let weak = Rc::downgrade(inner);
+        inner.list.connect_activate(move |_, position| {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.selection.set_selected(position);
+            Self { inner }.show_selected(true);
+        });
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(inner);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(inner) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            match key {
+                gdk::Key::Delete | gdk::Key::BackSpace | gdk::Key::KP_Delete => {
+                    Self { inner }.toggle_left_out();
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        inner.list.add_controller(keys);
+    }
+
+    /// The query the fields hold now.
+    fn query_now(&self) -> Query {
+        let inner = &self.inner;
+        Query {
+            pattern: inner.field.text().to_string(),
+            regex: inner.regex.is_active(),
+            case_sensitive: inner.case.is_active(),
+            whole_word: inner.word.is_active(),
+            include: inner.include.text().to_string(),
+            exclude: inner.exclude.text().to_string(),
+        }
+    }
+
+    /// Starts a search for what the fields say, in place of the one
+    /// running, and polls it until it is over.
+    fn start(&self) {
+        let inner = &self.inner;
+        let query = self.query_now();
+        inner.generation.set(inner.generation.get() + 1);
+        inner.note.replace(None);
+        inner.results.replace(Results::default());
+        inner.left_out.replace(LeftOut::default());
+        inner.store.remove_all();
+        inner.replace_all.set_sensitive(false);
+        if query.pattern.is_empty() {
+            self.cancel();
+            inner.summary.set_text("");
+            inner.query.replace(query);
+            return;
+        }
+        let replacement = inner.replace.text().to_string();
+        let replacement = (!replacement.is_empty()).then_some(replacement);
+        let args = query.start(inner.workspace, replacement.as_deref());
+        inner.query.replace(query);
+        match inner.engine.run("search.start", args) {
+            Ok(answer) => {
+                inner
+                    .search
+                    .set(answer.get("search").and_then(Value::as_u64));
+                inner.summary.set_text("Searching...");
+                self.poll_soon();
+            }
+            Err(failure) => {
+                inner.search.set(None);
+                // A pattern half typed is not a fault to report.
+                inner.summary.set_text(&failure.message);
+            }
+        }
+    }
+
+    fn cancel(&self) {
+        if let Some(search) = self.inner.search.take() {
+            let _ = self
+                .inner
+                .engine
+                .run("search.cancel", json!({ "search": search }));
+        }
+    }
+
+    fn poll_soon(&self) {
+        let generation = self.inner.generation.get();
+        let weak = Rc::downgrade(&self.inner);
+        glib::timeout_add_local(POLL, move || {
+            let Some(inner) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if inner.generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            let running = Self { inner }.poll();
+            if running {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    /// Takes in what the search has found since the last poll. Whether
+    /// it is still running.
+    fn poll(&self) -> bool {
+        let inner = &self.inner;
+        let Some(search) = inner.search.get() else {
+            return false;
+        };
+        let after = inner.results.borrow().after();
+        let answer = match inner
+            .engine
+            .run("search.poll", json!({ "search": search, "after": after }))
+        {
+            Ok(answer) => answer,
+            Err(failure) => {
+                inner.summary.set_text(&failure.message);
+                return false;
+            }
+        };
+        let new = inner.results.borrow_mut().take(&answer);
+        if new > 0 {
+            let rows: Vec<glib::BoxedAnyObject> = {
+                let results = inner.results.borrow();
+                results
+                    .rows()
+                    .into_iter()
+                    .filter(|row| {
+                        let file = match row {
+                            Row::File(file) | Row::Hit(file, _) => *file,
+                        };
+                        file >= after
+                    })
+                    .map(glib::BoxedAnyObject::new)
+                    .collect()
+            };
+            inner.store.extend_from_slice(&rows);
+        }
+        let results = inner.results.borrow();
+        let summary = match inner.note.borrow().as_deref() {
+            Some(note) => format!("{note}. {}", results.summary()),
+            None => results.summary(),
+        };
+        inner.summary.set_text(&summary);
+        inner
+            .replace_all
+            .set_sensitive(results.progress.matches > 0);
+        !results.progress.done
+    }
+
+    /// Shows the selected row's match in the editor.
+    fn show_selected(&self, focus: bool) {
+        let inner = &self.inner;
+        let Some(row) = inner.selection.selected_item().as_ref().and_then(row_of) else {
+            return;
+        };
+        let found = {
+            let results = inner.results.borrow();
+            results
+                .hit(row)
+                .map(|(file, hit)| (inner.root.join(&file.path), hit.clone()))
+        };
+        let Some((path, hit)) = found else { return };
+        inner.history.borrow_mut().add(&inner.field.text());
+        if let Some(open) = inner.open.borrow().as_ref() {
+            open(&path, &hit, focus);
+        }
+        // Opening a tab puts the keyboard in its editor; a match only
+        // shown leaves it on the row.
+        if !focus {
+            self.select(inner.selection.selected());
+        }
+    }
+
+    /// Selects the row at `position`, with the keyboard on it.
+    fn select(&self, position: u32) {
+        // scroll_to moves the keyboard only within the list.
+        self.inner.list.grab_focus();
+        self.inner.list.scroll_to(
+            position,
+            gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT,
+            None,
+        );
+    }
+
+    /// Leaves the selected row out of Replace All, or takes it back in.
+    fn toggle_left_out(&self) {
+        let inner = &self.inner;
+        let position = inner.selection.selected();
+        let Some(row) = inner.selection.selected_item().as_ref().and_then(row_of) else {
+            return;
+        };
+        inner
+            .left_out
+            .borrow_mut()
+            .toggle(&inner.results.borrow(), row);
+        // Draw the rows of its file again.
+        let file = match row {
+            Row::File(file) | Row::Hit(file, _) => file,
+        };
+        let (first, count) = {
+            let rows = inner.results.borrow().rows();
+            let first = rows
+                .iter()
+                .position(|each| *each == Row::File(file))
+                .unwrap_or(0);
+            let count = rows[first..]
+                .iter()
+                .skip(1)
+                .take_while(|each| matches!(each, Row::Hit(of, _) if *of == file))
+                .count()
+                + 1;
+            (first, count)
+        };
+        let fresh: Vec<glib::BoxedAnyObject> = (first..first + count)
+            .filter_map(|at| inner.store.item(at as u32).as_ref().and_then(row_of))
+            .map(glib::BoxedAnyObject::new)
+            .collect();
+        inner.store.splice(first as u32, count as u32, &fresh);
+        self.select(position);
+    }
+
+    /// Asks before replacing every match in the folder, then does.
+    fn ask_replace(&self) {
+        let inner = &self.inner;
+        let query = inner.query.borrow().clone();
+        if query.pattern.is_empty() {
+            return;
+        }
+        let replacement = inner.replace.text().to_string();
+        let (heading, body) = search::replace_question(
+            &query.pattern,
+            &replacement,
+            &inner.results.borrow(),
+            &inner.left_out.borrow(),
+        );
+        let alert = adw::AlertDialog::new(Some(&heading), Some(&body));
+        alert.add_responses(&[("cancel", "Cancel"), ("replace", "Replace All")]);
+        alert.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
+        alert.set_default_response(Some("replace"));
+        alert.set_close_response("cancel");
+        let weak = Rc::downgrade(inner);
+        alert.connect_response(None, move |_, response| {
+            if response != "replace" {
+                return;
+            }
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.replace(&query, &replacement);
+            }
+        });
+        alert.present(Some(&inner.widget));
+    }
+
+    fn replace(&self, query: &Query, replacement: &str) {
+        let inner = &self.inner;
+        let args = query.replace(inner.workspace, replacement, &inner.left_out.borrow());
+        match inner.engine.run("search.replace", args) {
+            Ok(answer) => {
+                inner
+                    .last_replace
+                    .set(answer.get("undo").and_then(Value::as_u64));
+                inner.undo.set_visible(inner.last_replace.get().is_some());
+                let (line, more) = search::replace_outcome(&answer);
+                self.after_writing(&line, more);
+            }
+            Err(failure) => {
+                crate::log::problem("a replace in files did not run", &failure.message);
+                self.tell("The files could not be changed", &failure.message);
+            }
+        }
+    }
+
+    fn undo(&self) {
+        let inner = &self.inner;
+        let Some(undo) = inner.last_replace.take() else {
+            return;
+        };
+        inner.undo.set_visible(false);
+        match inner.engine.run("search.undo", json!({ "undo": undo })) {
+            Ok(answer) => {
+                let (line, more) = search::undo_outcome(&answer);
+                self.after_writing(&line, more);
+            }
+            Err(failure) => {
+                crate::log::problem("an undo of a replace did not run", &failure.message);
+                self.tell("The files could not be put back", &failure.message);
+            }
+        }
+    }
+
+    /// After files were written: open documents are drawn again, the
+    /// search runs again, and what happened is said.
+    fn after_writing(&self, line: &str, more: Option<String>) {
+        if let Some(written) = self.inner.written.borrow().as_ref() {
+            written();
+        }
+        self.start();
+        self.inner.note.replace(Some(line.to_owned()));
+        self.inner.summary.set_text(line);
+        if let Some(more) = more {
+            self.tell(line, &more);
+        }
+    }
+
+    fn tell(&self, heading: &str, body: &str) {
+        let alert = adw::AlertDialog::new(Some(heading), Some(body));
+        alert.add_response("ok", "OK");
+        alert.present(Some(&self.inner.widget));
+    }
+}
+
+impl Inner {
+    /// What a row says, in Pango's markup.
+    fn markup(&self, row: Row) -> String {
+        let results = self.results.borrow();
+        let left_out = self.left_out.borrow().is_left_out(&results, row);
+        let Some((file, hit)) = results.hit(row) else {
+            return String::new();
+        };
+        let text = match row {
+            Row::File(_) => {
+                let (folder, name) = match file.path.rsplit_once('/') {
+                    Some((folder, name)) => (folder, name),
+                    None => ("", file.path.as_str()),
+                };
+                format!(
+                    "<b>{}</b>  <span alpha=\"60%\">{}</span>  <span alpha=\"60%\" size=\"small\">{}</span>",
+                    glib::markup_escape_text(name),
+                    glib::markup_escape_text(folder),
+                    file.hits.len()
+                )
+            }
+            Row::Hit(..) => {
+                let (before, matched, after) = hit.excerpt(LEAD);
+                let found = match &hit.replaced {
+                    Some(replaced) => format!(
+                        "<span background=\"#e0606050\" strikethrough=\"true\">{}</span><span background=\"#60c06050\">{}</span>",
+                        glib::markup_escape_text(&matched),
+                        glib::markup_escape_text(replaced)
+                    ),
+                    None => format!(
+                        "<span background=\"#f0c04050\">{}</span>",
+                        glib::markup_escape_text(&matched)
+                    ),
+                };
+                format!(
+                    "<span alpha=\"50%\" size=\"small\">{}</span>  {}{}{}",
+                    hit.line + 1,
+                    glib::markup_escape_text(&before),
+                    found,
+                    glib::markup_escape_text(&after)
+                )
+            }
+        };
+        if left_out {
+            format!("<span strikethrough=\"true\" alpha=\"50%\">{text}</span>")
+        } else {
+            text
+        }
+    }
+}
+
+fn row_of(item: &glib::Object) -> Option<Row> {
+    item.downcast_ref::<glib::BoxedAnyObject>()
+        .and_then(|boxed| boxed.try_borrow::<Row>().ok().map(|row| *row))
+}
+
+/// The panel's look.
+pub fn style() -> String {
+    ".drift-search-controls { padding: 8px 8px 6px 8px; }
+     .drift-search-option { min-width: 22px; padding: 0 4px; font-family: monospace; font-size: 0.85em; }
+     .drift-search-summary { font-size: 0.85em; opacity: 0.7; padding: 2px 2px 0 2px; }
+     .drift-search-files { font-size: 0.85em; }
+     .drift-search-results row { padding: 1px 8px; }"
+        .to_owned()
+}

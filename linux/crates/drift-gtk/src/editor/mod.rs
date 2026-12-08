@@ -50,6 +50,8 @@ pub(crate) struct State {
 }
 
 type Listener = Rc<dyn Fn(&EditorView)>;
+type TypedListener = Rc<dyn Fn(&EditorView, &str)>;
+pub(crate) type Typed = RefCell<Vec<TypedListener>>;
 
 impl EditorView {
     /// A view of the document `doc` through its view `view`.
@@ -74,6 +76,43 @@ impl EditorView {
     /// or the caret: the window updates its title and status line.
     pub fn connect_changed(&self, listener: impl Fn(&Self) + 'static) {
         self.imp().listeners.borrow_mut().push(Rc::new(listener));
+    }
+
+    /// Calls `listener` with what a key typed, once it is in the text:
+    /// language servers are asked for completions and signatures.
+    pub fn connect_typed(&self, listener: impl Fn(&Self, &str) + 'static) {
+        self.imp().typed.borrow_mut().push(Rc::new(listener));
+    }
+
+    pub(crate) fn notify_typed(&self, text: &str) {
+        let listeners: Vec<TypedListener> = self.imp().typed.borrow().clone();
+        for listener in listeners {
+            listener(self, text);
+        }
+    }
+
+    /// The place in the document at a point of the widget: line, and
+    /// column in UTF-16 units.
+    pub fn place_at(&self, x: f64, y: f64) -> Option<(u64, u32)> {
+        self.imp().place_at(x, y)
+    }
+
+    /// Where the primary caret is drawn, in the widget's coordinates.
+    pub fn caret_rect(&self) -> gtk::gdk::Rectangle {
+        let (x, y, height) = self.imp().caret_point().unwrap_or((0.0, 0.0, 16.0));
+        gtk::gdk::Rectangle::new(x as i32, y as i32, 1, height.ceil() as i32)
+    }
+
+    /// The text of line `line`, if it is not one too long to hold whole.
+    pub fn line_text(&self, line: u64) -> Option<String> {
+        let (engine, view) = self.with_state(|state| (state.engine.clone(), state.view));
+        let engine = engine.borrow();
+        let viewport = engine.viewport(view, line, 1)?;
+        let first = viewport
+            .lines
+            .first()
+            .filter(|first| first.number == line && !first.long)?;
+        Some(viewport.text(first).to_owned())
     }
 
     /// The document's number in the engine.
@@ -120,7 +159,6 @@ impl EditorView {
     }
 
     /// The number of the view this editor shows.
-    #[allow(dead_code)]
     pub fn view(&self) -> u64 {
         self.with_state(|state| state.view)
     }
@@ -237,6 +275,12 @@ impl EditorView {
                     let _ = editor.command("edit.paste", json!({ "text": text.as_str() }));
                 }
             });
+    }
+
+    /// The line at the top of the view, from 0, and how far through it
+    /// the view is scrolled.
+    pub fn top_line(&self) -> f64 {
+        self.imp().top_line()
     }
 
     /// Scrolls so the primary caret is in sight.

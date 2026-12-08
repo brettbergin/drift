@@ -171,6 +171,13 @@ pub fn install(window: &Window) {
         window.window.add_action(&action);
     }
     enable(window);
+    // The marks are the list's: they go when the side shows something
+    // else or is put away, and come back with it.
+    let this = window.clone();
+    window.connect_side_changed(move || {
+        let this = this.clone();
+        glib::idle_add_local_once(move || mark_lines(&this));
+    });
 }
 
 /// The Flow section of the main menu.
@@ -637,12 +644,7 @@ fn copy_path(window: &Window) {
 /// passes through, while the list is shown; takes them back elsewhere.
 fn mark_lines(window: &Window) {
     let flows = window.flows();
-    let shown = flows
-        .state
-        .borrow()
-        .panel
-        .as_ref()
-        .is_some_and(|panel| window.side_is(panel.widget()));
+    let shown = window.side_is_flows();
     let root = flows
         .state
         .borrow()
