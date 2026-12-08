@@ -25,6 +25,7 @@ milestone you are in.
 | `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
 | `make feature NAME=x` | Start a feature in `features/x`, or under `DIR=`: a program outside drift that adds commands and panels to a drift that is running (`docs/extending.md`) |
 | `make linux-check` | drift for Linux (`linux/`, docs/linux.md): fmt, clippy, tests, and a smoke run that types into the GTK app under a virtual display and saves. Not part of `make check`; `make linux-run FILE=x` runs it |
+| `make linux-update-check` | Real self-updates of a Linux tarball install against a local feed signed with a throwaway key: installs and each refusal |
 
 Always build through make. Bare `swift build` links whatever engine was
 staged last and does not notice Rust changes. Rust comes from rustup

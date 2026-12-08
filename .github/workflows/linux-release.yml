@@ -1,0 +1,160 @@
+# drift for Linux, built and published for each release (docs/releasing.md).
+#
+# When a release is published (make publish, on the Mac), this builds the
+# Linux files at its tag on GitHub's x86-64 and arm64 runners
+# (Scripts/linux-dist.sh: a tarball and a .deb each), adds them to the
+# release, and then writes the apt repository and the update feed from
+# the newest releases (Scripts/linux-apt-repo.sh) and puts them on GitHub
+# Pages: https://brettbergin.github.io/drift.
+#
+# The .debs, the repository and the feed are signed with drift's Linux
+# release key, an OpenPGP key whose secret half is the repository secret
+# DRIFT_LINUX_SIGNING_KEY (Scripts/linux-release-key.sh makes it, once).
+# Every Linux release build carries its public half and checks updates
+# against it.
+#
+# Run it by hand (Actions > Linux release > Run workflow) to build a
+# release again, or one published before this workflow was.
+#
+# CI is still berg-runner (.berg-runner/ci.yaml); this workflow only
+# ships.
+
+name: Linux release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to build, as its tag (v0.1.41)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  FEED: https://brettbergin.github.io/drift/linux.json
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: The tag is the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -1)
+          if [[ "v$version" != "$TAG" ]]; then
+            echo "engine/Cargo.toml says $version, the tag is $TAG" >&2
+            exit 1
+          fi
+      - name: GTK 4 and libadwaita
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libgtk-4-dev libadwaita-1-dev dpkg-dev
+      - name: The release key's public half
+        env:
+          SIGNING_KEY: ${{ secrets.DRIFT_LINUX_SIGNING_KEY }}
+        run: |
+          if [[ -z $SIGNING_KEY ]]; then
+            echo "The secret DRIFT_LINUX_SIGNING_KEY is not set; run Scripts/linux-release-key.sh once" >&2
+            exit 1
+          fi
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<<"$SIGNING_KEY"
+          gpg --batch --export >"$RUNNER_TEMP/release-key.gpg"
+          rm -rf "$GNUPGHOME"
+      - name: Build
+        run: make linux CONFIG=release
+      - name: Package
+        run: |
+          DRIFT_UPDATE_KEY="$RUNNER_TEMP/release-key.gpg" DRIFT_UPDATE_FEED="$FEED" \
+            Scripts/linux-dist.sh linux/target/release/drift dist
+          ls -l dist
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.deb --clobber --repo "$GITHUB_REPOSITORY"
+
+  pages:
+    name: Apt repository and update feed
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # One site at a time; a later release's run waits, then writes it again.
+    concurrency:
+      group: linux-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends apt-utils
+      - name: The newest releases' Linux files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The three newest releases that have .debs: apt offers each, the
+          # feed the newest.
+          mkdir -p files
+          kept=0
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --exclude-drafts --exclude-pre-releases \
+            --json tagName --jq '.[].tagName' | sed 's/^v//' | sort -t. -k1,1nr -k2,2nr -k3,3nr | sed 's/^/v/'); do
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files --pattern '*.deb' 2>/dev/null; then
+              if [[ $kept == 0 ]]; then
+                gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files --pattern 'drift-*-linux-*.tar.gz'
+                newest=${tag#v}
+              fi
+              kept=$((kept + 1))
+              [[ $kept == 3 ]] && break
+            fi
+          done
+          if [[ $kept == 0 ]]; then
+            echo "No release has Linux files yet" >&2
+            exit 1
+          fi
+          echo "NEWEST=$newest" >>"$GITHUB_ENV"
+          ls -l files
+      - name: Write and sign the site
+        env:
+          SIGNING_KEY: ${{ secrets.DRIFT_LINUX_SIGNING_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<<"$SIGNING_KEY"
+          git fetch --quiet origin "refs/tags/v$NEWEST"
+          git show "FETCH_HEAD:docs/releases/$NEWEST.md" >"$RUNNER_TEMP/notes.md" 2>/dev/null || true
+          DRIFT_NOTES_FILE="$RUNNER_TEMP/notes.md" Scripts/linux-apt-repo.sh site files
+          rm -rf "$GNUPGHOME"
+          cat site/linux.json
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

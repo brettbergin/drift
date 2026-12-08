@@ -209,6 +209,7 @@ Rules that hold the design together:
 | Cursor movement, word and line rules             | Unicode grapheme tables (`unicode-segmentation`): the rules that keep a cursor out of the middle of an emoji are data, not design |  |
 | Project detection, flow analysis                 |                                        | tower-lsp or any LSP framework |
 | Updater, extension API, Ghostty config reader    |                                        | An async runtime              |
+| The Linux updater's checks                       | On Linux only: an HTTPS client (`ureq`, blocking, rustls with the system's certificates), SHA-256 (`sha2`), and the system's `gpgv` for signatures: what URLSession and CryptoKit are on the Mac, which Linux has no one platform library for |  |
 | Which picture a name gets in the folder tree     | The pictures themselves and their table of names (Material Icon Theme, MIT; `docs/icons.md`): a mark is recognized because it is the one everybody uses, so drawing our own would defeat it | Another editor's own icons    |
 
 AppKit, CoreText, and Metal are the platform, not a framework choice.

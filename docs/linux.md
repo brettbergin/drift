@@ -407,8 +407,22 @@ Each is usable on its own; screenshots go in the PR that lands it.
   GTK 4.14 and libadwaita 1.5 or later. CI has a `linux-app` job
   (`make linux-check` in the engine's image with Debian's GTK).
   Still owed: the Flatpak (it needs Flathub, which the cloud threads
-  cannot reach), an AppImage, signed Linux releases, and the license
-  the metadata names (the repository has none yet).
+  cannot reach), an AppImage, and the license the metadata names (the
+  repository has none yet).
+- L10, releases and updates: each published release is built for Linux
+  by GitHub Actions on x86-64 and arm64 (`linux-release.yml`): a
+  tarball (one folder, `drift/`) and a .deb, added to the release, and
+  a signed apt repository with the update feed on GitHub Pages
+  (docs/releasing.md, README > Install > Linux). Check for Updates
+  (`app.check_for_updates`) and the status line's "New version ...
+  available" (`updates.rs`, logic in `drift_shell::updates`): an apt
+  install updates through apt (`pkexec`, or the command copied), a
+  tarball install replaces itself after checking the hash in the
+  signed feed and that the new drift starts, then restarts.
+  `updates.check` and `updates.interval_minutes` are read; the time of
+  the last check is kept in the state folder (`update-checked`).
+  `drift --version`, and `drift --update-now` for scripts
+  (`make linux-update-check`).
 - L5: search in files, one folder. Find in Files (Ctrl+Shift+F) shows
   the search panel where the tree was, with what is selected on one
   line in its field; Show Files (Ctrl+Shift+E) brings the tree back,
@@ -640,9 +654,6 @@ meaning and stay without one.
   a server is only found on `PATH`.
 
 **Everything else** (thread "Audit and close Linux parity gaps")
-- Shipping (L10): Linux builds on each GitHub release (x86-64 and
-  arm64 tarball, a .deb), signed; Check for Updates
-  (`app.check_for_updates`), the status line's update notice, the
-  self-update with rollback for a tarball install; `updates.check`.
-  The Flatpak and AppImage need Flathub and linuxdeploy, which the
-  cloud threads cannot reach: later, from a machine that can.
+- Shipping (L10): the Flatpak and AppImage need Flathub and
+  linuxdeploy, which the cloud threads cannot reach: later, from a
+  machine that can.

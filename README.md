@@ -167,6 +167,27 @@ app carries, and if the new version fails to start the old one is put
 back. `updates.check = false` in `config.toml` stops it asking by
 itself.
 
+### Linux
+
+drift for Linux runs on Ubuntu 24.04 or later and Debian 13 or later
+(GTK 4.14 and libadwaita 1.5), on x86-64 and arm64. Add its apt
+repository and install it:
+
+```bash
+curl -fsSL https://brettbergin.github.io/drift/drift.gpg | sudo tee /usr/share/keyrings/drift.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/drift.gpg] https://brettbergin.github.io/drift stable main" | sudo tee /etc/apt/sources.list.d/drift.list
+sudo apt update && sudo apt install drift
+```
+
+apt keeps it current with the rest of the system. drift also asks for
+a newer release by itself, says "New version <version> available" in
+the status line, and Check for Updates offers to run apt for you (it
+asks for your password) or copies the command. Elsewhere, unpack
+`drift-<version>-linux-<arch>.tar.gz` from the
+[latest release](https://github.com/brettbergin/drift/releases/latest)
+anywhere you can write and run `drift/bin/drift`: that copy updates
+itself in place, checking each update against the release key first.
+
 ### The command line launcher
 
 `Scripts/drift` in this repository is a small shell script that drives
