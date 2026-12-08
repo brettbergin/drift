@@ -23,8 +23,10 @@
 # https://github.com/brettbergin/drift/releases/download/v{version}.
 set -euo pipefail
 
-site=$1
-files=$2
+# Both made absolute: the site is written from inside SITE.
+mkdir -p "$1"
+site=$(cd "$1" && pwd)
+files=$(cd "$2" && pwd)
 repo=${DRIFT_REPO:-brettbergin/drift}
 releases="https://github.com/$repo/releases/download/v{version}"
 base=${DRIFT_TARBALL_BASE:-$releases}

@@ -29,6 +29,7 @@ use crate::{keys, palette};
 use side_split::SideSplit;
 
 mod disk;
+pub(crate) use disk::documents_changed;
 mod features_side;
 mod folders;
 mod side_split;
@@ -192,6 +193,10 @@ struct Inner {
     wrap: Cell<bool>,
     /// The window was closed: it is no longer one of the session's.
     closed: Cell<bool>,
+    /// Opened for `drift --wait`, which is told when it closes: not one
+    /// to come back to, and with no row of tabs for its one file (the
+    /// Mac's `isTransient`).
+    transient: Cell<bool>,
     /// The folder in front, opened in the engine: its number and its
     /// path. On a window of folders, the one the file in front is in, or
     /// the first (`note_folder_in_front`); on a window of none, the
@@ -415,6 +420,7 @@ impl Window {
                 scope,
                 wrap: Cell::new(false),
                 closed: Cell::new(false),
+                transient: Cell::new(false),
                 folder: RefCell::new(None),
                 tracked: RefCell::default(),
                 git_listening: RefCell::new(std::collections::HashSet::new()),
@@ -439,6 +445,13 @@ impl Window {
                 && let Some(page) = window.inner.side.shown()
             {
                 window.inner.split.set_page(page.name());
+            }
+        });
+        // A feature's panel's button in the row at the foot of the side.
+        let picks = this.downgrade();
+        this.inner.side.connect_panel(move |id| {
+            if let Some(window) = picks.upgrade() {
+                window.show_feature_panel(id, false);
             }
         });
         this.inner.crumbs.connect(&this);
@@ -1072,6 +1085,13 @@ impl Window {
             .and_downcast::<gio::SimpleAction>()
         {
             action.set_enabled(several);
+        }
+        if let Some(action) = self
+            .window
+            .lookup_action(&commands::action_name("code.restart_servers"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(crate::lsp::can_restart());
         }
 
         crate::session::book();
@@ -2357,6 +2377,18 @@ impl Window {
         self.path_of(doc)
     }
 
+    /// Makes this a window opened for `drift --wait`: not kept in the
+    /// session, and with no row of tabs for its one file.
+    pub(crate) fn set_transient(&self) {
+        self.inner.transient.set(true);
+        self.render();
+    }
+
+    /// Whether this is a window opened for `drift --wait`.
+    pub(crate) fn is_transient(&self) -> bool {
+        self.inner.transient.get()
+    }
+
     /// Whether the window has a folder open in the engine already.
     pub(crate) fn has_folder(&self) -> bool {
         self.inner.folder.borrow().is_some()
@@ -2510,7 +2542,7 @@ impl Window {
         let this = self.clone();
         search.connect_open(move |path, hit, focus| this.show_match(path, hit, focus));
         let this = self.clone();
-        search.connect_written(move || this.files_written());
+        search.connect_written(move |reloaded| this.files_written(reloaded));
         self.inner.search.replace(Some(search.clone()));
         self.inner
             .folder
@@ -2533,6 +2565,15 @@ impl Window {
         sidebar.connect_git_changed(move || {
             if let Some(this) = weak.upgrade() {
                 this.reload_changed_files();
+            }
+        });
+        // git told something outside drift (a commit or a reset in a
+        // terminal): the tree's marks, the changes panel and the margin's
+        // marks follow, as on the Mac.
+        let weak = self.downgrade();
+        sidebar.connect_repository_changed(move || {
+            if let Some(this) = weak.upgrade() {
+                this.repository_changed();
             }
         });
         self.inner
@@ -2773,11 +2814,12 @@ impl Window {
 
     /// A replace across files wrote files under open documents, which the
     /// engine read again: every pane draws what it has now.
-    fn files_written(&self) {
+    fn files_written(&self, reloaded: &[Doc]) {
         for shown in self.inner.shown.borrow().values() {
             shown.editor.queue_draw();
         }
         self.update();
+        documents_changed(reloaded);
     }
 
     /// The folder the window is on, if it is on one.

@@ -1476,8 +1476,147 @@ pub fn refusal(error: &Value) -> String {
         .to_owned()
 }
 
+/// The folders of the repository checked out at `root` that say how it
+/// stands when git is run outside drift (a commit or a reset in a
+/// terminal): its own folder (`.git`, or the one a worktree's `.git` file
+/// names) and, for a worktree, the repository's shared one
+/// (`commondir`). The Mac's `Git.repositoryFolders`, without its
+/// `outside`: a GIO watch is of one folder and not of what is under it,
+/// so a folder's own watch does not see into its `.git`, and a worktree's
+/// folder inside the shared one is watched too.
+#[must_use]
+pub fn repository_folders(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let dot_git = root.join(".git");
+    let own = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let Some(named) = std::fs::read_to_string(&dot_git).ok().and_then(|said| {
+            said.lines()
+                .next()
+                .and_then(|line| line.strip_prefix("gitdir: "))
+                .map(str::to_owned)
+        }) else {
+            return Vec::new();
+        };
+        resolved(named.trim(), root)
+    };
+    let mut found = vec![own.clone()];
+    if let Ok(shared) = std::fs::read_to_string(own.join("commondir")) {
+        found.push(resolved(shared.trim(), &own));
+    }
+    found.dedup();
+    found
+}
+
+/// The most folders of a repository watched: a repository with thousands
+/// of branches in folders is watched in its first ones.
+pub const WATCHED_MOST: usize = 256;
+
+/// What is watched of a repository's `folders` (`repository_folders`):
+/// each (its `HEAD`, index and `packed-refs`), and the folders under its
+/// `refs/heads` and `refs/remotes`, where a branch moves when a commit is
+/// made or a fetch brings one; at most `WATCHED_MOST`.
+#[must_use]
+pub fn watched_git_folders(folders: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    let mut watched: Vec<std::path::PathBuf> = Vec::new();
+    for folder in folders {
+        watched.push(folder.clone());
+        let mut under: Vec<std::path::PathBuf> = ["heads", "remotes"]
+            .iter()
+            .map(|refs| folder.join("refs").join(refs))
+            .filter(|path| path.is_dir())
+            .collect();
+        if !under.is_empty() {
+            watched.push(folder.join("refs"));
+        }
+        while let Some(next) = under.pop() {
+            if watched.len() >= WATCHED_MOST {
+                return watched;
+            }
+            if let Ok(entries) = std::fs::read_dir(&next) {
+                let mut inside: Vec<std::path::PathBuf> = entries
+                    .flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .map(|entry| entry.path())
+                    .collect();
+                inside.sort();
+                under.extend(inside.into_iter().rev());
+            }
+            watched.push(next);
+        }
+    }
+    watched.truncate(WATCHED_MOST);
+    watched
+}
+
+/// `path` as a whole path: as it is if it is one, else from `base`, with
+/// its `.` and `..` worked out by its names.
+fn resolved(path: &str, base: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let whole = base.join(path);
+    let mut out = std::path::PathBuf::new();
+    for part in whole.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("drift-gitdirs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a scratch folder");
+        folder
+    }
+
+    #[test]
+    fn a_repository_is_watched_where_git_writes_how_it_stands() {
+        let top = scratch("repo");
+        let git = top.join("repo/.git");
+        for folder in [
+            "refs/heads/feature",
+            "refs/remotes/origin",
+            "refs/tags",
+            "objects/ab",
+        ] {
+            std::fs::create_dir_all(git.join(folder)).expect("a folder");
+        }
+        let root = top.join("repo");
+        assert_eq!(repository_folders(&root), vec![git.clone()]);
+        assert_eq!(
+            watched_git_folders(&repository_folders(&root)),
+            vec![
+                git.clone(),
+                git.join("refs"),
+                git.join("refs/remotes"),
+                git.join("refs/remotes/origin"),
+                git.join("refs/heads"),
+                git.join("refs/heads/feature"),
+            ]
+        );
+        // A worktree: the folder its .git file names, and the shared one.
+        let own = git.join("worktrees/wt");
+        std::fs::create_dir_all(&own).expect("a folder");
+        std::fs::write(own.join("commondir"), "../..\n").expect("written");
+        let tree = top.join("wt");
+        std::fs::create_dir_all(&tree).expect("a folder");
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", own.display())).expect("written");
+        assert_eq!(repository_folders(&tree), vec![own.clone(), git.clone()]);
+        std::fs::write(tree.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").expect("written");
+        assert_eq!(repository_folders(&tree), vec![own.clone(), git.clone()]);
+        // A folder in no repository has none.
+        assert!(repository_folders(&top).is_empty());
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
     use super::*;
 
     #[test]

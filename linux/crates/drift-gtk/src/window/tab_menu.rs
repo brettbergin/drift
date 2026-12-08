@@ -175,7 +175,7 @@ impl Window {
         let only_has_file = order
             .first()
             .is_some_and(|tab| markdown::is_preview_number(*tab) || self.path_of(*tab).is_some());
-        tab_titles::bar_shows(order.len(), only_has_file, false)
+        tab_titles::bar_shows(order.len(), only_has_file, self.inner.transient.get())
     }
 
     // MARK: Looked at

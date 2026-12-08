@@ -155,6 +155,12 @@ impl Keys {
         &self.catalog
     }
 
+    /// The key of `command` as keys.toml writes keys (`ctrl+shift+p`),
+    /// as the file set it; None for a command with none.
+    pub fn key_text(&self, command: &str) -> Option<String> {
+        self.keymap.borrow().key(command).map(ToString::to_string)
+    }
+
     /// How the key of `command` is shown: `Shift+Ctrl+P`. Empty for none.
     pub fn label(&self, command: &str) -> String {
         self.keymap

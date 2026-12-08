@@ -1,0 +1,82 @@
+# drift's apt repository and Linux update feed on GitHub Pages
+# (https://brettbergin.github.io/drift, docs/releasing.md), written again
+# from the newest releases' Linux files each time "Linux release" (linux-release.yml)
+# succeeds. A workflow_run runs on main, which the github-pages environment
+# requires; a release's own run is on its tag. Run it by hand (Actions >
+# Linux pages > Run workflow) to write the site again.
+
+name: Linux pages
+
+on:
+  workflow_run:
+    workflows: ["Linux release"]
+    types: [completed]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    name: Apt repository and update feed
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # One site at a time; a later release's run waits, then writes it again.
+    concurrency:
+      group: linux-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends apt-utils
+      - name: The newest releases' Linux files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The three newest releases that have .debs: apt offers each, the
+          # feed the newest.
+          mkdir -p files
+          kept=0
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --exclude-drafts --exclude-pre-releases \
+            --json tagName --jq '.[].tagName' | sed 's/^v//' | sort -t. -k1,1nr -k2,2nr -k3,3nr | sed 's/^/v/'); do
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files --pattern '*.deb' 2>/dev/null; then
+              if [[ $kept == 0 ]]; then
+                gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files --pattern 'drift-*-linux-*.tar.gz'
+                newest=${tag#v}
+              fi
+              kept=$((kept + 1))
+              [[ $kept == 3 ]] && break
+            fi
+          done
+          if [[ $kept == 0 ]]; then
+            echo "No release has Linux files yet" >&2
+            exit 1
+          fi
+          echo "NEWEST=$newest" >>"$GITHUB_ENV"
+          ls -l files
+      - name: Write and sign the site
+        env:
+          SIGNING_KEY: ${{ secrets.DRIFT_LINUX_SIGNING_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<<"$SIGNING_KEY"
+          git fetch --quiet origin "refs/tags/v$NEWEST"
+          git show "FETCH_HEAD:docs/releases/$NEWEST.md" >"$RUNNER_TEMP/notes.md" 2>/dev/null || true
+          DRIFT_NOTES_FILE="$RUNNER_TEMP/notes.md" Scripts/linux-apt-repo.sh site files
+          rm -rf "$GNUPGHOME"
+          cat site/linux.json
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
