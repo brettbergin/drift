@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use crate::engine::Shared;
 use crate::picker;
 use crate::window::Window;
-use drift_shell::flow::{FlowList, MenuAction, Progress, Verdict, What};
+use drift_shell::flow::{FlowList, Grouping, MenuAction, Progress, Verdict, What};
 use drift_shell::theme::{Accent, Rgb, ThemeColors};
 use drift_shell::{arch, commands};
 
@@ -74,6 +74,9 @@ struct State {
     check: Option<u64>,
     check_polling: Option<glib::SourceId>,
     checked: Option<arch::Progress>,
+    /// The folder the rules are checked in: the one in front when the
+    /// last check began.
+    checked_root: Option<PathBuf>,
     /// Whether the last check is to be listed once done.
     list_check: bool,
     check_booked: Option<glib::SourceId>,
@@ -211,6 +214,27 @@ pub fn install(window: &Window) {
         if let Some(index) = index.and_then(glib::Variant::get::<u32>) {
             do_menu_action(&this, index as usize);
         }
+    });
+    window.window.add_action(&action);
+    // How the list puts its paths together: by kind, by file, or not.
+    let action = gio::SimpleAction::new_stateful(
+        "flow-group",
+        Some(glib::VariantTy::STRING),
+        &"kind".to_variant(),
+    );
+    let this = window.clone();
+    action.connect_activate(move |action, wanted| {
+        let Some(wanted) = wanted.and_then(glib::Variant::get::<String>) else {
+            return;
+        };
+        let grouping = match wanted.as_str() {
+            "sink" => Grouping::Sink,
+            "file" => Grouping::File,
+            "none" => Grouping::None,
+            _ => Grouping::Kind,
+        };
+        action.set_state(&wanted.to_variant());
+        list_do(&this, |list| list.set_grouping(grouping));
     });
     window.window.add_action(&action);
     enable(window);
@@ -878,6 +902,12 @@ pub fn edited(window: &Window) {
     book_check(window, wait);
 }
 
+/// Another folder of the window came in front (a file of it was shown):
+/// its rules are checked now, as the Mac's `noteFolderInFront` does.
+pub fn folder_in_front(window: &Window) {
+    book_check(window, Duration::ZERO);
+}
+
 /// A file was saved: the rules are checked now, and a look made is made
 /// again a moment later, as the folder now is.
 pub fn saved(window: &Window) {
@@ -1192,6 +1222,25 @@ fn check(window: &Window, listing: bool) {
     };
     let flows = window.flows();
     flows.state.borrow_mut().waiting_since = None;
+    // Another folder came in front: what was found in the last one is
+    // not this one's, and what this one breaks is said as new.
+    let other_folder = {
+        let mut state = flows.state.borrow_mut();
+        let other = state.checked_root.as_ref() != Some(&root);
+        if other {
+            state.checked_root = Some(root.clone());
+        }
+        other
+    };
+    if other_folder {
+        let had = flows.state.borrow_mut().checked.take();
+        if let Some(panel) = flows.state.borrow().panel.clone() {
+            panel.set_rules(&arch::Progress::default());
+        }
+        if had.is_some_and(|had| !had.broken.is_empty()) {
+            window.redraw();
+        }
+    }
     if !arch::requires(&rules_text(&root)) {
         if listing {
             window.say("This folder requires nothing yet: see [[require]] in docs/flow.md");
@@ -1469,6 +1518,10 @@ pub fn style(theme: &ThemeColors) -> String {
          .drift-flow-heading {{ font-size: 0.75em; font-weight: bold; letter-spacing: 1px;
             color: {subtext}; padding-top: 8px; }}
          .drift-flow-path {{ font-weight: 600; }}
+         .drift-flow-group {{ font-weight: bold; }}
+         .drift-flow list row.drift-flow-group-row {{ margin-top: 4px; }}
+         .drift-flow-count {{ font-size: 0.78em; color: {subtext}; padding: 0 6px;
+            border-radius: 8px; background-color: alpha({subtext}, 0.16); }}
          .drift-flow-small {{ font-size: 0.82em; color: {subtext}; }}
          .drift-flow-code {{ font-family: monospace; font-size: 0.82em; color: {subtext}; }}
          .drift-flow-arrow {{ color: {subtext}; min-width: 12px; }}

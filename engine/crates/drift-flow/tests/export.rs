@@ -28,11 +28,52 @@ fn shown(sources: &[(&str, &str)]) -> Found {
     let mut found = found(sources);
     found.show(|file, line| {
         let (_, text) = sources.iter().find(|(path, _)| *path == file)?;
-        text.lines()
-            .nth(line as usize)
-            .map(|line| line.trim().to_string())
+        text.lines().nth(line as usize).map(str::to_string)
     });
     found
+}
+
+#[test]
+fn each_step_says_where_its_shown_line_starts_so_its_place_can_be_found_in_it() {
+    let found = shown(&[("app.py", APP), ("db.py", DB)]);
+    let path = &found.paths[0];
+    let line = |file: &str, line: u32| {
+        let text = if file == "app.py" { APP } else { DB };
+        text.lines().nth(line as usize).unwrap().to_string()
+    };
+    let mut steps = vec![(
+        &path.source.file,
+        path.source.at,
+        &path.source.text,
+        path.source.indent,
+    )];
+    steps.extend(
+        path.hops
+            .iter()
+            .map(|hop| (&hop.file, hop.at, &hop.text, hop.indent)),
+    );
+    steps.push((
+        &path.sink.file,
+        path.sink.at,
+        &path.sink.text,
+        path.sink.indent,
+    ));
+    assert!(steps.len() > 2, "{steps:?}");
+    for (file, at, text, indent) in steps {
+        let whole = line(file, at.line);
+        assert_eq!(
+            &whole[indent as usize..],
+            text.as_str(),
+            "{file}:{}",
+            at.line
+        );
+        assert!(
+            at.column >= indent,
+            "the step is on what is shown: {file}:{}",
+            at.line
+        );
+    }
+    assert_eq!(path.source.indent, 4, "{:?}", path.source);
 }
 
 const REPORT: &str = "\

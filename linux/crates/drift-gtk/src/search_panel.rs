@@ -39,8 +39,9 @@ const LEAD: usize = 24;
 /// Called with a match's file, the match, and whether the keyboard goes
 /// to the editor.
 type OpenMatch = Box<dyn Fn(&Path, &Hit, bool)>;
-/// Called once files have been written under open documents.
-type Written = Box<dyn Fn()>;
+/// Called once files have been written under open documents, with the
+/// documents the engine read again.
+type Written = Box<dyn Fn(&[u64])>;
 
 /// The panel. Cheap to clone.
 #[derive(Clone)]
@@ -241,7 +242,7 @@ impl SearchPanel {
     }
 
     /// Calls `written` after a replace or its undo wrote files.
-    pub fn connect_written(&self, written: impl Fn() + 'static) {
+    pub fn connect_written(&self, written: impl Fn(&[u64]) + 'static) {
         self.inner.written.replace(Some(Box::new(written)));
     }
 
@@ -878,8 +879,9 @@ impl SearchPanel {
         }
         inner.undo.set_visible(!undos.is_empty());
         inner.last_replace.replace(undos);
-        let (line, more) = search::replace_outcome(&search::merged(&answers));
-        self.after_writing(&line, more);
+        let merged = search::merged(&answers);
+        let (line, more) = search::replace_outcome(&merged);
+        self.after_writing(&line, more, &merged);
     }
 
     /// Whether the last Replace All can be undone.
@@ -907,16 +909,24 @@ impl SearchPanel {
             }
         }
         if !answers.is_empty() {
-            let (line, more) = search::undo_outcome(&search::merged(&answers));
-            self.after_writing(&line, more);
+            let merged = search::merged(&answers);
+            let (line, more) = search::undo_outcome(&merged);
+            self.after_writing(&line, more, &merged);
         }
     }
 
     /// After files were written: open documents are drawn again, the
     /// search runs again, and what happened is said.
-    fn after_writing(&self, line: &str, more: Option<String>) {
+    fn after_writing(&self, line: &str, more: Option<String>, answer: &Value) {
+        let reloaded: Vec<u64> = answer
+            .get("reloaded")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
         if let Some(written) = self.inner.written.borrow().as_ref() {
-            written();
+            written(&reloaded);
         }
         self.start();
         self.inner.note.replace(Some(line.to_owned()));

@@ -42,6 +42,21 @@ extension EditorWindowController {
         if shown.server != nil { hearServers() }
     }
 
+    /// The document was put in another language (Set Language): the
+    /// server of the language it had lets go of it, and its new
+    /// language's server, if it has one, is shown it.
+    func serveInNewLanguage() {
+        guard usesLanguageServers else { return }
+        do {
+            try servers.close(editorDocument)
+        } catch {
+            return
+        }
+        if let tab = tabs.first(where: { $0.document.id == editorDocument.id }) {
+            attachToServer(tab)
+        }
+    }
+
     /// Shows every file the window has open to its server: the window
     /// has just been made, or put on a folder, or servers have just
     /// become findable.

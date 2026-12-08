@@ -72,6 +72,8 @@ struct Folder {
     /// git's word on its checkout for the status line ("main, 2
     /// changed"); None outside a repository, or until git has answered.
     summary: Option<String>,
+    /// The top folder of the repository it is in, as git last said.
+    repository: Option<PathBuf>,
 }
 
 /// A folder's tree. Cheap to clone.
@@ -90,6 +92,12 @@ struct Inner {
     /// Each folder read so far, by its path in the tree ("" for the top).
     stores: RefCell<HashMap<String, gio::ListStore>>,
     monitors: RefCell<HashMap<String, gio::FileMonitor>>,
+    /// The watch of the folders' repositories' own files (`.git`): what
+    /// is watched, and whether a look is waiting to be taken.
+    git_monitors: RefCell<Vec<(PathBuf, gio::FileMonitor)>>,
+    git_waiting: Cell<bool>,
+    /// Told when a repository changed by something outside drift.
+    repository_changed: RefCell<Option<Box<dyn Fn()>>>,
     rows: RefCell<Vec<Rc<Row>>>,
     model: RefCell<Option<gtk::TreeListModel>>,
     selection: RefCell<Option<gtk::MultiSelection>>,
@@ -173,6 +181,9 @@ impl Sidebar {
                 folders: RefCell::new(Vec::new()),
                 stores: RefCell::new(HashMap::new()),
                 monitors: RefCell::new(HashMap::new()),
+                git_monitors: RefCell::new(Vec::new()),
+                git_waiting: Cell::new(false),
+                repository_changed: RefCell::new(None),
                 rows: RefCell::new(Vec::new()),
                 model: RefCell::new(None),
                 selection: RefCell::new(None),
@@ -335,6 +346,91 @@ impl Sidebar {
         self.inner.git_changed.replace(Some(Box::new(changed)));
     }
 
+    /// Calls `changed` when one of the folders' repositories changed by
+    /// something outside drift: a commit or a reset in a terminal.
+    pub fn connect_repository_changed(&self, changed: impl Fn() + 'static) {
+        self.inner
+            .repository_changed
+            .replace(Some(Box::new(changed)));
+    }
+
+    /// Watches the own files of the folders' repositories (their `HEAD`,
+    /// index and refs; `git::watched_git_folders`), as the Mac's
+    /// `watchRepository` does, so that what git is told outside drift
+    /// shows in the changes panel and the tree a moment later, and not only
+    /// when the window next comes to the front. What drift asks git does
+    /// not write there (the engine runs it with `GIT_OPTIONAL_LOCKS=0`), so
+    /// asking does not set it off.
+    fn watch_repositories(&self) {
+        let mut repositories: Vec<PathBuf> = self
+            .inner
+            .folders
+            .borrow()
+            .iter()
+            .filter_map(|folder| folder.repository.clone())
+            .collect();
+        repositories.sort();
+        repositories.dedup();
+        let mut wanted: Vec<PathBuf> = Vec::new();
+        for repository in &repositories {
+            let own = drift_shell::git::repository_folders(repository);
+            for folder in drift_shell::git::watched_git_folders(&own) {
+                if !wanted.contains(&folder) {
+                    wanted.push(folder);
+                }
+            }
+        }
+        let same = {
+            let watched = self.inner.git_monitors.borrow();
+            watched.len() == wanted.len()
+                && watched
+                    .iter()
+                    .zip(&wanted)
+                    .all(|((path, _), want)| path == want)
+        };
+        if same {
+            return;
+        }
+        for (_, monitor) in self.inner.git_monitors.borrow_mut().drain(..) {
+            monitor.cancel();
+        }
+        let mut monitors = Vec::new();
+        for folder in wanted {
+            let Ok(monitor) = gio::File::for_path(&folder)
+                .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+            else {
+                continue;
+            };
+            let weak = Rc::downgrade(&self.inner);
+            monitor.connect_changed(move |_, _, _, _| {
+                let Some(inner) = weak.upgrade() else { return };
+                Self { inner }.repository_touched();
+            });
+            monitors.push((folder, monitor));
+        }
+        self.inner.git_monitors.replace(monitors);
+    }
+
+    /// Something in a repository's own files changed: half a second after
+    /// a burst of changes is over (the Mac's watcher's latency), the
+    /// window is told.
+    fn repository_touched(&self) {
+        if self.inner.git_waiting.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(&self.inner);
+        glib::timeout_add_local_once(Duration::from_millis(500), move || {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.git_waiting.set(false);
+            if !crate::git::enabled() {
+                return;
+            }
+            if let Some(changed) = inner.repository_changed.borrow().as_ref() {
+                changed();
+            }
+        });
+    }
+
     /// git's word for the status line on the checkout `path` is in (the
     /// folder holding it, or the first folder for a file in none), as
     /// "main, 2 ahead, 3 changed". None outside a repository.
@@ -352,6 +448,9 @@ impl Sidebar {
     /// Lets go of every folder: the engine's workspaces and the watching.
     pub fn close(&self) {
         for (_, monitor) in self.inner.monitors.borrow_mut().drain() {
+            monitor.cancel();
+        }
+        for (_, monitor) in self.inner.git_monitors.borrow_mut().drain(..) {
             monitor.cancel();
         }
         let folders: Vec<u64> = self
@@ -436,6 +535,7 @@ impl Sidebar {
             name,
             marks: Marks::default(),
             summary: None,
+            repository: None,
         });
         let weak = Rc::downgrade(&self.inner);
         git::listen(workspace, move || {
@@ -1436,7 +1536,16 @@ impl Sidebar {
                     };
                     folder.marks = Marks::new(&status, &folder.root.to_string_lossy());
                     folder.summary = drift_shell::git::Changes::new(&status).status_summary();
+                    folder.repository = status
+                        .get("root")
+                        .and_then(Value::as_str)
+                        .filter(|root| !root.is_empty())
+                        .map(PathBuf::from);
                 }
+                Self {
+                    inner: Rc::clone(&inner),
+                }
+                .watch_repositories();
                 if let Some(said) = inner.git_said.borrow().as_ref() {
                     said();
                 }

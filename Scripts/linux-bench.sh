@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Measure drift for Linux's editor on a 100,000-line file and fail if it
-# misses a limit (make linux-bench, docs/linux.md): the Mac's make bench
-# for the GTK app. A window scrolls, jumps and types by itself, then
-# another does the same with soft wrap on, in a window narrow enough that
-# most lines take two rows or more. The limits are in
-# linux/crates/drift-shell/src/bench.rs, for a release build under the
-# virtual display this runs on; other load shows up in the numbers.
+# Measure drift for Linux against its limits and fail if it misses one
+# (make linux-bench, docs/linux.md): the Mac's make bench for the GTK app.
+# The editor on a 100,000-line file: a window scrolls, jumps and types by
+# itself, then another does the same with soft wrap on, in a window narrow
+# enough that most lines take two rows or more. Then the Markdown preview
+# of a megabyte, made twenty-one times; then, with no window, the file
+# finder over half a million paths, the search of a folder of a gigabyte,
+# the index of what twenty thousand files define, and a look for flows
+# over twelve thousand (the first run writes those folders under
+# build/bench, about 1.4 GB, and needs the grammars: make grammars). The
+# limits are in linux/crates/drift-shell/src/bench.rs, for a release
+# build under the virtual display this runs on; other load shows up in
+# the numbers.
 #
 #   Scripts/linux-bench.sh BINARY [--no-limits]
 #
@@ -41,4 +47,9 @@ dbus-launch --exit-with-session "$binary" --benchmark "$files/source-100k.py" \
 echo "with soft wrap:"
 dbus-launch --exit-with-session "$binary" --benchmark "$files/source-100k.py" \
     --report "$files/linux-report-wrap.json" --wrap "$@" || status=1
+echo "the Markdown preview:"
+dbus-launch --exit-with-session "$binary" --benchmark-preview "$files/preview-1mb.md" \
+    --report "$files/linux-report-preview.json" "$@" || status=1
+echo "the finder, the search, the index and flows:"
+"$binary" --benchmark-folders "$files" "$@" || status=1
 exit "$status"

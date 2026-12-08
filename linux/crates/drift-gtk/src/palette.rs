@@ -302,9 +302,21 @@ pub fn set_language(window: &Window) {
             Some(name) => json!({ "language": name }),
             None => json!({}),
         };
+        let language = |editor: &crate::editor::EditorView| {
+            editor
+                .engine()
+                .run("doc.info", json!({ "doc": editor.doc() }))
+                .ok()
+                .and_then(|info| info.get("language").cloned())
+        };
+        let before = language(&editor);
         if editor.command("doc.set_language", args).is_ok() {
             // Every pane of the document draws it in its new colors.
             this.redraw();
+            // And its new language's server is shown it.
+            if language(&editor) != before {
+                crate::lsp::language_changed(&editor);
+            }
         } else {
             this.say_briefly("The language could not be changed.");
         }

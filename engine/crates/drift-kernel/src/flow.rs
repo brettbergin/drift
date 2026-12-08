@@ -50,7 +50,7 @@ use std::thread;
 
 use drift_flow::{
     Asked, Bounds, Catalogs, Defined, File, Found, Kept, Known, Project, Readers, Review, Reviews,
-    Rule, Spot, Verdict, ask, function_at, function_named, markdown, paths_with, sarif, shown,
+    Rule, Spot, Verdict, ask, function_at, function_named, markdown, paths_with, sarif,
 };
 use drift_git::{Git, LinesChanged, Repo};
 use drift_syntax::{Languages, Packs};
@@ -460,8 +460,8 @@ fn asked_of(
     let shown = text
         .lines()
         .nth(line as usize)
-        .map(shown)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .to_string();
     let what = if asked.what == "goes" {
         Asked::Goes
     } else {
@@ -596,7 +596,10 @@ fn look(
         let text = texts
             .entry(file.to_string())
             .or_insert_with(|| text_of(file));
-        text.as_deref()?.lines().nth(line as usize).map(shown)
+        text.as_deref()?
+            .lines()
+            .nth(line as usize)
+            .map(str::to_string)
     });
     // How each path stands against a change, if that was asked.
     let mut compared = None;

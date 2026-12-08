@@ -732,6 +732,81 @@ fn saving_and_closing_are_told_to_the_server() {
 }
 
 #[test]
+fn one_document_is_closed_with_its_server_which_keeps_running() {
+    let project = Project::new(
+        json!({"after": {"textDocument/didOpen": [publishing(json!([
+            {"range": range(0, 0, 0, 3), "severity": 1, "message": "bad"},
+        ]))]}}),
+        &[("a.demo", A), ("b.demo", A)],
+    );
+    let (mut engine, _) = project.engine();
+    let (doc, view) = project.open(&mut engine, "a.demo");
+    project.open(&mut engine, "b.demo");
+    // Each has been found wrong.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while run(&mut engine, "lsp.problems", json!({}))["files"]
+        .as_array()
+        .unwrap()
+        .len()
+        < 2
+        && Instant::now() < deadline
+    {
+        run(&mut engine, "lsp.wait", json!({"timeout_ms": 50}));
+    }
+    let problems = run(&mut engine, "lsp.problems", json!({}));
+    assert_eq!(problems["files"].as_array().unwrap().len(), 2);
+
+    assert_eq!(
+        run(&mut engine, "lsp.close", json!({"doc": doc})),
+        Value::Null
+    );
+    let closed = project.sent_of("textDocument/didClose", 1);
+    assert_eq!(closed.len(), 1);
+    assert_eq!(
+        closed[0]["params"],
+        json!({"textDocument": {"uri": project.uri("a.demo")}})
+    );
+    // What it found wrong is let go of, and said to be.
+    let cleared = events_until(&mut engine, |event| {
+        event["type"] == "diagnostics" && event["doc"] == doc && event["errors"] == 0
+    });
+    assert!(!cleared.is_empty());
+    let problems = run(&mut engine, "lsp.problems", json!({}));
+    let files = problems["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{problems}");
+    assert_eq!(files[0]["path"], project.path("b.demo"));
+    // It is no longer this document's to ask, though it still runs
+    // for the other.
+    let refused = engine
+        .run("lsp.hover", json!({"view": view}))
+        .expect_err("not shown to it");
+    assert_eq!(refused.code, "no_server");
+    let status = run(&mut engine, "lsp.status", json!({}));
+    assert_eq!(status["servers"].as_array().unwrap().len(), 1);
+    assert_eq!(status["servers"][0]["state"], "running");
+
+    // Closing it again, or one never shown, tells the server nothing.
+    run(&mut engine, "lsp.close", json!({"doc": doc}));
+    // Shown again, it is opened again with the server already running.
+    run(&mut engine, "lsp.open", json!({"doc": doc}));
+    let opened = project.sent_of("textDocument/didOpen", 3);
+    assert_eq!(opened.len(), 3);
+    assert_eq!(
+        opened[2]["params"]["textDocument"]["uri"],
+        project.uri("a.demo")
+    );
+    let log = project.log();
+    let all = methods(&log);
+    assert_eq!(all.iter().filter(|&&m| m == "initialize").count(), 1);
+    assert_eq!(
+        all.iter()
+            .filter(|&&m| m == "textDocument/didClose")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn a_document_whose_file_was_renamed_is_closed_as_one_and_opened_as_the_other() {
     let project = Project::new(json!({}), &[("a.demo", A)]);
     let (mut engine, _) = project.engine();

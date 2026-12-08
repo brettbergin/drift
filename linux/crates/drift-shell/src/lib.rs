@@ -5,6 +5,7 @@
 pub mod arch;
 pub mod arch_edit;
 pub mod bench;
+pub mod bench_fixtures;
 pub mod breadcrumbs;
 pub mod chrome;
 pub mod columns;

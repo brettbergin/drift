@@ -775,6 +775,17 @@ public final class LanguageServers {
         return shown
     }
 
+    /// Stops showing `document` to its server while it stays open:
+    /// it was put in another language (Set Language), and `open` then
+    /// shows it to its new language's server. The server lets go of
+    /// what it found wrong in it, and keeps running for what else it
+    /// has.
+    public func close(_ document: EditorDocument) throws(EngineError) {
+        serving[document.id] = nil
+        counts[document.id] = nil
+        let _: Nothing = try session.run(.lspClose, Doc(doc: document.id))
+    }
+
     /// Whether `document` has a server to ask.
     public func isServing(_ document: EditorDocument) -> Bool {
         serving[document.id].map { live[$0] != nil } ?? false
