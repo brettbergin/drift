@@ -106,3 +106,17 @@ Each is usable on its own; screenshots go in the PR that lands it.
   outdent, toggle comment, select next occurrence, save, save as, and
   a prompt for unsaved changes on close. `make linux-smoke` types into
   it and checks what is saved.
+- L3: tabs and panes, partly. Each pane has a tab bar; files open as
+  tabs of the window in front (a blank tab gives its place up). Split
+  Right (Ctrl+\) and Split Down (Ctrl+Shift+D) show what was showing
+  in a new pane, through another view of the document (`view.open`),
+  so each pane has its caret; dividers drag. Close (Ctrl+W) closes the
+  pane with the keyboard while split, else the tab; Close Tab is the
+  tab's X. Focus moves with Ctrl+Alt+arrows or a click; Ctrl+Page
+  Up/Down go through a pane's tabs; Zoom Pane (Ctrl+Shift+Return) and
+  Equalize Panes are in the menu. The logic is `drift_shell::panes`
+  (the Mac's PaneLayout) and `drift_shell::tabs` (PaneTabs, with the
+  tab each pane shows and the focus). The Mac's Cmd+D is Ctrl+\ here
+  because the editor has Ctrl+D (Select Next Occurrence). Still owed:
+  dragging tabs between panes and windows, moving dividers by key,
+  and the session restore.

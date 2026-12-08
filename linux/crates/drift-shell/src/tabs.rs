@@ -191,7 +191,9 @@ impl<T: Copy + Eq> WindowTabs<T> {
             held.retain(|held| *held != tab);
         }
         if self.showing(pane) == Some(tab) {
-            let next = tabs.get(index + 1).or(index.checked_sub(1).and_then(|i| tabs.get(i)));
+            let next = tabs
+                .get(index + 1)
+                .or(index.checked_sub(1).and_then(|i| tabs.get(i)));
             match next {
                 Some(next) => {
                     self.showing.insert(pane, *next);
@@ -201,14 +203,14 @@ impl<T: Copy + Eq> WindowTabs<T> {
                 }
             }
         }
-        if self.held.get(&pane).is_none_or(Vec::is_empty) {
-            if let Some(heir) = self.layout.close(pane) {
-                self.forget(pane);
-                if self.focus == pane || !self.layout.contains(self.focus) {
-                    self.focus = heir;
-                }
-                closed.pane_closed = true;
+        if self.held.get(&pane).is_none_or(Vec::is_empty)
+            && let Some(heir) = self.layout.close(pane)
+        {
+            self.forget(pane);
+            if self.focus == pane || !self.layout.contains(self.focus) {
+                self.focus = heir;
             }
+            closed.pane_closed = true;
         }
         if self.holders(tab).is_empty() {
             self.order.retain(|kept| *kept != tab);
@@ -231,10 +233,10 @@ impl<T: Copy + Eq> WindowTabs<T> {
             }
         }
         self.showing.remove(&pane);
-        if self.showing(heir).is_none() {
-            if let Some(first) = self.tabs(heir).first() {
-                self.showing.insert(heir, *first);
-            }
+        if self.showing(heir).is_none()
+            && let Some(first) = self.tabs(heir).first()
+        {
+            self.showing.insert(heir, *first);
         }
         if self.focus == pane || !self.layout.contains(self.focus) {
             self.focus = heir;

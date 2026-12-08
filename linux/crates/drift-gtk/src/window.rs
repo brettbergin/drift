@@ -33,7 +33,6 @@ struct Shown {
 }
 
 struct Inner {
-    window: adw::ApplicationWindow,
     grid: gtk::Box,
     title: adw::WindowTitle,
     status: gtk::Label,
@@ -100,9 +99,8 @@ impl Window {
         window.add_css_class("drift-window");
 
         let this = Self {
-            window: window.clone(),
+            window,
             inner: Rc::new(Inner {
-                window,
                 grid,
                 title,
                 status,
@@ -238,12 +236,8 @@ impl Window {
             let Some(view) = self.free_view(doc) else {
                 continue;
             };
-            let editor = EditorView::new(
-                self.engine().clone(),
-                doc,
-                view,
-                self.inner.theme.clone(),
-            );
+            let editor =
+                EditorView::new(self.engine().clone(), doc, view, self.inner.theme.clone());
             let scroller = gtk::ScrolledWindow::new();
             scroller.set_hexpand(true);
             scroller.set_vexpand(true);
@@ -356,8 +350,9 @@ impl Window {
         paned.connect_max_position_notify(move |paned| {
             let max = paned.max_position();
             seen.set(max);
+            let ratio = ratio_at(this.inner.tabs.borrow().layout().root(), &at);
             if max > 0
-                && let Some(ratio) = ratio_at(this.inner.tabs.borrow().layout().root(), &at)
+                && let Some(ratio) = ratio
             {
                 paned.set_position((ratio * f64::from(max)).round() as i32);
             }
@@ -367,11 +362,11 @@ impl Window {
             let max = paned.max_position();
             // A change of size moves the divider too: only one the size
             // did not change for is a drag.
-            if max > 0 && max == extent.get() {
-                this.inner
-                    .tabs
-                    .borrow_mut()
-                    .set_ratio(&path, f64::from(paned.position()) / f64::from(max));
+            if max > 0
+                && max == extent.get()
+                && let Ok(mut tabs) = this.inner.tabs.try_borrow_mut()
+            {
+                tabs.set_ratio(&path, f64::from(paned.position()) / f64::from(max));
             }
         });
     }
@@ -624,7 +619,11 @@ impl Window {
     fn close(&self) {
         let (pane, split, doc) = {
             let tabs = self.inner.tabs.borrow();
-            (tabs.focus(), tabs.layout().panes().len() > 1, tabs.current())
+            (
+                tabs.focus(),
+                tabs.layout().panes().len() > 1,
+                tabs.current(),
+            )
         };
         if split {
             self.inner.tabs.borrow_mut().close_pane(pane);
@@ -654,7 +653,8 @@ impl Window {
             "discard" => this.close_tab_now(pane, doc),
             "save" => {
                 let this = this.clone();
-                this.clone().save_then(doc, move || this.close_tab_now(pane, doc));
+                this.clone()
+                    .save_then(doc, move || this.close_tab_now(pane, doc));
             }
             _ => {}
         });
@@ -848,7 +848,7 @@ pub const KEYS: &[(&str, &[&str])] = &[
     ("win.new-tab", &["<Control>t"]),
     ("win.close", &["<Control>w"]),
     ("win.split-right", &["<Control>backslash"]),
-    ("win.split-down", &["<Control><Shift>backslash", "<Control><Shift>d"]),
+    ("win.split-down", &["<Control><Shift>d"]),
     ("win.focus-left", &["<Control><Alt>Left"]),
     ("win.focus-right", &["<Control><Alt>Right"]),
     ("win.focus-up", &["<Control><Alt>Up"]),
