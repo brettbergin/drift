@@ -359,6 +359,12 @@ impl Window {
             sidebar.reload();
             sidebar.reveal(&sidebar.tree_path(folder, &change.to));
         }
+        let docs: Vec<u64> = followed.iter().filter_map(Value::as_u64).collect();
+        // Another name is another file to a server, and to git's index.
+        crate::lsp::moved(&docs);
+        for doc in &docs {
+            crate::gitmarks::track(self, *doc);
+        }
         self.update();
         if !followed.is_empty() {
             // Other windows' tabs on them say where they are now.

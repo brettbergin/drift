@@ -1086,6 +1086,13 @@ impl Window {
         {
             action.set_enabled(several);
         }
+        if let Some(action) = self
+            .window
+            .lookup_action(&commands::action_name("code.restart_servers"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(crate::lsp::can_restart());
+        }
 
         crate::session::book();
         let Some(editor) = self.editor() else {
@@ -2558,6 +2565,15 @@ impl Window {
         sidebar.connect_git_changed(move || {
             if let Some(this) = weak.upgrade() {
                 this.reload_changed_files();
+            }
+        });
+        // git told something outside drift (a commit or a reset in a
+        // terminal): the tree's marks, the changes panel and the margin's
+        // marks follow, as on the Mac.
+        let weak = self.downgrade();
+        sidebar.connect_repository_changed(move || {
+            if let Some(this) = weak.upgrade() {
+                this.repository_changed();
             }
         });
         self.inner

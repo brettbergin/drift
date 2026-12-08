@@ -47,6 +47,7 @@ mod settings_window;
 mod side;
 mod sidebar;
 mod tasks;
+mod tip;
 mod updates;
 mod window;
 

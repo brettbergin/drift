@@ -554,7 +554,12 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (`drift-shell::lsp::tip_markup`): Markdown read as the preview reads
   it, fenced blocks colored by the pack their fence names and slanted
   where the theme slants a role (a parameter), lists a line an item,
-  tables in columns, prose in the system's font and code in drift's.
+  what wraps of an item set in under its words and what wraps of a
+  table's row under its last column, as the Mac's `headIndent` sets it
+  (`lsp::tip_pieces`: such a line is a row of two labels of its own,
+  `drift-gtk/src/tip.rs`, since a GTK label sets no line in from the
+  others), tables in columns, prose in the system's font and code in
+  drift's.
   A server found nowhere whose pack says how drift gets it (`provide`)
   is got once, with `languages.get_servers` on, away from the main
   thread, into `$XDG_DATA_HOME/drift/servers` (`~/.local/share`;
@@ -577,7 +582,24 @@ Each is usable on its own; screenshots go in the PR that lands it.
   open), Quick Fix (Ctrl+.), Format Document, Next and Previous Problem
   (F8, Shift+F8), Show Problems (Ctrl+Shift+M), Show Language Servers
   and Restart Language Servers are commands; the status line counts the
-  file's errors and warnings.
+  file's errors and warnings. Show Language Servers lists as the Mac's
+  does (`lsp::server_lines`): each server started with how it stands and
+  the folder it serves from `~` ("running   ~/proj", "crashed: why"),
+  then each missing one with how to get it; choosing a server starts it
+  again ("pyright started again"), choosing a missing one says how to
+  get it. Restart Language Servers ("Language servers restarted") is on
+  only once a document has been shown to a server, so with
+  `languages.servers = false` it is off and the list has only what is
+  missing, as on the Mac. A file renamed or moved in the tree is another
+  file to its server: `doc.moved` closes it with the server and opens it
+  where it is, as the Mac's engine does, and one that had no server
+  (`notes.txt` named `notes.py`) is shown to its new language's. Set
+  Language does the same for a document put in another language: the
+  server it was shown to lets go of it and its new language's is shown
+  it. The engine has no command that closes one document with its
+  server, so that server is started again (`lsp.restart` with its
+  number), with what else it had; the Mac shows the document to no new
+  server on Set Language.
   Getting around by name (`drift-gtk/src/navigate.rs`, logic in
   `drift-shell::navigate`, tested there): Go to Definition asks the
   server and gives it 0.6 s, then goes by the folder's index of names
@@ -693,7 +715,11 @@ Each is usable on its own; screenshots go in the PR that lands it.
     What breaks a rule is underlined at its sink (the engine marks it
     as a warning, so it is a problem like a server's), a new break and
     the last one going are said in the status line, and the rules'
-    standing is under the flow list. **Check Architecture Rules** lists
+    standing is under the flow list. In a window of several folders the
+    rules checked are the folder in front's, checked again whenever a
+    file of another folder comes in front (what the last folder broke is
+    let go, and what this one breaks said as new), as the Mac's
+    `noteFolderInFront` does. **Check Architecture Rules** lists
     what breaks one; choosing one goes to its sink. **Mark as a
     Check...**, **Mark as a Source** and **Mark as a Sink** write the
     folder's rules through `flow.mark`; **Mark Path Reviewed, Fine...**,
@@ -807,6 +833,18 @@ Each is usable on its own; screenshots go in the PR that lands it.
     folder is gone: save what is open somewhere else" while something
     in it is unsaved. git's status and the changes panel are asked
     again too.
+  - **git run outside drift**: the own files of each folder's
+    repository (its `.git`, or the folder a worktree's `.git` names, and
+    the shared one) are watched with GIO monitors: the folder itself
+    (`HEAD`, the index, `packed-refs`) and the folders under
+    `refs/heads` and `refs/remotes`, 256 at most
+    (`git::repository_folders`, `watched_git_folders`; the Mac's
+    `Git.repositoryFolders` and its watcher). Half a second after a
+    commit, a reset, a checkout or a fetch in a terminal, git is asked
+    again for the tree's marks, the changes panel, the status line and
+    each file's margin marks, without the window coming to the front.
+    What drift asks git writes nothing there (`GIT_OPTIONAL_LOCKS=0`),
+    so asking does not set it off.
   - **Out-of-date search results**: on coming to the front and after a
     save, `search.stale` is asked; the rows of a file that changed since
     it was searched are drawn fainter, and "Results may be out of date"
@@ -870,3 +908,7 @@ Edit, from Finder), which have no Linux meaning and stay without one.
 
 **Shipping** (thread "Ship drift through apt with updates")
 - The Flatpak and AppImage (L10).
+
+**Engine** (needs a Mac make check)
+- Set Language starts again the server the document was shown to (the
+  engine has no command that closes one document with its server).

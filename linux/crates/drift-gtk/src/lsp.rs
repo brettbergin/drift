@@ -24,12 +24,13 @@ use serde_json::{Value, json};
 use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::picker::{self, Found, Item, Source};
+use crate::tip::TipView;
 use crate::window::Window;
 use drift_shell::commands;
 use drift_shell::fuzzy;
 use drift_shell::lsp::{
     self as said, CodeAction, CompletionItem, Completions, Diagnostic, Hover, Location,
-    SignatureHelp, Triggers, Typed,
+    SignatureHelp, TipPiece, Triggers, Typed,
 };
 use drift_shell::server_supply::{self, Provide, ServerSupply};
 
@@ -288,6 +289,68 @@ fn reopen_all() {
     }
 }
 
+/// An editor of each of `docs`, one a document.
+fn editors_of(docs: &[u64]) -> Vec<EditorView> {
+    let mut seen = HashSet::new();
+    with(|servers| {
+        servers
+            .editors
+            .values()
+            .filter_map(|ui| ui.editor.upgrade())
+            .filter(|editor| docs.contains(&editor.doc()) && seen.insert(editor.doc()))
+            .collect()
+    })
+}
+
+/// The files of `docs` were renamed or moved (`doc.moved`): the engine has
+/// told the server each was shown to that it closed where it was and
+/// opened where it is, as a save under another name does on the Mac. Which
+/// server serves each is asked again, and one that had none (a file
+/// renamed from `notes.txt` to `notes.py`) is shown to its language's.
+pub fn moved(docs: &[u64]) {
+    if !wanted() || docs.is_empty() {
+        return;
+    }
+    let editors = editors_of(docs);
+    with(|servers| {
+        for doc in docs {
+            servers.serving.remove(doc);
+        }
+    });
+    for editor in editors {
+        open(&editor);
+    }
+}
+
+/// The document of `editor` was put in another language (Set Language):
+/// the server it was shown to lets go of it, and its new language's server
+/// is shown it. The engine has no command that closes one document with
+/// its server, so that server is started again, which shows it the
+/// documents it still has, each by its language now, and this one to the
+/// server of its new language (`lsp.restart`).
+pub fn language_changed(editor: &EditorView) {
+    if !wanted() {
+        return;
+    }
+    let doc = editor.doc();
+    let Some(server) = with(|servers| servers.serving.get(&doc).copied()) else {
+        open(editor);
+        return;
+    };
+    let engine = editor.engine();
+    if let Err(failure) = engine.run("lsp.restart", json!({ "server": server })) {
+        crate::log::problem("a language server could not be restarted", &failure.message);
+    }
+    reopen_all();
+}
+
+/// Whether there is anything to start again: a document that has been
+/// shown to a server. The Mac's `canRestart`, which Restart Language
+/// Servers is on by: off while `languages.servers` is false.
+pub fn can_restart() -> bool {
+    with(|servers| !servers.serving.is_empty())
+}
+
 /// The triggers of the server of `doc`, if one serves it.
 fn triggers(doc: u64) -> Option<Triggers> {
     with(|servers| {
@@ -531,13 +594,13 @@ fn style(editor: &EditorView) {
 pub(crate) struct Ui {
     editor: glib::WeakRef<EditorView>,
     note: gtk::Popover,
-    note_label: gtk::Label,
+    note_label: TipView,
     signature: gtk::Popover,
-    signature_label: gtk::Label,
+    signature_label: TipView,
     complete: gtk::Popover,
     list: gtk::ListBox,
     list_scroller: gtk::ScrolledWindow,
-    about: gtk::Label,
+    about: TipView,
     listing: RefCell<Option<Listing>>,
     hover_timer: RefCell<Option<glib::SourceId>>,
     /// Where the pointer was when the note was put up by it.
@@ -576,9 +639,9 @@ fn popover(editor: &EditorView, position: gtk::PositionType, class: &str) -> gtk
 }
 
 /// What a server wrote, in markup, as a panel by the caret draws it
-/// (`said::tip_markup`): fenced blocks colored by the pack their fence
+/// (`said::tip_pieces`): fenced blocks colored by the pack their fence
 /// names, in the theme in use.
-fn tip(text: &str, markdown: bool, lines: usize) -> String {
+fn tip(text: &str, markdown: bool, lines: usize) -> Vec<TipPiece> {
     let colors = crate::config::colors();
     let engine = with(|servers| servers.engine.clone());
     let fence = |language: Option<&str>, code: &str| {
@@ -597,7 +660,7 @@ fn tip(text: &str, markdown: bool, lines: usize) -> String {
     };
     let font = crate::editor::metrics::look().font_family;
     let link = colors.role_color("link").written();
-    said::tip_markup(
+    said::tip_pieces(
         text,
         markdown,
         lines,
@@ -607,15 +670,6 @@ fn tip(text: &str, markdown: bool, lines: usize) -> String {
             fence: &fence,
         },
     )
-}
-
-fn text_label() -> gtk::Label {
-    let label = gtk::Label::new(None);
-    label.set_xalign(0.0);
-    label.set_wrap(true);
-    label.set_max_width_chars(80);
-    label.set_selectable(false);
-    label
 }
 
 /// Hooks language servers onto a new editor: shows its document to its
@@ -634,11 +688,11 @@ pub fn attach(editor: &EditorView) {
     }
 
     let note = popover(editor, gtk::PositionType::Top, "drift-lsp-note");
-    let note_label = text_label();
-    note.set_child(Some(&note_label));
+    let note_label = TipView::new(80, &[]);
+    note.set_child(Some(note_label.widget()));
     let signature = popover(editor, gtk::PositionType::Top, "drift-lsp-signature");
-    let signature_label = text_label();
-    signature.set_child(Some(&signature_label));
+    let signature_label = TipView::new(80, &[]);
+    signature.set_child(Some(signature_label.widget()));
     let complete = popover(editor, gtk::PositionType::Bottom, "drift-lsp-complete");
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::Browse);
@@ -651,13 +705,10 @@ pub fn attach(editor: &EditorView) {
     list_scroller.set_max_content_height(240);
     list_scroller.set_min_content_width(320);
     list_scroller.set_child(Some(&list));
-    let about = text_label();
-    about.add_css_class("dim-label");
-    about.add_css_class("drift-lsp-prose");
-    about.set_max_width_chars(60);
+    let about = TipView::new(60, &["dim-label", "drift-lsp-prose"]);
     let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
     column.append(&list_scroller);
-    column.append(&about);
+    column.append(about.widget());
     complete.set_child(Some(&column));
 
     let ui = Rc::new(Ui {
@@ -810,7 +861,12 @@ impl Ui {
 
     /// Puts `markup` up by `rect`.
     fn say(&self, rect: &gdk::Rectangle, markup: &str) {
-        self.note_label.set_markup(markup);
+        self.say_pieces(rect, &[TipPiece::Text(markup.to_owned())]);
+    }
+
+    /// Puts `pieces` up by `rect`.
+    fn say_pieces(&self, rect: &gdk::Rectangle, pieces: &[TipPiece]) {
+        self.note_label.set(pieces);
         self.note.set_pointing_to(Some(rect));
         self.note.popup();
     }
@@ -883,7 +939,10 @@ impl Ui {
             if this.asked_note.get() != asked {
                 return;
             }
-            let mut parts = problems.clone();
+            let mut parts: Vec<Vec<TipPiece>> = problems
+                .iter()
+                .map(|problem| vec![TipPiece::Text(problem.clone())])
+                .collect();
             if let Some(hover) = hover.filter(|hover| !hover.text.trim().is_empty()) {
                 parts.push(tip(&hover.text, hover.markdown, NOTE_LINES));
             }
@@ -894,7 +953,7 @@ impl Ui {
                 return;
             }
             this.pointed.set(pointer);
-            this.say(&rect, &parts.join("\n\n"));
+            this.say_pieces(&rect, &said::joined_pieces(parts, 1));
         };
         if !served {
             show(None);
@@ -1087,19 +1146,22 @@ impl Ui {
         let about = item.and_then(|item| {
             let mut parts = Vec::new();
             if let Some(detail) = item.detail.as_ref().filter(|d| !d.is_empty()) {
-                parts.push(format!("<tt>{}</tt>", said::escape(detail)));
+                parts.push(vec![TipPiece::Text(format!(
+                    "<tt>{}</tt>",
+                    said::escape(detail)
+                ))]);
             }
             if let Some(documentation) = item.documentation.as_ref().filter(|d| !d.is_empty()) {
                 parts.push(tip(documentation, item.markdown, 8));
             }
-            (!parts.is_empty()).then(|| parts.join("\n"))
+            (!parts.is_empty()).then(|| said::joined_pieces(parts, 0))
         });
         match about {
-            Some(markup) => {
-                self.about.set_markup(&markup);
-                self.about.set_visible(true);
+            Some(pieces) => {
+                self.about.set(&pieces);
+                self.about.widget().set_visible(true);
             }
-            None => self.about.set_visible(false),
+            None => self.about.widget().set_visible(false),
         }
     }
 
@@ -1178,16 +1240,13 @@ impl Ui {
                         help.signatures.len()
                     ));
                 }
+                let mut parts = vec![vec![TipPiece::Text(markup)]];
                 if let Some(documentation) = signature.documentation.as_ref() {
-                    let documentation = tip(documentation, true, 6);
-                    if !documentation.is_empty() {
-                        markup.push_str("\n\n");
-                        markup.push_str(&documentation);
-                    }
+                    parts.push(tip(documentation, true, 6));
                 }
                 let (line, _) = editor.caret();
                 this.signature.set_widget_name(&format!("line-{line}"));
-                this.signature_label.set_markup(&markup);
+                this.signature_label.set(&said::joined_pieces(parts, 1));
                 this.signature.set_pointing_to(Some(&editor.caret_rect()));
                 this.signature.popup();
             },
@@ -1760,82 +1819,70 @@ fn problem_list(window: &Window) {
     });
 }
 
-fn restart() {
+/// Lets every server go and starts them again, each with what it had
+/// been shown: for one that has died, or gone wrong.
+fn restart(window: &Window) {
     let Some(engine) = with(|servers| servers.engine.clone()) else {
         return;
     };
     if let Err(failure) = engine.run("lsp.restart", json!({})) {
         crate::log::problem("language servers could not be restarted", &failure.message);
+        window.say_briefly(&format!(
+            "drift could not restart the language servers: {}",
+            failure.message
+        ));
+        return;
     }
     reopen_all();
+    window.say_briefly("Language servers restarted");
 }
 
-/// The servers started and the ones missing: choosing a server starts it
+/// The servers started and the ones missing, as the Mac's Show Language
+/// Servers lists them (`said::server_lines`): choosing a server starts it
 /// again; choosing a missing one says how to get it.
 fn servers_list(window: &Window) {
     let engine = window.engine();
     let status = engine.run("lsp.status", json!({})).unwrap_or(Value::Null);
-    let mut rows = Vec::new();
-    let mut chosen: Vec<Result<u64, (String, String)>> = Vec::new();
-    for server in status["servers"].as_array().into_iter().flatten() {
-        let name = server["name"].as_str().unwrap_or("").to_owned();
-        let state = server["state"].as_str().unwrap_or("");
-        let root = server["root"].as_str().unwrap_or("");
-        let why = server["message"]
-            .as_str()
-            .map(|why| format!(": {why}"))
-            .unwrap_or_default();
-        rows.push(Item {
-            title: name,
-            detail: root.to_owned(),
-            key: format!("{state}{why}"),
-            ..Item::default()
-        });
-        chosen.push(Ok(server["id"].as_u64().unwrap_or(0)));
-    }
-    for missing in status["missing"].as_array().into_iter().flatten() {
-        let name = missing["name"].as_str().unwrap_or("").to_owned();
-        let install = missing["install"].as_str().unwrap_or("").to_owned();
-        rows.push(Item {
-            title: name.clone(),
-            detail: install.clone(),
-            key: "missing".to_owned(),
-            ..Item::default()
-        });
-        chosen.push(Err((name, install)));
-    }
-    if rows.is_empty() {
-        if let Some((editor, ui)) = focused(window) {
-            ui.say_at_caret(&editor, "No language server has been started");
-        }
+    let home = glib::home_dir().to_string_lossy().into_owned();
+    let lines = said::server_lines(&status, &home);
+    if lines.is_empty() {
+        window.say_briefly("No language server has been started, and none is missing");
         return;
     }
+    let rows = lines
+        .iter()
+        .map(|line| Item {
+            title: line.title.clone(),
+            detail: line.detail.clone(),
+            ..Item::default()
+        })
+        .collect();
     let this = window.clone();
-    pick(
-        window,
-        "Language servers",
-        rows,
-        move |index| match &chosen[index] {
-            Ok(id) => {
+    pick(window, "Restart a language server", rows, move |index| {
+        let line = &lines[index];
+        match &line.choice {
+            said::ServerChoice::Restart(id) => {
                 let engine = this.engine();
-                if let Err(failure) = engine.run("lsp.restart", json!({ "server": id })) {
-                    crate::log::problem(
-                        "a language server could not be restarted",
-                        &failure.message,
-                    );
+                match engine.run("lsp.restart", json!({ "server": id })) {
+                    Ok(_) => {
+                        reopen_all();
+                        this.say_briefly(&format!("{} started again", line.title));
+                    }
+                    Err(failure) => {
+                        crate::log::problem(
+                            "a language server could not be restarted",
+                            &failure.message,
+                        );
+                        this.say_briefly(&format!(
+                            "drift could not restart {}: {}",
+                            line.title, failure.message
+                        ));
+                    }
                 }
-                reopen_all();
             }
-            Err((name, install)) => {
-                let alert = adw::AlertDialog::new(
-                    Some(&format!("{name} is not installed")),
-                    Some(&format!("To get it, run:\n\n{install}")),
-                );
-                alert.add_response("ok", "OK");
-                alert.present(Some(&this.window));
-            }
-        },
-    );
+            said::ServerChoice::Install(notice) => this.say_briefly(notice),
+        }
+    });
 }
 
 /// The window's language server commands, each an action named after it.
@@ -1875,7 +1922,7 @@ pub fn add_actions(window: &Window) {
     add("code.rename", Box::new(rename));
     add("code.quick_fix", Box::new(quick_fix));
     add("code.format", Box::new(format));
-    add("code.restart_servers", Box::new(|_| restart()));
+    add("code.restart_servers", Box::new(restart));
     add(
         "problem.next",
         Box::new(|window| next_problem(window, true)),
