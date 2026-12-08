@@ -1,0 +1,344 @@
+//! Whether a source's data can reach a sink in the same function.
+//!
+//! Flow follows calls, not values. Between functions that is the most
+//! that can be said; within one, it is too little: a function that
+//! reads a file and, further on, opens another by a name of its own
+//! would be a path though nothing of the one reaches the other. So in
+//! a function a source's data is followed through what is written,
+//! roughly: the names it is put in (`q = request.args`), the names
+//! those are put in (`sql = "..." + q`), a list it is added to
+//! (`parts.push(q)`). A sink in the same function is reached only if
+//! what it is handed names one of them, or holds the source itself.
+//!
+//! It reads text, not the tree, the same way in every language: a
+//! statement ends at a line's end, a `;`, or a block's brace, outside
+//! brackets; it is an assignment if it has an `=` of its own outside
+//! brackets; a loop's `for x in y` and `with y as x` put `y` in `x`.
+//! Where a source is put in nothing it can be told (`read -r line`, an
+//! extractor in a handler's parameters), the names written in it are
+//! taken to be what holds its data.
+
+use std::collections::HashSet;
+use std::ops::Range;
+
+/// Words that are a language's own and never a name data is put in.
+const WORDS: &[&str] = &[
+    "and",
+    "as",
+    "async",
+    "await",
+    "const",
+    "declare",
+    "def",
+    "do",
+    "done",
+    "elif",
+    "else",
+    "export",
+    "false",
+    "fi",
+    "fn",
+    "for",
+    "func",
+    "function",
+    "if",
+    "in",
+    "let",
+    "local",
+    "mut",
+    "new",
+    "not",
+    "nil",
+    "None",
+    "null",
+    "of",
+    "or",
+    "pub",
+    "range",
+    "readonly",
+    "ref",
+    "return",
+    "then",
+    "true",
+    "True",
+    "False",
+    "typeset",
+    "undefined",
+    "var",
+    "while",
+    "with",
+    "yield",
+];
+
+/// Methods that put what they are handed in what they are called on.
+const ADDS: &[&str] = &[
+    "add", "append", "extend", "insert", "push", "put", "set", "unshift", "update", "write",
+];
+
+/// A file's statements, as bytes of it, in order.
+pub(crate) struct Statements {
+    all: Vec<Range<usize>>,
+}
+
+impl Statements {
+    /// The statements of `text`.
+    pub(crate) fn of(text: &str) -> Self {
+        let bytes = text.as_bytes();
+        let mut all = Vec::new();
+        let mut start = 0;
+        // What is open: true for a bracket or a brace that is a value
+        // (`{ a: 1 }`, `${x}`), false for a block's brace.
+        let mut open: Vec<bool> = Vec::new();
+        let mut index = 0;
+        let mut last = b'\n';
+        let end = |all: &mut Vec<Range<usize>>, from: usize, to: usize| {
+            if text[from..to].trim().is_empty() {
+                return;
+            }
+            all.push(from..to);
+        };
+        while index < bytes.len() {
+            let byte = bytes[index];
+            match byte {
+                b'"' | b'\'' | b'`' => {
+                    // A quote in a word is an apostrophe in a comment
+                    // that was not seen as one, or a Rust lifetime.
+                    if byte == b'\'' && last.is_ascii_alphanumeric() {
+                        index += 1;
+                        continue;
+                    }
+                    let mut at = index + 1;
+                    while at < bytes.len() && bytes[at] != byte {
+                        if bytes[at] == b'\\' {
+                            at += 1;
+                        } else if bytes[at] == b'\n' && byte != b'`' && byte != b'"' {
+                            break;
+                        }
+                        at += 1;
+                    }
+                    index = at.min(bytes.len());
+                    last = byte;
+                }
+                b'#' if last.is_ascii_whitespace() || last == b'\n' => {
+                    while index < bytes.len() && bytes[index] != b'\n' {
+                        index += 1;
+                    }
+                    continue;
+                }
+                b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                    while index < bytes.len() && bytes[index] != b'\n' {
+                        index += 1;
+                    }
+                    continue;
+                }
+                b'(' | b'[' => {
+                    open.push(true);
+                    last = byte;
+                }
+                b')' | b']' => {
+                    // Close what is open up to the bracket, braces a
+                    // stray one left open with it.
+                    while let Some(value) = open.pop() {
+                        if value {
+                            break;
+                        }
+                    }
+                    last = byte;
+                }
+                b'{' => {
+                    let value = matches!(
+                        last,
+                        b'=' | b'(' | b',' | b':' | b'[' | b'$' | b'?' | b'|' | b'&'
+                    ) || inside(&open);
+                    if !value {
+                        end(&mut all, start, index);
+                        start = index + 1;
+                    }
+                    open.push(value);
+                    last = byte;
+                }
+                b'}' => {
+                    let value = open.pop().unwrap_or(false);
+                    if !value {
+                        end(&mut all, start, index);
+                        start = index + 1;
+                    }
+                    last = byte;
+                }
+                b'\n' | b';' if !inside(&open) => {
+                    end(&mut all, start, index);
+                    start = index + 1;
+                    last = b'\n';
+                }
+                _ => {
+                    if !byte.is_ascii_whitespace() {
+                        last = byte;
+                    }
+                }
+            }
+            index += 1;
+        }
+        end(&mut all, start, bytes.len());
+        Self { all }
+    }
+
+    /// The statement `at` is in, if it is in one.
+    fn around(&self, at: usize) -> Option<usize> {
+        let index = self.all.partition_point(|statement| statement.end <= at);
+        (index < self.all.len() && self.all[index].start <= at).then_some(index)
+    }
+}
+
+/// Whether a bracket, or a brace that is a value, is open.
+fn inside(open: &[bool]) -> bool {
+    open.iter().any(|value| *value)
+}
+
+/// The names written in `text`: in code and in strings, where a
+/// template or a shell puts them (`${q}`, `"$q"`).
+fn names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| {
+            word.chars()
+                .next()
+                .is_some_and(|first| first.is_alphabetic() || first == '_')
+                && !WORDS.contains(word)
+        })
+}
+
+/// A statement taken apart: where what is put somewhere is, and the
+/// names it is put in. None if it puts nothing anywhere.
+fn assignment(text: &str) -> Option<(Range<usize>, Vec<&str>)> {
+    let trimmed = text.trim_start();
+    let lead = text.len() - trimmed.len();
+    // `for x in y`, `for (const x of y)`, `for _, x := range y`.
+    if let Some(rest) = trimmed.strip_prefix("for")
+        && rest.starts_with([' ', '('])
+    {
+        for word in [" in ", " of ", ":= range "] {
+            if let Some(at) = rest.find(word) {
+                let split = lead + 3 + at;
+                return Some((
+                    split + word.len()..text.len(),
+                    names(&text[lead + 3..split]).collect(),
+                ));
+            }
+        }
+    }
+    // `with open(y) as x:`.
+    if trimmed.starts_with("with ")
+        && let Some(at) = text.rfind(" as ")
+    {
+        return Some((0..at, names(&text[at + 4..]).collect()));
+    }
+    let bytes = text.as_bytes();
+    let mut depth = 0_i32;
+    let mut quote: Option<u8> = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if let Some(open) = quote {
+            if byte == open {
+                quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' | b'`' => quote = Some(byte),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'=' if depth == 0 => {
+                let before = index.checked_sub(1).map(|at| bytes[at]);
+                let after = bytes.get(index + 1).copied();
+                if matches!(after, Some(b'=' | b'>' | b'~'))
+                    || matches!(before, Some(b'=' | b'!' | b'<' | b'>'))
+                {
+                    continue;
+                }
+                return Some((index + 1..text.len(), names(&text[..index]).collect()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What a source's data is in, in the function `within` (bytes of the
+/// file) after it: the names that hold it. `source` is the source's
+/// bytes.
+pub(crate) fn carried(
+    text: &str,
+    statements: &Statements,
+    within: &Range<usize>,
+    source: &Range<usize>,
+) -> Vec<String> {
+    let mut held: HashSet<&str> = HashSet::new();
+    let first = statements.around(source.start);
+    match first.and_then(|index| {
+        let statement = &statements.all[index];
+        let written = &text[statement.clone()];
+        assignment(written).map(|(from, into)| (statement.start + from.start, into))
+    }) {
+        // Put in names, from what holds the source.
+        Some((from, into)) if from <= source.start => held.extend(into),
+        // Put in nothing that can be told: what is written in it.
+        _ => held.extend(names(&text[source.clone()])),
+    }
+    let Some(first) = first else {
+        return held.into_iter().map(str::to_string).collect();
+    };
+    let after: Vec<&Range<usize>> = statements.all[first + 1..]
+        .iter()
+        .take_while(|statement| statement.start < within.end)
+        .collect();
+    // Twice through, for what a loop puts back before where it is.
+    for _ in 0..2 {
+        for statement in &after {
+            let written = &text[(*statement).clone()];
+            match assignment(written) {
+                Some((from, into)) => {
+                    if names(&written[from]).any(|name| held.contains(name)) {
+                        held.extend(into);
+                    }
+                }
+                None => {
+                    // `parts.push(q)`: what it is added to holds it.
+                    let trimmed = written.trim_start();
+                    let receiver: &str = trimmed
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .next()
+                        .unwrap_or("");
+                    let rest = &trimmed[receiver.len()..];
+                    let adds = rest.strip_prefix('.').is_some_and(|rest| {
+                        ADDS.iter().any(|add| {
+                            rest.strip_prefix(add)
+                                .is_some_and(|after| after.trim_start().starts_with('('))
+                        })
+                    });
+                    if !receiver.is_empty() && adds && names(rest).any(|name| held.contains(name)) {
+                        held.insert(receiver);
+                    }
+                }
+            }
+        }
+    }
+    held.into_iter().map(str::to_string).collect()
+}
+
+/// What a sink at `sink` (bytes of the file) is handed: the statement
+/// it is in, from what is put somewhere if it is an assignment, and
+/// all of the sink. Its bytes, and the names written there.
+pub(crate) fn handed(
+    text: &str,
+    statements: &Statements,
+    sink: &Range<usize>,
+) -> (Range<usize>, Vec<String>) {
+    let mut bytes = sink.clone();
+    if let Some(index) = statements.around(sink.start) {
+        let statement = statements.all[index].clone();
+        let from = assignment(&text[statement.clone()])
+            .map_or(statement.start, |(from, _)| statement.start + from.start)
+            .min(sink.start);
+        bytes = from..statement.end.max(sink.end);
+    }
+    let names = names(&text[bytes.clone()]).map(str::to_string).collect();
+    (bytes, names)
+}

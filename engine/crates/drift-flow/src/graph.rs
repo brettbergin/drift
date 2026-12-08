@@ -920,6 +920,18 @@ pub(crate) fn paths_guarded(
     search(&kept, bounds, known, guarded)
 }
 
+/// Whether what `source` brings in can be what `sink`, in the same
+/// function, is handed: the sink holds the source, or names what its
+/// data was put in (`crate::link`). Where either was not worked out,
+/// it can.
+fn reaches(source: &Site, sink: &Site) -> bool {
+    let (Some(carried), Some((bytes, names))) = (&source.carried, &sink.handed) else {
+        return true;
+    };
+    (bytes.start <= source.bytes.start && source.bytes.end <= bytes.end)
+        || names.iter().any(|name| carried.contains(name))
+}
+
 /// The paths through `files`, as [`paths_with`] finds them, every
 /// place in them a source or a sink.
 fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Found {
@@ -980,6 +992,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                         && site.bytes.end <= source.bytes.end;
                     if site.bytes.end <= since
                         || inside_the_source
+                        || (at == 0 && !reaches(source, site))
                         || *count >= bounds.each
                         || passes(node, site.bytes.end)
                     {

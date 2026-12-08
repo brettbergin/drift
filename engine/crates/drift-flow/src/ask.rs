@@ -90,6 +90,8 @@ pub fn ask(files: &mut [File], file: usize, function: usize, what: Asked, text: 
         text: shown(text),
         indent: indent(text),
         defined: None,
+        carried: None,
+        handed: None,
     };
     match what {
         Asked::Reaches => {
