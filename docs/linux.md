@@ -112,8 +112,34 @@ Each is usable on its own; screenshots go in the PR that lands it.
   font size keys (Ctrl+= / Ctrl+- / Ctrl+0, every window), and the
   find bar (Ctrl+F; Ctrl+H or Ctrl+Alt+F to replace; Ctrl+G and F3
   for next, with Shift for previous) marking matches for its window
-  alone. Still owed in L1: soft wrap, the space-bar preview's place,
-  every editor command in keys.md.
+  alone.
+- L1, soft wrap: View > Soft Wrap in the menu, Alt+Z (or
+  Ctrl+Shift+Alt+L, the Mac's key with Cmd as Ctrl). Rows are counted
+  from the engine's row estimate in blocks of 32 lines
+  (`drift-shell::wrap`) and laid out exactly within a block, so a
+  scroll finds its place without laying out the lines above it. Up and
+  Down move by rows through wrapped lines; a long line wraps in slices.
+  Still owed in L1: every editor command in keys.md (with L4's key
+  table).
+- L9, settings: `config.toml`, `theme.toml` and `themes/` are read
+  from the settings folder (`DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`
+  or `~/.config/drift`) at start and again the moment one is saved
+  (`drift-shell::settings`, `toml`, `toml_edit`, the Mac's reader and
+  in-place writer ported line for line). The theme follows the
+  system's dark and light mode (`appearance.theme_dark` and
+  `theme_light`); without a system preference it is light mode's, and
+  libadwaita's own chrome takes that theme's side. The font, its size,
+  line height, padding, the cursor's shape and `editor.soft_wrap` are
+  taken in; theme.toml's colors and slants paint the roles. A mistake
+  is said on standard error with its file and line, and on the
+  Settings window's General page. The Settings window (Ctrl+, or the
+  menu) has the Mac's pages (Editor, Appearance, Syntax Colors, Git,
+  Languages, Extensions, Updates) and writes the same files only on
+  Apply (Ctrl+Enter), keeping their comments. Still owed in L9:
+  `background_opacity`, `unfocused_pane_opacity` and `divider_color`
+  are written but not yet drawn (they wait on L3's panes), the Keys
+  page (with L4's key table), the Project and Architecture Rules
+  pages, and the Markdown preview tab.
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.

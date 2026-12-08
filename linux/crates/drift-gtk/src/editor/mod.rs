@@ -42,6 +42,8 @@ pub(crate) struct State {
     /// Who is looking, for what is being looked for (`highlight.set`
     /// slot 0): the window, so that each draws only its own find.
     pub scope: u64,
+    /// Whether lines too long for the view go on over more rows.
+    pub wrap: bool,
 }
 
 type Listener = Rc<dyn Fn(&EditorView)>;
@@ -59,6 +61,7 @@ impl EditorView {
             widest: 0.0,
             folds: FoldMap::default(),
             scope: 0,
+            wrap: false,
         }));
         editor.refresh_caret();
         editor
@@ -91,6 +94,25 @@ impl EditorView {
         if let Some(state) = self.imp().state.borrow_mut().as_mut() {
             state.scope = scope;
         }
+        self.queue_draw();
+    }
+
+    /// Whether the view wraps lines too long for it.
+    pub fn wraps(&self) -> bool {
+        self.with_state(|state| state.wrap)
+    }
+
+    /// Wraps lines too long for the view, or stops.
+    pub fn set_wrap(&self, wrap: bool) {
+        if let Some(state) = self.imp().state.borrow_mut().as_mut() {
+            state.wrap = wrap;
+            state.widest = 0.0;
+        }
+        if let Some(adjustment) = self.hadjustment() {
+            adjustment.set_value(0.0);
+        }
+        self.imp().configure_adjustments();
+        self.scroll_to_caret();
         self.queue_draw();
     }
 

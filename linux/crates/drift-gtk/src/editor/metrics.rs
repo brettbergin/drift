@@ -44,6 +44,8 @@ pub struct Metrics {
     pub line_height: f64,
     /// How far below a row's top the text's top is.
     pub text_offset: f64,
+    /// The font's own line height, which a row is taller than.
+    pub natural: f64,
     /// One character, in pixels (the font is fixed-width).
     pub char_width: f64,
     /// The look these came from.
@@ -69,6 +71,7 @@ impl Metrics {
             font,
             line_height,
             text_offset: ((line_height - natural) / 2.0).floor(),
+            natural,
             char_width: f64::from(logical.width()) / 10.0,
             look: look.clone(),
             digits_width: 0.0,

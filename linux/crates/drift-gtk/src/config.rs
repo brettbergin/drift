@@ -5,6 +5,7 @@
 //! takes it in: the editors' colors and look, and the chrome's.
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -25,8 +26,9 @@ struct Live {
     /// What was last reported, so a save reports only what is new.
     reported: Vec<(String, Diagnostic)>,
     css: gtk::CssProvider,
-    /// Kept alive: a monitor dropped stops watching.
-    _monitors: Vec<gio::FileMonitor>,
+    /// Kept alive: a monitor dropped stops watching. With the folders
+    /// they watch.
+    monitors: Vec<(PathBuf, gio::FileMonitor)>,
 }
 
 thread_local! {
@@ -46,22 +48,6 @@ pub fn start() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
-    let mut monitors = Vec::new();
-    if let Some(store) = &store {
-        for folder in [store.folder.clone(), store.themes()] {
-            match gio::File::for_path(&folder)
-                .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-            {
-                Ok(monitor) => {
-                    monitor.connect_changed(|_, _, _, _| book_reload());
-                    monitors.push(monitor);
-                }
-                Err(error) => {
-                    crate::log::problem("the settings folder cannot be watched", &error.to_string())
-                }
-            }
-        }
-    }
     LIVE.with(|live| {
         live.replace(Some(Live {
             store,
@@ -70,7 +56,7 @@ pub fn start() {
             look: None,
             reported: Vec::new(),
             css,
-            _monitors: monitors,
+            monitors: Vec::new(),
         }));
     });
     adw::StyleManager::default().connect_dark_notify(|_| apply());
@@ -113,6 +99,55 @@ fn book_reload() {
     });
 }
 
+/// The folders to watch for `store`: the settings folder and its themes,
+/// or for one that is not there yet, the nearest folder above it that is,
+/// so that making it is seen.
+fn folders_to_watch(store: &Store) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for wanted in [store.folder.clone(), store.themes()] {
+        let found = wanted
+            .ancestors()
+            .find(|folder| folder.is_dir())
+            .map(Path::to_path_buf);
+        if let Some(found) = found
+            && !folders.contains(&found)
+        {
+            folders.push(found);
+        }
+    }
+    folders
+}
+
+/// Watches what `folders_to_watch` names now, if that is not what is watched.
+fn watch(live: &mut Live) {
+    let Some(store) = &live.store else { return };
+    let folders = folders_to_watch(store);
+    if live
+        .monitors
+        .iter()
+        .map(|(folder, _)| folder)
+        .eq(folders.iter())
+    {
+        return;
+    }
+    for (_, monitor) in live.monitors.drain(..) {
+        monitor.cancel();
+    }
+    for folder in folders {
+        match gio::File::for_path(&folder)
+            .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        {
+            Ok(monitor) => {
+                monitor.connect_changed(|_, _, _, _| book_reload());
+                live.monitors.push((folder, monitor));
+            }
+            Err(error) => {
+                crate::log::problem("the settings folder cannot be watched", &error.to_string());
+            }
+        }
+    }
+}
+
 /// Reads the folder again and takes in what it says.
 pub fn reload() {
     let store = store();
@@ -133,6 +168,7 @@ pub fn reload() {
             }
             live.reported.clone_from(&loaded.problems);
             live.loaded = loaded;
+            watch(live);
         }
     });
     apply();
