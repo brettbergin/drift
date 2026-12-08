@@ -1,0 +1,273 @@
+//! Show Function History: the function the caret is in, a version at a
+//! time, in a window beside this one, with a slider across its top, the
+//! oldest version at its left and the newest at its right. Under the
+//! slider are the version's commit, who made it and when, and what it
+//! did; the lines it wrote are marked. Left and Right move a version, and
+//! Return goes to the function. The engine reads the versions from git,
+//! following the function through its file's new names and through a move
+//! from another file (`git.history`); the model is
+//! `drift_shell::history`.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gdk, glib};
+use serde_json::json;
+
+use crate::window::Window;
+use drift_shell::history::{self, FunctionHistory, Spot, Symbol, Version};
+use drift_shell::theme::Accent;
+
+/// Asks git for the history of the function the caret is in, as the text
+/// is in the window, saved or not, and shows it.
+pub fn show(window: &Window) {
+    let Some(editor) = window.editor() else {
+        return;
+    };
+    let doc = editor.doc();
+    let Some(path) = window
+        .documents()
+        .into_iter()
+        .find(|(each, _)| *each == doc)
+        .and_then(|(_, path)| path)
+    else {
+        window.say("There is no file here to show a function's history in");
+        return;
+    };
+    let Some((workspace, root)) = window.workspace() else {
+        window.say("A function's history is git's: open a folder git knows");
+        return;
+    };
+    let Ok(file) = path
+        .strip_prefix(&root)
+        .map(|file| file.to_string_lossy().into_owned())
+    else {
+        window.say("The file in front is outside the window's folder");
+        return;
+    };
+    let outline: Vec<Symbol> = editor
+        .command("syntax.outline", json!({}))
+        .ok()
+        .and_then(|answer| answer.get("symbols").cloned())
+        .and_then(|symbols| serde_json::from_value(symbols).ok())
+        .unwrap_or_default();
+    let (line, column) = editor.caret();
+    let at = Spot {
+        line,
+        column: u64::from(column),
+    };
+    let Some(symbol) = history::function_around(at, &outline).cloned() else {
+        window.say("The caret is in no function to show the history of");
+        return;
+    };
+    let (start, end) = history::lines_of(&symbol);
+    window.say(&format!("Reading the history of {}", symbol.name));
+    let this = window.clone();
+    crate::git::ask(
+        &window.engine(),
+        "git.history",
+        json!({
+            "workspace": workspace, "path": file, "start": start, "end": end,
+            "doc": doc, "name": symbol.name,
+        }),
+        move |answer| {
+            let versions: Option<Vec<Version>> = answer
+                .ok()
+                .and_then(|result| result.get("versions").cloned())
+                .and_then(|versions| serde_json::from_value(versions).ok());
+            let Some(versions) = versions else {
+                this.say("The function's history could not be read from git");
+                return;
+            };
+            let history = FunctionHistory::new(&symbol.name, versions);
+            let count = history.versions().len();
+            this.say(&if count == 1 {
+                format!("{} has one version", history.name)
+            } else {
+                format!("{} has {count} versions", history.name)
+            });
+            present(&this, history, path, symbol.start);
+        },
+    );
+}
+
+struct Shown {
+    history: RefCell<FunctionHistory>,
+    scale: gtk::Scale,
+    count: gtk::Label,
+    title: gtk::Label,
+    detail: gtk::Label,
+    text: gtk::Label,
+}
+
+impl Shown {
+    /// Shows the version the slider is on.
+    fn show(&self) {
+        let history = self.history.borrow();
+        self.count.set_text(&history.count());
+        self.title.set_text(&history.title(super::day));
+        self.detail.set_text(&history.detail());
+        let Some(version) = history.shown() else {
+            self.text.set_text("");
+            return;
+        };
+        let theme = crate::config::colors();
+        let came = super::hex(theme.palette[2].mixed(theme.background, 0.75));
+        let mark = super::hex(theme.palette[2]);
+        let dim = super::hex(theme.color(Accent::Subtext.source()));
+        let mut markup = String::new();
+        for (index, line) in version.lines.iter().enumerate() {
+            let number = version.line + index as u64 + 1;
+            let text = glib::markup_escape_text(&line.text);
+            if line.came {
+                markup.push_str(&format!(
+                    "<span foreground=\"{dim}\">{number:>5} </span><span foreground=\"{mark}\">+</span> <span background=\"{came}\">{text}</span>\n"
+                ));
+            } else {
+                markup.push_str(&format!(
+                    "<span foreground=\"{dim}\">{number:>5}   </span>{text}\n"
+                ));
+            }
+        }
+        self.text.set_markup(markup.trim_end());
+    }
+}
+
+fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
+    let versions = history.versions().len();
+    let name = history.name.clone();
+    let adjustment = gtk::Adjustment::new(
+        history.position() as f64,
+        0.0,
+        versions.saturating_sub(1).max(1) as f64,
+        1.0,
+        1.0,
+        0.0,
+    );
+    let scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&adjustment));
+    scale.set_digits(0);
+    scale.set_draw_value(false);
+    scale.set_hexpand(true);
+    scale.set_sensitive(versions > 1);
+    for index in 0..versions {
+        scale.add_mark(index as f64, gtk::PositionType::Bottom, None);
+    }
+    let oldest = gtk::Label::new(Some("oldest"));
+    oldest.add_css_class("dim-label");
+    oldest.add_css_class("caption");
+    let newest = gtk::Label::new(Some("newest"));
+    newest.add_css_class("dim-label");
+    newest.add_css_class("caption");
+    let count = gtk::Label::new(None);
+    count.add_css_class("caption");
+    count.set_width_chars(9);
+    let slider = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    slider.set_margin_start(14);
+    slider.set_margin_end(14);
+    slider.set_margin_top(10);
+    slider.append(&oldest);
+    slider.append(&scale);
+    slider.append(&newest);
+    slider.append(&count);
+    let title = gtk::Label::new(None);
+    title.set_xalign(0.0);
+    title.add_css_class("heading");
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let detail = gtk::Label::new(None);
+    detail.set_xalign(0.0);
+    detail.add_css_class("dim-label");
+    detail.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    let about = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    about.set_margin_start(14);
+    about.set_margin_end(14);
+    about.set_margin_bottom(8);
+    about.append(&title);
+    about.append(&detail);
+    let text = gtk::Label::new(None);
+    text.set_xalign(0.0);
+    text.set_yalign(0.0);
+    text.set_selectable(true);
+    text.add_css_class("drift-history-text");
+    text.set_margin_start(8);
+    text.set_margin_top(8);
+    text.set_margin_bottom(8);
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_child(Some(&text));
+    scroller.set_vexpand(true);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    column.append(&slider);
+    column.append(&about);
+    column.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    column.append(&scroller);
+    let go = gtk::Button::with_label("Go to Function");
+    go.set_tooltip_text(Some("Return"));
+    let header = adw::HeaderBar::new();
+    header.pack_end(&go);
+    let body = adw::ToolbarView::new();
+    body.add_top_bar(&header);
+    body.set_content(Some(&column));
+    let shown_window = adw::Window::new();
+    shown_window.set_title(Some(&format!("History: {name}")));
+    shown_window.set_transient_for(Some(&window.window));
+    shown_window.set_default_size(780, 540);
+    shown_window.set_content(Some(&body));
+    shown_window.add_css_class("drift-window");
+
+    let shown = Rc::new(Shown {
+        history: RefCell::new(history),
+        scale: scale.clone(),
+        count,
+        title,
+        detail,
+        text,
+    });
+    shown.show();
+    let moved = Rc::clone(&shown);
+    adjustment.connect_value_changed(move |adjustment| {
+        let position = adjustment.value().round().max(0.0) as usize;
+        if moved.history.borrow().position() != position {
+            moved.history.borrow_mut().set_position(position);
+            moved.show();
+        }
+    });
+    let goes = {
+        let this = window.clone();
+        let parent = window.window.clone();
+        Rc::new(move || {
+            parent.present();
+            this.go_to(&path, at.line, at.column, true);
+        })
+    };
+    let go_click = Rc::clone(&goes);
+    go.connect_clicked(move |_| go_click());
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let stepped = Rc::clone(&shown);
+    let closing = shown_window.clone();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        let delta = match key {
+            gdk::Key::Left => -1,
+            gdk::Key::Right => 1,
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                goes();
+                return glib::Propagation::Stop;
+            }
+            gdk::Key::Escape => {
+                closing.close();
+                return glib::Propagation::Stop;
+            }
+            _ => return glib::Propagation::Proceed,
+        };
+        if stepped.history.borrow_mut().move_by(delta) {
+            let position = stepped.history.borrow().position();
+            stepped.scale.set_value(position as f64);
+            stepped.show();
+        }
+        glib::Propagation::Stop
+    });
+    shown_window.add_controller(keys);
+    shown_window.present();
+    shown.scale.grab_focus();
+}

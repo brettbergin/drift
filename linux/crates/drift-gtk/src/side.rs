@@ -18,11 +18,13 @@ pub enum Page {
     Search,
     /// What has changed in the folder's repository.
     Changes,
+    /// What flow found (docs/flow.md).
+    Flows,
 }
 
 impl Page {
     /// Every page, in the order the row shows them.
-    pub const ALL: [Self; 3] = [Self::Files, Self::Search, Self::Changes];
+    pub const ALL: [Self; 4] = [Self::Files, Self::Search, Self::Changes, Self::Flows];
 
     /// Its name in the stack.
     fn name(self) -> &'static str {
@@ -30,6 +32,7 @@ impl Page {
             Self::Files => "files",
             Self::Search => "search",
             Self::Changes => "changes",
+            Self::Flows => "flows",
         }
     }
 
@@ -39,6 +42,7 @@ impl Page {
             Self::Files => "folder-symbolic",
             Self::Search => "system-search-symbolic",
             Self::Changes => "document-edit-symbolic",
+            Self::Flows => "emblem-shared-symbolic",
         }
     }
 
@@ -48,6 +52,7 @@ impl Page {
             Self::Files => "Files (Ctrl+Shift+E)",
             Self::Search => "Search (Ctrl+Shift+F)",
             Self::Changes => "Changes (Ctrl+Alt+Shift+G)",
+            Self::Flows => "Flows",
         }
     }
 }
@@ -105,6 +110,18 @@ impl Side {
             stack.set_visible_child_name(page.name());
         }
         self.buttons();
+    }
+
+    /// Calls `changed` when another page is shown.
+    pub fn connect_changed(&self, changed: impl Fn() + 'static) {
+        self.inner
+            .stack
+            .connect_visible_child_name_notify(move |_| changed());
+    }
+
+    /// Whether the side has `page`.
+    pub fn has(&self, page: Page) -> bool {
+        self.inner.stack.child_by_name(page.name()).is_some()
     }
 
     /// The page showing, if any.

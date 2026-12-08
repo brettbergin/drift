@@ -1,0 +1,1342 @@
+//! Flow in a window (docs/flow.md): looking through the window's folder
+//! for the ways, by calls, from where a stranger's data comes in to where
+//! it must not reach unchecked; listing them down the side in the tree's
+//! place; walking a path with its lines tinted in every file it passes
+//! through; drawing them as a graph; asking about one function; saying
+//! what a path is; when a path came in; a function's history; and the
+//! folder's architecture rules, checked as the text is typed.
+//!
+//! It is reachability, not proof: calls are followed, values are not, and
+//! nothing here words a path as a finding that data arrives. What is not
+//! drawing is `drift_shell::flow`, `flow_graph`, `arch`, and `history`.
+
+mod graph;
+mod history;
+mod panel;
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use serde_json::{Value, json};
+
+use crate::engine::Shared;
+use crate::picker;
+use crate::window::Window;
+use drift_shell::flow::{FlowList, Progress, Verdict, What};
+use drift_shell::theme::{Accent, Rgb, ThemeColors};
+use drift_shell::{arch, commands};
+
+/// Whose marks flow's are, to the engine (`marks.set`): a name no feature
+/// can have, as the Mac's.
+pub const OWNER: &str = "drift.flow";
+
+/// How often a look, a check, or a look back is asked how it is getting on.
+const POLL: Duration = Duration::from_millis(100);
+/// How long after a save the folder is looked through again.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+/// A window's flows: its look, its list, its graph, and its rules.
+#[derive(Default)]
+pub struct Flows {
+    state: RefCell<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The folder looked through, by the engine's number, and its path.
+    workspace: Option<(u64, PathBuf)>,
+    /// The look, while it is the window's.
+    look: Option<u64>,
+    polling: Option<glib::SourceId>,
+    /// What the last look that is done found, and said.
+    progress: Option<Progress>,
+    list: FlowList,
+    /// Whether the list is to have the keyboard once the look is done.
+    focus_when_done: Option<()>,
+    /// The one function looks are about, as `flow.start`'s `ask`.
+    ask: Option<Value>,
+    panel: Option<Rc<panel::Panel>>,
+    graph: Option<Rc<graph::GraphWindow>>,
+    /// The documents flow has marked, to take the marks back from.
+    marked: Vec<u64>,
+    /// A look again, booked after a save.
+    again: Option<glib::SourceId>,
+    /// The look back for where a path came in.
+    origin: Option<u64>,
+    origin_polling: Option<glib::SourceId>,
+    /// The architecture rules: the check under way, the last one done,
+    /// the folder's file, and when a change began to wait.
+    check: Option<u64>,
+    check_polling: Option<glib::SourceId>,
+    checked: Option<arch::Progress>,
+    /// Whether the last check is to be listed once done.
+    list_check: bool,
+    check_booked: Option<glib::SourceId>,
+    waiting_since: Option<Instant>,
+    /// Each document's text revision when last seen, so a caret's move is
+    /// not taken for typing.
+    revisions: std::collections::HashMap<u64, u64>,
+}
+
+impl Flows {
+    /// Lets go of the window's looks: called as the window goes.
+    pub fn close(&self, engine: &Shared) {
+        let mut state = self.state.borrow_mut();
+        for source in [
+            state.polling.take(),
+            state.again.take(),
+            state.origin_polling.take(),
+            state.check_polling.take(),
+            state.check_booked.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            source.remove();
+        }
+        if let Some(look) = state.look.take() {
+            let _ = engine.run("flow.cancel", json!({ "flow": look }));
+        }
+        if let Some(origin) = state.origin.take() {
+            let _ = engine.run("flow.origin_cancel", json!({ "origin": origin }));
+        }
+        if let Some(check) = state.check.take() {
+            let _ = engine.run("arch.cancel", json!({ "check": check }));
+        }
+        if let Some(graph) = state.graph.take() {
+            graph.window.close();
+        }
+    }
+}
+
+// MARK: Commands
+
+/// Adds flow's commands to `window`, each the action named after it.
+pub fn install(window: &Window) {
+    let add = |command: &str, run: fn(&Window)| {
+        let action = gio::SimpleAction::new(&commands::action_name(command), None);
+        let this = window.clone();
+        action.connect_activate(move |_, _| run(&this));
+        window.window.add_action(&action);
+    };
+    add("flow.find", |window| find(window, None));
+    add("flow.show", show);
+    add("flow.stop", stop);
+    add("flow.all", |window| find(window, None));
+    add("flow.reaches_here", |window| {
+        ask_here(window, What::Reaches)
+    });
+    add("flow.goes_from_here", |window| ask_here(window, What::Goes));
+    add("flow.next_step", |window| walk(window, 1));
+    add("flow.previous_step", |window| walk(window, -1));
+    add("flow.graph", show_graph);
+    add("flow.origin", origin);
+    add("flow.review_fine", |window| {
+        review_asking(window, Verdict::Fine)
+    });
+    add("flow.review_fix", |window| {
+        review_asking(window, Verdict::Fix)
+    });
+    add("flow.review_clear", |window| {
+        review(window, None, String::new())
+    });
+    add("flow.mark_source", |window| mark(window, "source"));
+    add("flow.mark_sink", |window| mark(window, "sink"));
+    add("flow.mark_check", mark_check);
+    add("flow.check_rules", |window| check(window, true));
+    add("flow.export_report", |window| export(window, "markdown"));
+    add("flow.export_sarif", |window| export(window, "sarif"));
+    add("git.function_history", history::show);
+    // What the list's own menu offers besides the commands.
+    for (name, run) in [
+        (
+            "flow-open-all",
+            (|window: &Window| list_do(window, FlowList::open_all)) as fn(&Window),
+        ),
+        ("flow-close-all", |window| {
+            list_do(window, FlowList::close_all)
+        }),
+        ("flow-go-source", |window| go_end(window, true)),
+        ("flow-go-sink", |window| go_end(window, false)),
+        ("flow-copy-path", copy_path),
+        ("flow-hide", hide),
+    ] {
+        let action = gio::SimpleAction::new(name, None);
+        let this = window.clone();
+        action.connect_activate(move |_, _| run(&this));
+        window.window.add_action(&action);
+    }
+    enable(window);
+    // The marks are the list's: they go when the side shows something
+    // else or is put away, and come back with it.
+    let this = window.clone();
+    window.connect_side_changed(move || {
+        let this = this.clone();
+        glib::idle_add_local_once(move || mark_lines(&this));
+    });
+}
+
+/// The Flow section of the main menu.
+pub fn menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let look = gio::Menu::new();
+    look.append(Some("Find Flows"), Some("win.flow.find"));
+    look.append(Some("Show Flows"), Some("win.flow.show"));
+    look.append(Some("What Reaches Here"), Some("win.flow.reaches-here"));
+    look.append(Some("Where Does This Go"), Some("win.flow.goes-from-here"));
+    look.append(Some("Show Flow Graph"), Some("win.flow.graph"));
+    menu.append_section(None, &look);
+    let path = gio::Menu::new();
+    path.append(Some("Next Step"), Some("win.flow.next-step"));
+    path.append(Some("Previous Step"), Some("win.flow.previous-step"));
+    path.append(Some("When Did This Path Come In?"), Some("win.flow.origin"));
+    path.append(
+        Some("Mark Path Reviewed, Fine..."),
+        Some("win.flow.review-fine"),
+    );
+    path.append(
+        Some("Mark Path Needs Fixing..."),
+        Some("win.flow.review-fix"),
+    );
+    path.append(Some("Clear Path Review"), Some("win.flow.review-clear"));
+    menu.append_section(None, &path);
+    let rules = gio::Menu::new();
+    rules.append(Some("Mark as a Source"), Some("win.flow.mark-source"));
+    rules.append(Some("Mark as a Sink"), Some("win.flow.mark-sink"));
+    rules.append(Some("Mark as a Check..."), Some("win.flow.mark-check"));
+    rules.append(
+        Some("Check Architecture Rules"),
+        Some("win.flow.check-rules"),
+    );
+    menu.append_section(None, &rules);
+    let out = gio::Menu::new();
+    out.append(
+        Some("Show Function History"),
+        Some("win.git.function-history"),
+    );
+    out.append(
+        Some("Write Out as a Report"),
+        Some("win.flow.export-report"),
+    );
+    out.append(Some("Write Out as SARIF"), Some("win.flow.export-sarif"));
+    menu.append_section(None, &out);
+    menu
+}
+
+/// Turns on the commands that have something to act on, and off the rest,
+/// so that the palette offers only what can be done.
+fn enable(window: &Window) {
+    let flows = window.flows();
+    let (looked, looking, on_path, reviewed) = {
+        let state = flows.state.borrow();
+        let current = state.list.current().and_then(|i| state.list.paths().get(i));
+        (
+            state.progress.is_some(),
+            state.look.is_some() && state.polling.is_some(),
+            current.is_some_and(|path| path.fingerprint.is_some()),
+            current.is_some_and(|path| path.review.is_some()),
+        )
+    };
+    let set = |command: &str, on: bool| {
+        if let Some(action) = window
+            .window
+            .lookup_action(&commands::action_name(command))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(on);
+        }
+    };
+    set("flow.stop", looking);
+    set("flow.graph", looked);
+    set("flow.all", looked);
+    set("flow.next_step", on_path);
+    set("flow.previous_step", on_path);
+    set("flow.origin", on_path);
+    set("flow.review_fine", on_path);
+    set("flow.review_fix", on_path);
+    set("flow.review_clear", reviewed);
+    set("flow.export_report", looked);
+    set("flow.export_sarif", looked);
+}
+
+// MARK: Looking
+
+/// The window's folder, opened in the engine: the one flow looks through.
+fn folder(window: &Window) -> Option<(u64, PathBuf)> {
+    let folder = window.workspace();
+    if folder.is_none() {
+        window.say("Flow looks through a folder: open one, or a file in one");
+    }
+    folder
+}
+
+/// Looks through the folder, by the rules or, given `ask`, about one
+/// function; and puts the list down the side.
+fn find(window: &Window, ask: Option<Value>) {
+    let Some((workspace, root)) = folder(window) else {
+        return;
+    };
+    let flows = window.flows();
+    if let Some(look) = flows.state.borrow_mut().look.take() {
+        let _ = window.engine().run("flow.cancel", json!({ "flow": look }));
+    }
+    let mut args = json!({ "workspace": workspace });
+    if let Some(ask) = &ask {
+        args["ask"] = ask.clone();
+    }
+    let started = match window.engine().run("flow.start", args) {
+        Ok(started) => started,
+        Err(failure) => {
+            window.say(&format!("Flows could not be looked for: {failure}"));
+            return;
+        }
+    };
+    {
+        let mut state = flows.state.borrow_mut();
+        state.workspace = Some((workspace, root.clone()));
+        state.look = started.get("flow").and_then(Value::as_u64);
+        state.ask = ask;
+        state.focus_when_done = Some(());
+    }
+    let panel = panel(window);
+    panel.set_folder(&root);
+    panel.set_status("Looking through the folder");
+    window.set_side(Some(panel.widget()));
+    poll_soon(window);
+    enable(window);
+}
+
+/// Looks again as the last look did: by the rules, or about the same
+/// function by its name.
+fn look_again(window: &Window) {
+    let ask = {
+        let flows = window.flows();
+        let state = flows.state.borrow();
+        state
+            .progress
+            .as_ref()
+            .and_then(|progress| progress.asked.as_ref())
+            .map(|asked| asked.again())
+            .or_else(|| state.ask.clone())
+    };
+    find(window, ask);
+    window.flows().state.borrow_mut().focus_when_done = None;
+}
+
+fn poll_soon(window: &Window) {
+    let flows = window.flows();
+    if flows.state.borrow().polling.is_some() {
+        return;
+    }
+    let this = window.clone();
+    let source = glib::timeout_add_local(POLL, move || {
+        if poll(&this) {
+            glib::ControlFlow::Continue
+        } else {
+            this.flows().state.borrow_mut().polling = None;
+            enable(&this);
+            glib::ControlFlow::Break
+        }
+    });
+    flows.state.borrow_mut().polling = Some(source);
+}
+
+/// Asks how the look is getting on. Whether to ask again.
+fn poll(window: &Window) -> bool {
+    let flows = window.flows();
+    let Some(look) = flows.state.borrow().look else {
+        return false;
+    };
+    let progress: Progress = match window
+        .engine()
+        .run("flow.poll", json!({ "flow": look }))
+        .map(serde_json::from_value)
+    {
+        Ok(Ok(progress)) => progress,
+        Ok(Err(error)) => {
+            crate::log::problem(
+                "a look for flows answered what was not understood",
+                &error.to_string(),
+            );
+            return false;
+        }
+        Err(failure) => {
+            window.say(&format!("Flows could not be looked for: {failure}"));
+            return false;
+        }
+    };
+    let panel = panel(window);
+    panel.set_status(&progress.said());
+    if !progress.done {
+        return true;
+    }
+    if !progress.problems.is_empty() {
+        crate::log::problem("flow's rules have problems", &progress.problems.join("; "));
+    }
+    {
+        let mut state = flows.state.borrow_mut();
+        state.list.update(progress.paths.clone());
+        state.progress = Some(progress);
+    }
+    refresh(window, true);
+    // A look asked for by hand gives the list the keyboard; one made
+    // again by itself leaves it where it is.
+    if flows.state.borrow_mut().focus_when_done.take().is_some() {
+        panel.focus();
+    }
+    false
+}
+
+/// Draws the list again (`rebuild`: its rows; else only which is
+/// selected), the marks in the editors, and the graph.
+fn refresh(window: &Window, rebuild: bool) {
+    let flows = window.flows();
+    let panel = panel(window);
+    {
+        let state = flows.state.borrow();
+        if rebuild {
+            panel.rebuild(&state.list);
+        } else {
+            panel.select(state.list.selection());
+        }
+    }
+    mark_lines(window);
+    let graph = flows.state.borrow().graph.clone();
+    if let Some(graph) = graph {
+        let state = flows.state.borrow();
+        if rebuild {
+            graph.set_paths(state.list.paths());
+        }
+        graph.pick(state.list.picked());
+    }
+    enable(window);
+}
+
+/// Shows the list again, or looks if nothing has been looked for.
+fn show(window: &Window) {
+    if window.flows().state.borrow().progress.is_none() {
+        find(window, None);
+        return;
+    }
+    let panel = panel(window);
+    window.set_side(Some(panel.widget()));
+    refresh(window, true);
+    panel.focus();
+}
+
+/// Puts the list away, and the marks with it.
+fn hide(window: &Window) {
+    window.set_side(None);
+    mark_lines(window);
+    if let Some(editor) = window.editor() {
+        editor.grab_focus();
+    }
+}
+
+/// Calls off the look that is under way.
+fn stop(window: &Window) {
+    let flows = window.flows();
+    let look = flows.state.borrow_mut().look.take();
+    if let Some(look) = look {
+        let _ = window.engine().run("flow.cancel", json!({ "flow": look }));
+        panel(window).set_status("Stopped looking");
+    }
+    if let Some(source) = flows.state.borrow_mut().polling.take() {
+        source.remove();
+    }
+    enable(window);
+}
+
+/// What Reaches Here, Where Does This Go: a look about the function the
+/// caret is in.
+fn ask_here(window: &Window, what: What) {
+    let Some(editor) = window.editor() else {
+        return;
+    };
+    let Some((_, root)) = folder(window) else {
+        return;
+    };
+    let path = window
+        .documents()
+        .into_iter()
+        .find(|(doc, _)| *doc == editor.doc())
+        .and_then(|(_, path)| path);
+    let Some(file) = path
+        .as_deref()
+        .and_then(|path| path.strip_prefix(&root).ok())
+        .map(|file| file.to_string_lossy().into_owned())
+    else {
+        window.say("The file in front is in no folder flow looks through");
+        return;
+    };
+    let (line, column) = editor.caret();
+    find(
+        window,
+        Some(json!({ "what": what.word(), "file": file, "line": line, "column": column })),
+    );
+}
+
+// MARK: The list
+
+/// The window's flow panel, made the first time it is asked for.
+fn panel(window: &Window) -> Rc<panel::Panel> {
+    let flows = window.flows();
+    if let Some(panel) = flows.state.borrow().panel.clone() {
+        return panel;
+    }
+    let this = window.clone();
+    let panel = Rc::new(panel::Panel::new(panel::Handlers {
+        selected: Box::new({
+            let this = this.clone();
+            move |index| selected(&this, index)
+        }),
+        activated: Box::new({
+            let this = this.clone();
+            move |index| activated(&this, index)
+        }),
+        open: Box::new({
+            let this = this.clone();
+            move |open| {
+                list_do(&this, |list| list.set_open(open));
+            }
+        }),
+        toggle: Box::new({
+            let this = this.clone();
+            move |index| {
+                list_do(&this, |list| {
+                    list.select(index);
+                    list.toggle();
+                });
+            }
+        }),
+        leave: Box::new(move || {
+            if let Some(editor) = this.editor() {
+                editor.grab_focus();
+            }
+        }),
+    }));
+    if let Some(checked) = flows.state.borrow().checked.as_ref() {
+        panel.set_rules(checked);
+    }
+    flows.state.borrow_mut().panel = Some(Rc::clone(&panel));
+    panel
+}
+
+/// Changes the list, then draws what changed.
+fn list_do(window: &Window, change: impl FnOnce(&mut FlowList)) {
+    let flows = window.flows();
+    let before = flows.state.borrow().list.rows();
+    change(&mut flows.state.borrow_mut().list);
+    let after = flows.state.borrow().list.rows();
+    refresh(window, before != after);
+}
+
+/// The list's selection moved to row `index`: a step is shown in the
+/// editor, the keyboard staying in the list.
+fn selected(window: &Window, index: usize) {
+    let flows = window.flows();
+    if flows.state.borrow().list.selection() == index {
+        return;
+    }
+    flows.state.borrow_mut().list.select(index);
+    refresh(window, false);
+    show_step(window, false);
+}
+
+/// Return or a click on row `index`: a path opens or closes, a step is
+/// gone to.
+fn activated(window: &Window, index: usize) {
+    let flows = window.flows();
+    flows.state.borrow_mut().list.select(index);
+    let on_step = flows.state.borrow().list.selected_step().is_some();
+    if on_step {
+        refresh(window, false);
+        show_step(window, true);
+    } else {
+        list_do(window, FlowList::toggle);
+    }
+}
+
+/// Shows the step the list is on in the editor; gives it the keyboard if
+/// `focus`.
+fn show_step(window: &Window, focus: bool) {
+    let (step, root) = {
+        let flows = window.flows();
+        let state = flows.state.borrow();
+        (
+            state.list.selected_step(),
+            state.workspace.as_ref().map(|(_, root)| root.clone()),
+        )
+    };
+    let (Some(step), Some(root)) = (step, root) else {
+        return;
+    };
+    window.go_to(&root.join(&step.file), step.at.line, step.at.column, focus);
+    window.say(&format!("{}   {}", step.title, step.place()));
+    mark_lines(window);
+    if !focus {
+        panel(window).focus();
+    }
+}
+
+/// Next Step, Previous Step: walks the path the list is on.
+fn walk(window: &Window, delta: i64) {
+    let flows = window.flows();
+    let before = flows.state.borrow().list.rows();
+    let walked = flows.state.borrow_mut().list.walk(delta);
+    if !walked {
+        window.say(if delta > 0 {
+            "This is the path's sink"
+        } else {
+            "This is the path's source"
+        });
+        return;
+    }
+    let after = flows.state.borrow().list.rows();
+    refresh(window, before != after);
+    show_step(window, false);
+    if let Some(editor) = window.editor() {
+        editor.grab_focus();
+    }
+}
+
+/// Goes to the source, or the sink, of the path the list is on.
+fn go_end(window: &Window, source: bool) {
+    let flows = window.flows();
+    let Some(path) = flows.state.borrow().list.current() else {
+        return;
+    };
+    let last = flows.state.borrow().list.paths()[path].step_count() - 1;
+    flows
+        .state
+        .borrow_mut()
+        .list
+        .select_step(path, if source { 0 } else { last });
+    refresh(window, true);
+    show_step(window, true);
+}
+
+/// Copies the path the list is on, as text.
+fn copy_path(window: &Window) {
+    let flows = window.flows();
+    let state = flows.state.borrow();
+    let Some(path) = state.list.current().and_then(|i| state.list.paths().get(i)) else {
+        return;
+    };
+    let mut text = format!("{}\n", path.title());
+    for step in path.steps() {
+        text.push_str(&format!(
+            "  {}   {}\n      {}\n",
+            step.title,
+            step.place(),
+            step.text.trim()
+        ));
+    }
+    window.window.clipboard().set_text(&text);
+    window.say("Copied the path");
+}
+
+/// Marks the lines of the open path in each of the window's documents it
+/// passes through, while the list is shown; takes them back elsewhere.
+fn mark_lines(window: &Window) {
+    let flows = window.flows();
+    let shown = window.side_is_flows();
+    let root = flows
+        .state
+        .borrow()
+        .workspace
+        .as_ref()
+        .map(|(_, root)| root.clone());
+    let mut marked = Vec::new();
+    let was = std::mem::take(&mut flows.state.borrow_mut().marked);
+    for (doc, path) in window.documents() {
+        let lines = match (&root, &path, shown) {
+            (Some(root), Some(path), true) => path
+                .strip_prefix(root)
+                .map(|file| {
+                    flows
+                        .state
+                        .borrow()
+                        .list
+                        .marked_lines(&file.to_string_lossy())
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if lines.is_empty() && !was.contains(&doc) {
+            continue;
+        }
+        let marks: Vec<Value> = lines
+            .iter()
+            .map(|(line, kind, now)| {
+                json!({
+                    "line": line,
+                    "note": if *now { format!("{} now", kind.word()) } else { kind.word().to_owned() },
+                })
+            })
+            .collect();
+        if !marks.is_empty() {
+            marked.push(doc);
+        }
+        // A line past the end (the file changed since the look) is not
+        // marked, and the others still are.
+        let all = window.engine().run(
+            "marks.set",
+            json!({ "doc": doc, "owner": OWNER, "marks": marks }),
+        );
+        if all.is_err() {
+            let count = window
+                .engine()
+                .run("doc.info", json!({ "doc": doc }))
+                .ok()
+                .and_then(|info| info.get("lines").and_then(Value::as_u64))
+                .unwrap_or(0);
+            let kept: Vec<&Value> = marks
+                .iter()
+                .filter(|mark| mark["line"].as_u64().is_some_and(|line| line < count))
+                .collect();
+            let _ = window.engine().run(
+                "marks.set",
+                json!({ "doc": doc, "owner": OWNER, "marks": kept }),
+            );
+        }
+    }
+    flows.state.borrow_mut().marked = marked;
+    window.redraw();
+}
+
+// MARK: What the window tells flow
+
+/// A document was opened in the window: its lines are marked, and the
+/// folder's rules checked once a folder is known.
+pub fn opened(window: &Window) {
+    mark_lines(window);
+    let unchecked = window.flows().state.borrow().checked.is_none();
+    if unchecked {
+        book_check(window, Duration::from_millis(300));
+    }
+}
+
+/// Something in an editor changed: if the text did, the rules are checked
+/// a moment after the typing stops.
+pub fn edited(window: &Window) {
+    let Some(editor) = window.editor() else {
+        return;
+    };
+    let doc = editor.doc();
+    let revision = window
+        .engine()
+        .run("doc.info", json!({ "doc": doc }))
+        .ok()
+        .and_then(|info| info.get("revision").and_then(Value::as_u64));
+    let Some(revision) = revision else {
+        return;
+    };
+    let flows = window.flows();
+    let before = flows.state.borrow_mut().revisions.insert(doc, revision);
+    if before.is_none() || before == Some(revision) {
+        return;
+    }
+    let now = Instant::now();
+    let since = *flows.state.borrow_mut().waiting_since.get_or_insert(now);
+    let longest = Duration::from_millis(arch::LONGEST_MS);
+    let quiet = Duration::from_millis(arch::QUIET_MS);
+    let wait = quiet.min(longest.saturating_sub(now - since));
+    book_check(window, wait);
+}
+
+/// A file was saved: the rules are checked now, and a look made is made
+/// again a moment later, as the folder now is.
+pub fn saved(window: &Window) {
+    book_check(window, Duration::ZERO);
+    let flows = window.flows();
+    if flows.state.borrow().progress.is_none() {
+        return;
+    }
+    if let Some(source) = flows.state.borrow_mut().again.take() {
+        source.remove();
+    }
+    let this = window.clone();
+    let source = glib::timeout_add_local_once(LOOK_AGAIN, move || {
+        this.flows().state.borrow_mut().again = None;
+        look_again(&this);
+    });
+    flows.state.borrow_mut().again = Some(source);
+}
+
+// MARK: Saying what a path is
+
+/// Asks for a note, then says the path the list is on is `verdict`.
+fn review_asking(window: &Window, verdict: Verdict) {
+    let heading = match verdict {
+        Verdict::Fine => "Mark Path Reviewed, Fine",
+        Verdict::Fix => "Mark Path Needs Fixing",
+    };
+    let this = window.clone();
+    ask_text(
+        window,
+        heading,
+        "A note, if one is wanted: kept with the path in .drift/flow-reviews.toml.",
+        "Why",
+        "Mark",
+        move |note| review(&this, Some(verdict), note),
+    );
+}
+
+/// Says what the path the list is on is, or takes that back; and asks the
+/// look again, which puts what is said on its paths.
+fn review(window: &Window, verdict: Option<Verdict>, note: String) {
+    let flows = window.flows();
+    let (path, workspace) = {
+        let state = flows.state.borrow();
+        let path = state
+            .list
+            .current()
+            .and_then(|i| state.list.paths().get(i))
+            .cloned();
+        (path, state.workspace.as_ref().map(|(id, _)| *id))
+    };
+    let (Some(path), Some(workspace)) = (path, workspace) else {
+        window.say("No path is chosen in the flow list");
+        return;
+    };
+    let mut args = json!({
+        "workspace": workspace,
+        "fingerprint": path.fingerprint.clone().unwrap_or_default(),
+        "title": path.title(),
+        "note": note,
+    });
+    if let Some(verdict) = verdict {
+        args["verdict"] = json!(verdict.word());
+    }
+    match window.engine().run("flow.review", args) {
+        Ok(_) => {
+            window.say(&match verdict {
+                Some(verdict) => format!("Marked {} as {}", path.title(), verdict.said()),
+                None => format!("Took back what was said of {}", path.title()),
+            });
+            poll(window);
+        }
+        Err(failure) => window.say(&format!("The path could not be marked: {failure}")),
+    }
+}
+
+// MARK: The folder's own rules
+
+/// The name at the caret of the editor in front.
+fn name_at_caret(window: &Window) -> Option<String> {
+    let editor = window.editor()?;
+    let answer = editor.command("symbols.word", json!({})).ok()?;
+    answer
+        .get("word")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Mark as a Source, Mark as a Sink: calls of the name at the caret.
+fn mark(window: &Window, what: &str) {
+    let Some(name) = name_at_caret(window) else {
+        window.say("There is no name at the caret to mark");
+        return;
+    };
+    let Some((workspace, _)) = folder(window) else {
+        return;
+    };
+    match window.engine().run(
+        "flow.mark",
+        json!({ "workspace": workspace, "name": name, "as": what }),
+    ) {
+        Ok(_) => {
+            window.say(&format!("Calls of {name} are a {what} now"));
+            if window.flows().state.borrow().progress.is_some() {
+                look_again(window);
+            }
+        }
+        Err(failure) => window.say(&format!("{name} could not be marked: {failure}")),
+    }
+}
+
+/// Mark as a Check...: calls of the name at the caret are for something,
+/// typed in a word, for a requirement's `through` to name.
+fn mark_check(window: &Window) {
+    let Some(name) = name_at_caret(window) else {
+        window.say("There is no name at the caret to mark");
+        return;
+    };
+    let this = window.clone();
+    ask_text(
+        window,
+        &format!("Mark {name} as a Check"),
+        "What calls of it are for, in a word: auth, sanitize. A requirement's through names it.",
+        "auth",
+        "Mark",
+        move |kind| {
+            let kind = kind.trim().to_owned();
+            if kind.is_empty() {
+                return;
+            }
+            let Some((workspace, _)) = folder(&this) else {
+                return;
+            };
+            match this.engine().run(
+                "flow.mark",
+                json!({ "workspace": workspace, "name": name, "as": "mark", "kind": kind }),
+            ) {
+                Ok(_) => {
+                    this.say(&format!("Calls of {name} are marked as {kind}"));
+                    book_check(&this, Duration::ZERO);
+                }
+                Err(failure) => this.say(&format!("{name} could not be marked: {failure}")),
+            }
+        },
+    );
+}
+
+/// Writes out what was found as a new document.
+fn export(window: &Window, format: &str) {
+    let Some(look) = window.flows().state.borrow().look else {
+        window.say("Nothing has been looked for yet");
+        return;
+    };
+    let text = match window
+        .engine()
+        .run("flow.export", json!({ "flow": look, "format": format }))
+    {
+        Ok(answer) => answer
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        Err(failure) => {
+            window.say(&format!(
+                "What was found could not be written out: {failure}"
+            ));
+            return;
+        }
+    };
+    let Ok(doc) = window.engine().run("doc.new", json!({})) else {
+        return;
+    };
+    window.show(&doc);
+    if let Some(editor) = window.editor() {
+        let _ = editor.command("edit.insert", json!({ "text": text }));
+        let _ = editor.command("cursor.move", json!({ "motion": "document_start" }));
+    }
+}
+
+// MARK: When a path came in
+
+/// When Did This Path Come In?: looks back along the first parents for
+/// the commit that brought the path the list is on into the folder.
+fn origin(window: &Window) {
+    let flows = window.flows();
+    let (look, fingerprint) = {
+        let state = flows.state.borrow();
+        let fingerprint = state
+            .list
+            .current()
+            .and_then(|i| state.list.paths().get(i))
+            .and_then(|path| path.fingerprint.clone());
+        (state.look, fingerprint)
+    };
+    let (Some(look), Some(fingerprint)) = (look, fingerprint) else {
+        window.say("No path is chosen in the flow list");
+        return;
+    };
+    if let Some(old) = flows.state.borrow_mut().origin.take() {
+        let _ = window
+            .engine()
+            .run("flow.origin_cancel", json!({ "origin": old }));
+    }
+    let started = window.engine().run(
+        "flow.origin",
+        json!({ "flow": look, "fingerprint": fingerprint }),
+    );
+    let Some(id) = started
+        .as_ref()
+        .ok()
+        .and_then(|started| started.get("origin").and_then(Value::as_u64))
+    else {
+        let message = started.err().map(|f| f.message).unwrap_or_default();
+        window.say(&format!(
+            "Where the path came in could not be looked for: {message}"
+        ));
+        return;
+    };
+    flows.state.borrow_mut().origin = Some(id);
+    window.say("Looking back through the commits");
+    if flows.state.borrow().origin_polling.is_some() {
+        return;
+    }
+    let this = window.clone();
+    let source = glib::timeout_add_local(POLL, move || {
+        let flows = this.flows();
+        let Some(id) = flows.state.borrow().origin else {
+            flows.state.borrow_mut().origin_polling = None;
+            return glib::ControlFlow::Break;
+        };
+        let polled = this
+            .engine()
+            .run("flow.origin_poll", json!({ "origin": id }))
+            .ok()
+            .and_then(|answer| serde_json::from_value::<drift_shell::flow::Origin>(answer).ok());
+        let Some(origin) = polled else {
+            flows.state.borrow_mut().origin_polling = None;
+            flows.state.borrow_mut().origin = None;
+            return glib::ControlFlow::Break;
+        };
+        this.say(&origin.said(day));
+        if origin.done {
+            flows.state.borrow_mut().origin_polling = None;
+            flows.state.borrow_mut().origin = None;
+            panel(&this).set_origin(&origin.said(day));
+            // And the commit, as Show History shows one.
+            let folder = flows.state.borrow().workspace.clone();
+            if let (Some(commit), Some((workspace, root))) = (&origin.commit, folder)
+                && !origin.cancelled
+            {
+                this.git_view()
+                    .show_commit(workspace, root, commit.id.clone());
+                this.say(&origin.said(day));
+            }
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    flows.state.borrow_mut().origin_polling = Some(source);
+}
+
+/// A time as a day where the person is: `2026-12-08`.
+pub(crate) fn day(time: i64) -> String {
+    glib::DateTime::from_unix_local(time)
+        .and_then(|date| date.format("%Y-%m-%d"))
+        .map(|day| day.to_string())
+        .unwrap_or_default()
+}
+
+// MARK: Architecture rules
+
+/// The folder's own rules, as written.
+fn rules_text(root: &Path) -> String {
+    std::fs::read_to_string(root.join(".drift").join("flow.toml")).unwrap_or_default()
+}
+
+/// Books a check of the folder's rules in `wait`, in place of one booked.
+fn book_check(window: &Window, wait: Duration) {
+    let flows = window.flows();
+    if let Some(source) = flows.state.borrow_mut().check_booked.take() {
+        source.remove();
+    }
+    let this = window.clone();
+    let source = glib::timeout_add_local_once(wait, move || {
+        this.flows().state.borrow_mut().check_booked = None;
+        check(&this, false);
+    });
+    flows.state.borrow_mut().check_booked = Some(source);
+}
+
+/// Checks what the folder requires of its paths, if it requires anything;
+/// and, if `listing`, lists what breaks a rule once the check is done.
+fn check(window: &Window, listing: bool) {
+    // A check made by itself does not open a folder: the window's file
+    // finder opens it when it is first asked, and lists it then.
+    let folder = if listing {
+        window.workspace()
+    } else {
+        window.workspace_opened()
+    };
+    let Some((workspace, root)) = folder else {
+        if listing {
+            window.say("Architecture rules are a folder's: open one, or a file in one");
+        }
+        return;
+    };
+    let flows = window.flows();
+    flows.state.borrow_mut().waiting_since = None;
+    if !arch::requires(&rules_text(&root)) {
+        if listing {
+            window.say("This folder requires nothing yet: see [[require]] in docs/flow.md");
+        }
+        let had = flows.state.borrow_mut().checked.take();
+        if had.is_some_and(|had| !had.broken.is_empty()) {
+            window.redraw();
+        }
+        return;
+    }
+    if flows.state.borrow().workspace.is_none() {
+        flows.state.borrow_mut().workspace = Some((workspace, root));
+    }
+    match window
+        .engine()
+        .run("arch.start", json!({ "workspace": workspace }))
+    {
+        Ok(started) => {
+            let mut state = flows.state.borrow_mut();
+            state.check = started.get("check").and_then(Value::as_u64);
+            state.list_check |= listing;
+        }
+        Err(failure) => {
+            window.say(&format!(
+                "The architecture rules could not be checked: {failure}"
+            ));
+            return;
+        }
+    }
+    if flows.state.borrow().check_polling.is_some() {
+        return;
+    }
+    let this = window.clone();
+    let source = glib::timeout_add_local(POLL, move || {
+        if poll_check(&this) {
+            glib::ControlFlow::Continue
+        } else {
+            this.flows().state.borrow_mut().check_polling = None;
+            glib::ControlFlow::Break
+        }
+    });
+    flows.state.borrow_mut().check_polling = Some(source);
+}
+
+/// Asks how the check is getting on. Whether to ask again.
+fn poll_check(window: &Window) -> bool {
+    let flows = window.flows();
+    let Some(check) = flows.state.borrow().check else {
+        return false;
+    };
+    let progress: arch::Progress = match window
+        .engine()
+        .run("arch.poll", json!({ "check": check }))
+        .map(serde_json::from_value)
+    {
+        Ok(Ok(progress)) => progress,
+        _ => {
+            flows.state.borrow_mut().check = None;
+            return false;
+        }
+    };
+    if !progress.done {
+        return true;
+    }
+    flows.state.borrow_mut().check = None;
+    if progress.cancelled {
+        return false;
+    }
+    for problem in &progress.problems {
+        crate::log::problem("an architecture rule has a problem", problem);
+    }
+    let before = flows.state.borrow_mut().checked.take();
+    if let Some(news) = arch::news(&progress, before.as_ref()) {
+        window.say(&news);
+    }
+    let listing = std::mem::take(&mut flows.state.borrow_mut().list_check);
+    if let Some(panel) = flows.state.borrow().panel.clone() {
+        panel.set_rules(&progress);
+    }
+    if listing {
+        list_broken(window, &progress);
+    }
+    flows.state.borrow_mut().checked = Some(progress);
+    // The engine has marked what breaks a rule in what is open.
+    window.redraw();
+    false
+}
+
+/// Lists what breaks a rule; choosing one goes to its sink.
+fn list_broken(window: &Window, progress: &arch::Progress) {
+    let rows = arch::rows(progress);
+    if rows.is_empty() {
+        window.say(&arch::standing(progress));
+        return;
+    }
+    let Some(root) = window
+        .flows()
+        .state
+        .borrow()
+        .workspace
+        .as_ref()
+        .map(|(_, root)| root.clone())
+    else {
+        return;
+    };
+    let items: Vec<picker::Item> = rows
+        .iter()
+        .map(|row| picker::Item {
+            title: row.title.clone(),
+            detail: row.detail.clone(),
+            ..picker::Item::default()
+        })
+        .collect();
+    let shown: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+    let found = Rc::clone(&shown);
+    let this = window.clone();
+    let standing = arch::standing(progress);
+    window.say(&standing);
+    picker::present(
+        &window.window,
+        picker::Source {
+            placeholder: "What breaks an architecture rule",
+            search: Box::new(move |typed| {
+                let typed = typed.to_lowercase();
+                let fits: Vec<usize> = (0..items.len())
+                    .filter(|&i| {
+                        typed.is_empty()
+                            || items[i].title.to_lowercase().contains(&typed)
+                            || items[i].detail.to_lowercase().contains(&typed)
+                    })
+                    .collect();
+                let found_items = fits.iter().map(|&i| items[i].clone()).collect();
+                found.replace(fits);
+                picker::Found {
+                    items: found_items,
+                    pending: false,
+                }
+            }),
+            choose: Box::new(move |index| {
+                let Some(&row) = shown.borrow().get(index) else {
+                    return;
+                };
+                let row = &rows[row];
+                this.go_to(&root.join(&row.file), row.at.line, row.at.column, true);
+            }),
+        },
+    );
+}
+
+// MARK: Shared pieces
+
+/// Asks for a line of text in a dialog over the window, and hands what was
+/// typed to `then` if `confirm` was pressed.
+fn ask_text(
+    window: &Window,
+    heading: &str,
+    body: &str,
+    placeholder: &str,
+    confirm: &str,
+    then: impl Fn(String) + 'static,
+) {
+    let alert = adw::AlertDialog::new(Some(heading), Some(body));
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some(placeholder));
+    entry.set_activates_default(true);
+    alert.set_extra_child(Some(&entry));
+    let field = entry.clone();
+    alert.add_responses(&[("cancel", "Cancel"), ("ok", confirm)]);
+    alert.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    alert.set_default_response(Some("ok"));
+    alert.set_close_response("cancel");
+    alert.connect_response(None, move |_, response| {
+        if response == "ok" {
+            then(entry.text().to_string());
+        }
+    });
+    alert.present(Some(&window.window));
+    glib::idle_add_local_once(move || {
+        field.grab_focus();
+    });
+}
+
+/// Show Flow Graph: what was found, drawn, in a window beside this one.
+fn show_graph(window: &Window) {
+    let flows = window.flows();
+    if flows.state.borrow().progress.is_none() {
+        window.say("Nothing has been looked for yet: Find Flows first");
+        return;
+    }
+    let existing = flows.state.borrow().graph.clone();
+    let graph = match existing {
+        Some(graph) => graph,
+        None => {
+            let this = window.clone();
+            let graph = Rc::new(graph::GraphWindow::new(
+                &window.window,
+                graph::Handlers {
+                    node: Box::new({
+                        let this = this.clone();
+                        move |file, line, column| {
+                            let root = this
+                                .flows()
+                                .state
+                                .borrow()
+                                .workspace
+                                .as_ref()
+                                .map(|(_, root)| root.clone());
+                            if let Some(root) = root {
+                                this.go_to(&root.join(file), line, column, false);
+                            }
+                        }
+                    }),
+                    hop: Box::new({
+                        let this = this.clone();
+                        move |path, hop| {
+                            let flows = this.flows();
+                            let before = flows.state.borrow().list.rows();
+                            flows.state.borrow_mut().list.select_step(path, hop + 1);
+                            let after = flows.state.borrow().list.rows();
+                            refresh(&this, before != after);
+                            show_step(&this, false);
+                        }
+                    }),
+                    walk: Box::new({
+                        let this = this.clone();
+                        move |delta| {
+                            let flows = this.flows();
+                            let before = flows.state.borrow().list.rows();
+                            if flows.state.borrow_mut().list.walk(delta) {
+                                let after = flows.state.borrow().list.rows();
+                                refresh(&this, before != after);
+                                show_step(&this, false);
+                            }
+                        }
+                    }),
+                    closed: Box::new(move || {
+                        this.flows().state.borrow_mut().graph = None;
+                    }),
+                },
+            ));
+            flows.state.borrow_mut().graph = Some(Rc::clone(&graph));
+            graph
+        }
+    };
+    {
+        let state = flows.state.borrow();
+        graph.set_paths(state.list.paths());
+        graph.pick(state.list.picked());
+    }
+    graph.window.present();
+}
+
+/// `color` written for CSS and Pango markup.
+pub(crate) fn hex(color: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+/// The flow panel's look.
+pub fn style(theme: &ThemeColors) -> String {
+    let background = hex(theme.background.mixed(theme.foreground, 0.04));
+    let rule = hex(theme.foreground.mixed(theme.background, 0.85));
+    let selected = hex(theme.background.mixed(theme.foreground, 0.14));
+    let subtext = hex(theme.color(Accent::Subtext.source()));
+    format!(
+        ".drift-flow {{ background-color: {background}; border-right: 1px solid {rule}; }}
+         .drift-flow list {{ background: none; }}
+         .drift-flow-head {{ padding: 6px 6px 2px 12px; }}
+         .drift-flow-title {{ font-weight: bold; font-size: 0.8em; letter-spacing: 1px; color: {subtext}; }}
+         .drift-flow-folder {{ font-size: 0.8em; color: {subtext}; }}
+         .drift-flow-status {{ font-size: 0.82em; color: {subtext}; padding: 2px 12px 6px 12px; }}
+         .drift-flow-rules {{ font-size: 0.82em; padding: 4px 12px 6px 12px; border-top: 1px solid {rule}; }}
+         .drift-flow list row {{ padding: 3px 6px; border-radius: 5px; margin: 0 5px; }}
+         .drift-flow list row:hover {{ background-color: alpha({selected}, 0.5); }}
+         .drift-flow list row:selected {{ background-color: {selected}; }}
+         .drift-flow-heading {{ font-size: 0.75em; font-weight: bold; letter-spacing: 1px;
+            color: {subtext}; padding-top: 8px; }}
+         .drift-flow-path {{ font-weight: 600; }}
+         .drift-flow-small {{ font-size: 0.82em; color: {subtext}; }}
+         .drift-flow-code {{ font-family: monospace; font-size: 0.82em; color: {subtext}; }}
+         .drift-flow-arrow {{ color: {subtext}; min-width: 12px; }}
+         .drift-history-text {{ font-family: monospace; }}"
+    )
+}

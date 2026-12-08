@@ -67,6 +67,8 @@ struct Inner {
     git_view: RefCell<Option<GitView>>,
     /// The fetch, pull, or push running, to call off.
     git_running: Cell<Option<u64>>,
+    /// The window's flows: its look, its list, its graph, its rules.
+    flows: Rc<crate::flow::Flows>,
     engine: Shared,
     tabs: RefCell<WindowTabs<Doc>>,
     /// Each pane's view of each document it holds.
@@ -208,6 +210,7 @@ impl Window {
                 changes: RefCell::new(None),
                 git_view: RefCell::new(None),
                 git_running: Cell::new(None),
+                flows: Rc::default(),
                 engine: engine.clone(),
                 tabs: RefCell::new(WindowTabs::new(id)),
                 shown: RefCell::new(HashMap::new()),
@@ -224,6 +227,7 @@ impl Window {
             }),
         };
         this.add_actions();
+        crate::flow::install(&this);
         this.render();
         this
     }
@@ -322,6 +326,7 @@ impl Window {
             _ => self.inner.tabs.borrow_mut().open(id),
         }
         self.render();
+        crate::flow::opened(self);
     }
 
     // MARK: Drawing
@@ -560,6 +565,7 @@ impl Window {
                 }
             }
             this.update();
+            crate::flow::edited(&this);
         });
         let focus = gtk::EventControllerFocus::new();
         let this = self.clone();
@@ -1017,6 +1023,7 @@ impl Window {
             if let Some(sidebar) = this.inner.sidebar.take() {
                 sidebar.close();
             }
+            this.inner.flows.close(&this.engine());
             if let Some(view) = this.inner.git_view.take() {
                 view.destroy();
             }
@@ -1057,6 +1064,92 @@ impl Window {
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
+    }
+
+    // MARK: What Flow asks of a window
+
+    /// The window's flows.
+    pub(crate) fn flows(&self) -> Rc<crate::flow::Flows> {
+        Rc::clone(&self.inner.flows)
+    }
+
+    /// The folder the window is on or has opened already, without opening
+    /// one: what a check made by itself looks through.
+    pub(crate) fn workspace_opened(&self) -> Option<(u64, PathBuf)> {
+        self.inner.folder.borrow().clone()
+    }
+
+    /// Puts flow's `panel` down the side as its own page, and shows it; or,
+    /// given none, the folder's tree again (or nothing, on a window with no
+    /// folder).
+    pub(crate) fn set_side(&self, panel: Option<&gtk::Widget>) {
+        let split = &self.inner.split;
+        match panel {
+            Some(panel) => {
+                if !self.inner.side.has(Page::Flows) {
+                    self.inner.side.set(Page::Flows, panel);
+                }
+                self.inner.side.show(Page::Flows);
+                split.set_show_sidebar(true);
+                self.inner.sidebar_button.set_visible(true);
+            }
+            None if self.inner.sidebar.borrow().is_some() => self.inner.side.show(Page::Files),
+            None => {
+                split.set_show_sidebar(false);
+                self.inner.sidebar_button.set_visible(false);
+            }
+        }
+    }
+
+    /// Whether flow's list is what is down the side now, and showing.
+    pub(crate) fn side_is_flows(&self) -> bool {
+        self.inner.split.shows_sidebar() && self.inner.side.shown() == Some(Page::Flows)
+    }
+
+    /// Calls `changed` when the side shows another page, or is shown or
+    /// put away.
+    pub(crate) fn connect_side_changed(&self, changed: impl Fn() + Clone + 'static) {
+        let again = changed.clone();
+        self.inner.side.connect_changed(changed);
+        self.inner
+            .split
+            .connect_show_sidebar_notify(move |_| again());
+    }
+
+    /// The window's documents, each with its file if it has one.
+    pub(crate) fn documents(&self) -> Vec<(Doc, Option<PathBuf>)> {
+        let order: Vec<Doc> = self.inner.tabs.borrow().order().to_vec();
+        order
+            .into_iter()
+            .map(|doc| (doc, self.path_of(doc)))
+            .collect()
+    }
+
+    /// Draws every editor of the window again.
+    pub(crate) fn redraw(&self) {
+        for shown in self.inner.shown.borrow().values() {
+            shown.editor.queue_draw();
+        }
+    }
+
+    /// Shows the file at `path` with the caret at `line` and `column`, its
+    /// line in sight; and gives the editor the keyboard if `focus`.
+    pub(crate) fn go_to(&self, path: &Path, line: u64, column: u64, focus: bool) {
+        self.open_file(path);
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        if self.path_of(editor.doc()).as_deref() != Some(path) {
+            return;
+        }
+        let _ = editor.command("cursor.set", json!({ "line": line, "column": column }));
+        editor.scroll_to_caret();
+        // A tab just made has no size yet: scroll again once it has one.
+        let later = editor.clone();
+        glib::idle_add_local_once(move || later.place_caret_line());
+        if focus {
+            editor.grab_focus();
+        }
     }
 
     /// The text field that has the keyboard, if one has it: the find
@@ -1640,6 +1733,7 @@ impl Window {
         match self.engine().run("doc.save", args) {
             Ok(_) => {
                 self.update();
+                crate::flow::saved(self);
                 true
             }
             Err(failure) => {
@@ -1758,6 +1852,7 @@ fn main_menu() -> gio::Menu {
     panes.append(Some("Show Next Tab"), Some("win.tab.next"));
     panes.append(Some("Show Previous Tab"), Some("win.tab.previous"));
     menu.append_section(None, &panes);
+    menu.append_submenu(Some("Flow"), &crate::flow::menu());
     let app_section = gio::Menu::new();
     app_section.append(Some("Settings..."), Some("app.app.settings"));
     app_section.append(Some("About drift"), Some("app.app.about"));

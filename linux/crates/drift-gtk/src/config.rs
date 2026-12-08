@@ -301,8 +301,10 @@ fn css(theme: &ThemeColors) -> String {
          @define-color accent_bg_color {focus};
          @define-color accent_color {focus};
          {sidebar}
-         {git}",
+         {git}
+         {flow}",
         sidebar = crate::sidebar::style(theme),
         git = crate::gitview::style(theme),
+        flow = crate::flow::style(theme),
     )
 }
