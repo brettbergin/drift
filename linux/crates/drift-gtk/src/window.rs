@@ -257,9 +257,12 @@ impl Window {
         header.pack_start(&sidebar_button);
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
-        menu_button.set_menu_model(Some(&main_menu()));
         menu_button.set_tooltip_text(Some("Main Menu"));
         header.pack_end(&menu_button);
+        // A menu per area, made once the window has its actions.
+        let menu_bar = gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>);
+        menu_bar.add_css_class("drift-menubar");
+        header.pack_start(&menu_bar);
 
         let grid = gtk::Box::new(gtk::Orientation::Vertical, 0);
         grid.set_hexpand(true);
@@ -338,6 +341,9 @@ impl Window {
         };
         this.add_actions();
         crate::flow::install(&this);
+        let (areas, app_menu) = crate::menus::main_menus(&this.window);
+        menu_bar.set_menu_model(Some(&areas));
+        menu_button.set_menu_model(Some(&app_menu));
         WINDOWS.with(|windows| {
             let mut windows = windows.borrow_mut();
             windows.retain(|(_, inner, _)| inner.strong_count() > 0);
@@ -553,6 +559,7 @@ impl Window {
             editor.set_scope(self.inner.scope);
             editor.set_wrap(self.inner.wrap.get());
             crate::lsp::attach(&editor);
+            crate::menus::attach(self, &editor);
             let scroller = gtk::ScrolledWindow::new();
             scroller.set_hexpand(true);
             scroller.set_vexpand(true);
@@ -919,6 +926,7 @@ impl Window {
             return;
         };
         self.inner.current.replace(Some(editor.clone()));
+        self.inner.find.follow_document();
         let Some(info) = self.info(editor.doc()) else {
             return;
         };
@@ -971,6 +979,19 @@ impl Window {
         }
         self.enable_folder_actions();
         let on_folder = self.inner.search.borrow().is_some();
+        let undoable = self
+            .inner
+            .search
+            .borrow()
+            .as_ref()
+            .is_some_and(SearchPanel::can_undo);
+        if let Some(action) = self
+            .window
+            .lookup_action(&commands::action_name("find.undo_replace_in_files"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(undoable);
+        }
         for name in ["find.in-files", "view.files"] {
             if let Some(action) = self
                 .window
@@ -1182,6 +1203,8 @@ impl Window {
             ("view.unfold", "fold.open"),
             ("view.fold_all", "fold.all"),
             ("view.unfold_all", "fold.none"),
+            ("selection.expand", "selection.expand"),
+            ("selection.shrink", "selection.shrink"),
         ] {
             add(
                 command,
@@ -1242,6 +1265,16 @@ impl Window {
         add("file.remove_folder", Box::new(Self::remove_folder_chosen));
         add("file.close_folder", Box::new(Self::close_folder));
         self.add_tree_actions();
+        add(
+            "find.undo_replace_in_files",
+            Box::new(|this| {
+                let search = this.inner.search.borrow().clone();
+                if let Some(search) = search {
+                    search.undo();
+                }
+            }),
+        );
+        add("view.language", Box::new(palette::set_language));
         add("view.files", Box::new(Self::show_files));
         let this = self.clone();
         self.window.connect_destroy(move |_| {
@@ -1268,6 +1301,8 @@ impl Window {
             ("find.replace", |bar| bar.show(true)),
             ("find.next", |bar| bar.look(false, false)),
             ("find.previous", |bar| bar.look(true, false)),
+            ("find.use_selection", FindBar::use_selection),
+            ("find.in_selection", FindBar::in_selection),
         ] {
             let action = gio::SimpleAction::new(&commands::action_name(command), None);
             let this = self.clone();
@@ -2843,62 +2878,6 @@ impl Window {
         let this = self.clone();
         self.save_then(doc, move || this.save_all_then_close(docs.clone()));
     }
-}
-
-/// The main menu of the header bar.
-fn main_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    let file = gio::Menu::new();
-    file.append(Some("New Window"), Some("app.file.new"));
-    file.append(Some("New Tab"), Some("win.file.new-tab"));
-    file.append(Some("Open..."), Some("app.file.open"));
-    file.append(Some("Open Folder..."), Some("app.file.open-folder"));
-    file.append(Some("Open Recent..."), Some("win.file.open-recent"));
-    file.append(Some("Save"), Some("win.file.save"));
-    file.append(Some("Save As..."), Some("win.file.save-as"));
-    file.append(Some("Revert to Saved"), Some("win.file.revert"));
-    file.append(Some("Close"), Some("win.file.close"));
-    file.append(Some("Close Tab"), Some("win.file.close-tab"));
-    menu.append_section(None, &file);
-    let folders = gio::Menu::new();
-    folders.append(Some("Add Folder to Window..."), Some("win.file.add-folder"));
-    folders.append(
-        Some("Remove Folder from Window"),
-        Some("win.file.remove-folder"),
-    );
-    folders.append(Some("Close Folder"), Some("win.file.close-folder"));
-    folders.append(Some("New File in Folder"), Some("win.tree.new-file"));
-    folders.append(Some("New Folder"), Some("win.tree.new-folder"));
-    menu.append_section(None, &folders);
-    let go = gio::Menu::new();
-    go.append(Some("Command Palette..."), Some("win.go.command-palette"));
-    go.append(Some("Go to File..."), Some("win.go.file"));
-    menu.append_section(None, &go);
-    let view_section = gio::Menu::new();
-    view_section.append(Some("Find..."), Some("win.find.show"));
-    view_section.append(Some("Find and Replace..."), Some("win.find.replace"));
-    view_section.append(Some("Soft Wrap"), Some("win.view.soft-wrap"));
-    view_section.append(
-        Some("Toggle Markdown Preview"),
-        Some("win.view.markdown-preview"),
-    );
-    menu.append_section(None, &view_section);
-    let panes = gio::Menu::new();
-    panes.append(Some("Split Right"), Some("win.pane.split-right"));
-    panes.append(Some("Split Down"), Some("win.pane.split-down"));
-    panes.append(Some("Zoom Pane"), Some("win.pane.zoom"));
-    panes.append(Some("Equalize Panes"), Some("win.pane.equalize"));
-    panes.append(Some("Show Next Tab"), Some("win.tab.next"));
-    panes.append(Some("Show Previous Tab"), Some("win.tab.previous"));
-    menu.append_section(None, &panes);
-    menu.append_submenu(Some("Flow"), &crate::flow::menu());
-    let app_section = gio::Menu::new();
-    app_section.append(Some("Settings..."), Some("app.app.settings"));
-    app_section.append(Some("About drift"), Some("app.app.about"));
-    app_section.append(Some("Third-Party Notices"), Some("app.app.notices"));
-    app_section.append(Some("Quit"), Some("app.app.quit"));
-    menu.append_section(None, &app_section);
-    menu
 }
 
 fn save_alert(heading: &str, body: &str) -> adw::AlertDialog {

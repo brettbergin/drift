@@ -12,6 +12,7 @@ use crate::picker::{self, Found, Item, Source};
 use crate::window::Window;
 use drift_shell::commands::{self, Command};
 use drift_shell::fuzzy;
+use drift_shell::languages;
 
 /// The most files the finder lists.
 const FILES_SHOWN: usize = 60;
@@ -203,6 +204,78 @@ pub fn file_finder(window: &Window) {
         &window.window,
         Source {
             placeholder: "Go to a file",
+            search: Box::new(search),
+            choose: Box::new(choose),
+        },
+    );
+}
+
+/// Set Language (`view.language`): a list of the languages there are
+/// packs for, Automatic first, to put the document in front in one.
+pub fn set_language(window: &Window) {
+    let Some(editor) = window.editor() else {
+        return;
+    };
+    let engine = window.engine();
+    let current = engine
+        .run("doc.info", json!({ "view": editor.view() }))
+        .ok()
+        .and_then(|info| {
+            info.get("language")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    let answer = engine
+        .run("syntax.languages", json!({}))
+        .unwrap_or(Value::Null);
+    let all = Rc::new(languages::choices(&answer, current.as_deref()));
+    let shown = Rc::new(std::cell::RefCell::new(Vec::<usize>::new()));
+    let rows = Rc::clone(&all);
+    let listed = Rc::clone(&shown);
+    let search = move |query: &str| {
+        let mut ranked: Vec<(i64, usize, Item)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, choice)| {
+                let found = fuzzy::matches(query, &choice.title)?;
+                let item = Item {
+                    title: choice.title.clone(),
+                    title_marks: found.positions,
+                    detail: choice.detail.clone(),
+                    ..Item::default()
+                };
+                Some((found.score, index, item))
+            })
+            .collect();
+        if !query.is_empty() {
+            ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
+        listed.replace(ranked.iter().map(|(_, index, _)| *index).collect());
+        Found {
+            items: ranked.into_iter().map(|(_, _, item)| item).collect(),
+            pending: false,
+        }
+    };
+    let this = window.clone();
+    let choose = move |row: usize| {
+        let Some(choice) = shown.borrow().get(row).and_then(|index| all.get(*index)) else {
+            return;
+        };
+        let args = match &choice.language {
+            Some(name) => json!({ "language": name }),
+            None => json!({}),
+        };
+        if editor.command("doc.set_language", args).is_ok() {
+            // Every pane of the document draws it in its new colors.
+            this.redraw();
+        } else {
+            this.say_briefly("The language could not be changed.");
+        }
+    };
+    picker::present(
+        &window.window,
+        Source {
+            placeholder: "Set the language",
             search: Box::new(search),
             choose: Box::new(choose),
         },
