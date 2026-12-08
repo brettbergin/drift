@@ -228,3 +228,27 @@ Each is usable on its own; screenshots go in the PR that lands it.
   through what was looked for. The logic is `drift_shell::search`.
   Still owed: a window of several folders (L2 opens one), the
   history kept across sessions, and pinning a search.
+- L8: language servers, mostly done. A document is shown to its
+  language's server as its editor is made (`lsp.open`; the server is
+  the one its pack names, found on `PATH`), and `config.toml`'s
+  `[servers.<name>]` is given to the engine (`lsp.configure`) at the
+  start and whenever the settings folder changes. `drift-gtk/src/lsp.rs`
+  polls `lsp.poll` while a server lives and hands each answer to whoever
+  asked; what servers answer is read in `drift-shell::lsp` (tested
+  there): the completion list narrowed as you type, a signature with
+  its parameter picked out, Markdown put in Pango markup, problems in
+  order. Over the editor, in popovers of its own: a hover when the
+  pointer rests on a name or on Show Hover (Ctrl+Shift+I), with what is
+  wrong there; the completion list as a name is typed, after a key the
+  server names (`.`), or on Ctrl+Space (arrows move, Return or Tab
+  takes, Escape puts away; an import that comes with one is made too);
+  signature help after `(` and `,`. Go to Definition (F12),
+  Implementation, Type Definition, Find References (Shift+F12, a list),
+  Rename Symbol (F2; asks first when it writes files that are not
+  open), Quick Fix (Ctrl+.), Format Document, Next and Previous Problem
+  (F8, Shift+F8), Show Problems (Ctrl+Shift+M), Show Language Servers
+  and Restart Language Servers are commands; the status line counts the
+  file's errors and warnings. Still owed: Peek Definition, Show Callers
+  (call hierarchy), the fallback to the folder's index of names when no
+  server answers, Ctrl+click to a definition, the jump list (Back), and
+  references in a search panel (L5) in place of a list.

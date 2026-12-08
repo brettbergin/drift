@@ -1,0 +1,772 @@
+//! What language servers answer, as the Linux shell reads and shows it:
+//! the engine's answers to `lsp.*` (docs/commands.md) in types, the
+//! completion list narrowed as more is typed, a signature with the
+//! parameter being typed picked out, what a server said put in Pango's
+//! markup, and the problems in the order they are gone through.
+//!
+//! Columns are UTF-16 units from 0, as everywhere in the engine.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::fuzzy;
+
+/// A stretch of text: from a line and column up to another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Span {
+    /// The line it starts on, from 0.
+    pub line: u64,
+    /// Where on that line, in UTF-16 units.
+    pub column: u64,
+    /// The line it ends on.
+    pub end_line: u64,
+    /// Where on that line it ends: the column after its last unit.
+    pub end_column: u64,
+}
+
+/// What a server says of the name at a place (`lsp.hover`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Hover {
+    /// What it says.
+    pub text: String,
+    /// Whether that is Markdown, and not text to show as it is.
+    #[serde(default)]
+    pub markdown: bool,
+    /// The stretch of text it is about.
+    #[serde(default)]
+    pub span: Option<Span>,
+}
+
+/// A place in a file, with its line as it reads now
+/// (`lsp.definition`, `lsp.references`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Location {
+    /// The file, by its whole path.
+    pub path: String,
+    /// The stretch of text it is about.
+    #[serde(flatten)]
+    pub span: Span,
+    /// The line the place is on, trimmed, if it could be read.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// One thing a completion offers.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct CompletionItem {
+    /// What is shown.
+    pub label: String,
+    /// What kind of thing it is.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// A line more about it: a type, a module.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// What it is for.
+    #[serde(default)]
+    pub documentation: Option<String>,
+    /// Whether that is Markdown, and not text to show as it is.
+    #[serde(default)]
+    pub markdown: bool,
+    /// What choosing it inserts.
+    pub insert: String,
+    /// The stretch that what is inserted replaces; where none is given, the name being typed.
+    #[serde(default)]
+    pub replace: Option<Span>,
+    /// What the list is ordered by.
+    #[serde(default)]
+    pub sort: String,
+    /// What typing is matched against.
+    #[serde(default)]
+    pub filter: String,
+    /// Changes elsewhere that come with it (an import), as `TextEdit`s.
+    #[serde(default)]
+    pub extra: Vec<Value>,
+    /// Whether the server would pick this one.
+    #[serde(default)]
+    pub preselect: bool,
+}
+
+/// What a completion offers (`lsp.completion`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Completions {
+    /// The offers, in the order the server gave them.
+    pub items: Vec<CompletionItem>,
+    /// Whether typing more should ask again.
+    #[serde(default)]
+    pub incomplete: bool,
+}
+
+/// One way a function can be called.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Signature {
+    /// What is shown.
+    pub label: String,
+    /// What it is for.
+    #[serde(default)]
+    pub documentation: Option<String>,
+    /// Where each parameter is in the label, in UTF-16 units.
+    #[serde(default)]
+    pub parameters: Vec<(u64, u64)>,
+}
+
+/// The ways the function being called can be called
+/// (`lsp.signature_help`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct SignatureHelp {
+    /// Every way.
+    pub signatures: Vec<Signature>,
+    /// Which of them fits what has been typed.
+    #[serde(default)]
+    pub active: u64,
+    /// Which of its parameters is being typed, if that is known.
+    #[serde(default)]
+    pub active_parameter: Option<u64>,
+}
+
+/// Something a server offers to do (`lsp.code_actions`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct CodeAction {
+    /// What it is called.
+    pub title: String,
+    /// What kind of thing it is.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Whether the server would pick this one.
+    #[serde(default)]
+    pub preferred: bool,
+    /// The edit, for `lsp.apply`, if it is one.
+    #[serde(default)]
+    pub edit: Option<Value>,
+    /// `command` and `arguments`, for `lsp.execute`, if it is that.
+    #[serde(default)]
+    pub command: Option<Value>,
+    /// Why it cannot be done now, if it cannot.
+    #[serde(default)]
+    pub disabled: Option<String>,
+    /// The server that offered it.
+    #[serde(default)]
+    pub server: u64,
+}
+
+/// Something wrong with a stretch of text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Diagnostic {
+    /// The stretch of text it is about.
+    #[serde(flatten)]
+    pub span: Span,
+    /// `error`, `warning`, `info` or `hint`.
+    pub severity: String,
+    /// What, in the server's words.
+    pub message: String,
+    /// Who says: the tool's name.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// The tool's name or number for this kind of thing.
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+impl Diagnostic {
+    /// How bad, worst first: 0 for an error.
+    #[must_use]
+    pub fn rank(&self) -> u8 {
+        match self.severity.as_str() {
+            "error" => 0,
+            "warning" => 1,
+            "info" => 2,
+            _ => 3,
+        }
+    }
+
+    /// What is wrong, with who says so: `pyright: "x" is not defined`.
+    #[must_use]
+    pub fn said(&self) -> String {
+        match &self.source {
+            Some(source) if !source.is_empty() => format!("{source}: {}", self.message),
+            _ => self.message.clone(),
+        }
+    }
+}
+
+/// What is wrong in one file (`lsp.problems`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct ProblemFile {
+    /// The file, by its whole path.
+    pub path: String,
+    /// How many errors.
+    #[serde(default)]
+    pub errors: u64,
+    /// How many warnings.
+    #[serde(default)]
+    pub warnings: u64,
+    /// What is wrong, each where it is.
+    #[serde(default)]
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Reads an answer's `result` as `T`, if it is one.
+#[must_use]
+pub fn read<T: for<'de> Deserialize<'de>>(result: &Value) -> Option<T> {
+    if result.is_null() {
+        return None;
+    }
+    T::deserialize(result).ok()
+}
+
+/// The places an answer holds (`{locations}`).
+#[must_use]
+pub fn locations(result: &Value) -> Vec<Location> {
+    read::<Vec<Location>>(&result["locations"]).unwrap_or_default()
+}
+
+/// The code actions an answer holds (`{actions}`), the ones that can be
+/// done, the server's pick first.
+#[must_use]
+pub fn code_actions(result: &Value) -> Vec<CodeAction> {
+    let mut actions: Vec<CodeAction> = read::<Vec<CodeAction>>(&result["actions"])
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|action| action.disabled.is_none())
+        .collect();
+    actions.sort_by_key(|action| !action.preferred);
+    actions
+}
+
+/// The files with problems an answer holds (`{files}`), each with its
+/// problems worst first, then in the order they come in the file; the
+/// files with errors first, then by path.
+#[must_use]
+pub fn problems(result: &Value) -> Vec<ProblemFile> {
+    let mut files = read::<Vec<ProblemFile>>(&result["files"]).unwrap_or_default();
+    for file in &mut files {
+        file.diagnostics.sort_by_key(|diagnostic| {
+            (
+                diagnostic.rank(),
+                diagnostic.span.line,
+                diagnostic.span.column,
+            )
+        });
+    }
+    files.sort_by(|a, b| (a.errors == 0, &a.path).cmp(&(b.errors == 0, &b.path)));
+    files
+}
+
+/// A document's problems (`lsp.diagnostics`' `{diagnostics}`).
+#[must_use]
+pub fn diagnostics(result: &Value) -> Vec<Diagnostic> {
+    read::<Vec<Diagnostic>>(&result["diagnostics"]).unwrap_or_default()
+}
+
+/// The problem after the caret at `line` and `column`, or before it
+/// going back, round to the other end of the file when there is none
+/// that way. Problems at the caret are passed over.
+#[must_use]
+pub fn next_problem(
+    diagnostics: &[Diagnostic],
+    caret: (u64, u64),
+    forward: bool,
+) -> Option<&Diagnostic> {
+    let mut sorted: Vec<&Diagnostic> = diagnostics.iter().collect();
+    sorted.sort_by_key(|diagnostic| (diagnostic.span.line, diagnostic.span.column));
+    let at = |diagnostic: &&Diagnostic| (diagnostic.span.line, diagnostic.span.column);
+    if forward {
+        sorted
+            .iter()
+            .find(|diagnostic| at(diagnostic) > caret)
+            .or_else(|| sorted.first())
+            .copied()
+    } else {
+        sorted
+            .iter()
+            .rev()
+            .find(|diagnostic| at(diagnostic) < caret)
+            .or_else(|| sorted.last())
+            .copied()
+    }
+}
+
+/// Whether `c` can be part of a name being typed.
+#[must_use]
+pub fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Where the name being typed at `column` of `line` starts: a UTF-16
+/// column, `column` itself if no name is being typed.
+#[must_use]
+pub fn word_start(line: &str, column: u64) -> u64 {
+    let mut units = 0u64;
+    let mut start = 0u64;
+    for c in line.chars() {
+        if units >= column {
+            break;
+        }
+        units += c.len_utf16() as u64;
+        if !is_word(c) {
+            start = units;
+        }
+    }
+    start.min(column)
+}
+
+/// The text of `line` from UTF-16 column `from` up to `to`.
+#[must_use]
+pub fn slice_units(line: &str, from: u64, to: u64) -> String {
+    let mut units = 0u64;
+    let mut out = String::new();
+    for c in line.chars() {
+        if units >= to {
+            break;
+        }
+        if units >= from {
+            out.push(c);
+        }
+        units += c.len_utf16() as u64;
+    }
+    out
+}
+
+/// What a typed character asks a server for, if anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Typed {
+    /// A list of completions; `true` when the character itself asked (a
+    /// `.`), and not a name being typed.
+    Complete(bool),
+    /// What the call being typed takes: `(` or `,`.
+    Signature,
+    /// The call is closed: `)`.
+    CloseSignature,
+}
+
+/// The characters a server says ask for something
+/// (`lsp.status`' `triggers`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Triggers {
+    /// What asks for completions.
+    #[serde(default)]
+    pub completion: Vec<String>,
+    /// What asks for a signature.
+    #[serde(default)]
+    pub signature: Vec<String>,
+    /// What asks for a signature again, once one is up.
+    #[serde(default)]
+    pub signature_again: Vec<String>,
+}
+
+impl Default for Triggers {
+    /// What most servers say, for one that has not said yet.
+    fn default() -> Self {
+        Self {
+            completion: vec![".".to_owned()],
+            signature: vec!["(".to_owned()],
+            signature_again: vec![",".to_owned()],
+        }
+    }
+}
+
+/// What typing `text` asks for, by the server's `triggers`. A name being
+/// typed asks for completions once it is `min_word` characters long
+/// (`word_len` counts the name up to the caret).
+#[must_use]
+pub fn typed(text: &str, word_len: usize, min_word: usize, triggers: &Triggers) -> Option<Typed> {
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    if chars.next().is_some() {
+        // A paste, or an input method's word: nothing asked.
+        return None;
+    }
+    let listed = |keys: &[String]| keys.iter().any(|key| key == text);
+    if listed(&triggers.signature) || listed(&triggers.signature_again) {
+        Some(Typed::Signature)
+    } else if listed(&triggers.completion) {
+        Some(Typed::Complete(true))
+    } else if c == ')' {
+        Some(Typed::CloseSignature)
+    } else if is_word(c) && word_len >= min_word {
+        Some(Typed::Complete(false))
+    } else {
+        None
+    }
+}
+
+/// The items to list for what has been typed of the name (`typed`), as
+/// indices into `items`: best first. With nothing typed, the server's
+/// order (its sort keys), its pick first.
+#[must_use]
+pub fn rank(items: &[CompletionItem], typed: &str) -> Vec<usize> {
+    let mut ranked: Vec<(i64, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let against = if item.filter.is_empty() {
+                &item.label
+            } else {
+                &item.filter
+            };
+            if typed.is_empty() {
+                return Some((0, index));
+            }
+            let found = fuzzy::matches(typed, against)?;
+            // What starts with what was typed, as written, comes first.
+            let lead = if against.starts_with(typed) {
+                1000
+            } else if against.to_lowercase().starts_with(&typed.to_lowercase()) {
+                500
+            } else {
+                0
+            };
+            Some((found.score + lead, index))
+        })
+        .collect();
+    ranked.sort_by(|(a_score, a), (b_score, b)| {
+        let (a_item, b_item) = (&items[*a], &items[*b]);
+        b_score
+            .cmp(a_score)
+            .then(b_item.preselect.cmp(&a_item.preselect))
+            .then(a_item.sort.cmp(&b_item.sort))
+            .then(a.cmp(b))
+    });
+    ranked.into_iter().map(|(_, index)| index).collect()
+}
+
+/// A signature's label in three: before the parameter being typed, the
+/// parameter, and after it. The parameter is empty when none is known.
+#[must_use]
+pub fn signature_parts(signature: &Signature, parameter: Option<u64>) -> (String, String, String) {
+    let label = &signature.label;
+    let Some((from, to)) = parameter
+        .and_then(|index| signature.parameters.get(usize::try_from(index).ok()?))
+        .copied()
+    else {
+        return (label.clone(), String::new(), String::new());
+    };
+    let total = label.encode_utf16().count() as u64;
+    let (from, to) = (from.min(total), to.min(total).max(from.min(total)));
+    (
+        slice_units(label, 0, from),
+        slice_units(label, from, to),
+        slice_units(label, to, total),
+    )
+}
+
+/// `text` with Pango markup's own characters escaped.
+#[must_use]
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\'' => out.push_str("&#39;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What a server said, in Pango markup: Markdown's code blocks and code
+/// in a fixed-width font, its headings and strong text bold, its rules
+/// and the escapes it puts before punctuation gone. Plain text is only
+/// escaped. At most `max_lines` lines are kept.
+#[must_use]
+pub fn markup(text: &str, markdown: bool, max_lines: usize) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if !markdown {
+        lines.extend(text.lines().map(escape));
+    } else {
+        let mut in_code = false;
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("```") {
+                in_code = !in_code;
+                continue;
+            }
+            if in_code {
+                lines.push(format!("<tt>{}</tt>", escape(line)));
+                continue;
+            }
+            if trimmed.chars().all(|c| c == '-' || c == '_' || c == '*') && trimmed.len() >= 3 {
+                // A rule: a blank line in its place.
+                lines.push(String::new());
+                continue;
+            }
+            let heading = trimmed.trim_start_matches('#');
+            if heading.len() < trimmed.len() && heading.starts_with(' ') {
+                lines.push(format!("<b>{}</b>", inline(heading.trim())));
+                continue;
+            }
+            lines.push(inline(line));
+        }
+    }
+    // No run of blank lines, none at the ends.
+    let mut kept: Vec<String> = Vec::new();
+    for line in lines {
+        let blank = line.trim().is_empty();
+        if blank
+            && kept
+                .last()
+                .is_none_or(|last: &String| last.trim().is_empty())
+        {
+            continue;
+        }
+        kept.push(line);
+    }
+    while kept.last().is_some_and(|last| last.trim().is_empty()) {
+        kept.pop();
+    }
+    if kept.len() > max_lines {
+        kept.truncate(max_lines);
+        kept.push("\u{2026}".to_owned());
+    }
+    kept.join("\n")
+}
+
+/// One line of Markdown's text: code spans and strong text marked, the
+/// rest escaped.
+fn inline(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('`')
+            && let Some(end) = after.find('`')
+        {
+            out.push_str(&format!("<tt>{}</tt>", escape(&after[..end])));
+            rest = &after[end + 1..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("**")
+            && let Some(end) = after.find("**")
+            && end > 0
+        {
+            out.push_str(&format!("<b>{}</b>", escape(&unescaped(&after[..end]))));
+            rest = &after[end + 2..];
+            continue;
+        }
+        let next = rest[1..].find(['`', '*']).map_or(rest.len(), |at| at + 1);
+        out.push_str(&escape(&unescaped(&rest[..next])));
+        rest = &rest[next..];
+    }
+    out
+}
+
+/// Markdown's text with the backslashes before punctuation taken out.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(next) = chars.peek()
+            && next.is_ascii_punctuation()
+        {
+            out.push(*next);
+            chars.next();
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A path as a list shows it: inside `folder`, its place there; else
+/// as it is.
+#[must_use]
+pub fn shown_path(path: &str, folder: Option<&std::path::Path>) -> String {
+    let full = std::path::Path::new(path);
+    folder
+        .and_then(|folder| full.strip_prefix(folder).ok())
+        .map_or_else(|| path.to_owned(), |rest| rest.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn item(label: &str, sort: &str) -> CompletionItem {
+        CompletionItem {
+            label: label.to_owned(),
+            insert: label.to_owned(),
+            sort: sort.to_owned(),
+            ..CompletionItem::default()
+        }
+    }
+
+    #[test]
+    fn answers_read_as_the_engine_writes_them() {
+        let hover: Hover =
+            read(&json!({"text": "x: int", "markdown": true, "span": null})).unwrap();
+        assert_eq!(hover.text, "x: int");
+        assert!(read::<Hover>(&Value::Null).is_none());
+        let places = locations(&json!({"locations": [
+            {"path": "/a.py", "line": 3, "column": 4, "end_line": 3, "end_column": 7,
+             "text": "def run():", "text_column": 4}
+        ]}));
+        assert_eq!(places[0].span.line, 3);
+        assert_eq!(places[0].text.as_deref(), Some("def run():"));
+        let list: Completions = read(&json!({"items": [
+            {"label": "print", "kind": "function", "detail": null, "documentation": null,
+             "markdown": false, "insert": "print", "replace": null, "sort": "a",
+             "filter": "print", "extra": [], "preselect": false}
+        ], "incomplete": false}))
+        .unwrap();
+        assert_eq!(list.items[0].insert, "print");
+        let help: SignatureHelp = read(&json!({"signatures": [
+            {"label": "f(a, b)", "documentation": null, "parameters": [[2, 3], [5, 6]]}
+        ], "active": 0, "active_parameter": 1}))
+        .unwrap();
+        assert_eq!(help.signatures[0].parameters[1], (5, 6));
+    }
+
+    #[test]
+    fn actions_that_can_be_done_come_with_the_preferred_first() {
+        let actions = code_actions(&json!({"actions": [
+            {"title": "a", "preferred": false, "server": 1},
+            {"title": "b", "preferred": false, "disabled": "no", "server": 1},
+            {"title": "c", "preferred": true, "server": 1},
+        ]}));
+        let titles: Vec<&str> = actions.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(titles, ["c", "a"]);
+    }
+
+    #[test]
+    fn problems_go_worst_first_and_files_with_errors_first() {
+        let files = problems(&json!({"files": [
+            {"path": "/b.py", "errors": 0, "warnings": 1, "diagnostics": [
+                {"line": 1, "column": 0, "end_line": 1, "end_column": 1,
+                 "severity": "warning", "message": "w", "source": null, "code": null}]},
+            {"path": "/a.py", "errors": 1, "warnings": 1, "diagnostics": [
+                {"line": 1, "column": 0, "end_line": 1, "end_column": 1,
+                 "severity": "warning", "message": "w", "source": null, "code": null},
+                {"line": 9, "column": 0, "end_line": 9, "end_column": 1,
+                 "severity": "error", "message": "e", "source": "pyright", "code": null}]},
+        ]}));
+        assert_eq!(files[0].path, "/a.py");
+        assert_eq!(files[0].diagnostics[0].message, "e");
+        assert_eq!(files[0].diagnostics[0].said(), "pyright: e");
+        assert_eq!(files[1].path, "/b.py");
+    }
+
+    fn at(line: u64, column: u64) -> Diagnostic {
+        Diagnostic {
+            span: Span {
+                line,
+                column,
+                end_line: line,
+                end_column: column + 1,
+            },
+            severity: "error".to_owned(),
+            message: format!("{line}:{column}"),
+            ..Diagnostic::default()
+        }
+    }
+
+    #[test]
+    fn the_next_problem_goes_round() {
+        let all = [at(5, 0), at(1, 2), at(9, 4)];
+        let next = |caret, forward| next_problem(&all, caret, forward).map(|d| d.span.line);
+        assert_eq!(next((0, 0), true), Some(1));
+        assert_eq!(next((1, 2), true), Some(5));
+        assert_eq!(next((9, 4), true), Some(1));
+        assert_eq!(next((5, 0), false), Some(1));
+        assert_eq!(next((0, 0), false), Some(9));
+        assert_eq!(next_problem(&[], (0, 0), true), None);
+    }
+
+    #[test]
+    fn a_name_starts_after_what_is_not_one() {
+        assert_eq!(word_start("    foo.bar", 11), 8);
+        assert_eq!(word_start("    foo.bar", 7), 4);
+        assert_eq!(word_start("x = ", 4), 4);
+        assert_eq!(word_start("snake_case", 5), 0);
+        // UTF-16: the emoji is two units.
+        assert_eq!(word_start("\u{1F600}.ab", 5), 3);
+        assert_eq!(slice_units("\u{1F600}.ab", 3, 5), "ab");
+    }
+
+    #[test]
+    fn typing_asks_for_what_fits() {
+        let t = Triggers::default();
+        assert_eq!(typed(".", 0, 2, &t), Some(Typed::Complete(true)));
+        assert_eq!(typed("a", 1, 2, &t), None);
+        assert_eq!(typed("b", 2, 2, &t), Some(Typed::Complete(false)));
+        assert_eq!(typed("(", 0, 2, &t), Some(Typed::Signature));
+        assert_eq!(typed(",", 0, 2, &t), Some(Typed::Signature));
+        assert_eq!(typed(")", 0, 2, &t), Some(Typed::CloseSignature));
+        assert_eq!(typed(" ", 0, 2, &t), None);
+        assert_eq!(typed("ab", 2, 2, &t), None);
+        let said: Triggers =
+            read(&json!({"completion": [".", ":"], "signature": ["("], "signature_again": []}))
+                .unwrap();
+        assert_eq!(typed(":", 0, 2, &said), Some(Typed::Complete(true)));
+        assert_eq!(typed(",", 0, 2, &said), None);
+    }
+
+    #[test]
+    fn completions_narrow_with_what_was_typed() {
+        let items = [
+            item("print", "b"),
+            item("property", "a"),
+            item("sprint", "c"),
+            item("len", "d"),
+        ];
+        let labels = |typed: &str| -> Vec<&str> {
+            rank(&items, typed)
+                .into_iter()
+                .map(|i| items[i].label.as_str())
+                .collect()
+        };
+        assert_eq!(labels(""), ["property", "print", "sprint", "len"]);
+        assert_eq!(labels("pri")[0], "print");
+        assert!(!labels("pri").contains(&"len"));
+        assert_eq!(labels("le"), ["len"]);
+    }
+
+    #[test]
+    fn the_server_s_pick_comes_first_among_equals() {
+        let mut picked = item("b", "z");
+        picked.preselect = true;
+        let items = [item("a", "a"), picked];
+        assert_eq!(rank(&items, ""), [1, 0]);
+    }
+
+    #[test]
+    fn a_signature_picks_out_its_parameter() {
+        let signature = Signature {
+            label: "f(a: int, b: str)".to_owned(),
+            documentation: None,
+            parameters: vec![(2, 8), (10, 16)],
+        };
+        assert_eq!(
+            signature_parts(&signature, Some(1)),
+            ("f(a: int, ".to_owned(), "b: str".to_owned(), ")".to_owned())
+        );
+        assert_eq!(signature_parts(&signature, None).0, signature.label);
+        assert_eq!(signature_parts(&signature, Some(7)).1, "");
+    }
+
+    #[test]
+    fn markdown_becomes_markup() {
+        let text =
+            "```python\ndef f(x: int) -> str\n```\n---\n# Head\nUse `x` **now** \\_ok\\_ & <go>";
+        assert_eq!(
+            markup(text, true, 20),
+            "<tt>def f(x: int) -&gt; str</tt>\n\n<b>Head</b>\nUse <tt>x</tt> <b>now</b> _ok_ &amp; &lt;go&gt;"
+        );
+        assert_eq!(markup("a < b", false, 20), "a &lt; b");
+        assert_eq!(markup("1\n2\n3", false, 2), "1\n2\n\u{2026}");
+        assert_eq!(markup("a\n\n\n\nb\n\n", false, 20), "a\n\nb");
+    }
+
+    #[test]
+    fn paths_show_inside_the_folder() {
+        let folder = std::path::Path::new("/home/me/proj");
+        assert_eq!(
+            shown_path("/home/me/proj/src/a.py", Some(folder)),
+            "src/a.py"
+        );
+        assert_eq!(shown_path("/usr/lib/x.py", Some(folder)), "/usr/lib/x.py");
+    }
+}
