@@ -509,3 +509,41 @@ Each is usable on its own; screenshots go in the PR that lands it.
   - **Settings > Architecture Rules** shows the window's folder's marks
     and requirements, with how each stands, and writes them on Apply
     (`drift_shell::arch_edit`, a port of `ArchRuleEdit`).
+
+## Parity gaps (audit of 2026-12-08)
+
+What the Mac app does that drift for Linux does not yet, from
+`Sources/`, docs/keys.md, docs/PLAN.md and the README, against `linux/`
+as of main at 598abe3 with the several-folder windows. Each line names
+the thread that owns it; a line goes when its PR merges. Commands are
+by their name in docs/keys.md: 12 of its 182 have no action on Linux
+yet. Three of those, `app.hide`, `app.hide_others` and
+`file.open_in_full_window` (Quick Edit, from Finder), have no Linux
+meaning and stay without one.
+
+**Language servers** (thread "Finish Linux language server features")
+- Servers fetched on first need as the Mac does (`ServerSupply`); now
+  a server is only found on `PATH`.
+
+**Everything else** (thread "Audit and close Linux parity gaps")
+- Shipping (L10): Linux builds on each GitHub release (x86-64 and
+  arm64 tarball, a .deb), signed; Check for Updates
+  (`app.check_for_updates`), the status line's update notice, the
+  self-update with rollback for a tarball install; `updates.check`.
+  The Flatpak and AppImage need Flathub and linuxdeploy, which the
+  cloud threads cannot reach: later, from a machine that can.
+- Editor: `find.use_selection`, `find.in_selection`,
+  `find.undo_replace_in_files`, `selection.expand`,
+  `selection.shrink`, `view.language` (the document's language
+  picked by hand), the editor's right-click menu.
+- A menu per area in the header bar (File, Edit, Selection, Find,
+  View, Go, Pane, Git, Flow, Window, Help), made from the command
+  table so each command shows once it has an action.
+- Breadcrumbs over the editor and the outline (`symbols`), L4.
+- Tasks: the folder's project profile (`workspace.profile`),
+  `task.run` (Ctrl+Shift+B) and `task.stop`, the task's output panel,
+  across every folder of a window.
+- The command line: `drift ctl <command>` over the control socket,
+  `drift --wait` (git's editor), and features (programs that add
+  commands, panels, status items and margin marks over the socket,
+  docs/extending.md).
