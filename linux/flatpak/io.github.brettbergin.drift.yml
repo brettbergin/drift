@@ -1,0 +1,55 @@
+# drift for Linux as a Flatpak (docs/linux.md, L10).
+#
+#   flatpak-builder --user --install --force-clean --install-deps-from=flathub \
+#       build/flatpak linux/flatpak/io.github.brettbergin.drift.yml
+#
+# Built from this checkout. The build fetches crates and each language pack's
+# grammar from the network (build-args below), so this manifest builds
+# locally and in CI; Flathub needs those vendored first (flatpak-cargo-generator
+# and the grammars as sources), which is still owed.
+#
+# drift drives git, and starts language servers, as programs: inside the
+# sandbox `git` is a wrapper that runs the host's git through flatpak-spawn,
+# so drift uses the git, settings and credentials you already have.
+app-id: io.github.brettbergin.drift
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: drift
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # An editor opens and saves files anywhere you point it.
+  - --filesystem=host
+  # git fetch, pull and push; language servers that download what they need.
+  - --share=network
+  # The host's git (and later its language servers), through flatpak-spawn.
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: drift
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/drift/cargo
+        CARGO_INCREMENTAL: '0'
+    build-commands:
+      - cargo build --release --manifest-path linux/Cargo.toml
+      - cargo run --release --manifest-path engine/Cargo.toml -p drift-syntax --bin drift-grammars -- packs build/grammars
+      - Scripts/linux-install.sh linux/target/release/drift /app
+      - install -Dm755 linux/flatpak/git-host.sh /app/bin/git
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - build
+          - dist
+          - engine/target
+          - linux/target
+          - .build
