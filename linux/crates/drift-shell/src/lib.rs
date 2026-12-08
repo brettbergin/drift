@@ -15,6 +15,7 @@ pub mod git;
 pub mod history;
 pub mod icons;
 pub mod keys;
+pub mod languages;
 pub mod lsp;
 pub mod markdown;
 pub mod navigate;

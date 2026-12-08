@@ -3,7 +3,7 @@
 //! for is marked in the text for this window alone (`highlight.set`, slot 0,
 //! the window's scope).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -22,6 +22,11 @@ pub struct FindBar {
     case: gtk::ToggleButton,
     word: gtk::ToggleButton,
     regex: gtk::ToggleButton,
+    /// Find in Selection's switch.
+    within: gtk::ToggleButton,
+    /// The editor whose selection the finds are kept to, while Find in
+    /// Selection is on: its document is the one kept in.
+    kept: Rc<RefCell<Option<glib::WeakRef<EditorView>>>>,
     count: gtk::Label,
     editor: Rc<dyn Fn() -> EditorView>,
     scope: u64,
@@ -59,6 +64,11 @@ impl FindBar {
         let case = toggle("Aa", "Match Case");
         let word = toggle("W", "Whole Words");
         let regex = toggle(".*", "Regular Expression");
+        let within = gtk::ToggleButton::new();
+        within.set_icon_name("edit-select-all-symbolic");
+        within.set_tooltip_text(Some("Find in Selection"));
+        within.add_css_class("flat");
+        within.set_valign(gtk::Align::Center);
         let count = gtk::Label::new(None);
         count.add_css_class("dim-label");
         count.set_width_chars(10);
@@ -72,6 +82,7 @@ impl FindBar {
             case.upcast_ref(),
             word.upcast_ref(),
             regex.upcast_ref(),
+            within.upcast_ref(),
             count.upcast_ref(),
             previous.upcast_ref(),
             next.upcast_ref(),
@@ -105,6 +116,8 @@ impl FindBar {
             case,
             word,
             regex,
+            within,
+            kept: Rc::new(RefCell::new(None)),
             count,
             editor,
             scope,
@@ -123,6 +136,24 @@ impl FindBar {
             let this = bar.clone();
             button.connect_toggled(move |_| this.look(false, true));
         }
+        let this = bar.clone();
+        bar.within.connect_toggled(move |button| {
+            if this.filling.get() {
+                return;
+            }
+            if button.is_active() {
+                // It keeps to what is selected now, before a match is
+                // selected in its place; with nothing selected there is
+                // nothing to keep to, and it stays off.
+                if !this.keep() {
+                    this.set_within(false);
+                    return;
+                }
+            } else {
+                this.let_go();
+            }
+            this.look(false, true);
+        });
         let this = bar.clone();
         previous.connect_clicked(move |_| this.look(true, false));
         let this = bar.clone();
@@ -166,6 +197,96 @@ impl FindBar {
         })
     }
 
+    /// The editor the finds are kept to the selection of, while Find in
+    /// Selection is on.
+    fn kept_editor(&self) -> Option<EditorView> {
+        self.kept.borrow().as_ref().and_then(glib::WeakRef::upgrade)
+    }
+
+    /// Sets the switch without its handler running.
+    fn set_within(&self, on: bool) {
+        self.filling.set(true);
+        self.within.set_active(on);
+        self.filling.set(false);
+    }
+
+    /// Keeps the finds to what the editor in front has selected. False,
+    /// with nothing kept, when nothing is selected.
+    fn keep(&self) -> bool {
+        self.let_go();
+        let editor = (self.editor)();
+        let kept = editor
+            .command("find.within", json!({ "keep": true }))
+            .ok()
+            .and_then(|answer| answer.get("stretches").and_then(Value::as_u64))
+            .unwrap_or(0);
+        if kept == 0 {
+            return false;
+        }
+        self.kept.replace(Some(editor.downgrade()));
+        editor.queue_draw();
+        true
+    }
+
+    /// Lets go of what the finds were kept to, and turns the switch off:
+    /// they look through all of the document again.
+    fn let_go(&self) {
+        let Some(weak) = self.kept.take() else {
+            return;
+        };
+        if let Some(editor) = weak.upgrade() {
+            let _ = editor.command("find.within", json!({ "keep": false }));
+            editor.queue_draw();
+        }
+        self.set_within(false);
+    }
+
+    /// Find in Selection is about one document: when another is what
+    /// the window shows in front, it is turned off.
+    pub fn follow_document(&self) {
+        let Some(kept) = self.kept_editor() else {
+            if self.kept.borrow().is_some() {
+                self.kept.replace(None);
+                self.set_within(false);
+            }
+            return;
+        };
+        if kept.doc() != (self.editor)().doc() {
+            self.let_go();
+            if self.revealer.reveals_child() {
+                self.mark();
+            }
+        }
+    }
+
+    /// Find in Selection (`find.in_selection`): keeps the bar to what is
+    /// selected, or lets go of that, and shows the bar.
+    pub fn in_selection(&self) {
+        let on = self.kept.borrow().is_none();
+        if !self.revealer.reveals_child() {
+            self.show(false);
+        }
+        // The handler keeps (or lets go) and looks.
+        self.within.set_active(on);
+    }
+
+    /// Use Selection for Find (`find.use_selection`): what is selected
+    /// becomes what Find Next looks for, without showing the bar.
+    pub fn use_selection(&self) {
+        let editor = (self.editor)();
+        let Some(pattern) =
+            drift_shell::search::seed(&editor.selected_parts(), self.regex.is_active())
+        else {
+            return;
+        };
+        self.filling.set(true);
+        self.find.set_text(&pattern);
+        self.filling.set(false);
+        if self.revealer.reveals_child() {
+            self.look(false, true);
+        }
+    }
+
     /// What the bar is looking for, as a pin picks it out: `None` while it
     /// is put away or empty.
     pub fn looking_for(&self) -> Option<drift_shell::pins::Query> {
@@ -184,10 +305,14 @@ impl FindBar {
     /// replace row too. What is selected on one line is what it looks for.
     pub fn show(&self, replacing: bool) {
         let editor = (self.editor)();
-        let selected = editor.selected_text();
-        if !selected.is_empty() && !selected.contains('\n') {
+        // Kept to the selection, the selection is where to look, not
+        // what to look for.
+        if self.kept.borrow().is_none()
+            && let Some(pattern) =
+                drift_shell::search::seed(&editor.selected_parts(), self.regex.is_active())
+        {
             self.filling.set(true);
-            self.find.set_text(&selected);
+            self.find.set_text(&pattern);
             self.filling.set(false);
         }
         self.replace_row.set_visible(replacing);
@@ -201,6 +326,9 @@ impl FindBar {
     /// looked for stays marked until the bar is closed.
     pub fn hide(&self) {
         self.revealer.set_reveal_child(false);
+        // The shade goes with the bar: Find Next, with the bar away,
+        // looks through all of the document.
+        self.let_go();
         let editor = (self.editor)();
         let _ = editor
             .engine()
@@ -219,6 +347,9 @@ impl FindBar {
             let mut args = self.options();
             args["slot"] = json!(0);
             args["scope"] = json!(self.scope);
+            if let Some(kept) = self.kept_editor() {
+                args["within"] = json!(kept.doc());
+            }
             // A pattern that is not a regular expression yet, while it is
             // typed, marks nothing.
             if engine.run("highlight.set", args).is_err() {
@@ -239,6 +370,7 @@ impl FindBar {
         let mut args = self.options();
         args["backward"] = json!(backward);
         args["incremental"] = json!(typing);
+        args["within"] = json!(self.kept.borrow().is_some());
         let answer = (self.editor)().command("find.next", args);
         self.tell(answer.ok().as_ref());
     }
@@ -250,6 +382,7 @@ impl FindBar {
         let mut args = self.options();
         args["replacement"] = json!(self.replace.text().as_str());
         args["all"] = json!(all);
+        args["within"] = json!(self.kept.borrow().is_some());
         let answer = (self.editor)().command("find.replace", args).ok();
         self.tell(answer.as_ref());
         if all

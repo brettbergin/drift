@@ -919,6 +919,7 @@ impl Window {
             return;
         };
         self.inner.current.replace(Some(editor.clone()));
+        self.inner.find.follow_document();
         let Some(info) = self.info(editor.doc()) else {
             return;
         };
@@ -971,6 +972,19 @@ impl Window {
         }
         self.enable_folder_actions();
         let on_folder = self.inner.search.borrow().is_some();
+        let undoable = self
+            .inner
+            .search
+            .borrow()
+            .as_ref()
+            .is_some_and(SearchPanel::can_undo);
+        if let Some(action) = self
+            .window
+            .lookup_action(&commands::action_name("find.undo_replace_in_files"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(undoable);
+        }
         for name in ["find.in-files", "view.files"] {
             if let Some(action) = self
                 .window
@@ -1182,6 +1196,8 @@ impl Window {
             ("view.unfold", "fold.open"),
             ("view.fold_all", "fold.all"),
             ("view.unfold_all", "fold.none"),
+            ("selection.expand", "selection.expand"),
+            ("selection.shrink", "selection.shrink"),
         ] {
             add(
                 command,
@@ -1242,6 +1258,16 @@ impl Window {
         add("file.remove_folder", Box::new(Self::remove_folder_chosen));
         add("file.close_folder", Box::new(Self::close_folder));
         self.add_tree_actions();
+        add(
+            "find.undo_replace_in_files",
+            Box::new(|this| {
+                let search = this.inner.search.borrow().clone();
+                if let Some(search) = search {
+                    search.undo();
+                }
+            }),
+        );
+        add("view.language", Box::new(palette::set_language));
         add("view.files", Box::new(Self::show_files));
         let this = self.clone();
         self.window.connect_destroy(move |_| {
@@ -1268,6 +1294,8 @@ impl Window {
             ("find.replace", |bar| bar.show(true)),
             ("find.next", |bar| bar.look(false, false)),
             ("find.previous", |bar| bar.look(true, false)),
+            ("find.use_selection", FindBar::use_selection),
+            ("find.in_selection", FindBar::in_selection),
         ] {
             let action = gio::SimpleAction::new(&commands::action_name(command), None);
             let this = self.clone();

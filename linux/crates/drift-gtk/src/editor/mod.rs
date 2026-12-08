@@ -268,6 +268,12 @@ impl EditorView {
 
     /// The text each cursor has selected, joined by lines.
     pub fn selected_text(&self) -> String {
+        self.selected_parts().join("\n")
+    }
+
+    /// The text each cursor has selected, a part a cursor, in the order
+    /// of the text.
+    pub fn selected_parts(&self) -> Vec<String> {
         let (engine, view) = self.with_state(|state| (state.engine.clone(), state.view));
         engine
             .run("doc.selected_text", json!({ "view": view }))
@@ -277,8 +283,8 @@ impl EditorView {
                     parts
                         .iter()
                         .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                        .map(str::to_owned)
+                        .collect()
                 })
             })
             .unwrap_or_default()

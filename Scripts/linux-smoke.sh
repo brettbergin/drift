@@ -105,6 +105,20 @@ if [[ "$(head -n 1 "$file")" != "// fn main() {" ]]; then
     exit 1
 fi
 
+# Use Selection for Find takes the first line as what Find Next looks for,
+# with no bar; from the end, Find Next goes round to it, and what is typed
+# takes its place.
+xdotool key --delay 40 ctrl+Home shift+End ctrl+e ctrl+End ctrl+g
+sleep 0.3
+xdotool type --delay 30 'found'
+xdotool key --delay 40 ctrl+s
+sleep 0.5
+if [[ "$(head -n 1 "$file")" != "found" ]]; then
+    echo "linux-smoke: Use Selection for Find and Find Next did not find the first line:" >&2
+    head -n 1 "$file" | cat -A >&2
+    exit 1
+fi
+
 # The file finder opens a file of the folder by some of its name.
 printf 'other\n' >"$work/other.txt"
 xdotool key --delay 40 ctrl+p
@@ -135,7 +149,7 @@ if ! xdotool search --name "^other.txt - drift" >/dev/null || ! xdotool search -
     xdotool search --name " - drift" getwindowname %@ >&2 || true
     exit 1
 fi
-echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette, a file opened from the finder and moved to a window of its own; picture in $out/linux-smoke.png"
+echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette, a find from the selection, a file opened from the finder and moved to a window of its own; picture in $out/linux-smoke.png"
 
 # The folder tree: a folder named on the command line opens with its tree,
 # and a click on a file's row opens the file in the window.

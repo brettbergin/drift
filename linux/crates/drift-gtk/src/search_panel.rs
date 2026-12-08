@@ -810,7 +810,14 @@ impl SearchPanel {
         self.after_writing(&line, more);
     }
 
-    fn undo(&self) {
+    /// Whether the last Replace All can be undone.
+    pub fn can_undo(&self) -> bool {
+        !self.inner.last_replace.borrow().is_empty()
+    }
+
+    /// Undo Replace in Files: puts back the files the last Replace All
+    /// wrote, as they were before it.
+    pub fn undo(&self) {
         let inner = &self.inner;
         let undos = inner.last_replace.take();
         if undos.is_empty() {

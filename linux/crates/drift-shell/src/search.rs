@@ -843,6 +843,31 @@ impl History {
     }
 }
 
+/// What a find looks for, taken from what is selected (`selected`, one
+/// text a cursor): one selection, on one line, with something in it, as
+/// the Mac's `DocumentFind.seed`. As a regular expression it is still
+/// that text and no more. `None` for anything else.
+#[must_use]
+pub fn seed(selected: &[String], regex: bool) -> Option<String> {
+    let [text] = selected else {
+        return None;
+    };
+    if text.is_empty() || text.contains(['\n', '\r']) {
+        return None;
+    }
+    if !regex {
+        return Some(text.clone());
+    }
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if "\\.+*?()|[]{}^$#&-~".contains(character) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    Some(escaped)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1140,5 +1165,16 @@ mod tests {
             history.add(&n.to_string());
         }
         assert_eq!(history.entries().len(), History::MOST);
+    }
+
+    #[test]
+    fn a_find_is_seeded_from_one_selection_on_one_line() {
+        let one = |text: &str| vec![text.to_owned()];
+        assert_eq!(seed(&one("needle"), false).as_deref(), Some("needle"));
+        assert_eq!(seed(&one("a.b(c)"), true).as_deref(), Some(r"a\.b\(c\)"));
+        assert_eq!(seed(&one(""), false), None);
+        assert_eq!(seed(&one("two\nlines"), false), None);
+        assert_eq!(seed(&[], false), None);
+        assert_eq!(seed(&["a".to_owned(), "b".to_owned()], false), None);
     }
 }
