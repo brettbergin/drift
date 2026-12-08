@@ -164,6 +164,18 @@ impl Reviews {
         self.by.len()
     }
 
+    /// How many paths have been said to be fine, and how many to need
+    /// fixing.
+    #[must_use]
+    pub fn counts(&self) -> (usize, usize) {
+        let fine = self
+            .by
+            .values()
+            .filter(|(review, _)| review.verdict == Verdict::Fine)
+            .count();
+        (fine, self.by.len() - fine)
+    }
+
     /// Whether nothing has been said of any.
     #[must_use]
     pub fn is_empty(&self) -> bool {

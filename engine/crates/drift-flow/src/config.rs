@@ -1,0 +1,590 @@
+//! A folder's own rules as a person changes them from a window: the
+//! `.drift/flow.toml` text changed an entry at a time ([`edit`]), and
+//! the `[look]` table that says how far a look goes ([`Look`]).
+//!
+//! The file is a person's as much as drift's. An edit changes the
+//! values it is about and nothing else: comments, order, spacing, and
+//! every other entry stay as they are written. An entry is known by
+//! its name, not by where it is, so one changed or taken out by hand
+//! meanwhile is found as the hand left it. What the edits make is read
+//! again as the engine reads it, and refused whole if the engine would
+//! refuse it, so a file is never written that a look could not read.
+
+use serde::{Deserialize, Serialize};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+
+use crate::catalog::{Defined, Project};
+use crate::graph::Bounds;
+
+/// How far a look goes, as a folder says in `[look]`: each bound left
+/// out is the usual one ([`Bounds::default`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    /// Hops in a path.
+    pub depth: Option<usize>,
+    /// Of those, hops that hand back.
+    pub returns: Option<usize>,
+    /// Paths kept from one source to one sink.
+    pub each: Option<usize>,
+    /// Paths kept in all.
+    pub limit: Option<usize>,
+}
+
+impl Look {
+    /// The most hops a path may be given.
+    pub const MOST_DEPTH: usize = 32;
+    /// The most paths that may be kept from one source to one sink.
+    pub const MOST_EACH: usize = 20;
+    /// The most paths that may be kept in all.
+    pub const MOST_PATHS: usize = 5000;
+
+    /// The bounds' names, as `[look]` writes them.
+    pub const NAMES: [&'static str; 4] = ["depth", "returns", "each", "limit"];
+
+    /// The least and the most each bound may be.
+    #[must_use]
+    pub fn range(bound: &str) -> Option<(usize, usize)> {
+        match bound {
+            "depth" | "returns" => Some((0, Self::MOST_DEPTH)),
+            "each" => Some((1, Self::MOST_EACH)),
+            "limit" => Some((1, Self::MOST_PATHS)),
+            _ => None,
+        }
+    }
+
+    /// The bound called `bound`, where it says.
+    #[must_use]
+    pub fn get(&self, bound: &str) -> Option<usize> {
+        match bound {
+            "depth" => self.depth,
+            "returns" => self.returns,
+            "each" => self.each,
+            "limit" => self.limit,
+            _ => None,
+        }
+    }
+
+    /// `bounds` with what this says put over it.
+    #[must_use]
+    pub fn over(&self, bounds: Bounds) -> Bounds {
+        Bounds {
+            depth: self.depth.unwrap_or(bounds.depth),
+            returns: self.returns.unwrap_or(bounds.returns),
+            each: self.each.unwrap_or(bounds.each),
+            limit: self.limit.unwrap_or(bounds.limit),
+            ..bounds
+        }
+    }
+
+    /// This, if each bound it says is one a look can go by.
+    pub(crate) fn checked(self) -> Result<Self, String> {
+        for bound in Self::NAMES {
+            if let (Some(value), Some((least, most))) = (self.get(bound), Self::range(bound))
+                && !(least..=most).contains(&value)
+            {
+                return Err(format!(
+                    "[look] {bound} is {value}: it is from {least} to {most}"
+                ));
+            }
+        }
+        Ok(self)
+    }
+}
+
+/// A source, a sink, or a mark of a folder's own, as an edit puts it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleEntry {
+    /// What it is called.
+    pub name: String,
+    /// What sort of thing it is, in a word.
+    pub kind: String,
+    /// The framework it is of, if any.
+    #[serde(default)]
+    pub framework: Option<String>,
+    /// The language it is for; none, every language.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// The query that finds its places.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Names of things whose calls are its places.
+    #[serde(default)]
+    pub symbols: Vec<String>,
+    /// The one function its calls are to be calls of, if one.
+    #[serde(default)]
+    pub defined: Option<Defined>,
+}
+
+/// A requirement of a folder's, as an edit puts it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequirementEntry {
+    /// What it is called.
+    pub name: String,
+    /// The sources it is about.
+    pub from: String,
+    /// The sinks it is about.
+    pub to: String,
+    /// The marks a path is to pass; none, no path may go.
+    #[serde(default)]
+    pub through: Option<String>,
+    /// What to say where it is broken.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Which of a folder's tables of rules an edit is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum As {
+    /// `[[source]]`
+    Source,
+    /// `[[sink]]`
+    Sink,
+    /// `[[mark]]`
+    Mark,
+}
+
+impl As {
+    fn table(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Sink => "sink",
+            Self::Mark => "mark",
+        }
+    }
+}
+
+/// The bounds `[look]` may say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Bound {
+    /// Hops in a path.
+    Depth,
+    /// Of those, hops that hand back.
+    Returns,
+    /// Paths from one source to one sink.
+    Each,
+    /// Paths in all.
+    Limit,
+}
+
+impl Bound {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Depth => "depth",
+            Self::Returns => "returns",
+            Self::Each => "each",
+            Self::Limit => "limit",
+        }
+    }
+}
+
+/// One change to a folder's own rules.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Edit {
+    /// Switches the rules of a name off, in every language: puts it in
+    /// `disable`, after the last name there.
+    Disable {
+        /// The rule's name.
+        name: String,
+    },
+    /// Switches them on again: takes the name out of `disable`.
+    Enable {
+        /// The rule's name.
+        name: String,
+    },
+    /// Whether test files are looked through.
+    Tests {
+        /// `true` looks through them; `false` takes the line out.
+        value: bool,
+    },
+    /// Sets a bound of `[look]`, or with no value takes it out.
+    Look {
+        /// Which.
+        bound: Bound,
+        /// What it is; none, the usual.
+        value: Option<usize>,
+    },
+    /// Adds a rule, under the last of its table; or changes the one
+    /// called `was` (or the rule's own name) where it is.
+    Put {
+        /// Its table.
+        #[serde(rename = "as")]
+        what: As,
+        /// What it is to say.
+        rule: RuleEntry,
+        /// The name of the one changed, if it had another: a rule of
+        /// that name not being there is refused.
+        #[serde(default)]
+        was: Option<String>,
+    },
+    /// Takes a rule out, with what it says. Nothing if it is not there.
+    Remove {
+        /// Its table.
+        #[serde(rename = "as")]
+        what: As,
+        /// Its name.
+        name: String,
+    },
+    /// Adds a requirement, or changes the one called `was` (or its own
+    /// name) where it is.
+    Require {
+        /// What it is to say.
+        requirement: RequirementEntry,
+        /// The name of the one changed, if it had another.
+        #[serde(default)]
+        was: Option<String>,
+    },
+    /// Takes a requirement out. Nothing if it is not there.
+    Unrequire {
+        /// Its name.
+        name: String,
+    },
+}
+
+/// `text`, a `.drift/flow.toml`, with `edits` made to it in order.
+///
+/// # Errors
+///
+/// Why they could not be made: the text is not TOML, an edit is about
+/// an entry that is not there or a value that is not what it should
+/// be, or what they make is a file the engine would refuse. Then none
+/// of them is made.
+pub fn edit(text: &str, edits: &[Edit]) -> Result<String, String> {
+    let mut document: DocumentMut = text.parse().map_err(|wrong: toml_edit::TomlError| {
+        let line = wrong.span().map_or(1, |span| {
+            text[..span.start.min(text.len())].matches('\n').count() + 1
+        });
+        format!("line {line}: {}", wrong.message())
+    })?;
+    for change in edits {
+        apply(&mut document, change)?;
+    }
+    // The last name taken out takes the list with it, once every edit
+    // is made: one put back by a later edit keeps its place.
+    if document
+        .get("disable")
+        .and_then(Item::as_array)
+        .is_some_and(Array::is_empty)
+        && !text_says_empty_disable(text)
+    {
+        remove_key(&mut document, "disable");
+    }
+    let written = document.to_string();
+    Project::parse(&written)?;
+    Ok(written)
+}
+
+fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
+    match change {
+        Edit::Disable { name } => {
+            let names = disable(document)?;
+            if !names.iter().any(|value| value.as_str() == Some(name)) {
+                names.push(name.as_str());
+            }
+        }
+        Edit::Enable { name } => {
+            let names = disable(document)?;
+            names.retain(|value| value.as_str() != Some(name));
+        }
+        Edit::Tests { value: true } => set(document.as_table_mut(), "tests", Value::from(true)),
+        Edit::Tests { value: false } => remove_key(document, "tests"),
+        Edit::Look { bound, value } => look(document, bound.name(), *value)?,
+        Edit::Put { what, rule, was } => put(document, *what, rule, was.as_deref())?,
+        Edit::Remove { what, name } => {
+            if let Some(tables) = tables(document, what.table())? {
+                tables.retain(|table| named(table) != Some(name));
+                if tables.is_empty() {
+                    document.remove(what.table());
+                }
+            }
+        }
+        Edit::Require { requirement, was } => require(document, requirement, was.as_deref())?,
+        Edit::Unrequire { name } => {
+            if let Some(tables) = tables(document, "require")? {
+                tables.retain(|table| named(table) != Some(name));
+                if tables.is_empty() {
+                    document.remove("require");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `text` itself has an empty `disable`, which is a person's
+/// to keep.
+fn text_says_empty_disable(text: &str) -> bool {
+    text.parse::<DocumentMut>().ok().is_some_and(|document| {
+        document
+            .get("disable")
+            .and_then(Item::as_array)
+            .is_some_and(Array::is_empty)
+    })
+}
+
+/// Takes out a key of the file's own, and hands the comments written
+/// above it to what comes after: they may be the file's, not the key's.
+fn remove_key(document: &mut DocumentMut, key: &str) {
+    let above = document
+        .as_table_mut()
+        .key_mut(key)
+        .and_then(|key| {
+            key.leaf_decor()
+                .prefix()
+                .and_then(|raw| raw.as_str().map(str::to_owned))
+        })
+        .filter(|above| above.contains('#'));
+    document.remove(key);
+    let Some(above) = above else { return };
+    let root = document.as_table_mut();
+    // The next key of the file's own, if there is one.
+    let next_key = root
+        .iter()
+        .find(|(_, item)| item.is_value())
+        .map(|(key, _)| key.to_owned());
+    if let Some(next) = next_key
+        && let Some(mut next) = root.key_mut(&next)
+    {
+        let was = next
+            .leaf_decor()
+            .prefix()
+            .and_then(|raw| raw.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        next.leaf_decor_mut().set_prefix(format!("{above}{was}"));
+        return;
+    }
+    // Otherwise the first table.
+    let mut first: Option<&mut Table> = None;
+    for (_, item) in root.iter_mut() {
+        let candidates: Vec<&mut Table> = match item {
+            Item::Table(table) => vec![table],
+            Item::ArrayOfTables(tables) => tables.iter_mut().collect(),
+            _ => Vec::new(),
+        };
+        for table in candidates {
+            let earlier = first
+                .as_ref()
+                .is_none_or(|first| table.position() < first.position());
+            if earlier {
+                first = Some(table);
+            }
+        }
+    }
+    if let Some(table) = first {
+        let was = table
+            .decor()
+            .prefix()
+            .and_then(|raw| raw.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        table.decor_mut().set_prefix(format!("{above}{was}"));
+    }
+}
+
+/// The `disable` list, made if there is none: above the file's first
+/// table, as a key of the file's own is.
+fn disable(document: &mut DocumentMut) -> Result<&mut Array, String> {
+    if document.get("disable").is_none() {
+        document.insert("disable", Item::Value(Value::Array(Array::new())));
+    }
+    document
+        .get_mut("disable")
+        .and_then(Item::as_array_mut)
+        .ok_or_else(|| "disable is not a list of names: it is left as it is written".to_string())
+}
+
+/// The tables of `name` (`[[sink]]`), if there are any.
+fn tables<'a>(
+    document: &'a mut DocumentMut,
+    name: &str,
+) -> Result<Option<&'a mut ArrayOfTables>, String> {
+    match document.get_mut(name) {
+        None => Ok(None),
+        Some(item) => item
+            .as_array_of_tables_mut()
+            .map(Some)
+            .ok_or_else(|| format!("{name} is not a list of [[{name}]] tables")),
+    }
+}
+
+/// The tables of `name`, made if there are none.
+fn tables_made<'a>(
+    document: &'a mut DocumentMut,
+    name: &str,
+) -> Result<&'a mut ArrayOfTables, String> {
+    if document.get(name).is_none() {
+        document.insert(name, Item::ArrayOfTables(ArrayOfTables::new()));
+    }
+    Ok(tables(document, name)?.expect("just made"))
+}
+
+fn named(table: &Table) -> Option<&str> {
+    table.get("name").and_then(Item::as_str)
+}
+
+/// The table of `tables` called `name`.
+fn find<'a>(tables: &'a mut ArrayOfTables, name: &str) -> Option<&'a mut Table> {
+    tables.iter_mut().find(|table| named(table) == Some(name))
+}
+
+/// Sets `key` of `table` to `value`, leaving it as written if it says
+/// that already, and keeping its comments if not.
+fn set(table: &mut Table, key: &str, value: Value) {
+    match table.get_mut(key).and_then(Item::as_value_mut) {
+        Some(old) if same(old, &value) => {}
+        Some(old) => {
+            let decor = old.decor().clone();
+            *old = value;
+            *old.decor_mut() = decor;
+        }
+        None => {
+            table.insert(key, Item::Value(value));
+        }
+    }
+}
+
+/// Sets `key` of `table` if `value` is something, and takes it out if
+/// not.
+fn set_or_remove(table: &mut Table, key: &str, value: Option<Value>) {
+    match value {
+        Some(value) => set(table, key, value),
+        None => {
+            table.remove(key);
+        }
+    }
+}
+
+/// Whether two values say the same, however each is written.
+fn same(one: &Value, other: &Value) -> bool {
+    match (one, other) {
+        (Value::String(one), Value::String(other)) => one.value() == other.value(),
+        (Value::Integer(one), Value::Integer(other)) => one.value() == other.value(),
+        (Value::Boolean(one), Value::Boolean(other)) => one.value() == other.value(),
+        (Value::Array(one), Value::Array(other)) => {
+            one.len() == other.len() && one.iter().zip(other.iter()).all(|(a, b)| same(a, b))
+        }
+        (Value::InlineTable(one), Value::InlineTable(other)) => {
+            one.len() == other.len()
+                && one
+                    .iter()
+                    .all(|(key, value)| other.get(key).is_some_and(|theirs| same(value, theirs)))
+        }
+        _ => false,
+    }
+}
+
+fn words(words: &[String]) -> Value {
+    Value::Array(words.iter().map(String::as_str).collect())
+}
+
+fn text(text: Option<&String>) -> Option<Value> {
+    text.map(|text| Value::from(text.as_str()))
+}
+
+fn put(
+    document: &mut DocumentMut,
+    what: As,
+    rule: &RuleEntry,
+    was: Option<&str>,
+) -> Result<(), String> {
+    let tables = tables_made(document, what.table())?;
+    let table = match (find(tables, was.unwrap_or(&rule.name)), was) {
+        (Some(table), _) => table,
+        (None, Some(was)) => {
+            return Err(format!(
+                "there is no {} called \"{was}\" to change: it was changed or taken out meanwhile",
+                what.table()
+            ));
+        }
+        (None, None) => {
+            tables.push(Table::new());
+            tables.iter_mut().last().expect("just pushed")
+        }
+    };
+    set(table, "name", Value::from(rule.name.as_str()));
+    set(table, "kind", Value::from(rule.kind.as_str()));
+    set_or_remove(table, "framework", text(rule.framework.as_ref()));
+    set_or_remove(table, "language", text(rule.language.as_ref()));
+    set_or_remove(table, "query", text(rule.query.as_ref()));
+    set_or_remove(
+        table,
+        "symbols",
+        (!rule.symbols.is_empty()).then(|| words(&rule.symbols)),
+    );
+    set_or_remove(
+        table,
+        "defined",
+        rule.defined.as_ref().map(|at| {
+            let mut inline = InlineTable::new();
+            inline.insert("file", Value::from(at.file.as_str()));
+            inline.insert("line", Value::from(i64::from(at.line)));
+            Value::InlineTable(inline)
+        }),
+    );
+    Ok(())
+}
+
+fn require(
+    document: &mut DocumentMut,
+    requirement: &RequirementEntry,
+    was: Option<&str>,
+) -> Result<(), String> {
+    let tables = tables_made(document, "require")?;
+    let table = match (find(tables, was.unwrap_or(&requirement.name)), was) {
+        (Some(table), _) => table,
+        (None, Some(was)) => {
+            return Err(format!(
+                "there is no requirement called \"{was}\" to change: it was changed or taken out \
+                 meanwhile"
+            ));
+        }
+        (None, None) => {
+            tables.push(Table::new());
+            tables.iter_mut().last().expect("just pushed")
+        }
+    };
+    set(table, "name", Value::from(requirement.name.as_str()));
+    set(table, "from", Value::from(requirement.from.as_str()));
+    set(table, "to", Value::from(requirement.to.as_str()));
+    set_or_remove(table, "through", text(requirement.through.as_ref()));
+    set_or_remove(table, "message", text(requirement.message.as_ref()));
+    Ok(())
+}
+
+/// Sets a bound of `[look]`, or takes it out, and the table with its
+/// last bound.
+fn look(document: &mut DocumentMut, bound: &str, value: Option<usize>) -> Result<(), String> {
+    if let (Some(value), Some((least, most))) = (value, Look::range(bound))
+        && !(least..=most).contains(&value)
+    {
+        return Err(format!(
+            "[look] {bound} is from {least} to {most}, not {value}"
+        ));
+    }
+    if document.get("look").is_none() {
+        if value.is_none() {
+            return Ok(());
+        }
+        let mut table = Table::new();
+        // Over the rules, where it is seen first.
+        table.set_position(Some(-1));
+        document.insert("look", Item::Table(table));
+    }
+    let table = document
+        .get_mut("look")
+        .and_then(Item::as_table_mut)
+        .ok_or_else(|| "look is not a [look] table: it is left as it is written".to_string())?;
+    set_or_remove(
+        table,
+        bound,
+        value.map(|value| Value::from(i64::try_from(value).unwrap_or(i64::MAX))),
+    );
+    if table.is_empty() {
+        document.remove("look");
+    }
+    Ok(())
+}

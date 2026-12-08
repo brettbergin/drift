@@ -1380,6 +1380,43 @@ const ALL: &[Described] = &[
         result: "`{languages, disabled, requirements, problems}`: for each language its `sources`, `sinks` and `marks`; each rule the folder switches off; what the folder requires of its paths (`{name, from, to, through, message}`); and what is wrong with the folder's own rules.",
     },
     Described {
+        name: "flow.config",
+        about: "Everything that sets what flow looks for in a folder, for a window to show as one thing: every pack's rules and the folder's own, each saying where it comes from and whether it is switched off; what the folder requires; how far a look goes; whether tests are read; and how many paths have been reviewed.",
+        access: "read",
+        changes: "nothing",
+        params: &[req(
+            "workspace",
+            NUMBER,
+            "The open folder, by the number `workspace.open` gave it.",
+        )],
+        result: "`{path, exists, version, problem, disable, tests, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`\"\"` for none), and what is wrong with it; the names it switches off; whether tests are read; the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, from, on, overridden}`, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, problem}` of the reviews; and every problem with the rules.",
+    },
+    Described {
+        name: "flow.config_edit",
+        about: "Changes a folder's `.drift/flow.toml` an entry at a time, as text: comments, order, and every other line stay as written. The edits are made together, or, if any cannot be or what they make could not be read by a look, none is and nothing is written (`bad_rules`).",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "edits",
+                ARRAY,
+                "The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?}`), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from, to, through?, message?}`) and `was`; `unrequire` with a `name`.",
+            )
+            .items(OBJECT),
+            opt(
+                "version",
+                STRING,
+                "The file's version as `flow.config` said it. If the file has been changed since, nothing is changed (`changed`).",
+            ),
+        ],
+        result: "`{path, changed, version}`: the rules file, whether it was written, and its version now.",
+    },
+    Described {
         name: "flow.export",
         about: "What a look found, written out.",
         access: "read",
