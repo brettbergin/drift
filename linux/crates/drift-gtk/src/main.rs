@@ -14,6 +14,8 @@ mod findbar;
 mod flow;
 mod git;
 mod gitcmds;
+mod gitmarks;
+mod gittags;
 mod gitui;
 mod gitview;
 mod keys;

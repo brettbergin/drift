@@ -179,10 +179,31 @@ struct Inner {
     /// (L2), it is the repository the first file with a path is in, or
     /// that file's folder.
     folder: RefCell<Option<(u64, PathBuf)>>,
+    /// The documents git marks the lines of (`gitmarks`).
+    tracked: RefCell<std::collections::HashSet<Doc>>,
+    /// The folder whose repository the window listens to for marks.
+    git_listening: Cell<Option<u64>>,
 }
 
 thread_local! {
     static LAST_SCOPE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A window, not kept alive by being held.
+#[derive(Clone)]
+pub struct WeakWindow {
+    window: glib::WeakRef<adw::ApplicationWindow>,
+    inner: std::rc::Weak<Inner>,
+}
+
+impl WeakWindow {
+    /// The window, if it is still there.
+    pub fn upgrade(&self) -> Option<Window> {
+        Some(Window {
+            window: self.window.upgrade()?,
+            inner: self.inner.upgrade()?,
+        })
+    }
 }
 
 /// A window and what it shows. Cheap to clone.
@@ -312,6 +333,8 @@ impl Window {
                 wrap: Cell::new(false),
                 closed: Cell::new(false),
                 folder: RefCell::new(None),
+                tracked: RefCell::default(),
+                git_listening: Cell::new(None),
             }),
         };
         this.add_actions();
@@ -524,6 +547,9 @@ impl Window {
             scroller.set_vexpand(true);
             scroller.set_child(Some(&editor));
             self.watch(&editor);
+            if !self.inner.tracked.borrow().contains(&doc) {
+                crate::gitmarks::track(self, doc);
+            }
             // Its previews follow where it is scrolled to.
             let this = self.clone();
             let scrolled = editor.clone();
@@ -664,6 +690,10 @@ impl Window {
             }
             this.update();
             crate::flow::edited(&this);
+            crate::gitmarks::edited(&this, doc);
+            if let Some(view) = this.inner.git_view.borrow().as_ref() {
+                view.edited(doc);
+            }
         });
         // The pane it is in now: a tab dragged to another pane takes its
         // editor along.
@@ -1994,6 +2024,38 @@ impl Window {
 
     /// Draws every editor of the window again.
     pub(crate) fn redraw(&self) {
+        self.redraw_editors();
+    }
+
+    /// A handle that does not keep the window alive.
+    pub(crate) fn downgrade(&self) -> WeakWindow {
+        WeakWindow {
+            window: self.window.downgrade(),
+            inner: Rc::downgrade(&self.inner),
+        }
+    }
+
+    /// The documents git marks the lines of.
+    pub(crate) fn tracked(&self) -> &RefCell<std::collections::HashSet<Doc>> {
+        &self.inner.tracked
+    }
+
+    /// The folder whose repository the window listens to for marks.
+    pub(crate) fn git_listening(&self) -> &Cell<Option<u64>> {
+        &self.inner.git_listening
+    }
+
+    /// The file `doc` is, if it is one.
+    pub(crate) fn path(&self, doc: Doc) -> Option<PathBuf> {
+        self.path_of(doc)
+    }
+
+    /// Whether the window has a folder open in the engine already.
+    pub(crate) fn has_folder(&self) -> bool {
+        self.inner.folder.borrow().is_some()
+    }
+
+    fn redraw_editors(&self) {
         for shown in self.inner.shown.borrow().values() {
             shown.editor.queue_draw();
         }
@@ -2199,6 +2261,18 @@ impl Window {
         let view = GitView::new(&self.window, &self.inner.engine);
         let this = self.clone();
         view.connect_goto(move |path, line| this.goto(&path, line));
+        let this = self.clone();
+        view.connect_save_first(move |path| {
+            let open = this
+                .documents()
+                .into_iter()
+                .find(|(_, each)| each.as_deref() == Some(path));
+            if let Some((doc, _)) = open
+                && this.dirty(doc)
+            {
+                this.save_to(doc, None);
+            }
+        });
         self.inner.git_view.replace(Some(view.clone()));
         view
     }
@@ -2400,6 +2474,7 @@ impl Window {
         } else if closed.left_window {
             self.drop_doc_views(doc);
             self.inner.first_views.borrow_mut().remove(&doc);
+            self.inner.tracked.borrow_mut().remove(&doc);
             let _ = self.engine().run("doc.close", json!({ "doc": doc }));
             // Its previews close with it.
             let previews: Vec<Doc> = self
