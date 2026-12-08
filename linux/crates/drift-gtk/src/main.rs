@@ -1,7 +1,7 @@
 //! drift for Linux: the GTK 4 and libadwaita shell (docs/linux.md).
 //!
-//! `drift [FILE...]` opens each file in a window of its own, or an empty
-//! document without one; a folder named opens a window on that folder,
+//! `drift [FILE...]` opens the files as tabs of one window, or an empty
+//! document without any; a folder named opens a window on that folder,
 //! with its tree. `DRIFT_SCREENSHOT=out.png` writes the first
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
@@ -91,25 +91,22 @@ impl App {
                 return;
             }
         };
-        // A window showing the file already is brought forward.
-        let showing = self
-            .windows
-            .borrow()
-            .iter()
-            .find(|window| window.path().is_some_and(|shown| same_file(&shown, path)))
-            .cloned();
-        if let Some(window) = showing {
-            window.window.present();
-            return;
+        // A tab on the file already is shown, and its window brought forward.
+        let windows = self.windows.borrow().clone();
+        for window in &windows {
+            if let Some(shown) = window.reveal(|shown| same_file(shown, path)) {
+                let opened = doc.get("id").and_then(Value::as_u64);
+                if opened.is_some_and(|opened| opened != shown) {
+                    let _ = self.engine.run("doc.close", json!({ "doc": opened }));
+                }
+                window.window.present();
+                return;
+            }
         }
-        // A blank window takes the file; otherwise it gets a window of its own.
-        let blank = self
-            .windows
-            .borrow()
-            .iter()
-            .find(|window| window.is_blank())
-            .cloned();
-        match blank {
+        // A tab of the window in front, in place of a blank tab showing
+        // there; a window of its own if there is none.
+        let window = self.front().or_else(|| windows.last().cloned());
+        match window {
             Some(window) => {
                 window.show(&doc);
                 window.window.present();

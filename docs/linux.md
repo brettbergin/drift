@@ -151,8 +151,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
   its picture from `icons/` by the Mac's lookup (`drift_shell::icons`),
   and a dot in green, blue or red where git says it was added, changed
   or deleted (`drift_shell::tree::Marks`, the Mac's `TreeMarks`). A click
-  on a file opens it in the window; one with unsaved changes keeps its
-  window, and the file opens in another until tabs come (L3). The open
+  on a file opens it as a tab of the window, or shows its tab. The open
   folders are watched (GIO file monitors) and read again, and git asked
   again, a moment after something in them changes. Still owed: the
   sidebar's width remembered, and the tree's own commands (new, rename,
@@ -184,6 +183,21 @@ Each is usable on its own; screenshots go in the PR that lands it.
     the hand-set accelerators: one key a command, as on the Mac.
   - The finder looks through the window's folder; until windows have
     folders (L2) that is the git repository the file is in, or its
-    folder. A file it opens gets a window until there are tabs (L3).
+    folder. A file it opens is a tab of the window (L3).
   - Still owed in L4: a menu per area in the header bar, the jump
     list, breadcrumbs, the outline.
+- L3: tabs and panes, partly. Each pane has a tab bar; files open as
+  tabs of the window in front (a blank tab gives its place up, and a
+  file open already has its tab shown). Split Right (Ctrl+D) and Split
+  Down (Ctrl+Shift+D) show what was showing in a new pane, through
+  another view of the document (`view.open`), so each pane has its
+  caret; dividers drag. Close (Ctrl+W) closes the pane with the
+  keyboard while split, else the tab; Close Tab is the tab's X. Focus
+  moves with Ctrl+Alt+arrows or a click; Show Next/Previous Tab go
+  through a pane's tabs; Zoom Pane (Ctrl+Shift+Return) and Equalize
+  Panes are commands. The find bar finds in the focused pane and marks
+  every pane; Soft Wrap is for every pane of a window. The logic is
+  `drift_shell::panes` (the Mac's PaneLayout) and `drift_shell::tabs`
+  (PaneTabs, with the tab each pane shows and the focus). Still owed:
+  dragging tabs between panes and windows, moving dividers by key,
+  Move Tab to New Window, and the session restore.

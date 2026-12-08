@@ -51,6 +51,19 @@ if [[ "$(cat "$file")" != "$expected" ]]; then
     cat -A "$file" >&2
     exit 1
 fi
+
+# Split Right: the new pane is another view of the same document, its
+# caret where the first one's was; what is typed there is saved the same.
+xdotool key --delay 60 ctrl+d
+sleep 0.3
+xdotool type --delay 30 '!'
+xdotool key --delay 40 ctrl+s
+sleep 0.5
+if [[ "$(cat "$file")" != "$expected!" ]]; then
+    echo "linux-smoke: what was typed in the split pane was not saved:" >&2
+    cat -A "$file" >&2
+    exit 1
+fi
 xdotool key --delay 40 ctrl+z ctrl+z
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke.png" 2>/dev/null || true
@@ -96,7 +109,7 @@ xdotool search --name "other.txt" >/dev/null || {
     echo "linux-smoke: the file finder did not open other.txt" >&2
     exit 1
 }
-echo "linux-smoke: typed, saved and read back, settings taken in live, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"
+echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"
 
 # The folder tree: a folder named on the command line opens with its tree,
 # and a click on a file's row opens the file in the window.
