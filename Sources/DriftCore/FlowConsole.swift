@@ -113,7 +113,7 @@ public enum FlowConsole {
         return lines
     }
 
-    static func plural(_ count: Int, _ one: String) -> String {
+    public static func plural(_ count: Int, _ one: String) -> String {
         count == 1 ? "1 \(one)" : "\(count) \(one)s"
     }
 

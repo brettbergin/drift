@@ -149,6 +149,41 @@ struct FlowConsoleTests {
         #expect(Self.read(folder, ".drift/flow.toml") == Self.rules + "# by hand\n")
     }
 
+    @Test("A rule is tried before it is written: where it would find its places, and why it cannot")
+    func tried() throws {
+        let (workspace, folder) = try open(["app.py": "import os\n\ndef go():\n    os.system('ls')\n    take()\n"])
+        defer { withExtendedLifetime(folder) {} }
+        try workspace.finishIndexing()
+        let found = try workspace.tryFlowRule(as: .source, language: "python", query: nil, symbols: ["take"])
+        #expect(found.problem == nil)
+        #expect(found.places.map(\.file) == ["app.py"])
+        #expect(found.places.first?.line == 4)
+        #expect(found.places.first?.text.contains("take()") == true)
+        let nothing = try workspace.tryFlowRule(as: .sink, language: "python", query: nil, symbols: [])
+        #expect(nothing.places == [])
+        #expect(nothing.problem != nil)
+        #expect(Self.read(folder, ".drift/flow.toml") == "", "nothing is written")
+    }
+
+    @Test("Each path that has been reviewed is listed with its verdict and note")
+    func reviewed() throws {
+        let reviews = """
+        [[path]]
+        fingerprint = "abc123"
+        verdict = "fix"
+        note = "check the id"
+        title = "Flask request data to SQL execution"
+
+        """
+        let (workspace, folder) = try open(["app.py": "x = 1\n", ".drift/flow-reviews.toml": reviews])
+        defer { withExtendedLifetime(folder) {} }
+        let config = try workspace.flowConfig()
+        #expect(config.reviews.fix == 1)
+        #expect(config.reviews.paths == [
+            FlowConfig.Reviewed(fingerprint: "abc123", title: "Flask request data to SQL execution", verdict: .fix, note: "check the id"),
+        ])
+    }
+
     @Test("What a look could not read is refused, and changes nothing")
     func refused() throws {
         let (workspace, folder) = try open(["app.py": "x = 1\n", ".drift/flow.toml": Self.rules])

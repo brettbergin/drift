@@ -210,6 +210,34 @@ public struct FlowConfig: Decodable, Equatable, Sendable {
         public var version: String
     }
 
+    /// Where a rule not yet written would find its places
+    /// (`flow.config_try`): the Flow Console's Try It.
+    public struct Tried: Decodable, Equatable, Sendable {
+        public struct Place: Decodable, Equatable, Sendable {
+            /// The file, from the folder.
+            public var file: String
+            /// From 0.
+            public var line: Int
+            public var column: Int
+            public var endLine: Int
+            public var endColumn: Int
+            /// Its line, to show.
+            public var text: String
+        }
+
+        public var places: [Place]
+        /// Whether there are more than were given.
+        public var truncated: Bool
+        /// Why the rule can find nothing, if it cannot.
+        public var problem: String?
+
+        public init(places: [Place] = [], truncated: Bool = false, problem: String? = nil) {
+            self.places = places
+            self.truncated = truncated
+            self.problem = problem
+        }
+    }
+
     /// A rule as an edit puts it in the folder's file.
     public struct RuleEntry: Encodable, Equatable, Sendable {
         public var name: String
@@ -348,5 +376,21 @@ extension Workspace {
             var version: String?
         }
         return try session.run(.flowConfigEdit, Arguments(workspace: id, edits: edits, version: version))
+    }
+
+    /// Where a rule of `language`, a source, a sink or a mark, with
+    /// `query` or `symbols`, would find its places in the folder's
+    /// files. Nothing is written.
+    public func tryFlowRule(
+        as role: FlowConfig.Role, language: String, query: String?, symbols: [String]
+    ) throws(EngineError) -> FlowConfig.Tried {
+        struct Arguments: Encodable {
+            var workspace: UInt64
+            var `as`: FlowConfig.Role
+            var language: String
+            var query: String?
+            var symbols: [String]
+        }
+        return try session.run(.flowConfigTry, Arguments(workspace: id, as: role, language: language, query: query, symbols: symbols))
     }
 }

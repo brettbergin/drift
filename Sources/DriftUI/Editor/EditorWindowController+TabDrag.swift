@@ -126,6 +126,11 @@ extension EditorWindowController {
     /// shown there, with the keyboard.
     @discardableResult
     public func moveToNewWindow(item tab: any PaneTab, at point: CGPoint? = nil) -> EditorWindowController? {
+        if tab is FlowConsoleTab {
+            // A console is of a folder of this window: it stays.
+            NSSound.beep()
+            return nil
+        }
         guard let preview = tab as? MarkdownPreviewTab else {
             return (tab as? WindowTab).flatMap { moveToNewWindow($0, at: point) }
         }
