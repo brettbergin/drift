@@ -8,3 +8,4 @@ pub mod icons;
 pub mod places;
 pub mod theme;
 pub mod tree;
+pub mod wrap;

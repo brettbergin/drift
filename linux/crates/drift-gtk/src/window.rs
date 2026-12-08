@@ -75,6 +75,11 @@ impl Window {
         file.append(Some("Save"), Some("win.save"));
         file.append(Some("Save As..."), Some("win.save-as"));
         menu.append_section(None, &file);
+        let view_section = gio::Menu::new();
+        view_section.append(Some("Find..."), Some("win.find"));
+        view_section.append(Some("Find and Replace..."), Some("win.find-replace"));
+        view_section.append(Some("Soft Wrap"), Some("win.soft-wrap"));
+        menu.append_section(None, &view_section);
         let app_section = gio::Menu::new();
         app_section.append(Some("About drift"), Some("app.about"));
         app_section.append(Some("Quit"), Some("app.quit"));
@@ -249,6 +254,18 @@ impl Window {
         find("find-next", Box::new(|bar| bar.look(false, false)));
         find("find-previous", Box::new(|bar| bar.look(true, false)));
 
+        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &false.to_variant());
+        let this = self.clone();
+        wrap.connect_activate(move |action, _| {
+            let on = !action
+                .state()
+                .and_then(|state| state.get::<bool>())
+                .unwrap_or(false);
+            action.set_state(&on.to_variant());
+            this.editor().set_wrap(on);
+        });
+        self.window.add_action(&wrap);
+
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
@@ -282,6 +299,7 @@ impl Window {
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
         let editor = EditorView::new(self.engine.clone(), id, view, self.theme.clone());
         editor.set_scope(self.scope);
+        editor.set_wrap(self.editor().wraps());
         self.scroller.set_child(Some(&editor));
         self.editor.replace(editor.clone());
         self.watch(&editor);
