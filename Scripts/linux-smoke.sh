@@ -112,7 +112,22 @@ xdotool search --name "other.txt" >/dev/null || {
     echo "linux-smoke: the file finder did not open other.txt" >&2
     exit 1
 }
-echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"
+# Move Tab to New Window: the tab showing, other.txt, becomes a window of
+# its own, and hello.rs's window stays.
+xdotool key --delay 40 ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'move tab to new window'
+xdotool key --delay 40 Return
+for _ in $(seq 25); do
+    [[ "$(xdotool search --name ' - drift' | wc -l)" -ge 2 ]] && break
+    sleep 0.2
+done
+if ! xdotool search --name "^other.txt - drift" >/dev/null || ! xdotool search --name "^hello.rs" >/dev/null; then
+    echo "linux-smoke: Move Tab to New Window did not make a window of other.txt:" >&2
+    xdotool search --name " - drift" getwindowname %@ >&2 || true
+    exit 1
+fi
+echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette, a file opened from the finder and moved to a window of its own; picture in $out/linux-smoke.png"
 
 # The folder tree: a folder named on the command line opens with its tree,
 # and a click on a file's row opens the file in the window.

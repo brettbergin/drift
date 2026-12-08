@@ -320,6 +320,23 @@ fn main() -> glib::ExitCode {
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);
+        // A tab taken out to a window of its own: one like any other.
+        let maker = Rc::downgrade(&shared);
+        window::set_window_maker(move |folder| {
+            let app = maker.upgrade()?;
+            let doc = app
+                .engine
+                .run("doc.new", json!({}))
+                .map_err(|failure| {
+                    log::problem("a new document could not be made", &failure.message);
+                })
+                .ok()?;
+            let window = app.open_window(&doc);
+            if let Some(folder) = folder {
+                window.open_folder(folder, &app.icons);
+            }
+            Some(window)
+        });
         started.replace(Some(shared));
     });
 
