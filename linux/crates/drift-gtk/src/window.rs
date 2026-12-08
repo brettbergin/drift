@@ -204,7 +204,7 @@ impl Window {
     /// The editor of the pane with the keyboard. In a Markdown preview,
     /// an editor of the preview's file: what acts on a document acts on
     /// that file, as on the Mac.
-    fn editor(&self) -> Option<EditorView> {
+    pub(crate) fn editor(&self) -> Option<EditorView> {
         let tabs = self.inner.tabs.borrow();
         let doc = tabs.current()?;
         if let Some(source) = self.source_of(doc) {
@@ -384,6 +384,7 @@ impl Window {
             let editor = EditorView::new(self.engine().clone(), doc, view, crate::config::colors());
             editor.set_scope(self.inner.scope);
             editor.set_wrap(self.inner.wrap.get());
+            crate::lsp::attach(&editor);
             let scroller = gtk::ScrolledWindow::new();
             scroller.set_hexpand(true);
             scroller.set_vexpand(true);
@@ -759,8 +760,12 @@ impl Window {
         } else {
             String::new()
         };
+        let mut problems = crate::lsp::summary(&self.inner.engine, editor.doc());
+        if !problems.is_empty() {
+            problems.push_str("    ");
+        }
         self.inner.status.set_text(&format!(
-            "{cursors}Ln {}, Col {}    {language}    {encoding}    {ending}",
+            "{problems}{cursors}Ln {}, Col {}    {language}    {encoding}    {ending}",
             line + 1,
             column + 1
         ));
@@ -772,6 +777,7 @@ impl Window {
     /// (`commands::action_name`), which the palette offers and
     /// `keys.toml` gives keys.
     fn add_actions(&self) {
+        crate::lsp::add_actions(self);
         let window = &self.window;
         let add = |command: &str, run: Box<dyn Fn(&Self)>| {
             let action = gio::SimpleAction::new(&commands::action_name(command), None);
@@ -1104,7 +1110,7 @@ impl Window {
 
     /// Shows the file at `path`, as a click in the tree asks: its tab if
     /// the window has one, else a new tab in the pane with the keyboard.
-    fn open_file(&self, path: &Path) {
+    pub(crate) fn open_file(&self, path: &Path) {
         if self.reveal(|shown| shown == path).is_some() {
             return;
         }

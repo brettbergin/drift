@@ -41,6 +41,8 @@ pub struct EditorView {
 
     pub(crate) state: RefCell<Option<State>>,
     pub(crate) listeners: Listeners,
+    /// Told what each key typed, once it is in the text.
+    pub(crate) typed: super::Typed,
     pub(crate) im: RefCell<Option<gtk::IMMulticontext>>,
     /// The sizes, and the generation of the look they were measured for.
     metrics: RefCell<Option<(u64, Metrics)>>,
@@ -65,6 +67,7 @@ impl Default for EditorView {
             vscroll_policy: Cell::new(gtk::ScrollablePolicy::Minimum),
             state: RefCell::default(),
             listeners: Listeners::default(),
+            typed: super::Typed::default(),
             im: RefCell::default(),
             metrics: RefCell::default(),
             caret_on: Cell::new(true),
@@ -106,6 +109,10 @@ impl ObjectImpl for EditorView {
         if let Some(source) = self.blink.take() {
             source.remove();
         }
+        // The popovers over the text (language servers').
+        while let Some(child) = self.obj().first_child() {
+            child.unparent();
+        }
     }
 }
 
@@ -122,6 +129,14 @@ impl WidgetImpl for EditorView {
     fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
         self.parent_size_allocate(width, height, baseline);
         self.configure_adjustments();
+        // A popover is placed by the widget it points from.
+        let mut child = self.obj().first_child();
+        while let Some(widget) = child {
+            if let Some(popover) = widget.downcast_ref::<gtk::Popover>() {
+                popover.present();
+            }
+            child = widget.next_sibling();
+        }
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -379,6 +394,47 @@ impl EditorView {
             .borrow()
             .as_ref()
             .map_or(line, |state| state.folds.row_of(line))
+    }
+
+    /// Where the primary caret is drawn in the widget: its left, top,
+    /// and the line's height.
+    pub(crate) fn caret_point(&self) -> Option<(f64, f64, f64)> {
+        let (line, column) = self.state.borrow().as_ref().map(|state| state.caret)?;
+        let metrics = self.metrics();
+        let (scroll_x, scroll_y) = self.scroll_offsets();
+        let (across, row) = if let Some(columns) = self.wrap_columns(&metrics)
+            && let Some(blocks) = self.blocks(columns)
+        {
+            let (x, within) = self.wrapped_place(&metrics, columns, line, column)?;
+            (
+                x,
+                self.wrapped_row_of(&metrics, columns, &blocks, line) + within,
+            )
+        } else {
+            let (engine, view) = self
+                .state
+                .borrow()
+                .as_ref()
+                .map(|state| (state.engine.clone(), state.view))?;
+            let engine = engine.borrow();
+            let viewport = engine.viewport(view, line, 1)?;
+            let first = viewport
+                .lines
+                .first()
+                .filter(|first| first.number == line)?;
+            let x = if first.long {
+                f64::from(column) * metrics.char_width
+            } else {
+                let text = viewport.text(first);
+                self.x_of(&self.layout(&metrics, text), text, column)
+            };
+            (x, self.row_of(line))
+        };
+        Some((
+            self.text_left(&metrics) + across - scroll_x,
+            metrics.look.padding_y + row as f64 * metrics.line_height - scroll_y,
+            metrics.line_height,
+        ))
     }
 
     /// Scrolls so the primary caret is in sight.

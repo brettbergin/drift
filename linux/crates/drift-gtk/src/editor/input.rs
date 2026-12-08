@@ -44,8 +44,12 @@ fn attach_keys(editor: &EditorView) {
     im.set_client_widget(Some(editor));
     let weak = editor.downgrade();
     im.connect_commit(move |_, text| {
-        if let Some(editor) = weak.upgrade() {
-            let _ = editor.command("edit.insert", json!({ "text": text }));
+        if let Some(editor) = weak.upgrade()
+            && editor
+                .command("edit.insert", json!({ "text": text }))
+                .is_ok()
+        {
+            editor.notify_typed(text);
         }
     });
     keys.set_im_context(Some(&im));

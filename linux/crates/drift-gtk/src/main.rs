@@ -13,6 +13,7 @@ mod findbar;
 mod git;
 mod keys;
 mod log;
+mod lsp;
 mod palette;
 mod picker;
 mod preview;
