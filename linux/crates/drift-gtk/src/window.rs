@@ -25,7 +25,6 @@ pub struct Window {
     title: adw::WindowTitle,
     status: gtk::Label,
     engine: Shared,
-    theme: ThemeColors,
     find: FindBar,
     /// Who this window is to the engine's marks: its find is its own.
     scope: u64,
@@ -66,6 +65,7 @@ impl Window {
         file.append(Some("Save As..."), Some("win.save-as"));
         menu.append_section(None, &file);
         let app_section = gio::Menu::new();
+        app_section.append(Some("Settings..."), Some("app.settings"));
         app_section.append(Some("About drift"), Some("app.about"));
         app_section.append(Some("Quit"), Some("app.quit"));
         menu.append_section(None, &app_section);
@@ -102,7 +102,6 @@ impl Window {
             title,
             status,
             engine: engine.clone(),
-            theme: theme.clone(),
             find,
             scope,
         };
@@ -230,7 +229,7 @@ impl Window {
         let old = self.editor().doc();
         let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
-        let editor = EditorView::new(self.engine.clone(), id, view, self.theme.clone());
+        let editor = EditorView::new(self.engine.clone(), id, view, crate::config::colors());
         editor.set_scope(self.scope);
         self.scroller.set_child(Some(&editor));
         self.editor.replace(editor.clone());

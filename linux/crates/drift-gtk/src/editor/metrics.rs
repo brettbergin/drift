@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use drift_shell::settings::Cursor;
 use gtk::pango;
 
 /// The look settings the editor uses (docs/config.md, `appearance.*`).
@@ -17,6 +18,8 @@ pub struct Look {
     pub padding_x: f64,
     /// Above and below the text.
     pub padding_y: f64,
+    /// The caret's shape.
+    pub cursor: Cursor,
 }
 
 impl Default for Look {
@@ -27,6 +30,7 @@ impl Default for Look {
             line_height: 10.0,
             padding_x: 12.0,
             padding_y: 10.0,
+            cursor: Cursor::Bar,
         }
     }
 }
@@ -123,7 +127,6 @@ pub fn generation() -> u64 {
 
 /// Sets the look from the settings: the size they give is the one Reset
 /// Font Size goes back to.
-#[allow(dead_code)]
 pub fn set_look(new: Look) {
     SETTLED_SIZE.with(|size| size.set(new.font_size));
     LOOK.with(|look| *look.borrow_mut() = new);

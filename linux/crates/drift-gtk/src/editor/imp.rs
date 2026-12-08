@@ -7,7 +7,8 @@ use drift_kernel::{
     MARK_WARNING, ViewLine, Viewport,
 };
 use drift_shell::columns::{byte_of_column, column_of_byte};
-use drift_shell::theme::{Accent, Rgb, role_is_bold, role_is_italic};
+use drift_shell::settings::Cursor;
+use drift_shell::theme::{Accent, Rgb, role_is_bold};
 use gtk::glib::Properties;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -512,7 +513,7 @@ impl EditorView {
                 bold.set_end_index(end);
                 attributes.insert(bold);
             }
-            if role_is_italic(role) {
+            if theme.role_is_italic(role) {
                 let mut italic = pango::AttrInt::new_style(pango::Style::Italic);
                 italic.set_start_index(start);
                 italic.set_end_index(end);
@@ -623,17 +624,43 @@ impl EditorView {
         let focused = self.obj().has_focus();
         if self.caret_on.get() || !focused {
             let alpha = if focused { 1.0 } else { 0.45 };
+            let cell = metrics.char_width.max(1.0);
             for caret in row.viewport.carets(row.line) {
                 let x = x_of(caret.column);
-                fill_alpha(
-                    snapshot,
-                    theme.cursor,
-                    alpha,
-                    x - 1.0,
-                    top,
-                    2.0,
-                    line_height,
-                );
+                match metrics.look.cursor {
+                    Cursor::Bar => {
+                        fill_alpha(
+                            snapshot,
+                            theme.cursor,
+                            alpha,
+                            x - 1.0,
+                            top,
+                            2.0,
+                            line_height,
+                        );
+                    }
+                    Cursor::Block => fill_alpha(
+                        snapshot,
+                        theme.cursor,
+                        alpha * 0.45,
+                        x,
+                        top,
+                        cell,
+                        line_height,
+                    ),
+                    Cursor::Underline => fill_alpha(
+                        snapshot,
+                        theme.cursor,
+                        alpha,
+                        x,
+                        top + line_height - 2.0,
+                        cell,
+                        2.0,
+                    ),
+                    Cursor::BlockHollow => {
+                        outline(snapshot, theme.cursor, x, top, cell, line_height)
+                    }
+                }
             }
         }
         width
