@@ -492,9 +492,12 @@ Each is usable on its own; screenshots go in the PR that lands it.
   that layout that runs from wherever it is unpacked, on systems with
   GTK 4.14 and libadwaita 1.5 or later. CI has a `linux-app` job
   (`make linux-check` in the engine's image with Debian's GTK).
-  Still owed: the Flatpak (it needs Flathub, which the cloud threads
-  cannot reach), an AppImage, and the license the metadata names (the
-  repository has none yet).
+  `make linux-flatpak` builds a Flatpak bundle (`dist/drift.flatpak`)
+  on the GNOME 49 runtime, with the Rust drift is pinned to fetched
+  from rust-lang.org, since the SDK's rust-stable extension lags it;
+  built and run on arm64 under Xvfb. Still owed: Flathub (it needs the
+  crates and grammars vendored as sources), an AppImage, and the
+  license the metadata names (the repository has none yet).
 - L10, releases and updates: each published release is built for Linux
   by GitHub Actions on x86-64 and arm64 (`linux-release.yml`): a
   tarball (one folder, `drift/`) and a .deb, added to the release, and

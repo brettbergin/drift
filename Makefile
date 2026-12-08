@@ -12,8 +12,12 @@ CONFIG ?= debug
 # looks programs up with the PATH it started with, hence the full path.
 export PATH := $(PATH):/opt/homebrew/opt/rustup/bin:$(HOME)/.cargo/bin
 CARGO := $(shell PATH="$(PATH)" command -v cargo)
+# The Flatpak builds with the SDK's Rust, inside its sandbox, so it alone
+# needs no cargo here.
 ifeq ($(CARGO),)
+ifneq ($(if $(MAKECMDGOALS),$(filter-out linux-flatpak,$(MAKECMDGOALS)),build),)
 $(error cargo not found: install Rust with `brew install rustup && rustup toolchain install stable`)
+endif
 endif
 
 CARGO_FLAGS := --manifest-path engine/Cargo.toml
@@ -27,7 +31,7 @@ TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
 	release release-key publish check-update grammars pack-types feature notices icons \
-	linux linux-run linux-test linux-lint linux-smoke linux-check linux-bench linux-install linux-dist \
+	linux linux-run linux-test linux-lint linux-smoke linux-check linux-bench linux-install linux-dist linux-flatpak \
 	linux-update-check
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
@@ -238,6 +242,15 @@ linux-install: linux
 linux-dist:
 	$(MAKE) linux CONFIG=release
 	Scripts/linux-dist.sh linux/target/release/drift dist
+
+# A Flatpak of this checkout into build/flatpak, and a bundle of it in dist/
+# (needs flatpak-builder, and the GNOME 49 runtime and Rust extension from
+# Flathub: --install-deps-from fetches them).
+linux-flatpak:
+	flatpak-builder --user --force-clean --install-deps-from=flathub --repo=build/flatpak-repo \
+		build/flatpak linux/flatpak/io.github.brettbergin.drift.yml
+	mkdir -p dist
+	flatpak build-bundle build/flatpak-repo dist/drift.flatpak io.github.brettbergin.drift
 
 # Real self-updates of a Linux tarball install against a local feed, signed
 # with a key made and thrown away here: installs and each refusal. Needs
