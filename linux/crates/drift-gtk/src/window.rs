@@ -20,6 +20,8 @@ use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
 use crate::preview::{Preview, PreviewView};
+use crate::search_panel::SearchPanel;
+use crate::side::{Page, Side};
 use crate::sidebar::Sidebar;
 use crate::{keys, palette};
 use drift_shell::commands;
@@ -46,6 +48,11 @@ struct Inner {
     split: adw::OverlaySplitView,
     /// The folder's tree, once the window is on a folder.
     sidebar: RefCell<Option<Sidebar>>,
+    /// The search panel of that folder.
+    search: RefCell<Option<SearchPanel>>,
+    /// What is down the left: the tree and the search panel, one at a
+    /// time.
+    side: Side,
     sidebar_button: gtk::ToggleButton,
     title: adw::WindowTitle,
     status: gtk::Label,
@@ -148,6 +155,8 @@ impl Window {
         split.set_min_sidebar_width(180.0);
         split.set_max_sidebar_width(420.0);
         split.set_sidebar_width_fraction(0.22);
+        let side = Side::new();
+        split.set_sidebar(Some(side.widget()));
         split
             .bind_property("show-sidebar", &sidebar_button, "active")
             .bidirectional()
@@ -171,6 +180,8 @@ impl Window {
                 grid,
                 split,
                 sidebar: RefCell::new(None),
+                search: RefCell::new(None),
+                side,
                 sidebar_button,
                 title,
                 status,
@@ -739,6 +750,16 @@ impl Window {
         {
             action.set_enabled(has_folder);
         }
+        let on_folder = self.inner.search.borrow().is_some();
+        for name in ["find.in-files", "view.files"] {
+            if let Some(action) = self
+                .window
+                .lookup_action(name)
+                .and_downcast::<gio::SimpleAction>()
+            {
+                action.set_enabled(on_folder);
+            }
+        }
         let (line, column) = editor.caret();
         let language = info
             .get("language_title")
@@ -963,8 +984,13 @@ impl Window {
                 }
             }),
         );
+        add("find.in_files", Box::new(Self::find_in_files));
+        add("view.files", Box::new(Self::show_files));
         let this = self.clone();
         self.window.connect_destroy(move |_| {
+            if let Some(search) = this.inner.search.take() {
+                search.close();
+            }
             if let Some(sidebar) = this.inner.sidebar.take() {
                 sidebar.close();
             }
@@ -1082,20 +1108,95 @@ impl Window {
                 return;
             }
         };
+        if let Some(old) = self.inner.search.take() {
+            old.close();
+        }
         if let Some(old) = self.inner.sidebar.replace(Some(sidebar.clone())) {
             old.close();
         }
+        let search = SearchPanel::new(&self.inner.engine, sidebar.workspace(), sidebar.root());
+        let this = self.clone();
+        search.connect_open(move |path, hit, focus| this.show_match(path, hit, focus));
+        let this = self.clone();
+        search.connect_written(move || this.files_written());
+        self.inner.search.replace(Some(search.clone()));
         self.inner
             .folder
             .replace(Some((sidebar.workspace(), sidebar.root().to_path_buf())));
         let this = self.clone();
         sidebar.connect_open(move |path| this.open_file(path));
-        self.inner.split.set_sidebar(Some(sidebar.widget()));
+        self.inner.side.set(Page::Files, sidebar.widget());
+        self.inner.side.set(Page::Search, search.widget());
+        self.inner.side.show(Page::Files);
         // Under Xvfb, libadwaita 1.5 warns of a width that is not one while
         // the sidebar slides in (its animation's progress is not a number
         // for some frames); where it lands is right.
         self.inner.split.set_show_sidebar(true);
         self.inner.sidebar_button.set_visible(true);
+        self.update();
+    }
+
+    /// Find in Files: the search panel where the tree was, with the
+    /// keyboard in its field and what is selected on one line in it.
+    fn find_in_files(&self) {
+        let Some(search) = self.inner.search.borrow().clone() else {
+            return;
+        };
+        let seed = self
+            .editor()
+            .map(|editor| editor.selected_text())
+            .filter(|text| !text.contains('\n'));
+        self.inner.split.set_show_sidebar(true);
+        self.inner.side.show(Page::Search);
+        search.focus_field(seed.as_deref());
+    }
+
+    /// Show Files: the folder's tree, where the search panel was, with
+    /// the keyboard in it.
+    fn show_files(&self) {
+        let Some(sidebar) = self.inner.sidebar.borrow().clone() else {
+            return;
+        };
+        self.inner.split.set_show_sidebar(true);
+        self.inner.side.show(Page::Files);
+        sidebar.focus();
+    }
+
+    /// Shows a search's match: its file's tab (opened if the window has
+    /// none), with the match selected; the keyboard goes there if `focus`.
+    fn show_match(&self, path: &Path, hit: &drift_shell::search::Hit, focus: bool) {
+        // A tab already showing is not laid out again, which would take
+        // the keyboard from the results.
+        let showing = self
+            .editor()
+            .is_some_and(|editor| self.path_of(editor.doc()).as_deref() == Some(path));
+        if !showing {
+            self.open_file(path);
+        }
+        let Some(editor) = self.editor() else { return };
+        if self.path_of(editor.doc()).as_deref() != Some(path) {
+            return;
+        }
+        let (end_line, end_column) = hit.end();
+        let _ = editor.command(
+            "cursor.set",
+            json!({ "line": hit.line, "column": hit.column }),
+        );
+        let _ = editor.command(
+            "cursor.set",
+            json!({ "line": end_line, "column": end_column, "extend": true }),
+        );
+        if focus {
+            editor.grab_focus();
+        }
+    }
+
+    /// A replace across files wrote files under open documents, which the
+    /// engine read again: every pane draws what it has now.
+    fn files_written(&self) {
+        for shown in self.inner.shown.borrow().values() {
+            shown.editor.queue_draw();
+        }
         self.update();
     }
 

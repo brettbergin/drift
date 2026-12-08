@@ -142,6 +142,22 @@ sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-tree.png" 2>/dev/null || true
 echo "linux-smoke: a folder's tree opened a file on a click; picture in $out/linux-smoke-tree.png"
 
+# Search in files: Ctrl+Shift+F puts the search panel where the tree was;
+# what is typed is searched, and Return shows the first match's file.
+xdotool key --delay 60 ctrl+shift+f
+sleep 0.4
+xdotool type --delay 30 'fn f()'
+sleep 1
+xdotool key --delay 60 Return
+for _ in $(seq 25); do
+    xdotool search --name "lib.rs" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "lib.rs" >/dev/null || { echo "linux-smoke: a search opened nothing" >&2; exit 1; }
+sleep 0.3
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-search.png" 2>/dev/null || true
+echo "linux-smoke: a search in files showed its match; picture in $out/linux-smoke-search.png"
+
 # Markdown preview: Ctrl+Shift+V opens "Preview: readme.md" in a pane on the
 # right, drawing the file's unsaved text as what it says. Its text is copied
 # from there and pasted back into the file, which is saved and read.
