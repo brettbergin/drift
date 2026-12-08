@@ -197,6 +197,11 @@ pub fn set_supply(supply: ServerSupply) {
     with(|servers| servers.supply = Some(supply));
 }
 
+/// Where the programs of the servers drift got itself are.
+pub fn supply_bin() -> Option<std::path::PathBuf> {
+    with(|servers| servers.supply.as_ref().map(ServerSupply::bin))
+}
+
 /// Gets `missing`'s server, if drift ships with it and may get it
 /// (`languages.get_servers`), away from the main thread; once it is got,
 /// every document is shown again. True if it is being got. The Mac's

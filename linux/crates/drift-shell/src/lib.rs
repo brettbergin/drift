@@ -41,6 +41,7 @@ pub mod search;
 pub mod server_supply;
 pub mod session;
 pub mod settings;
+pub mod settings_pages;
 pub mod side_views;
 pub mod status_line;
 pub mod tab_titles;

@@ -108,7 +108,7 @@ pub fn feature_settings() -> BTreeMap<String, Map<String, Value>> {
         })
         .unwrap_or_default();
     let file =
-        crate::config::store().map(|store| Document::parse(&store.read(SettingsFile::Config)));
+        crate::config::store().map(|store| Document::parse(&store.read(&SettingsFile::Config)));
     let (settings, problems) = feature_programs::settings(&programs, file.as_ref());
     for problem in problems {
         crate::log::problem(

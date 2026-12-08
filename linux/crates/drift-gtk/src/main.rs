@@ -40,6 +40,7 @@ mod recents;
 mod screenshot;
 mod search_panel;
 mod session;
+mod settings_more;
 mod settings_rules;
 mod settings_window;
 mod side;
