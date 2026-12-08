@@ -3,5 +3,6 @@
 //! shell for another platform could share it.
 
 pub mod columns;
+pub mod folds;
 pub mod places;
 pub mod theme;

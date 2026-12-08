@@ -7,6 +7,7 @@
 
 mod editor;
 mod engine;
+mod findbar;
 mod log;
 mod screenshot;
 mod window;
@@ -160,6 +161,13 @@ fn add_actions(app: &Rc<App>) {
     app.app
         .set_accels_for_action("win.save-as", &["<Control><Shift>s"]);
     app.app.set_accels_for_action("win.close", &["<Control>w"]);
+    app.app.set_accels_for_action("win.find", &["<Control>f"]);
+    app.app
+        .set_accels_for_action("win.find-replace", &["<Control>h", "<Control><Alt>f"]);
+    app.app
+        .set_accels_for_action("win.find-next", &["<Control>g", "F3"]);
+    app.app
+        .set_accels_for_action("win.find-previous", &["<Control><Shift>g", "<Shift>F3"]);
 }
 
 /// Paints the chrome in the theme's colors, as the Mac's windows are.
