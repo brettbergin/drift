@@ -728,6 +728,194 @@ impl GraphRow {
     }
 }
 
+/// A tag (`git.tags`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tag {
+    /// Its name: `v1.0`.
+    pub name: String,
+    /// The commit it is on.
+    pub commit: String,
+    /// What an annotated tag says, its first line.
+    pub message: Option<String>,
+    /// When it was made (or its commit was, for one not annotated), in
+    /// seconds since 1970.
+    pub time: i64,
+}
+
+impl Tag {
+    /// The tag in a line for a list: its commit, the day it was made, and
+    /// what it says, if it says anything.
+    #[must_use]
+    pub fn summary(&self, now: i64) -> String {
+        let mut parts = vec![short(&self.commit).to_owned(), day(self.time, now)];
+        if let Some(says) = self.message.as_deref().filter(|says| !says.is_empty()) {
+            parts.push(says.to_owned());
+        }
+        parts.join("   ")
+    }
+}
+
+/// `git.tags`' answer, the newest first; those made at one moment by name,
+/// the higher number first (`v1.10` before `v1.9`).
+#[must_use]
+pub fn tags(answer: &Value) -> Vec<Tag> {
+    let text = |tag: &Value, key: &str| {
+        tag.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let mut all: Vec<Tag> = answer
+        .get("tags")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|tag| Tag {
+            name: text(tag, "name"),
+            commit: text(tag, "commit"),
+            message: tag
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            time: tag.get("time").and_then(Value::as_i64).unwrap_or(0),
+        })
+        .collect();
+    all.sort_by(|one, other| {
+        other
+            .time
+            .cmp(&one.time)
+            .then_with(|| numeric_order(&other.name, &one.name))
+    });
+    all
+}
+
+/// Orders `one` and `other` as a person counts: runs of digits by their
+/// value, so `v1.9` comes before `v1.10`.
+fn numeric_order(one: &str, other: &str) -> std::cmp::Ordering {
+    let pieces = |text: &str| -> Vec<(bool, String)> {
+        let mut out: Vec<(bool, String)> = Vec::new();
+        for character in text.chars() {
+            let digit = character.is_ascii_digit();
+            match out.last_mut() {
+                Some((was, piece)) if *was == digit => piece.push(character),
+                _ => out.push((digit, character.to_string())),
+            }
+        }
+        out
+    };
+    let (a, b) = (pieces(one), pieces(other));
+    for (x, y) in a.iter().zip(&b) {
+        let order = if x.0 && y.0 {
+            let (x, y) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
+            x.len().cmp(&y.len()).then_with(|| x.cmp(y))
+        } else {
+            x.1.cmp(&y.1)
+        };
+        if order != std::cmp::Ordering::Equal {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+/// How a submodule stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubmoduleState {
+    /// Recorded and not checked out.
+    #[default]
+    NotInitialized,
+    /// The commit recorded is checked out, and nothing in it changed.
+    UpToDate,
+    /// Another commit is checked out in it.
+    Moved,
+    /// It has changes of its own.
+    Changed,
+}
+
+/// A repository checked out inside this one (`git.submodules`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Submodule {
+    /// Where it is, from the repository's top folder.
+    pub path: String,
+    /// The commit this repository records for it.
+    pub recorded: String,
+    /// The commit checked out in it, if it is.
+    pub checked_out: Option<String>,
+    /// How it stands.
+    pub state: SubmoduleState,
+}
+
+impl Submodule {
+    /// How it stands, in a few words for a list.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let was = short(&self.recorded);
+        let now = short(self.checked_out.as_deref().unwrap_or(&self.recorded));
+        match self.state {
+            SubmoduleState::NotInitialized => format!("not checked out yet: {was} is recorded"),
+            SubmoduleState::UpToDate => format!("up to date, at {now}"),
+            SubmoduleState::Moved => format!("moved: {now} is checked out, {was} is recorded"),
+            SubmoduleState::Changed => format!("has changes of its own, at {now}"),
+        }
+    }
+}
+
+/// `git.submodules`' answer, by path.
+#[must_use]
+pub fn submodules(answer: &Value) -> Vec<Submodule> {
+    let mut all: Vec<Submodule> = answer
+        .get("submodules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|each| Submodule {
+            path: each
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            recorded: each
+                .get("recorded")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            checked_out: each
+                .get("checked_out")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            state: match each.get("state").and_then(Value::as_str) {
+                Some("up_to_date") => SubmoduleState::UpToDate,
+                Some("moved") => SubmoduleState::Moved,
+                Some("changed") => SubmoduleState::Changed,
+                _ => SubmoduleState::NotInitialized,
+            },
+        })
+        .collect();
+    all.sort_by(|one, other| one.path.cmp(&other.path));
+    all
+}
+
+/// The files a stash of some files can be picked from: every file that has
+/// changed, staged or not, once each by path, and whether git knows it.
+#[must_use]
+pub fn stashable(changes: &Changes) -> Vec<(String, bool)> {
+    let mut files: Vec<(String, bool)> = Vec::new();
+    for file in changes
+        .conflicted
+        .iter()
+        .chain(&changes.staged)
+        .chain(&changes.unstaged)
+    {
+        let new = file.kind == Kind::Untracked;
+        match files.iter_mut().find(|(path, _)| *path == file.path) {
+            Some(known) => known.1 |= new,
+            None => files.push((file.path.clone(), new)),
+        }
+    }
+    files.sort();
+    files
+}
+
 /// `git.log`'s graph, a row to a commit.
 #[must_use]
 pub fn graph(log: &Value) -> Vec<GraphRow> {
@@ -1276,6 +1464,30 @@ mod tests {
         assert_eq!(strokes[2].color_column(), 2);
         assert_eq!(strokes[4].color_column(), 3);
         assert_eq!(GraphRow::default().width(), 1);
+    }
+
+    #[test]
+    fn tags_are_newest_first_then_by_number() {
+        let all = tags(&json!({"tags": [
+            {"name": "v1.9", "commit": "aaaaaaaaa", "annotated": false, "message": null, "time": 10},
+            {"name": "v1.10", "commit": "bbbbbbbbb", "annotated": false, "message": null, "time": 10},
+            {"name": "v2", "commit": "ccccccccc", "annotated": true, "message": "Two", "time": 20},
+        ]}));
+        let names: Vec<_> = all.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(names, ["v2", "v1.10", "v1.9"]);
+        assert!(all[0].summary(20).starts_with("ccccccc   "));
+        assert!(all[0].summary(20).ends_with("   Two"));
+    }
+
+    #[test]
+    fn submodules_say_how_they_stand() {
+        let all = submodules(&json!({"submodules": [
+            {"name": "b", "path": "b", "url": null, "recorded": "1111111111", "checked_out": "2222222222", "state": "moved"},
+            {"name": "a", "path": "a", "url": null, "recorded": "1111111111", "checked_out": null, "state": "not_initialized"},
+        ]}));
+        assert_eq!(all[0].path, "a");
+        assert_eq!(all[0].summary(), "not checked out yet: 1111111 is recorded");
+        assert_eq!(all[1].summary(), "moved: 2222222 is checked out, 1111111 is recorded");
     }
 
     #[test]

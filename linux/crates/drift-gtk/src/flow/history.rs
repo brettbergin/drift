@@ -246,6 +246,23 @@ fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let stepped = Rc::clone(&shown);
     let closing = shown_window.clone();
+    let commit_of = {
+        let this = window.clone();
+        let shown = Rc::clone(&shown);
+        move || {
+            let id = shown
+                .history
+                .borrow()
+                .shown()
+                .and_then(|version| version.commit.as_ref().map(|commit| commit.id.clone()));
+            match (id, this.workspace()) {
+                (Some(id), Some((workspace, root))) => {
+                    this.git_view().show_commit(workspace, root, id);
+                }
+                _ => this.say_briefly("This version is the text now, in no commit."),
+            }
+        }
+    };
     keys.connect_key_pressed(move |_, key, _, _| {
         let delta = match key {
             gdk::Key::Left => -1,
@@ -256,6 +273,11 @@ fn present(window: &Window, history: FunctionHistory, path: PathBuf, at: Spot) {
             }
             gdk::Key::Escape => {
                 closing.close();
+                return glib::Propagation::Stop;
+            }
+            // Space shows the version's commit.
+            gdk::Key::space => {
+                commit_of();
                 return glib::Propagation::Stop;
             }
             _ => return glib::Propagation::Proceed,

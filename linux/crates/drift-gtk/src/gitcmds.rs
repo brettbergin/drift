@@ -71,6 +71,14 @@ pub fn add_actions(window: &Window) {
     add("git.worktree_lock", |w| worktrees(w, Worktrees::Lock));
     add("git.worktree_unlock", |w| worktrees(w, Worktrees::Unlock));
     add("git.worktree_prune", |w| on_repo(w, "git.worktree_prune"));
+    add("git.stash_files", crate::gittags::stash_files);
+    add("git.tags", crate::gittags::show);
+    add("git.tag_new", crate::gittags::new);
+    add("git.tag_delete", crate::gittags::delete);
+    add("git.tag_checkout", crate::gittags::check_out);
+    add("git.tag_push", crate::gittags::push);
+    add("git.submodules", crate::gittags::submodules);
+    add("git.submodule_update", crate::gittags::update_submodules);
     add("git.next_change", |w| {
         crate::gitmarks::go_to_change(w, false)
     });
@@ -492,7 +500,7 @@ fn remote(window: &Window, name: &'static str, extra: Value) {
     });
 }
 
-fn run_remote(window: &Window, name: &'static str, args: Value, doing: String) {
+pub(crate) fn run_remote(window: &Window, name: &'static str, args: Value, doing: String) {
     window.say(&model::progress(&doing, None));
     let (said, answered) = (window.clone(), window.clone());
     let doing_now = doing.clone();
@@ -511,7 +519,14 @@ fn run_remote(window: &Window, name: &'static str, args: Value, doing: String) {
                         window.say("");
                         let question = adw::AlertDialog::new(Some(&message), Some(&detail));
                         question.add_response("cancel", "Cancel");
-                        question.add_response("go", "Overwrite");
+                        question.add_response(
+                            "go",
+                            if name == "git.push" {
+                                "Overwrite"
+                            } else {
+                                "Go Ahead"
+                            },
+                        );
                         question
                             .set_response_appearance("go", adw::ResponseAppearance::Destructive);
                         question.set_default_response(Some("cancel"));
@@ -530,6 +545,8 @@ fn run_remote(window: &Window, name: &'static str, args: Value, doing: String) {
                     window.say_briefly(match name {
                         "git.fetch" => "Fetched.",
                         "git.pull" => "Pulled.",
+                        "git.tag_push" => "Pushed the tag.",
+                        "git.submodule_update" => "Updated the submodules.",
                         _ => "Pushed.",
                     });
                 }
