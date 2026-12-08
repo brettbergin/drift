@@ -40,7 +40,7 @@ pub use catalog::{Catalog, Defined, Project, Requirement, Rule, names, names_rul
 pub use catalogs::Catalogs;
 pub use check::{Broken, Checked, check};
 pub use export::{markdown, sarif};
-pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, shown};
+pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, indent, shown};
 pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
 };

@@ -78,6 +78,68 @@ public enum FlowMarks {
         return lines
     }
 
+    /// The text of a step, in its file: where on its line it starts,
+    /// and where it ends, nil if it goes on past the line; what the
+    /// step is; and whether it is the step the list is on.
+    public struct Span: Equatable, Sendable {
+        /// The line, counted from 0.
+        public var line: UInt64
+        /// Where it starts and ends on the line, in UTF-16 units.
+        public var column: UInt64
+        public var endColumn: UInt64?
+        public var kind: Flow.StepKind
+        public var selected: Bool
+
+        public init(line: UInt64, column: UInt64, endColumn: UInt64?, kind: Flow.StepKind, selected: Bool) {
+            self.line = line
+            self.column = column
+            self.endColumn = endColumn
+            self.kind = kind
+            self.selected = selected
+        }
+
+        /// The columns it covers on a line `length` UTF-16 units long.
+        /// Nil if it does not fit there: an edit has made the line
+        /// shorter than where it was.
+        public func columns(on length: UInt64) -> Range<UInt64>? {
+            let end = endColumn ?? length
+            guard column < end, end <= length else { return nil }
+            return column..<end
+        }
+    }
+
+    /// The text of each of the open path's steps that is in `file`, in
+    /// the order of the steps. Two steps on the same text are one
+    /// span, what the first is, selected if the list is on either.
+    public static func spans(of list: FlowList, in file: String) -> [Span] {
+        let chosen: Int? = if case let .step(path, step) = list.selected, path == list.open { step } else { nil }
+        var spans: [Span] = []
+        for (index, step) in steps(of: list).enumerated() where step.file == file {
+            let selected = chosen == index
+            let end = step.at.endLine > step.at.line ? nil : step.at.endColumn
+            if let at = spans.firstIndex(where: { $0.line == step.at.line && $0.column == step.at.column && $0.endColumn == end }) {
+                if selected { spans[at].selected = true }
+            } else {
+                spans.append(Span(line: step.at.line, column: step.at.column, endColumn: end, kind: step.kind, selected: selected))
+            }
+        }
+        return spans
+    }
+
+    /// `spans` where the engine's marks say their lines are now: each
+    /// on the line its line's mark has moved to, with its columns as
+    /// they were. A span whose line has no mark is left out. The one
+    /// the list is on is last, to be drawn over the rest.
+    public static func shown(_ spans: [Span], placed: [Placed]) -> [Span] {
+        let moved = spans.compactMap { span -> Span? in
+            guard let mark = placed.first(where: { $0.was == span.line }) else { return nil }
+            var span = span
+            span.line = mark.line
+            return span
+        }
+        return moved.filter { !$0.selected } + moved.filter(\.selected)
+    }
+
     /// The marks to ask the engine to keep for `lines` (`marks.set`'s
     /// `marks`): each on its line, its note saying what it is and the
     /// line it was set on.

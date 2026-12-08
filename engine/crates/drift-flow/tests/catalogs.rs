@@ -382,6 +382,10 @@ eval \"$10\"
     assert_eq!(sources, ["5 Command line"]);
     assert_eq!(
         sinks,
-        ["2 Code evaluation", "3 Code evaluation", "5 Code evaluation"]
+        [
+            "2 Code evaluation",
+            "3 Code evaluation",
+            "5 Code evaluation"
+        ]
     );
 }

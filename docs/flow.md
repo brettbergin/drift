@@ -613,10 +613,10 @@ A path, as `flow.poll` gives it:
              "file": "app.py", "function": "search",
              "function_at": {"line": 5, "column": 4, "end_line": 5, "end_column": 10},
              "at": {"line": 6, "column": 8, "end_line": 6, "end_column": 20},
-             "text": "q = request.args.get('q')"},
+             "text": "q = request.args.get('q')", "indent": 4},
   "hops": [{"kind": "calls", "file": "app.py",
             "at": {"line": 7, "column": 11, "end_line": 7, "end_column": 23},
-            "text": "return db.run_query(q)",
+            "text": "return db.run_query(q)", "indent": 4,
             "from": "search", "to": "run_query", "to_file": "store/db.py",
             "to_at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13},
             "resolved": {"how": "name", "candidates": 1, "same_file": false},
@@ -625,7 +625,7 @@ A path, as `flow.poll` gives it:
            "function": "run_query",
            "function_at": {"line": 0, "column": 4, "end_line": 0, "end_column": 13},
            "at": {"line": 1, "column": 4, "end_line": 1, "end_column": 18},
-           "text": "cursor.execute(q)"},
+           "text": "cursor.execute(q)", "indent": 4},
   "confidence": 0.6,
   "fingerprint": "3f0c2a9b81d4e677",
   "review": {"verdict": "fine", "note": "q is checked first"}
@@ -637,7 +637,9 @@ that was compared has `"changed": {"touched": true, "new": false}`
 too, and the look's `since` is `{"name": "main", "commit": "..."}`.
 
 Lines count from 0 and columns are UTF-16 units, as everywhere in the
-engine. `function` is the function's name, `""` for one with no name,
+engine. `text` is the line without the space around it, cut short if
+it is long; `indent` is how much space was taken from its start, so
+`at`'s columns less `indent` are where the step is in `text`. `function` is the function's name, `""` for one with no name,
 and `null` for the top of a file; `function_at` is where its name is,
 or all of it if it has none, and `null` for the top of a file. That,
 not the name, is what tells one function from another. A hop's `kind` is `calls`,

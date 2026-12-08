@@ -85,6 +85,9 @@ pub struct Site {
     /// The line it starts on, to show: without the space the line
     /// starts with, and cut short if it is long.
     pub text: String,
+    /// How much space was taken from the start of the line to show
+    /// it, in UTF-16 units: where `text` starts on the line.
+    pub indent: u32,
     /// The function a call has to be to for this to be one, if the
     /// rule is tied to one ([`crate::Rule::defined`]). A look keeps the
     /// place only where the call is worked out to be to it.
@@ -270,9 +273,22 @@ pub fn shown(line: &str) -> String {
     cut
 }
 
+/// How much space [`shown`] takes from the start of `line`, in UTF-16
+/// units: where what it shows starts on the line.
+#[must_use]
+pub fn indent(line: &str) -> u32 {
+    let space = &line[..line.len() - line.trim_start().len()];
+    u32::try_from(space.encode_utf16().count()).unwrap_or(u32::MAX)
+}
+
 /// Line `line` of `text`, to show.
 fn line_shown(text: &Rope, line: u32) -> String {
     shown(&text.slice_to_string(text.line_range(line as usize)))
+}
+
+/// How much space is taken from line `line` of `text` to show it.
+fn line_indent(text: &Rope, line: u32) -> u32 {
+    indent(&text.slice_to_string(text.line_range(line as usize)))
 }
 
 impl Reader {
@@ -360,6 +376,7 @@ impl Reader {
                     bytes,
                     at,
                     text: line_shown(text, at.line),
+                    indent: line_indent(text, at.line),
                     defined: finder.rule.defined.clone(),
                 };
                 let mut places: Vec<Site> = Vec::new();
