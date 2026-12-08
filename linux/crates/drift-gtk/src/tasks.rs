@@ -240,6 +240,11 @@ impl TaskPanel {
             .map(|running| running.command.clone())
     }
 
+    /// Whether a task is running in the window's folder at `root`.
+    pub(crate) fn runs_in(&self, root: &Path) -> bool {
+        self.running().is_some() && tasks::runs_in(&self.inner.folder.borrow(), root)
+    }
+
     /// Ends the task running, if one is.
     pub(crate) fn stop(&self) {
         if let Some(running) = self.inner.running.borrow().as_ref() {
@@ -808,52 +813,74 @@ pub(crate) fn ask_to_stop(over: &impl IsA<gtk::Widget>, command: &str, then: imp
     alert.present(Some(over));
 }
 
-/// Run Task: a list of what the window's folder can run, narrowed as you
-/// type; the one chosen runs in the window's task panel. While the
-/// folder's files are still being gathered the list is asked for again.
+/// Run Task: a list of what the window's folders can run (every
+/// folder's, each said by its name in a window of several, as the Mac's
+/// list across folders), narrowed as you type; the one chosen runs in
+/// the window's task panel, in its own folder. While a folder's files
+/// are still being gathered its list is asked for again.
 pub(crate) fn show_run_task(window: &Window) {
-    let Some((workspace, root)) = window.workspace() else {
+    let folders = window.finder_folders();
+    if folders.is_empty() {
         window.say_briefly("Open a folder to run its tasks");
         return;
-    };
+    }
     let engine = window.engine();
-    let answer = engine
-        .run("workspace.profile", json!({ "workspace": workspace }))
-        .unwrap_or_default();
-    let first = tasks::tasks(&answer);
-    if first.0.is_empty() && !first.1 {
+    let several = folders.len() > 1;
+    let profile = move |workspace: u64| {
+        tasks::tasks(
+            &engine
+                .run("workspace.profile", json!({ "workspace": workspace }))
+                .unwrap_or_default(),
+        )
+    };
+    // Each folder's tasks as last asked for, and whether more may come.
+    let known: Rc<RefCell<Vec<Profiled>>> = Rc::new(RefCell::new(
+        folders
+            .iter()
+            .map(|(workspace, _, _)| profile(*workspace))
+            .collect(),
+    ));
+    if known
+        .borrow()
+        .iter()
+        .all(|(tasks, indexing)| tasks.is_empty() && !indexing)
+    {
         window.say_briefly("This folder has no tasks drift knows of");
         return;
     }
-    // The tasks as last asked for, and whether more may come.
-    let known: Rc<RefCell<Option<Profiled>>> = Rc::new(RefCell::new(Some(first)));
-    let shown: Rc<RefCell<Vec<Task>>> = Rc::default();
+    let shown: Rc<RefCell<Vec<(Task, PathBuf)>>> = Rc::default();
     let chosen = Rc::clone(&shown);
     let this = window.clone();
     let source = Source {
         placeholder: "Run a task",
         search: Box::new(move |query| {
-            let stale = known
-                .borrow()
-                .as_ref()
-                .is_none_or(|(_, indexing)| *indexing);
-            if stale {
-                let answer = engine
-                    .run("workspace.profile", json!({ "workspace": workspace }))
-                    .unwrap_or_default();
-                known.replace(Some(tasks::tasks(&answer)));
+            let mut known = known.borrow_mut();
+            for (at, (workspace, _, _)) in folders.iter().enumerate() {
+                if known[at].1 {
+                    known[at] = profile(*workspace);
+                }
             }
-            let known = known.borrow();
-            let Some((tasks, indexing)) = known.as_ref() else {
-                return Found::default();
-            };
-            let mut ranked: Vec<(i64, usize, Item)> = tasks
+            let every: Vec<(&Task, &PathBuf, String)> = folders
+                .iter()
+                .zip(known.iter())
+                .flat_map(|((_, root, label), (tasks, _))| {
+                    tasks.iter().map(move |task| {
+                        let detail = if several {
+                            task.detail_in(label)
+                        } else {
+                            task.detail()
+                        };
+                        (task, root, detail)
+                    })
+                })
+                .collect();
+            let mut ranked: Vec<(i64, usize, Item)> = every
                 .iter()
                 .enumerate()
-                .filter_map(|(index, task)| {
+                .filter_map(|(index, (task, _, detail))| {
                     let mut item = Item {
                         title: task.command.clone(),
-                        detail: task.detail(),
+                        detail: detail.clone(),
                         ..Item::default()
                     };
                     if query.is_empty() {
@@ -880,16 +907,19 @@ pub(crate) fn show_run_task(window: &Window) {
             shown.replace(
                 ranked
                     .iter()
-                    .map(|(_, index, _)| tasks[*index].clone())
+                    .map(|(_, index, _)| {
+                        let (task, root, _) = &every[*index];
+                        ((*task).clone(), (*root).clone())
+                    })
                     .collect(),
             );
             Found {
                 items: ranked.into_iter().map(|(_, _, item)| item).collect(),
-                pending: *indexing,
+                pending: known.iter().any(|(_, indexing)| *indexing),
             }
         }),
         choose: Box::new(move |index| {
-            let Some(task) = chosen.borrow().get(index).cloned() else {
+            let Some((task, root)) = chosen.borrow().get(index).cloned() else {
                 return;
             };
             run_task(&this, &task, &root);

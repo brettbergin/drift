@@ -315,33 +315,38 @@ Each is usable on its own; screenshots go in the PR that lands it.
     since a command needs the Mac's menu to have it.
   - With the menus, the breadcrumbs and the outline, L4 is done. (The
     jump list is L8's.)
-- Tasks: Run Task (Ctrl+Shift+B) lists what the window's folder can run
-  as the engine's `workspace.profile` finds it (Makefile targets,
+- Tasks: Run Task (Ctrl+Shift+B) lists what the window's folders can
+  run as the engine's `workspace.profile` finds it (Makefile targets,
   package scripts, the usual build and test commands; "This folder has
   no tasks drift knows of" otherwise), narrowed as you type and asked
-  again while the folder is still being read. The one chosen runs in
-  its project's folder through `$SHELL -l -c` (a login shell, for the
-  person's own environment; `sh` without `-l`), with `TERM`,
-  `CLICOLOR_FORCE` and `FORCE_COLOR` set and `NO_COLOR` taken out, as
-  on the Mac (`drift-shell::tasks`, `drift-gtk/src/tasks.rs`). It is a
-  `gio::Subprocess` in a process group of its own (two libc calls
-  declared by hand, no new crate), its output read with asynchronous
-  reads on the main context. What it prints shows in a panel under the
-  panes, not in a tab as on the Mac: in the colors it printed it in
-  (the Mac's `TerminalText` ported, the theme's sixteen, the 256 and
-  true color, bold, underline; cursor moves and titles left out), with
-  each `path:line` or `path:line:column` it names underlined, a click
-  opening the file there (a jump). The field under it sends a line on
-  Return, Ctrl+C interrupts the task (SIGINT to its group) and Ctrl+D
-  ends its input; while the field has the keyboard the commands on
-  those keys stand aside. Stop Task (or the panel's stop button) ends
-  the group, killing what is left two seconds later; the panel says
-  "finished", "exit N" or "stopped". Running the same task again starts
-  it over; another task, or putting the panel away, asks before
-  stopping one that runs; Open Folder asks before a window's folder
-  with a task running goes; closing the window stops it. `make
-  linux-smoke` runs a Makefile target. Still owed: several tasks at
-  once (one panel a window), and a task's output kept with the session.
+  again while a folder is still being read. In a window of several
+  folders it lists every folder's, each said by the folder's name
+  (`build in drift/web`, `Task::detail_in`), and runs it in its own.
+  The one chosen runs in its project's folder through `$SHELL -l -c`
+  (a login shell, for the person's own environment; `sh` without
+  `-l`), with `TERM`, `CLICOLOR_FORCE` and `FORCE_COLOR` set and
+  `NO_COLOR` taken out, as on the Mac (`drift-shell::tasks`,
+  `drift-gtk/src/tasks.rs`). It is a `gio::Subprocess` in a process
+  group of its own (two libc calls declared by hand, no new crate),
+  its output read with asynchronous reads on the main context. What it
+  prints shows in a panel under the panes, not in a tab as on the Mac:
+  in the colors it printed it in (the Mac's `TerminalText` ported, the
+  theme's sixteen, the 256 and true color, bold, underline; cursor
+  moves and titles left out), with each `path:line` or
+  `path:line:column` it names underlined, a click opening the file
+  there (a jump). The field under it sends a line on Return, Ctrl+C
+  interrupts the task (SIGINT to its group) and Ctrl+D ends its input;
+  while the field has the keyboard the commands on those keys stand
+  aside. Stop Task (or the panel's stop button) ends the group,
+  killing what is left two seconds later; the panel says "finished",
+  "exit N" or "stopped". Running the same task again starts it over;
+  another task, or putting the panel away, asks before stopping one
+  that runs; Open Folder and Close Folder ask before a window's folder
+  with a task running goes, and Remove Folder from Window before the
+  folder a task runs in goes (`tasks::runs_in`); closing the window
+  stops it. `make linux-smoke` runs a Makefile target. Still owed:
+  several tasks at once (one panel a window), and a task's output kept
+  with the session.
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
   tabs of the window in front (a blank tab gives its place up, and a
   file open already has its tab shown). Split Right (Ctrl+D) and Split
@@ -598,7 +603,7 @@ What the Mac app does that drift for Linux does not yet, from
 `Sources/`, docs/keys.md, docs/PLAN.md and the README, against `linux/`
 as of main at 598abe3 with the several-folder windows. Each line names
 the thread that owns it; a line goes when its PR merges. Commands are
-by their name in docs/keys.md: 6 of its 182 have no action on Linux
+by their name in docs/keys.md: 4 of its 182 have no action on Linux
 yet. Three of those, `app.hide`, `app.hide_others` and
 `file.open_in_full_window` (Quick Edit, from Finder), have no Linux
 meaning and stay without one.
@@ -614,9 +619,6 @@ meaning and stay without one.
   self-update with rollback for a tarball install; `updates.check`.
   The Flatpak and AppImage need Flathub and linuxdeploy, which the
   cloud threads cannot reach: later, from a machine that can.
-- Tasks: the folder's project profile (`workspace.profile`),
-  `task.run` (Ctrl+Shift+B) and `task.stop`, the task's output panel,
-  across every folder of a window.
 - The command line: `drift ctl <command>` over the control socket,
   `drift --wait` (git's editor), and features (programs that add
   commands, panels, status items and margin marks over the socket,

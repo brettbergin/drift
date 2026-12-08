@@ -2336,24 +2336,8 @@ impl Window {
     pub fn open_folder(&self, path: &Path, icons: &Path) {
         // A task running in the folder going is asked about first.
         if self.inner.task_panel.running().is_some() && self.inner.folder.borrow().is_some() {
-            let this = self.clone();
             let (path, icons) = (path.to_path_buf(), icons.to_path_buf());
-            let alert = adw::AlertDialog::new(
-                Some("Stop the tasks running in this window?"),
-                Some("Closing the folder stops them."),
-            );
-            alert.add_response("cancel", "Cancel");
-            alert.add_response("stop", "Stop Tasks");
-            alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
-            alert.set_default_response(Some("cancel"));
-            alert.set_close_response("cancel");
-            alert.connect_response(None, move |_, response| {
-                if response == "stop" {
-                    this.inner.task_panel.stop();
-                    this.open_folder_now(&path, &icons);
-                }
-            });
-            alert.present(Some(&self.window));
+            self.ask_to_stop_tasks(move |this| this.open_folder_now(&path, &icons));
             return;
         }
         self.open_folder_now(path, icons);

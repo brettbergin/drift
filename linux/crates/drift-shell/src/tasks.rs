@@ -6,6 +6,8 @@
 //! Columns here count characters, as GTK's text buffers do, not UTF-16
 //! units as the Mac's editor does.
 
+use std::path::Path;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -32,6 +34,25 @@ impl Task {
             format!("{} in {}", self.name, self.folder)
         }
     }
+
+    /// The same in a window of several folders, where the task is of
+    /// the folder the tree names `label`: `test in drift/web`, as the
+    /// Mac's list across folders says it.
+    #[must_use]
+    pub fn detail_in(&self, label: &str) -> String {
+        if self.folder.is_empty() {
+            format!("{} in {label}", self.name)
+        } else {
+            format!("{} in {label}/{}", self.name, self.folder)
+        }
+    }
+}
+
+/// Whether a task running in `folder` is one of the window's folder at
+/// `root`: so that taking that folder out of the window asks first.
+#[must_use]
+pub fn runs_in(folder: &Path, root: &Path) -> bool {
+    folder.starts_with(root)
 }
 
 #[derive(Deserialize)]
@@ -628,6 +649,30 @@ mod tests {
         assert_eq!(tasks[1].folder, "web");
         assert_eq!(tasks[1].detail(), "test in web");
         assert_eq!(super::tasks(&json!({})), (Vec::new(), false));
+    }
+
+    #[test]
+    fn in_a_window_of_several_folders_a_task_says_which_it_is_of() {
+        let root = Task {
+            command: "make".to_owned(),
+            name: "build".to_owned(),
+            folder: String::new(),
+        };
+        assert_eq!(root.detail_in("drift"), "build in drift");
+        let inner = Task {
+            folder: "web".to_owned(),
+            ..root
+        };
+        assert_eq!(inner.detail_in("drift"), "build in drift/web");
+    }
+
+    #[test]
+    fn a_task_runs_in_a_folder_only_at_or_under_its_root() {
+        let root = Path::new("/work/drift");
+        assert!(runs_in(Path::new("/work/drift"), root));
+        assert!(runs_in(Path::new("/work/drift/web"), root));
+        assert!(!runs_in(Path::new("/work/drift-fix"), root));
+        assert!(!runs_in(Path::new("/work"), root));
     }
 
     #[test]
