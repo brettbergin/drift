@@ -22,6 +22,11 @@ trap 'kill "${app:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 export DRIFT_CONFIG_DIR="$work/config" GTK_A11Y=none
+# GTK tries Wayland first, and finds the person's own session through
+# $XDG_RUNTIME_DIR/wayland-0 even with WAYLAND_DISPLAY unset (as over
+# ssh): the window would open on their desktop, not on this display.
+unset WAYLAND_DISPLAY
+export GDK_BACKEND=x11
 display=":$((90 + RANDOM % 100))"
 Xvfb "$display" -screen 0 1280x860x24 -nolisten tcp >/dev/null 2>&1 &
 xvfb=$!
