@@ -25,6 +25,14 @@ pub struct Rule {
     /// one: a call of its name to another is not its place. A folder's
     /// own rules only, made by marking a definition.
     pub defined: Option<Defined>,
+    /// For a sink: which of what its calls are handed is the one that
+    /// must not be reached, from 0: the query of `execute(query,
+    /// values)`. The rest are not looked at. None: all of it is.
+    pub argument: Option<usize>,
+    /// For a sink: whether what its calls make is handed more by the
+    /// calls that follow (`Command::new("ping").arg(host)`), so that
+    /// one handed only what is written out is a sink all the same.
+    pub builds: bool,
 }
 
 /// Where a function is defined: the file, by its path from the folder,
@@ -147,6 +155,9 @@ struct RuleFile {
     query: Option<String>,
     #[serde(default)]
     symbols: Vec<String>,
+    argument: Option<usize>,
+    #[serde(default)]
+    builds: bool,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +171,9 @@ struct ProjectRuleFile {
     symbols: Vec<String>,
     language: Option<String>,
     defined: Option<Defined>,
+    argument: Option<usize>,
+    #[serde(default)]
+    builds: bool,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +243,12 @@ fn checked(what: &str, rule: Rule) -> Result<Rule, String> {
             "the {what} \"{name}\" has neither a query nor symbols: it would find nothing"
         ));
     }
+    if (rule.argument.is_some() || rule.builds) && what != "sink" {
+        return Err(format!(
+            "the {what} \"{name}\" has an argument, or builds: only a sink is handed what must \
+             not reach it"
+        ));
+    }
     if rule.symbols.iter().any(|symbol| symbol.trim().is_empty()) {
         return Err(format!(
             "the {what} \"{name}\" has an empty name among its symbols"
@@ -259,6 +279,8 @@ impl From<RuleFile> for Rule {
             query: file.query,
             symbols: file.symbols,
             defined: None,
+            argument: file.argument,
+            builds: file.builds,
         }
     }
 }
@@ -368,6 +390,8 @@ impl Project {
                     query: rule.query,
                     symbols: rule.symbols,
                     defined: rule.defined,
+                    argument: rule.argument,
+                    builds: rule.builds,
                 };
                 read.push((language, checked(what, rule)?));
             }

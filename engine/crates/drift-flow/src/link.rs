@@ -131,6 +131,19 @@ impl Statements {
                     }
                     continue;
                 }
+                // A pattern written between slashes (`/"|'/i`): a quote
+                // in it opens no string.
+                b'/' if matches!(
+                    last,
+                    b'=' | b'(' | b',' | b':' | b'!' | b'&' | b'|' | b'?' | b'[' | b'\n'
+                ) =>
+                {
+                    if let Some(end) = pattern_end(bytes, index) {
+                        index = end;
+                        last = b'/';
+                        continue;
+                    }
+                }
                 b'(' | b'[' => {
                     open.push(true);
                     last = byte;
@@ -187,6 +200,28 @@ impl Statements {
         let index = self.all.partition_point(|statement| statement.end <= at);
         (index < self.all.len() && self.all[index].start <= at).then_some(index)
     }
+}
+
+/// Where the pattern whose slash opens at `at` ends, on its line: the
+/// byte after its closing slash. None if no slash closes it there, or
+/// it is a comment's.
+fn pattern_end(bytes: &[u8], at: usize) -> Option<usize> {
+    if matches!(bytes.get(at + 1), Some(b'/' | b'*' | b' ' | b'\n') | None) {
+        return None;
+    }
+    let mut index = at + 1;
+    let mut class = false;
+    while index < bytes.len() && bytes[index] != b'\n' {
+        match bytes[index] {
+            b'\\' => index += 1,
+            b'[' => class = true,
+            b']' => class = false,
+            b'/' if !class => return Some(index + 1),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
 }
 
 /// Whether a bracket, or a brace that is a value, is open.
@@ -341,4 +376,234 @@ pub(crate) fn handed(
     }
     let names = names(&text[bytes.clone()]).map(str::to_string).collect();
     (bytes, names)
+}
+
+/// Words that are a value written out, not a name data is put in.
+const VALUES: &[&str] = &[
+    "True",
+    "False",
+    "None",
+    "true",
+    "false",
+    "null",
+    "nil",
+    "undefined",
+];
+
+/// The letters a string may have before its quote and still be a
+/// string written out (`r"..."`, `b'...'`); with an `f` among them
+/// what is in braces is put in it.
+const PREFIXES: &[&str] = &["r", "b", "u", "c", "br", "rb", "f", "fr", "rf"];
+
+/// Where the string whose quote opens at `at` ends: the byte after
+/// its closing quote, and what is between the quotes. One of three
+/// quotes (`"""`) ends at three.
+fn string(bytes: &[u8], at: usize) -> (usize, Range<usize>) {
+    let quote = bytes[at];
+    let three = |index: usize| {
+        bytes.get(index) == Some(&quote)
+            && bytes.get(index + 1) == Some(&quote)
+            && bytes.get(index + 2) == Some(&quote)
+    };
+    let width = if quote != b'`' && three(at) { 3 } else { 1 };
+    let mut index = at + width;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            index += 2;
+            continue;
+        }
+        if (width == 3 && three(index)) || (width == 1 && bytes[index] == quote) {
+            return (index + width, at + width..index);
+        }
+        index += 1;
+    }
+    (bytes.len(), (at + width).min(bytes.len())..bytes.len())
+}
+
+/// Whether something is put in a string when it is made: `inside` is
+/// what is between its quotes, and `format` whether braces put things
+/// in it (an f-string). A template's `${x}`, a shell's `$x` and
+/// `$(x)`, Ruby's `#{x}`, Swift's `\(x)`: in any language, since a
+/// string taken to have something put in it only stays what it was, a
+/// sink.
+fn filled(inside: &str, format: bool) -> bool {
+    let bytes = inside.as_bytes();
+    for (index, &byte) in bytes.iter().enumerate() {
+        let next = bytes.get(index + 1).copied();
+        match byte {
+            b'$' if next.is_some_and(|next| {
+                next == b'{' || next == b'(' || next == b'_' || next.is_ascii_alphabetic()
+            }) =>
+            {
+                return true;
+            }
+            b'$' if matches!(next, Some(b'@' | b'*' | b'#' | b'?' | b'$' | b'!' | b'-'))
+                || next.is_some_and(|next| next.is_ascii_digit()) && !format =>
+            {
+                // A shell's `$@` and `$1`. A database's `$1` looks the
+                // same, and is taken for the shell's: it stays a sink.
+                return true;
+            }
+            b'#' if next == Some(b'{') => return true,
+            b'\\' if next == Some(b'(') => return true,
+            b'{' if format => {
+                // `{{` is a brace written out.
+                let before = index > 0 && bytes[index - 1] == b'{';
+                if next != Some(b'{') && !before {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether `text`, something a call is handed, is written out in
+/// full: strings with nothing put in them, numbers, and the brackets
+/// and commas about them, and no name at all. Nothing a program is
+/// sent can be in it. What cannot be told is taken not to be.
+pub(crate) fn fixed(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    let mut any = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match byte {
+            b'"' | b'\'' | b'`' => {
+                let (end, inside) = string(bytes, index);
+                if filled(&text[inside], false) {
+                    return false;
+                }
+                index = end;
+                any = true;
+            }
+            b'#' if index == 0 || bytes[index - 1].is_ascii_whitespace() => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            _ if byte.is_ascii_digit() => {
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'_' | b'.'))
+                {
+                    index += 1;
+                }
+                any = true;
+            }
+            _ if byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80 => {
+                let start = index;
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric()
+                        || bytes[index] == b'_'
+                        || bytes[index] >= 0x80)
+                {
+                    index += 1;
+                }
+                let word = &text[start..index];
+                let quote = matches!(bytes.get(index), Some(b'"' | b'\''));
+                let prefix = word.to_ascii_lowercase();
+                if quote && PREFIXES.contains(&prefix.as_str()) {
+                    let (end, inside) = string(bytes, index);
+                    if filled(&text[inside], prefix.contains('f')) {
+                        return false;
+                    }
+                    index = end;
+                } else if !VALUES.contains(&word) {
+                    return false;
+                }
+                any = true;
+            }
+            _ => index += 1,
+        }
+    }
+    any
+}
+
+/// What a call is handed, taken apart. `text` is what follows what is
+/// called: `(query, values)`, or a shell's ` -l "$dir"`. Each thing it
+/// is handed, as bytes of `text`, and whether they could be told
+/// apart: in brackets, with commas between.
+pub(crate) fn pieces(text: &str) -> (Vec<Range<usize>>, bool) {
+    let lead = text.len() - text.trim_start().len();
+    let trimmed = text.trim();
+    let whole = lead..lead + trimmed.len();
+    if !(trimmed.starts_with('(') && trimmed.ends_with(')') && trimmed.len() >= 2) {
+        let all = if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            vec![whole]
+        };
+        return (all, false);
+    }
+    let bytes = text.as_bytes();
+    let (from, to) = (whole.start + 1, whole.end - 1);
+    let mut all = Vec::new();
+    let mut start = from;
+    let mut depth = 0_i32;
+    let mut index = from;
+    let end = |all: &mut Vec<Range<usize>>, start: usize, index: usize| {
+        if !text[start..index].trim().is_empty() {
+            all.push(start..index);
+        }
+    };
+    while index < to {
+        match bytes[index] {
+            b'"' | b'\'' | b'`' => {
+                index = string(bytes, index).0.min(to);
+                continue;
+            }
+            b'#' if bytes[index - 1].is_ascii_whitespace() => {
+                while index < to && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => {
+                end(&mut all, start, index);
+                start = index + 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    end(&mut all, start, to);
+    (all, true)
+}
+
+/// Whether `piece`, one thing a call is handed, says where it goes
+/// itself, so that counting does not: one handed by a name
+/// (`sql=query`, `sql: query`), or spread out (`*parts`, `...parts`).
+pub(crate) fn placed(piece: &str) -> bool {
+    let piece = piece.trim_start();
+    if piece.starts_with('*') || piece.starts_with("...") {
+        return true;
+    }
+    let name = piece
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(piece.len());
+    if name == 0 || piece.starts_with(|first: char| first.is_ascii_digit()) {
+        return false;
+    }
+    let rest = piece[name..].trim_start();
+    (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"))
+        || (rest.starts_with(':') && !rest.starts_with("::"))
+}
+
+/// What is left of `piece` without the name it is handed by, if it is
+/// handed by one: `True` of `check=True`.
+pub(crate) fn unnamed(piece: &str) -> &str {
+    let trimmed = piece.trim_start();
+    if trimmed.starts_with('*') || trimmed.starts_with("...") || !placed(piece) {
+        return piece;
+    }
+    let at = trimmed.find(['=', ':']).unwrap_or(0);
+    &trimmed[at + 1..]
+}
+
+/// The names written in `text`, for what a sink is handed.
+pub(crate) fn named(text: &str) -> Vec<String> {
+    names(text).map(str::to_string).collect()
 }
