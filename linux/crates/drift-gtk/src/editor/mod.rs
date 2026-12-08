@@ -6,7 +6,7 @@
 
 mod imp;
 mod input;
-mod metrics;
+pub(crate) mod metrics;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -123,7 +123,6 @@ impl EditorView {
     }
 
     /// Changes the colors.
-    #[allow(dead_code)]
     pub fn set_theme(&self, theme: ThemeColors) {
         if let Some(state) = self.imp().state.borrow_mut().as_mut() {
             state.theme = theme;

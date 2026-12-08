@@ -5,5 +5,8 @@
 pub mod columns;
 pub mod folds;
 pub mod places;
+pub mod settings;
 pub mod theme;
+pub mod toml;
+pub mod toml_edit;
 pub mod wrap;
