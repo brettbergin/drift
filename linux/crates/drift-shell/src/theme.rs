@@ -2,7 +2,12 @@
 //! `Themes.swift`, `ThemeColors.swift` and `ThemeRoles.swift`
 //! (docs/theme.md). A theme is a foreground, a background, the sixteen
 //! colors of a terminal palette, a cursor and a selection; each role takes
-//! one of those.
+//! one of those. `theme.toml` may give a role a color of its own
+//! (`RoleOverrides`), and `themes/` holds themes of the person's own.
+
+use std::path::Path;
+
+use crate::toml::{Diagnostic, Document, Value};
 
 /// A color, eight bits a channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,14 +31,32 @@ impl Rgb {
         }
     }
 
-    /// The color written `"#rrggbb"` (the `#` may be left out).
+    /// The color written `"#rrggbb"`, or `"#rgb"` with each digit
+    /// doubled (the `#` may be left out), as the Mac's `RGBColor` reads.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix('#').unwrap_or(text);
-        if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return None;
         }
-        u32::from_str_radix(digits, 16).ok().map(Self::hex)
+        match digits.len() {
+            6 => u32::from_str_radix(digits, 16).ok().map(Self::hex),
+            3 => {
+                let nibble = |at: usize| u8::from_str_radix(&digits[at..=at], 16).ok();
+                Some(Self {
+                    r: nibble(0)? * 17,
+                    g: nibble(1)? * 17,
+                    b: nibble(2)? * 17,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The color as a file writes it: `#rrggbb`.
+    #[must_use]
+    pub fn written(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
 
     /// This color moved `amount` (0 to 1) of the way to `other`, rounded as
@@ -82,15 +105,29 @@ pub struct ThemeColors {
     pub selection_background: Rgb,
     /// Selected text.
     pub selection_foreground: Rgb,
+    /// What `theme.toml` says of roles, over what the theme gives them.
+    pub roles: RoleOverrides,
 }
 
 /// A theme by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
     /// The name settings call it by.
-    pub name: &'static str,
+    pub name: String,
     /// Its colors.
     pub colors: ThemeColors,
+    /// Whether drift comes with it.
+    pub built_in: bool,
+}
+
+impl Theme {
+    fn ours(name: &str, colors: ThemeColors) -> Self {
+        Self {
+            name: name.to_owned(),
+            colors,
+            built_in: true,
+        }
+    }
 }
 
 /// The theme drift has until the settings name another.
@@ -119,6 +156,7 @@ fn scheme(
         cursor: Rgb::hex(cursor),
         selection_background: Rgb::hex(selection.0),
         selection_foreground: Rgb::hex(selection.1),
+        roles: RoleOverrides::default(),
     }
 }
 
@@ -126,25 +164,25 @@ fn scheme(
 #[must_use]
 pub fn built_in() -> Vec<Theme> {
     vec![
-        Theme {
-            name: "Drift Dark",
-            colors: scheme(0x0A0A0A, 0xCDD6F4, MOCHA, 0x89B4FA, (0x334057, 0xCDD6F4)),
-        },
-        Theme {
-            name: "Drift Light",
-            colors: scheme(0xFBFBFD, 0x4C4F69, LATTE, 0x1E66F5, (0xC9D8F8, 0x4C4F69)),
-        },
-        Theme {
-            name: "Catppuccin Mocha",
-            colors: scheme(0x1E1E2E, 0xCDD6F4, MOCHA, 0xF5E0DC, (0xF5E0DC, 0x1E1E2E)),
-        },
-        Theme {
-            name: "Catppuccin Latte",
-            colors: scheme(0xEFF1F5, 0x4C4F69, LATTE, 0xDC8A78, (0xDC8A78, 0xEFF1F5)),
-        },
-        Theme {
-            name: "Dracula",
-            colors: scheme(
+        Theme::ours(
+            "Drift Dark",
+            scheme(0x0A0A0A, 0xCDD6F4, MOCHA, 0x89B4FA, (0x334057, 0xCDD6F4)),
+        ),
+        Theme::ours(
+            "Drift Light",
+            scheme(0xFBFBFD, 0x4C4F69, LATTE, 0x1E66F5, (0xC9D8F8, 0x4C4F69)),
+        ),
+        Theme::ours(
+            "Catppuccin Mocha",
+            scheme(0x1E1E2E, 0xCDD6F4, MOCHA, 0xF5E0DC, (0xF5E0DC, 0x1E1E2E)),
+        ),
+        Theme::ours(
+            "Catppuccin Latte",
+            scheme(0xEFF1F5, 0x4C4F69, LATTE, 0xDC8A78, (0xDC8A78, 0xEFF1F5)),
+        ),
+        Theme::ours(
+            "Dracula",
+            scheme(
                 0x282A36,
                 0xF8F8F2,
                 [
@@ -154,10 +192,10 @@ pub fn built_in() -> Vec<Theme> {
                 0xF8F8F2,
                 (0x44475A, 0xFFFFFF),
             ),
-        },
-        Theme {
-            name: "Gruvbox Dark",
-            colors: scheme(
+        ),
+        Theme::ours(
+            "Gruvbox Dark",
+            scheme(
                 0x282828,
                 0xEBDBB2,
                 [
@@ -167,10 +205,10 @@ pub fn built_in() -> Vec<Theme> {
                 0xEBDBB2,
                 (0x665C54, 0xEBDBB2),
             ),
-        },
-        Theme {
-            name: "Gruvbox Light",
-            colors: scheme(
+        ),
+        Theme::ours(
+            "Gruvbox Light",
+            scheme(
                 0xFBF1C7,
                 0x3C3836,
                 [
@@ -180,10 +218,10 @@ pub fn built_in() -> Vec<Theme> {
                 0x3C3836,
                 (0xD5C4A1, 0x3C3836),
             ),
-        },
-        Theme {
-            name: "Nord",
-            colors: scheme(
+        ),
+        Theme::ours(
+            "Nord",
+            scheme(
                 0x2E3440,
                 0xD8DEE9,
                 [
@@ -193,10 +231,10 @@ pub fn built_in() -> Vec<Theme> {
                 0xECEFF4,
                 (0x434C5E, 0xECEFF4),
             ),
-        },
-        Theme {
-            name: "One Dark",
-            colors: scheme(
+        ),
+        Theme::ours(
+            "One Dark",
+            scheme(
                 0x282C34,
                 0xABB2BF,
                 [
@@ -206,10 +244,10 @@ pub fn built_in() -> Vec<Theme> {
                 0x528BFF,
                 (0x3E4451, 0xABB2BF),
             ),
-        },
-        Theme {
-            name: "Tokyo Night",
-            colors: scheme(
+        ),
+        Theme::ours(
+            "Tokyo Night",
+            scheme(
                 0x1A1B26,
                 0xC0CAF5,
                 [
@@ -219,10 +257,10 @@ pub fn built_in() -> Vec<Theme> {
                 0xC0CAF5,
                 (0x283457, 0xC0CAF5),
             ),
-        },
-        Theme {
-            name: "GitHub Light",
-            colors: scheme(
+        ),
+        Theme::ours(
+            "GitHub Light",
+            scheme(
                 0xFFFFFF,
                 0x24292F,
                 [
@@ -232,7 +270,7 @@ pub fn built_in() -> Vec<Theme> {
                 0x0969DA,
                 (0xB6E3FF, 0x24292F),
             ),
-        },
+        ),
     ]
 }
 
@@ -256,6 +294,8 @@ pub enum Source {
     Palette(usize),
     /// The foreground moved this many ninths of the way to the background.
     Dimmed(u8),
+    /// This color, whatever the theme is. Only `theme.toml` says this.
+    Fixed(Rgb),
 }
 
 impl ThemeColors {
@@ -269,15 +309,276 @@ impl ThemeColors {
             Source::Dimmed(ninths) => self
                 .foreground
                 .mixed(self.background, f64::from(ninths) / 9.0),
+            Source::Fixed(color) => color,
         }
     }
 
     /// The color source text of the role the engine calls `role` is
-    /// painted in (`syntax.roles`, docs/theme.md).
+    /// painted in (`syntax.roles`, docs/theme.md): what `theme.toml`
+    /// gives it, or failing that what the theme does. A parameter given no
+    /// color of its own has the one a variable was given.
     #[must_use]
     pub fn role_color(&self, role: &str) -> Rgb {
-        self.color(role_source(role))
+        if role == "parameter" && !self.roles.syntax.contains_key("parameter") {
+            return self.role_color("variable");
+        }
+        self.color(
+            self.roles
+                .syntax
+                .get(role)
+                .copied()
+                .unwrap_or_else(|| role_source(role)),
+        )
     }
+
+    /// Whether the role is drawn slanted: what `theme.toml` says under
+    /// `[italic]`, or failing that what the role is by itself.
+    #[must_use]
+    pub fn role_is_italic(&self, role: &str) -> bool {
+        self.roles
+            .italic
+            .get(role)
+            .copied()
+            .unwrap_or_else(|| role_is_italic(role))
+    }
+
+    /// Whether its background is darker than its text, as the Mac weighs
+    /// them.
+    #[must_use]
+    pub fn is_dark(&self) -> bool {
+        let light =
+            |color: Rgb| u32::from(color.r) * 3 + u32::from(color.g) * 6 + u32::from(color.b);
+        light(self.background) < light(self.foreground)
+    }
+
+    /// A plain scheme: the usual sixteen colors of a terminal. A theme file
+    /// that leaves a color out gets the one here.
+    #[must_use]
+    pub fn plain() -> Self {
+        let mut colors = scheme(
+            0x282C34,
+            0xFFFFFF,
+            [
+                0x1D1F21, 0xCC6666, 0xB5BD68, 0xF0C674, 0x81A2BE, 0xB294BB, 0x8ABEB7, 0xC5C8C6,
+                0x666666, 0xD54E53, 0xB9CA4A, 0xE7C547, 0x7AA6DA, 0xC397D8, 0x70C0B1, 0xEAEAEA,
+            ],
+            0xFFFFFF,
+            (0xFFFFFF, 0x282C34),
+        );
+        colors.cursor = colors.foreground;
+        colors
+    }
+}
+
+/// What `theme.toml` says (docs/theme.md): a color for a role, and whether
+/// a role is slanted, over what the theme and the role give.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoleOverrides {
+    /// Where each role named under `[syntax]` takes its color from.
+    pub syntax: std::collections::BTreeMap<String, Source>,
+    /// Whether each role named under `[italic]` is slanted.
+    pub italic: std::collections::BTreeMap<String, bool>,
+}
+
+impl RoleOverrides {
+    /// What `file` says, and what is wrong with it.
+    #[must_use]
+    pub fn read(file: &Document) -> (Self, Vec<Diagnostic>) {
+        let mut overrides = Self::default();
+        let mut problems = file.diagnostics.clone();
+        for entry in &file.entries {
+            let (slant, name) = if let Some(name) = entry.path.strip_prefix("italic.") {
+                (true, name)
+            } else if let Some(name) = entry.path.strip_prefix("syntax.") {
+                (false, name)
+            } else {
+                problems.push(Diagnostic::new(
+                    entry.line,
+                    format!("there is nothing named {} to set", entry.path),
+                ));
+                continue;
+            };
+            if !ROLES.contains(&name) {
+                problems.push(Diagnostic::new(
+                    entry.line,
+                    format!("there is no role named {name}"),
+                ));
+                continue;
+            }
+            if slant {
+                if let Value::Boolean(whether) = entry.value {
+                    overrides.italic.insert(name.to_owned(), whether);
+                } else {
+                    problems.push(Diagnostic::new(
+                        entry.line,
+                        format!("{} is true or false", entry.path),
+                    ));
+                }
+                continue;
+            }
+            match source_of(&entry.value) {
+                Some(source) => {
+                    overrides.syntax.insert(name.to_owned(), source);
+                }
+                None => problems.push(Diagnostic::new(
+                    entry.line,
+                    format!(
+                        "{} is a color (\"#rrggbb\"), a number from 0 to 15, \"foreground\", or \"background\"",
+                        entry.path
+                    ),
+                )),
+            }
+        }
+        problems.sort_by_key(|problem| problem.line);
+        (overrides, problems)
+    }
+}
+
+/// A role's color as `theme.toml` writes it.
+fn source_of(value: &Value) -> Option<Source> {
+    match value {
+        Value::Integer(index) if (0..=15).contains(index) => Some(Source::Palette(*index as usize)),
+        Value::String(text) if text == "foreground" => Some(Source::Foreground),
+        Value::String(text) if text == "background" => Some(Source::Background),
+        Value::String(text) if text.starts_with('#') => Rgb::parse(text).map(Source::Fixed),
+        _ => None,
+    }
+}
+
+impl Source {
+    /// How `theme.toml` writes this; `None` for what a file cannot say.
+    #[must_use]
+    pub fn written(self) -> Option<Value> {
+        match self {
+            Self::Foreground => Some(Value::String("foreground".to_owned())),
+            Self::Background => Some(Value::String("background".to_owned())),
+            Self::Palette(index) => Some(Value::Integer(index as i64)),
+            Self::Fixed(color) => Some(Value::String(color.written())),
+            Self::Dimmed(_) => None,
+        }
+    }
+}
+
+/// The colors a theme file gives (`themes/<name>.toml`, docs/config.md),
+/// and what is wrong with it. A color it leaves out is the one a plain
+/// scheme has, and the cursor and the selection are made from the text and
+/// the background.
+#[must_use]
+pub fn read_theme_file(file: &Document) -> (ThemeColors, Vec<Diagnostic>) {
+    let plain = ThemeColors::plain();
+    let mut problems = file.diagnostics.clone();
+    let mut background = plain.background;
+    let mut foreground = plain.foreground;
+    let mut palette = plain.palette;
+    let mut cursor = None;
+    let mut selection_background = None;
+    let mut selection_foreground = None;
+    for entry in &file.entries {
+        let mut color = || match &entry.value {
+            Value::String(text) if Rgb::parse(text).is_some() => Rgb::parse(text),
+            _ => {
+                problems.push(Diagnostic::new(
+                    entry.line,
+                    format!("{} is a color in quotes, as in \"#1e1e2e\"", entry.path),
+                ));
+                None
+            }
+        };
+        match entry.path.as_str() {
+            "background" => background = color().unwrap_or(background),
+            "foreground" => foreground = color().unwrap_or(foreground),
+            "cursor" => cursor = color(),
+            "selection_background" => selection_background = color(),
+            "selection_foreground" => selection_foreground = color(),
+            "palette" => {
+                let read: Vec<Rgb> = match &entry.value {
+                    Value::Array(values) => values
+                        .iter()
+                        .filter_map(|value| match value {
+                            Value::String(text) => Rgb::parse(text),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                match <[Rgb; 16]>::try_from(read) {
+                    Ok(read) => palette = read,
+                    Err(_) => problems.push(Diagnostic::new(
+                        entry.line,
+                        "palette is a list of the sixteen colors, each in quotes",
+                    )),
+                }
+            }
+            other => problems.push(Diagnostic::new(
+                entry.line,
+                format!("a theme has no {other}"),
+            )),
+        }
+    }
+    problems.sort_by_key(|problem| problem.line);
+    let colors = ThemeColors {
+        background,
+        foreground,
+        palette,
+        cursor: cursor.unwrap_or(foreground),
+        selection_background: selection_background.unwrap_or(foreground),
+        selection_foreground: selection_foreground.unwrap_or(background),
+        roles: RoleOverrides::default(),
+    };
+    (colors, problems)
+}
+
+/// Every theme there is: drift's, then the ones in `themes` (the folder
+/// beside config.toml) by name, one of yours in the place of one of drift's
+/// of the same name. A file that cannot be read is said in `problems`, by
+/// its name, with what is wrong in it.
+#[must_use]
+pub fn all(themes: Option<&Path>) -> (Vec<Theme>, Vec<(String, Diagnostic)>) {
+    let mut found = built_in();
+    let mut problems = Vec::new();
+    let Some(folder) = themes else {
+        return (found, problems);
+    };
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "toml")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let Some(name) = file
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        let (colors, diagnostics) = read_theme_file(&Document::parse(&text));
+        problems.extend(
+            diagnostics
+                .into_iter()
+                .map(|problem| (format!("themes/{name}.toml"), problem)),
+        );
+        let theme = Theme {
+            name,
+            colors,
+            built_in: false,
+        };
+        match found.iter_mut().find(|known| known.name == theme.name) {
+            Some(known) => *known = theme,
+            None => found.push(theme),
+        }
+    }
+    (found, problems)
 }
 
 /// Every role this shell knows, in the engine's order (`syntax.roles`).
@@ -414,9 +715,87 @@ mod tests {
     fn there_are_eleven_built_in_themes_with_unique_names() {
         let themes = built_in();
         assert_eq!(themes.len(), 11);
-        let mut names: Vec<_> = themes.iter().map(|theme| theme.name).collect();
+        let mut names: Vec<_> = themes.iter().map(|theme| theme.name.as_str()).collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), 11);
+    }
+
+    #[test]
+    fn three_digit_colors_double_each_digit() {
+        assert_eq!(Rgb::parse("#abc"), Some(Rgb::hex(0xAABBCC)));
+        assert_eq!(Rgb::hex(0xFF79C6).written(), "#ff79c6");
+    }
+
+    #[test]
+    fn theme_toml_gives_roles_colors_and_slants() {
+        let file = Document::parse(
+            "[syntax]\nkeyword = \"#ff79c6\"\ncomment = 8\nstring = \"foreground\"\nnope = 3\nnumber = 16\n[italic]\nparameter = false\ncomment = true\n",
+        );
+        let (roles, problems) = RoleOverrides::read(&file);
+        let lines: Vec<usize> = problems.iter().map(|problem| problem.line).collect();
+        assert_eq!(lines, vec![5, 6]);
+        let mut colors = named("Catppuccin Mocha").expect("Mocha");
+        colors.roles = roles;
+        assert_eq!(colors.role_color("keyword"), Rgb::hex(0xFF79C6));
+        assert_eq!(colors.role_color("comment"), colors.palette[8]);
+        assert_eq!(colors.role_color("string"), colors.foreground);
+        assert!(!colors.role_is_italic("parameter"));
+        assert!(colors.role_is_italic("comment"));
+        assert!(colors.role_is_italic("emphasis"));
+    }
+
+    #[test]
+    fn a_parameter_follows_the_variable_until_it_has_its_own() {
+        let mut colors = named(STANDARD).expect("Drift Dark");
+        colors
+            .roles
+            .syntax
+            .insert("variable".into(), Source::Palette(1));
+        assert_eq!(colors.role_color("parameter"), colors.palette[1]);
+        colors
+            .roles
+            .syntax
+            .insert("parameter".into(), Source::Palette(2));
+        assert_eq!(colors.role_color("parameter"), colors.palette[2]);
+    }
+
+    #[test]
+    fn a_theme_file_fills_what_it_leaves_out_from_a_plain_scheme() {
+        let (colors, problems) = read_theme_file(&Document::parse(
+            "background = \"#101418\"\nforeground = \"#d0d6de\"\ncursor = 3\npalette = [\"#000000\"]\nshade = \"#fff\"\n",
+        ));
+        assert_eq!(colors.background, Rgb::hex(0x101418));
+        assert_eq!(colors.cursor, Rgb::hex(0xD0D6DE));
+        assert_eq!(colors.selection_foreground, Rgb::hex(0x101418));
+        assert_eq!(colors.palette, ThemeColors::plain().palette);
+        assert_eq!(problems.len(), 3);
+        assert!(colors.is_dark());
+        assert!(!named("GitHub Light").expect("GitHub Light").is_dark());
+    }
+
+    #[test]
+    fn a_theme_of_your_own_joins_the_list_or_takes_a_place() {
+        let folder = std::env::temp_dir().join(format!("drift-themes-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::fs::write(folder.join("Mine.toml"), "background = \"#123456\"\n").expect("write");
+        std::fs::write(
+            folder.join("Nord.toml"),
+            "background = \"#000000\"\nx = 1\n",
+        )
+        .expect("write");
+        std::fs::write(folder.join("notes.txt"), "not a theme").expect("write");
+        let (themes, problems) = all(Some(&folder));
+        std::fs::remove_dir_all(&folder).expect("clean up");
+        assert_eq!(themes.len(), 12);
+        let nord = themes
+            .iter()
+            .find(|theme| theme.name == "Nord")
+            .expect("Nord");
+        assert!(!nord.built_in);
+        assert_eq!(nord.colors.background, Rgb::hex(0));
+        assert_eq!(themes.last().map(|theme| theme.name.as_str()), Some("Mine"));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].0, "themes/Nord.toml");
     }
 }

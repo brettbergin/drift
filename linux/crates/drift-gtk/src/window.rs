@@ -29,7 +29,6 @@ pub struct Window {
     sidebar: Rc<RefCell<Option<Sidebar>>>,
     sidebar_button: gtk::ToggleButton,
     engine: Shared,
-    theme: ThemeColors,
     find: FindBar,
     /// Who this window is to the engine's marks: its find is its own.
     scope: u64,
@@ -81,6 +80,7 @@ impl Window {
         view_section.append(Some("Soft Wrap"), Some("win.soft-wrap"));
         menu.append_section(None, &view_section);
         let app_section = gio::Menu::new();
+        app_section.append(Some("Settings..."), Some("app.settings"));
         app_section.append(Some("About drift"), Some("app.about"));
         app_section.append(Some("Quit"), Some("app.quit"));
         menu.append_section(None, &app_section);
@@ -133,7 +133,6 @@ impl Window {
             sidebar: Rc::new(RefCell::new(None)),
             sidebar_button,
             engine: engine.clone(),
-            theme: theme.clone(),
             find,
             scope,
         };
@@ -254,7 +253,13 @@ impl Window {
         find("find-next", Box::new(|bar| bar.look(false, false)));
         find("find-previous", Box::new(|bar| bar.look(true, false)));
 
-        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &false.to_variant());
+        // A window starts as editor.soft_wrap says (docs/config.md); the
+        // action then switches this window alone.
+        let wraps = crate::config::loaded().settings.soft_wrap;
+        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &wraps.to_variant());
+        if wraps {
+            self.editor().set_wrap(true);
+        }
         let this = self.clone();
         wrap.connect_activate(move |action, _| {
             let on = !action
@@ -297,7 +302,7 @@ impl Window {
         let old = self.editor().doc();
         let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
-        let editor = EditorView::new(self.engine.clone(), id, view, self.theme.clone());
+        let editor = EditorView::new(self.engine.clone(), id, view, crate::config::colors());
         editor.set_scope(self.scope);
         editor.set_wrap(self.editor().wraps());
         self.scroller.set_child(Some(&editor));
@@ -312,7 +317,7 @@ impl Window {
     /// on, with the folder's tree down its left. `icons` is the folder the
     /// file pictures are in.
     pub fn open_folder(&self, path: &Path, icons: &Path) {
-        let sidebar = match Sidebar::open(&self.engine, &self.theme, icons, path) {
+        let sidebar = match Sidebar::open(&self.engine, &crate::config::colors(), icons, path) {
             Ok(sidebar) => sidebar,
             Err(message) => {
                 crate::log::problem("a folder could not be opened", &message);

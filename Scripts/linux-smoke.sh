@@ -53,7 +53,19 @@ fi
 xdotool key --delay 40 ctrl+z ctrl+z
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke.png" 2>/dev/null || true
-echo "linux-smoke: typed, saved and read back; picture in $out/linux-smoke.png"
+
+# Settings are read live (docs/config.md): a theme named in config.toml
+# while the window is open repaints it. GitHub Light's background is white.
+mkdir -p "$DRIFT_CONFIG_DIR"
+printf '[appearance]\ntheme_light = "GitHub Light"\ntheme_dark = "GitHub Light"\n' \
+    >"$DRIFT_CONFIG_DIR/config.toml"
+sleep 1
+pixel=$(import -window root -crop 1x1+600+400 txt:- 2>/dev/null | tail -1)
+if [[ "$pixel" != *"#FFFFFF"* ]]; then
+    echo "linux-smoke: config.toml was not taken in live: $pixel" >&2
+    exit 1
+fi
+echo "linux-smoke: typed, saved and read back, and settings taken in live; picture in $out/linux-smoke.png"
 
 # The folder tree: a folder named on the command line opens with its tree,
 # and a click on a file's row opens the file in the window.
