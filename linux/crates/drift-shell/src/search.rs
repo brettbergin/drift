@@ -1,0 +1,846 @@
+//! Search in files, as the Mac's search panel has it (`find.in_files` in
+//! docs/keys.md), without the drawing: what to ask the engine
+//! (`search.start`, `search.replace`), what its `search.poll` answers
+//! hold, the rows a panel lists, what is left out of Replace All, a
+//! row's excerpt of its line, the words around a replace, and the
+//! history the search field's arrows step through.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Map, Value, json};
+
+/// What to look for, and in which files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Query {
+    /// What to look for.
+    pub pattern: String,
+    /// Whether `pattern` is a regular expression.
+    pub regex: bool,
+    /// Whether capitals matter.
+    pub case_sensitive: bool,
+    /// Whether only whole words match.
+    pub whole_word: bool,
+    /// Patterns of paths to keep to, as the field holds them: separated
+    /// by commas.
+    pub include: String,
+    /// Patterns of paths to leave out, the same way.
+    pub exclude: String,
+}
+
+impl Query {
+    /// The arguments every search command shares, for the folder
+    /// `workspace`.
+    fn args(&self, workspace: u64) -> Map<String, Value> {
+        let mut args = Map::new();
+        args.insert("workspace".into(), json!(workspace));
+        args.insert("pattern".into(), json!(self.pattern));
+        args.insert("regex".into(), json!(self.regex));
+        args.insert("case_sensitive".into(), json!(self.case_sensitive));
+        args.insert("whole_word".into(), json!(self.whole_word));
+        args.insert("include".into(), json!(patterns(&self.include)));
+        args.insert("exclude".into(), json!(patterns(&self.exclude)));
+        args
+    }
+
+    /// `search.start`'s arguments; with a `replacement`, each line is
+    /// shown as it would be.
+    #[must_use]
+    pub fn start(&self, workspace: u64, replacement: Option<&str>) -> Value {
+        let mut args = self.args(workspace);
+        if let Some(replacement) = replacement {
+            args.insert("replacement".into(), json!(replacement));
+        }
+        Value::Object(args)
+    }
+
+    /// `search.replace`'s arguments: every match in the folder becomes
+    /// `replacement`, but for what `left_out` holds.
+    #[must_use]
+    pub fn replace(&self, workspace: u64, replacement: &str, left_out: &LeftOut) -> Value {
+        let mut args = self.args(workspace);
+        args.insert("replacement".into(), json!(replacement));
+        args.insert("leave_out".into(), left_out.args());
+        Value::Object(args)
+    }
+}
+
+/// The patterns in a field of them: separated by commas, each trimmed,
+/// none empty.
+#[must_use]
+pub fn patterns(field: &str) -> Vec<String> {
+    field
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// One match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    /// Its line, from 0.
+    pub line: u64,
+    /// Where on the line it starts, in UTF-16 units.
+    pub column: u64,
+    /// How long it is, in UTF-16 units.
+    pub length: u64,
+    /// The line, or of a very long line the part around the match.
+    pub text: String,
+    /// Where the match starts in `text`, in UTF-16 units.
+    pub text_column: u64,
+    /// What it would become, when a replacement was asked for.
+    pub replaced: Option<String>,
+    /// Where a match that runs on past its line ends: line and column.
+    pub end: Option<(u64, u64)>,
+}
+
+impl Hit {
+    fn read(value: &Value) -> Option<Self> {
+        let number = |key: &str| value.get(key).and_then(Value::as_u64);
+        let end = number("end_line").zip(number("end_column"));
+        Some(Self {
+            line: number("line")?,
+            column: number("column")?,
+            length: number("length").unwrap_or(0),
+            text: value
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            text_column: number("text_column").unwrap_or(0),
+            replaced: value
+                .get("replaced")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            end,
+        })
+    }
+
+    /// Where it ends: its line and column.
+    #[must_use]
+    pub fn end(&self) -> (u64, u64) {
+        self.end.unwrap_or((self.line, self.column + self.length))
+    }
+
+    /// The line as a row shows it: without its indent or its ending,
+    /// tabs as spaces, and, when the match is more than `lead` letters
+    /// along, from `lead` letters before it with "..." in front. Split
+    /// in three: before the match, the match, after it.
+    #[must_use]
+    pub fn excerpt(&self, lead: usize) -> (String, String, String) {
+        let at = byte_at(&self.text, self.text_column);
+        let end = byte_at(&self.text, self.text_column + self.length).max(at);
+        let before = self.text[..at].trim_start();
+        let after = self.text[end..].trim_end();
+        let before = if before.chars().count() > lead {
+            let skip = before.chars().count() - lead;
+            let cut: String = before.chars().skip(skip).collect();
+            format!("...{cut}")
+        } else {
+            before.to_owned()
+        };
+        let tabs = |text: &str| text.replace('\t', " ");
+        (tabs(&before), tabs(&self.text[at..end]), tabs(after))
+    }
+}
+
+/// The byte in `text` that `units` UTF-16 units from its start fall
+/// on; its end, past it.
+#[must_use]
+pub fn byte_at(text: &str, units: u64) -> usize {
+    let mut counted = 0u64;
+    for (byte, letter) in text.char_indices() {
+        if counted >= units {
+            return byte;
+        }
+        counted += letter.len_utf16() as u64;
+    }
+    text.len()
+}
+
+/// The matches in one file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileHits {
+    /// Its path from the folder's root.
+    pub path: String,
+    /// Its matches, in the order of its lines.
+    pub hits: Vec<Hit>,
+}
+
+/// How far a search has got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// Whether the search is over.
+    pub done: bool,
+    /// Whether it was called off.
+    pub cancelled: bool,
+    /// Whether it stopped at its limit with more to find.
+    pub truncated: bool,
+    /// How many files it has looked through.
+    pub searched_files: u64,
+    /// How many of them have matches.
+    pub matched_files: u64,
+    /// How many matches in all.
+    pub matches: u64,
+}
+
+/// A row of the list: a file, or one of its matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Row {
+    /// The file at this place in `Results::files`.
+    File(usize),
+    /// That file's match at this place.
+    Hit(usize, usize),
+}
+
+/// What a search has found so far.
+#[derive(Clone, Debug, Default)]
+pub struct Results {
+    /// The files with matches, in the folder's order.
+    pub files: Vec<FileHits>,
+    /// How far it has got.
+    pub progress: Progress,
+}
+
+impl Results {
+    /// Takes in a `search.poll` answer asked from `self.after()`. How
+    /// many files it brought.
+    pub fn take(&mut self, answer: &Value) -> usize {
+        let number = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0);
+        let flag = |key: &str| answer.get(key).and_then(Value::as_bool).unwrap_or(false);
+        self.progress = Progress {
+            done: flag("done"),
+            cancelled: flag("cancelled"),
+            truncated: flag("truncated"),
+            searched_files: number("searched_files"),
+            matched_files: number("matched_files"),
+            matches: number("matches"),
+        };
+        let new: Vec<FileHits> = answer
+            .get("files")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|file| {
+                Some(FileHits {
+                    path: file.get("path")?.as_str()?.to_owned(),
+                    hits: file
+                        .get("hits")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(Hit::read)
+                        .collect(),
+                })
+            })
+            .collect();
+        let count = new.len();
+        self.files.extend(new);
+        count
+    }
+
+    /// How many files the panel has: where to poll from next.
+    #[must_use]
+    pub fn after(&self) -> usize {
+        self.files.len()
+    }
+
+    /// How many matches are listed.
+    #[must_use]
+    pub fn listed(&self) -> usize {
+        self.files.iter().map(|file| file.hits.len()).sum()
+    }
+
+    /// Every row, each file followed by its matches.
+    #[must_use]
+    pub fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::with_capacity(self.files.len() + self.listed());
+        for (file, hits) in self.files.iter().enumerate() {
+            rows.push(Row::File(file));
+            rows.extend((0..hits.hits.len()).map(|hit| Row::Hit(file, hit)));
+        }
+        rows
+    }
+
+    /// The match a row is, or a file's first.
+    #[must_use]
+    pub fn hit(&self, row: Row) -> Option<(&FileHits, &Hit)> {
+        let (file, hit) = match row {
+            Row::File(file) => (file, 0),
+            Row::Hit(file, hit) => (file, hit),
+        };
+        let file = self.files.get(file)?;
+        Some((file, file.hits.get(hit)?))
+    }
+
+    /// The line under the search field.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let progress = self.progress;
+        let results = plural(progress.matches, "result");
+        let files = plural(progress.matched_files, "file");
+        if !progress.done {
+            return if progress.matches == 0 {
+                "Searching...".to_owned()
+            } else {
+                format!("Searching... {results} in {files}")
+            };
+        }
+        if progress.matches == 0 {
+            return "No results".to_owned();
+        }
+        let more = if progress.truncated {
+            " (stopped: there are more)"
+        } else {
+            ""
+        };
+        format!("{results} in {files}{more}")
+    }
+}
+
+fn plural(count: u64, word: &str) -> String {
+    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+}
+
+/// What Replace All leaves as it is: whole files, and matches by where
+/// they start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    files: HashSet<String>,
+    hits: HashMap<String, HashSet<(u64, u64)>>,
+}
+
+impl LeftOut {
+    /// Leaves the row out, or takes it back in. A file's row takes its
+    /// matches with it.
+    pub fn toggle(&mut self, results: &Results, row: Row) {
+        let Some((file, hit)) = results.hit(row) else {
+            return;
+        };
+        match row {
+            Row::File(_) => {
+                if !self.files.remove(&file.path) {
+                    self.files.insert(file.path.clone());
+                    self.hits.remove(&file.path);
+                }
+            }
+            Row::Hit(..) => {
+                if self.files.contains(&file.path) {
+                    // One match back in, out of a file left out: the
+                    // file's other matches stay out.
+                    self.files.remove(&file.path);
+                    let rest = file
+                        .hits
+                        .iter()
+                        .filter(|other| *other != hit)
+                        .map(|other| (other.line, other.column))
+                        .collect();
+                    self.hits.insert(file.path.clone(), rest);
+                    return;
+                }
+                let place = (hit.line, hit.column);
+                let set = self.hits.entry(file.path.clone()).or_default();
+                if !set.remove(&place) {
+                    set.insert(place);
+                }
+                if set.is_empty() {
+                    self.hits.remove(&file.path);
+                }
+            }
+        }
+    }
+
+    /// Whether the row is left out.
+    #[must_use]
+    pub fn is_left_out(&self, results: &Results, row: Row) -> bool {
+        let Some((file, hit)) = results.hit(row) else {
+            return false;
+        };
+        if self.files.contains(&file.path) {
+            return true;
+        }
+        match row {
+            Row::File(_) => false,
+            Row::Hit(..) => self
+                .hits
+                .get(&file.path)
+                .is_some_and(|set| set.contains(&(hit.line, hit.column))),
+        }
+    }
+
+    /// How many of the listed matches are left out.
+    #[must_use]
+    pub fn count(&self, results: &Results) -> usize {
+        results
+            .files
+            .iter()
+            .map(|file| {
+                if self.files.contains(&file.path) {
+                    file.hits.len()
+                } else {
+                    self.hits.get(&file.path).map_or(0, |set| {
+                        file.hits
+                            .iter()
+                            .filter(|hit| set.contains(&(hit.line, hit.column)))
+                            .count()
+                    })
+                }
+            })
+            .sum()
+    }
+
+    /// `search.replace`'s `leave_out`.
+    #[must_use]
+    pub fn args(&self) -> Value {
+        let mut files: Vec<&String> = self.files.iter().collect();
+        files.sort();
+        let mut out: Vec<Value> = files
+            .into_iter()
+            .map(|path| json!({"path": path}))
+            .collect();
+        let mut paths: Vec<&String> = self.hits.keys().collect();
+        paths.sort();
+        for path in paths {
+            let mut places: Vec<&(u64, u64)> = self.hits[path].iter().collect();
+            places.sort();
+            let hits: Vec<Value> = places
+                .into_iter()
+                .map(|(line, column)| json!({"line": line, "column": column}))
+                .collect();
+            out.push(json!({"path": path, "hits": hits}));
+        }
+        Value::Array(out)
+    }
+}
+
+/// What Replace All asks before it writes: a heading and the words
+/// under it.
+#[must_use]
+pub fn replace_question(
+    pattern: &str,
+    replacement: &str,
+    results: &Results,
+    left_out: &LeftOut,
+) -> (String, String) {
+    let left = left_out.count(results);
+    let becomes = if replacement.is_empty() {
+        "is removed".to_owned()
+    } else {
+        format!("becomes \"{replacement}\"")
+    };
+    let but_for = if left == 0 {
+        String::new()
+    } else {
+        format!(", but for the {left} left out")
+    };
+    let mut detail = format!(
+        "Every \"{pattern}\" {becomes}{but_for}. The files are written at once; \
+         Undo puts them back while they are as the replace left them."
+    );
+    if results.progress.truncated || !results.progress.done {
+        detail.push_str(&format!(
+            " There are more than the {} listed, and all of them are replaced{}.",
+            plural(results.listed() as u64, "result"),
+            if left == 0 { "" } else { " but those left out" }
+        ));
+        return ("Replace every result in the folder?".to_owned(), detail);
+    }
+    let replaced = results.listed() - left;
+    let files = results
+        .files
+        .iter()
+        .filter(|file| {
+            !file.hits.is_empty()
+                && !left_out.files.contains(&file.path)
+                && left_out
+                    .hits
+                    .get(&file.path)
+                    .is_none_or(|set| set.len() < file.hits.len())
+        })
+        .count();
+    (
+        format!(
+            "Replace {} in {}?",
+            plural(replaced as u64, "result"),
+            plural(files as u64, "file")
+        ),
+        detail,
+    )
+}
+
+fn strings(answer: &Value, key: &str) -> Vec<String> {
+    answer
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            item.as_str()
+                .or_else(|| item.get("path").and_then(Value::as_str))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+fn count_of(answer: &Value, key: &str) -> u64 {
+    match answer.get(key) {
+        Some(Value::Array(items)) => items.len() as u64,
+        Some(other) => other.as_u64().unwrap_or(0),
+        None => 0,
+    }
+}
+
+/// What a replace did, in a line, and what it passed over, if anything.
+#[must_use]
+pub fn replace_outcome(answer: &Value) -> (String, Option<String>) {
+    let files = count_of(answer, "files");
+    let replacements = count_of(answer, "replacements");
+    let skipped = strings(answer, "skipped");
+    let failed = strings(answer, "failed");
+    let left = skipped.len() + failed.len();
+    let left_over = if left == 0 {
+        String::new()
+    } else {
+        format!(
+            "; {left} file{} left",
+            if left == 1 { " was" } else { "s were" }
+        )
+    };
+    let line = if replacements == 0 {
+        if left == 0 {
+            "Nothing to replace".to_owned()
+        } else {
+            format!("Nothing replaced{left_over}")
+        }
+    } else {
+        format!(
+            "Replaced {replacements} in {}{left_over}",
+            plural(files, "file")
+        )
+    };
+    (line, passed_over(&[], &skipped, &failed))
+}
+
+/// What an undo did, in a line, and what it passed over, if anything.
+#[must_use]
+pub fn undo_outcome(answer: &Value) -> (String, Option<String>) {
+    let files = count_of(answer, "files");
+    let changed = strings(answer, "changed");
+    let skipped = strings(answer, "skipped");
+    let failed = strings(answer, "failed");
+    let left = changed.len() + skipped.len() + failed.len();
+    let left_over = if left == 0 {
+        String::new()
+    } else {
+        format!(
+            "; {left} file{} left",
+            if left == 1 { " was" } else { "s were" }
+        )
+    };
+    let line = if files == 0 {
+        if left == 0 {
+            "Nothing to put back".to_owned()
+        } else {
+            format!("Nothing put back{left_over}")
+        }
+    } else {
+        format!("Put back {}{left_over}", plural(files, "file"))
+    };
+    (line, passed_over(&changed, &skipped, &failed))
+}
+
+fn passed_over(changed: &[String], skipped: &[String], failed: &[String]) -> Option<String> {
+    let mut parts = Vec::new();
+    if !changed.is_empty() {
+        parts.push(format!(
+            "Changed since the replace, or gone, and left alone:\n{}",
+            changed.join("\n")
+        ));
+    }
+    if !skipped.is_empty() {
+        parts.push(format!(
+            "Open with unsaved changes, and left alone:\n{}",
+            skipped.join("\n")
+        ));
+    }
+    if !failed.is_empty() {
+        parts.push(format!("Could not be written:\n{}", failed.join("\n")));
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// What has been looked for before: the up arrow in the search field
+/// steps back through it and the down arrow comes forward, back to what
+/// was being typed. A port of the Mac's `SearchHistory`.
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    /// Oldest first, each once.
+    entries: Vec<String>,
+    /// Which entry stepping is on, and what was in the field before.
+    stepping: Option<(usize, String)>,
+}
+
+impl History {
+    /// The most kept; past it, the oldest go.
+    pub const MOST: usize = 50;
+
+    /// What was looked for, oldest first.
+    #[must_use]
+    pub fn entries(&self) -> &[String] {
+        &self.entries
+    }
+
+    /// Takes in that `text` was looked for: it is the newest.
+    pub fn add(&mut self, text: &str) {
+        self.stepping = None;
+        if text.is_empty() {
+            return;
+        }
+        self.entries.retain(|entry| entry != text);
+        self.entries.push(text.to_owned());
+        if self.entries.len() > Self::MOST {
+            let extra = self.entries.len() - Self::MOST;
+            self.entries.drain(..extra);
+        }
+    }
+
+    /// For the up arrow in a field holding `shown`: the one before.
+    pub fn older(&mut self, shown: &str) -> Option<String> {
+        if let Some((at, _)) = &self.stepping
+            && self.entries[*at] != shown
+        {
+            self.stepping = None;
+        }
+        match self.stepping.take() {
+            None => {
+                let at = self.entries.iter().rposition(|entry| entry != shown)?;
+                self.stepping = Some((at, shown.to_owned()));
+                Some(self.entries[at].clone())
+            }
+            Some((at, typed)) => {
+                if at == 0 {
+                    self.stepping = Some((at, typed));
+                    return None;
+                }
+                self.stepping = Some((at - 1, typed));
+                Some(self.entries[at - 1].clone())
+            }
+        }
+    }
+
+    /// For the down arrow: the one after, and after the newest what was
+    /// being typed. None when nobody is stepping.
+    pub fn newer(&mut self, shown: &str) -> Option<String> {
+        let (at, typed) = self.stepping.take()?;
+        if self.entries[at] != shown {
+            return None;
+        }
+        if at + 1 >= self.entries.len() {
+            return Some(typed);
+        }
+        self.stepping = Some((at + 1, typed));
+        Some(self.entries[at + 1].clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer() -> Value {
+        json!({
+            "files": [
+                {"path": "a.rs", "hits": [
+                    {"line": 0, "column": 4, "length": 3, "text": "let foo = 1;", "text_column": 4},
+                    {"line": 2, "column": 0, "length": 3, "text": "foo()", "text_column": 0},
+                ]},
+                {"path": "b/c.rs", "hits": [
+                    {"line": 9, "column": 2, "length": 3, "text": "  foo", "text_column": 2,
+                     "end_line": 10, "end_column": 1},
+                ]},
+            ],
+            "done": true, "cancelled": false, "truncated": false,
+            "searched_files": 7, "matched_files": 2, "matches": 3,
+        })
+    }
+
+    fn results() -> Results {
+        let mut results = Results::default();
+        assert_eq!(results.take(&answer()), 2);
+        results
+    }
+
+    #[test]
+    fn a_query_asks_with_its_options_and_patterns() {
+        let query = Query {
+            pattern: "foo".into(),
+            regex: true,
+            include: "src/**, *.rs,,".into(),
+            exclude: " target ".into(),
+            ..Query::default()
+        };
+        assert_eq!(
+            query.start(3, None),
+            json!({"workspace": 3, "pattern": "foo", "regex": true, "case_sensitive": false,
+                   "whole_word": false, "include": ["src/**", "*.rs"], "exclude": ["target"]})
+        );
+        assert_eq!(query.start(3, Some("bar"))["replacement"], "bar");
+        let replace = query.replace(3, "bar", &LeftOut::default());
+        assert_eq!(replace["replacement"], "bar");
+        assert_eq!(replace["leave_out"], json!([]));
+    }
+
+    #[test]
+    fn a_poll_is_taken_in_after_what_came_before() {
+        let mut results = results();
+        assert_eq!(results.after(), 2);
+        assert_eq!(results.listed(), 3);
+        assert_eq!(
+            results.rows(),
+            vec![
+                Row::File(0),
+                Row::Hit(0, 0),
+                Row::Hit(0, 1),
+                Row::File(1),
+                Row::Hit(1, 0)
+            ]
+        );
+        assert_eq!(results.summary(), "3 results in 2 files");
+        assert_eq!(results.hit(Row::Hit(1, 0)).unwrap().1.end(), (10, 1));
+        assert_eq!(results.hit(Row::Hit(0, 0)).unwrap().1.end(), (0, 7));
+        assert_eq!(results.hit(Row::File(0)).unwrap().1.line, 0);
+        results.take(&json!({"files": [], "done": false, "matches": 0}));
+        assert_eq!(results.after(), 2);
+        assert_eq!(results.summary(), "Searching...");
+    }
+
+    #[test]
+    fn the_summary_says_how_far_it_got() {
+        let mut results = Results::default();
+        results.take(&json!({"done": true, "matches": 0}));
+        assert_eq!(results.summary(), "No results");
+        results.take(&json!({"done": false, "matches": 1, "matched_files": 1}));
+        assert_eq!(results.summary(), "Searching... 1 result in 1 file");
+        results.take(&json!({"done": true, "truncated": true, "matches": 5, "matched_files": 2}));
+        assert_eq!(
+            results.summary(),
+            "5 results in 2 files (stopped: there are more)"
+        );
+    }
+
+    #[test]
+    fn an_excerpt_drops_the_indent_and_cuts_a_long_lead() {
+        let hit = |text: &str, at: u64, length: u64| Hit {
+            line: 0,
+            column: at,
+            length,
+            text: text.into(),
+            text_column: at,
+            replaced: None,
+            end: None,
+        };
+        assert_eq!(
+            hit("\t  let foo = 1;\n", 7, 3).excerpt(24),
+            ("let ".into(), "foo".into(), " = 1;".into())
+        );
+        assert_eq!(
+            hit("abcdefghij foo", 11, 3).excerpt(4),
+            ("...hij ".into(), "foo".into(), String::new())
+        );
+        // UTF-16 columns past a letter of two units.
+        assert_eq!(
+            hit("\u{1F600}x foo", 4, 3).excerpt(24),
+            ("\u{1F600}x ".into(), "foo".into(), String::new())
+        );
+        assert_eq!(byte_at("\u{e9}a", 1), 2);
+        assert_eq!(byte_at("ab", 9), 2);
+    }
+
+    #[test]
+    fn rows_are_left_out_and_taken_back() {
+        let results = results();
+        let mut out = LeftOut::default();
+        out.toggle(&results, Row::Hit(0, 1));
+        assert!(out.is_left_out(&results, Row::Hit(0, 1)));
+        assert!(!out.is_left_out(&results, Row::Hit(0, 0)));
+        assert!(!out.is_left_out(&results, Row::File(0)));
+        assert_eq!(out.count(&results), 1);
+        assert_eq!(
+            out.args(),
+            json!([{"path": "a.rs", "hits": [{"line": 2, "column": 0}]}])
+        );
+        out.toggle(&results, Row::File(1));
+        assert!(out.is_left_out(&results, Row::Hit(1, 0)));
+        assert_eq!(out.count(&results), 2);
+        assert_eq!(
+            out.args(),
+            json!([{"path": "b/c.rs"}, {"path": "a.rs", "hits": [{"line": 2, "column": 0}]}])
+        );
+        // One match of a file left out comes back; the rest stay out.
+        out.toggle(&results, Row::File(0));
+        out.toggle(&results, Row::Hit(0, 0));
+        assert!(!out.is_left_out(&results, Row::Hit(0, 0)));
+        assert!(out.is_left_out(&results, Row::Hit(0, 1)));
+        out.toggle(&results, Row::Hit(0, 1));
+        out.toggle(&results, Row::File(1));
+        assert_eq!(out, LeftOut::default());
+    }
+
+    #[test]
+    fn replace_all_asks_in_words_and_says_what_it_did() {
+        let results = results();
+        let mut out = LeftOut::default();
+        let (heading, detail) = replace_question("foo", "bar", &results, &out);
+        assert_eq!(heading, "Replace 3 results in 2 files?");
+        assert!(
+            detail.starts_with("Every \"foo\" becomes \"bar\"."),
+            "{detail}"
+        );
+        out.toggle(&results, Row::File(1));
+        let (heading, detail) = replace_question("foo", "", &results, &out);
+        assert_eq!(heading, "Replace 2 results in 1 file?");
+        assert!(
+            detail.contains("is removed, but for the 1 left out"),
+            "{detail}"
+        );
+
+        assert_eq!(
+            replace_outcome(&json!({"files": 2, "replacements": 3, "skipped": [], "failed": []})),
+            ("Replaced 3 in 2 files".to_owned(), None)
+        );
+        let (line, more) =
+            replace_outcome(&json!({"files": 0, "replacements": 0, "skipped": ["a.rs"]}));
+        assert_eq!(line, "Nothing replaced; 1 file was left");
+        assert_eq!(
+            more.as_deref(),
+            Some("Open with unsaved changes, and left alone:\na.rs")
+        );
+        assert_eq!(
+            undo_outcome(&json!({"files": 2, "changed": [], "skipped": [], "failed": []})).0,
+            "Put back 2 files"
+        );
+    }
+
+    #[test]
+    fn the_history_steps_back_and_comes_forward() {
+        let mut history = History::default();
+        history.add("one");
+        history.add("two");
+        history.add("");
+        assert_eq!(history.entries(), ["one", "two"]);
+        assert_eq!(history.older("typ").as_deref(), Some("two"));
+        assert_eq!(history.older("two").as_deref(), Some("one"));
+        assert_eq!(history.older("one"), None);
+        assert_eq!(history.newer("one").as_deref(), Some("two"));
+        assert_eq!(history.newer("two").as_deref(), Some("typ"));
+        assert_eq!(history.newer("typ"), None);
+        // What is in the field already is not a step back.
+        assert_eq!(history.older("two").as_deref(), Some("one"));
+        history.add("one");
+        assert_eq!(history.entries(), ["two", "one"]);
+        for n in 0..60 {
+            history.add(&n.to_string());
+        }
+        assert_eq!(history.entries().len(), History::MOST);
+    }
+}

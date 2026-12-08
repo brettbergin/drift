@@ -129,6 +129,43 @@ impl<T: Copy + Eq> WindowTabs<T> {
         self.showing.insert(self.focus, tab);
     }
 
+    /// Puts `tab` in `pane` and shows it there, leaving the keyboard where
+    /// it is: a Markdown preview beside its file. A tab new to the window
+    /// goes just after `after` in the order, or at the end. False if there
+    /// is no such pane.
+    pub fn place(&mut self, tab: T, pane: Pane, after: Option<T>) -> bool {
+        if !self.layout.contains(pane) {
+            return false;
+        }
+        if !self.order.contains(&tab) {
+            let at = after
+                .and_then(|after| self.order.iter().position(|kept| *kept == after))
+                .map_or(self.order.len(), |index| index + 1);
+            self.order.insert(at, tab);
+        }
+        let held = self.held.entry(pane).or_default();
+        if !held.contains(&tab) {
+            held.push(tab);
+        }
+        self.showing.insert(pane, tab);
+        true
+    }
+
+    /// Splits `pane` toward `direction` and puts `tab` alone in the new
+    /// pane (`place`), leaving the keyboard where it is. The new pane, or
+    /// `None` if there is no such pane or the window is full.
+    pub fn split_off(
+        &mut self,
+        pane: Pane,
+        direction: Direction,
+        tab: T,
+        after: Option<T>,
+    ) -> Option<Pane> {
+        let new = self.layout.split(pane, direction)?;
+        self.place(tab, new, after);
+        Some(new)
+    }
+
     /// Shows `tab` in `pane` and gives that pane the keyboard. False if
     /// the pane does not hold it.
     pub fn select(&mut self, pane: Pane, tab: T) -> bool {
@@ -425,5 +462,23 @@ mod tests {
         assert_eq!(window.layout().zoomed(), Some(1));
         window.toggle_zoom();
         assert_eq!(window.layout().zoomed(), None);
+    }
+
+    #[test]
+    fn a_tab_placed_beside_leaves_the_keyboard_where_it_was() {
+        let mut window = WindowTabs::new(1);
+        window.open(2);
+        window.open(3);
+        let right = window.split_off(0, Right, 9, Some(2)).unwrap();
+        assert_eq!(window.focus(), 0, "the file keeps the keyboard");
+        assert_eq!(window.order(), &[1, 2, 9, 3], "just after its file");
+        assert_eq!(window.tabs(right), vec![9]);
+        assert_eq!(window.showing(right), Some(9));
+        assert_eq!(window.showing(0), Some(3));
+        window.place(8, right, Some(3));
+        assert_eq!(window.order(), &[1, 2, 9, 3, 8]);
+        assert_eq!(window.tabs(right), vec![9, 8]);
+        assert_eq!(window.showing(right), Some(8));
+        assert!(!window.place(7, 42, None), "no such pane");
     }
 }

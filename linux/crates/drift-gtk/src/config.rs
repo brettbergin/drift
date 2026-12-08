@@ -172,6 +172,7 @@ pub fn reload() {
         }
     });
     apply();
+    crate::lsp::settings_changed();
 }
 
 /// Whether the system is in dark mode. Without a system preference (no
@@ -224,6 +225,7 @@ fn apply() {
             window.queue_resize();
         }
     }
+    crate::preview::redraw_all();
 }
 
 fn each_editor(widget: &gtk::Widget, run: &dyn Fn(&EditorView)) {
@@ -271,6 +273,8 @@ fn css(theme: &ThemeColors) -> String {
     let rule = hex(theme.foreground.mixed(theme.background, 0.85));
     let focus = hex(theme.color(Accent::Focus.source()));
     let raised = hex(theme.foreground.mixed(theme.background, 0.93));
+    let selection = hex(theme.selection_background);
+    let selected = hex(theme.selection_foreground);
     format!(
         "window.drift-window, window.drift-window headerbar, window.drift-window .bottom-bar {{
             background-color: {background}; color: {foreground}; box-shadow: none; }}
@@ -279,6 +283,8 @@ fn css(theme: &ThemeColors) -> String {
          window.drift-window headerbar .subtitle {{ color: {subtext}; }}
          label.drift-status {{ color: {subtext}; padding: 3px 14px; font-size: 0.85em; }}
          drifteditor:focus-visible {{ outline: none; }}
+         textview.drift-preview, textview.drift-preview text {{ background-color: {background}; color: {foreground}; }}
+         textview.drift-preview text selection {{ background-color: {selection}; color: {selected}; }}
          box.drift-tabbar {{ border-bottom: 1px solid {rule}; min-height: 30px; }}
          box.drift-tab {{ padding: 0 2px 0 4px; border-right: 1px solid {rule};
             border-top: 2px solid transparent; color: {subtext}; }}

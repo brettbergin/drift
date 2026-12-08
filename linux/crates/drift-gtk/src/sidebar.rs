@@ -146,6 +146,11 @@ impl Sidebar {
         &self.inner.widget
     }
 
+    /// Puts the keyboard in the tree.
+    pub fn focus(&self) {
+        self.inner.list.grab_focus();
+    }
+
     /// The folder's name.
     pub fn name(&self) -> &str {
         &self.inner.name
@@ -532,9 +537,10 @@ pub fn style(theme: &ThemeColors) -> String {
     let selected = hex(theme.background.mixed(theme.foreground, 0.14));
     let mark = |mark: tree::Mark| hex(theme.palette[mark.palette()]);
     format!(
-        ".drift-sidebar, .drift-sidebar listview, .drift-sidebar-box {{ background-color: {background}; }}
-         .drift-sidebar-box {{ border-right: 1px solid {rule}; }}
-         .drift-sidebar-box viewswitcher {{ margin: 4px 6px; }}
+        ".drift-sidebar, .drift-sidebar listview {{ background-color: {background}; }}
+         .drift-side {{ background-color: {background}; border-right: 1px solid {rule}; }}
+         {switcher}
+         {search}
          .drift-tree row {{ padding: 2px 8px; border-radius: 5px; margin: 0 5px; }}
          .drift-tree row:hover {{ background-color: alpha({selected}, 0.5); }}
          .drift-tree row:selected {{ background-color: {selected}; }}
@@ -546,5 +552,7 @@ pub fn style(theme: &ThemeColors) -> String {
         mark(tree::Mark::Added),
         mark(tree::Mark::Modified),
         mark(tree::Mark::Deleted),
+        switcher = crate::side::style(&rule),
+        search = crate::search_panel::style(),
     )
 }

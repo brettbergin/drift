@@ -138,8 +138,24 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Apply (Ctrl+Enter), keeping their comments. Still owed in L9:
   `background_opacity`, `unfocused_pane_opacity` and `divider_color`
   are written but not yet drawn (they wait on L3's panes), the Keys
-  page (with L4's key table), the Project and Architecture Rules
-  pages, and the Markdown preview tab.
+  page (with L4's key table), and the Project and Architecture Rules
+  pages.
+- L9, Markdown preview: Toggle Markdown Preview (Ctrl+Shift+V, View in
+  the menu) opens "Preview: <file>" in the pane on the file's right,
+  made if there is none, and the file keeps the keyboard; pressed
+  again, in the file or in the preview, it closes it. The preview is a
+  tab of the window like any other, tied to one file: it draws that
+  file's text as it is typed, saved or not, at the editor's font size
+  and in the theme's colors, its fenced blocks colored by the pack
+  their fence names; it follows the editor's top line one way
+  (scrolling the preview moves no file); a link opens in the browser;
+  it closes with the file's tab, and is never kept with a session. The
+  Markdown is read as the Mac reads it (`drift-shell::markdown`, a
+  port of `MarkdownPreview` and the hover's reader), shown in a
+  read-only `GtkTextView` (each pane its own view of one buffer), not
+  in the editor widget. There is no pinned side panel, on purpose.
+  Dragging the preview between panes or windows comes with tab drag
+  (owed in L3).
 - Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
   `go.back` Ctrl+-, which on Linux are find next and smaller text)
   are settled with the key table in L4.
@@ -211,6 +227,47 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Still owed: the Flatpak (it needs Flathub, which the cloud threads
   cannot reach), an AppImage, signed Linux releases, and the license
   the metadata names (the repository has none yet).
+- L5: search in files, one folder. Find in Files (Ctrl+Shift+F) shows
+  the search panel where the tree was, with what is selected on one
+  line in its field; Show Files (Ctrl+Shift+E) brings the tree back,
+  and a row of buttons at the foot of the side switches between the
+  two (`drift-gtk` `side.rs`, the Mac's SideSwitcherView; the git
+  panel adds its page there). It searches as you type (`search.start`,
+  polled with `search.poll`), with Match Case, Whole Words, Regular
+  Expression, and files to include and exclude; results come by file,
+  each line cut to show its match. The arrows show each match in the
+  editor, Return or a click opens it there with the keyboard, and
+  Delete leaves a match (or a whole file) out of Replace All, struck
+  out. With text in Replace each row shows what its match becomes;
+  Replace All asks first (`search.replace`), then Undo puts the files
+  back (`search.undo`). The up and down arrows in the field step
+  through what was looked for. The logic is `drift_shell::search`.
+  Still owed: a window of several folders (L2 opens one), the
+  history kept across sessions, and pinning a search.
+- L8: language servers, mostly done. A document is shown to its
+  language's server as its editor is made (`lsp.open`; the server is
+  the one its pack names, found on `PATH`), and `config.toml`'s
+  `[servers.<name>]` is given to the engine (`lsp.configure`) at the
+  start and whenever the settings folder changes. `drift-gtk/src/lsp.rs`
+  polls `lsp.poll` while a server lives and hands each answer to whoever
+  asked; what servers answer is read in `drift-shell::lsp` (tested
+  there): the completion list narrowed as you type, a signature with
+  its parameter picked out, Markdown put in Pango markup, problems in
+  order. Over the editor, in popovers of its own: a hover when the
+  pointer rests on a name or on Show Hover (Ctrl+Shift+I), with what is
+  wrong there; the completion list as a name is typed, after a key the
+  server names (`.`), or on Ctrl+Space (arrows move, Return or Tab
+  takes, Escape puts away; an import that comes with one is made too);
+  signature help after `(` and `,`. Go to Definition (F12),
+  Implementation, Type Definition, Find References (Shift+F12, a list),
+  Rename Symbol (F2; asks first when it writes files that are not
+  open), Quick Fix (Ctrl+.), Format Document, Next and Previous Problem
+  (F8, Shift+F8), Show Problems (Ctrl+Shift+M), Show Language Servers
+  and Restart Language Servers are commands; the status line counts the
+  file's errors and warnings. Still owed: Peek Definition, Show Callers
+  (call hierarchy), the fallback to the folder's index of names when no
+  server answers, Ctrl+click to a definition, the jump list (Back), and
+  references in a search panel (L5) in place of a list.
 - L6, git: mostly done. A window on a folder has two sidebar pages,
   Files and Changes, with a switcher over them (another panel adds a
   page to the same `ViewStack`). Show Changes (Ctrl+Alt+Shift+G) shows
