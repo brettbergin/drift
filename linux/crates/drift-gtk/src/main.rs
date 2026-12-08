@@ -1,7 +1,7 @@
 //! drift for Linux: the GTK 4 and libadwaita shell (docs/linux.md).
 //!
-//! `drift [FILE...]` opens each file in a window of its own, or an empty
-//! document without one. `DRIFT_SCREENSHOT=out.png` writes the first
+//! `drift [FILE...]` opens the files as tabs of one window, or an empty
+//! document without any. `DRIFT_SCREENSHOT=out.png` writes the first
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
 
@@ -82,14 +82,18 @@ impl App {
                 return;
             }
         };
-        // A blank window takes the file; otherwise it gets a window of its own.
-        let blank = self
-            .windows
-            .borrow()
-            .iter()
-            .find(|window| window.is_blank())
-            .cloned();
-        match blank {
+        // A tab of the window in front, in place of a blank tab showing
+        // there; a window of its own if there is none.
+        let front = self.app.active_window();
+        let window = {
+            let windows = self.windows.borrow();
+            windows
+                .iter()
+                .find(|window| front.as_ref() == Some(window.window.upcast_ref()))
+                .or_else(|| windows.last())
+                .cloned()
+        };
+        match window {
             Some(window) => {
                 window.show(&doc);
                 window.window.present();
@@ -156,10 +160,9 @@ fn add_actions(app: &Rc<App>) {
     app.app.set_accels_for_action("app.new", &["<Control>n"]);
     app.app.set_accels_for_action("app.open", &["<Control>o"]);
     app.app.set_accels_for_action("app.quit", &["<Control>q"]);
-    app.app.set_accels_for_action("win.save", &["<Control>s"]);
-    app.app
-        .set_accels_for_action("win.save-as", &["<Control><Shift>s"]);
-    app.app.set_accels_for_action("win.close", &["<Control>w"]);
+    for (action, keys) in window::KEYS {
+        app.app.set_accels_for_action(action, keys);
+    }
 }
 
 /// Paints the chrome in the theme's colors, as the Mac's windows are.

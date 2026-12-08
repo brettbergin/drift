@@ -1,9 +1,14 @@
-//! A drift window: a header bar, one editor, and a status line.
+//! A drift window: a header bar, panes with a tab bar each, and a status
+//! line.
 //!
-//! L0 shows one document a window. Tabs, panes and the folder tree come in
-//! later milestones (docs/linux.md).
+//! What the window holds (its tabs, its panes, which pane shows which tab,
+//! and which has the keyboard) is `drift_shell::tabs::WindowTabs`; this file
+//! only draws it and turns clicks and keys into its changes. A tab is a
+//! document; each pane holding it shows it through a view of its own
+//! (`view.open`), so two panes on one file keep their own carets.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -13,27 +18,51 @@ use serde_json::{Value, json};
 
 use crate::editor::EditorView;
 use crate::engine::Shared;
+use drift_shell::panes::{Axis, Direction, Node, Pane};
+use drift_shell::tabs::WindowTabs;
 use drift_shell::theme::ThemeColors;
 
-/// A window and what it shows.
-#[derive(Clone)]
-pub struct Window {
-    pub window: adw::ApplicationWindow,
-    editor: Rc<RefCell<EditorView>>,
+/// A document: the engine's number for it.
+type Doc = u64;
+
+/// One pane's view of one document.
+struct Shown {
+    editor: EditorView,
     scroller: gtk::ScrolledWindow,
+    view: u64,
+}
+
+struct Inner {
+    window: adw::ApplicationWindow,
+    grid: gtk::Box,
     title: adw::WindowTitle,
     status: gtk::Label,
     engine: Shared,
     theme: ThemeColors,
+    tabs: RefCell<WindowTabs<Doc>>,
+    /// Each pane's view of each document it holds.
+    shown: RefCell<HashMap<(Pane, Doc), Shown>>,
+    /// Each document's first view, which `doc.open` made and which goes
+    /// only with the document.
+    first_views: RefCell<HashMap<Doc, u64>>,
+    /// The name on each tab, kept up to date as documents change.
+    labels: RefCell<HashMap<(Pane, Doc), gtk::Label>>,
+    /// Each pane's tab bar, to mark the pane with the keyboard.
+    bars: RefCell<HashMap<Pane, gtk::Box>>,
+}
+
+/// A window and what it shows. Cheap to clone.
+#[derive(Clone)]
+pub struct Window {
+    pub window: adw::ApplicationWindow,
+    inner: Rc<Inner>,
 }
 
 impl Window {
     /// A window on a document already open in the engine (`doc.open` or
     /// `doc.new`'s answer).
     pub fn new(app: &adw::Application, engine: &Shared, theme: &ThemeColors, doc: &Value) -> Self {
-        let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
-        let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
-        let editor = EditorView::new(engine.clone(), id, view, theme.clone());
+        let (id, view) = ids(doc);
 
         let title = adw::WindowTitle::new("drift", "");
         let header = adw::HeaderBar::new();
@@ -42,27 +71,19 @@ impl Window {
         open.set_tooltip_text(Some("Open a File (Ctrl+O)"));
         open.set_action_name(Some("app.open"));
         header.pack_start(&open);
-        let menu = gio::Menu::new();
-        let file = gio::Menu::new();
-        file.append(Some("New Window"), Some("app.new"));
-        file.append(Some("Open..."), Some("app.open"));
-        file.append(Some("Save"), Some("win.save"));
-        file.append(Some("Save As..."), Some("win.save-as"));
-        menu.append_section(None, &file);
-        let app_section = gio::Menu::new();
-        app_section.append(Some("About drift"), Some("app.about"));
-        app_section.append(Some("Quit"), Some("app.quit"));
-        menu.append_section(None, &app_section);
+        let split = gtk::Button::from_icon_name("view-dual-symbolic");
+        split.set_tooltip_text(Some("Split Right (Ctrl+\\)"));
+        split.set_action_name(Some("win.split-right"));
+        header.pack_start(&split);
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
-        menu_button.set_menu_model(Some(&menu));
+        menu_button.set_menu_model(Some(&main_menu()));
         menu_button.set_tooltip_text(Some("Main Menu"));
         header.pack_end(&menu_button);
 
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_hexpand(true);
-        scroller.set_vexpand(true);
-        scroller.set_child(Some(&editor));
+        let grid = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        grid.set_hexpand(true);
+        grid.set_vexpand(true);
 
         let status = gtk::Label::new(None);
         status.set_xalign(1.0);
@@ -70,7 +91,7 @@ impl Window {
 
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
-        body.set_content(Some(&scroller));
+        body.set_content(Some(&grid));
         body.add_bottom_bar(&status);
 
         let window = adw::ApplicationWindow::new(app);
@@ -79,34 +100,370 @@ impl Window {
         window.add_css_class("drift-window");
 
         let this = Self {
-            window,
-            editor: Rc::new(RefCell::new(editor.clone())),
-            scroller,
-            title,
-            status,
-            engine: engine.clone(),
-            theme: theme.clone(),
+            window: window.clone(),
+            inner: Rc::new(Inner {
+                window,
+                grid,
+                title,
+                status,
+                engine: engine.clone(),
+                theme: theme.clone(),
+                tabs: RefCell::new(WindowTabs::new(id)),
+                shown: RefCell::new(HashMap::new()),
+                first_views: RefCell::new(HashMap::from([(id, view)])),
+                labels: RefCell::new(HashMap::new()),
+                bars: RefCell::new(HashMap::new()),
+            }),
         };
         this.add_actions();
-        this.watch(&editor);
-        this.update();
-        editor.grab_focus();
+        this.render();
         this
     }
 
-    fn editor(&self) -> EditorView {
-        self.editor.borrow().clone()
+    // MARK: What is showing
+
+    fn engine(&self) -> &Shared {
+        &self.inner.engine
     }
 
-    fn watch(&self, editor: &EditorView) {
+    /// The editor of the pane with the keyboard.
+    fn editor(&self) -> Option<EditorView> {
+        let tabs = self.inner.tabs.borrow();
+        let doc = tabs.current()?;
+        self.inner
+            .shown
+            .borrow()
+            .get(&(tabs.focus(), doc))
+            .map(|shown| shown.editor.clone())
+    }
+
+    fn info(&self, doc: Doc) -> Option<Value> {
+        self.engine().run("doc.info", json!({ "doc": doc })).ok()
+    }
+
+    /// Whether `doc` has changes that are not saved.
+    fn dirty(&self, doc: Doc) -> bool {
+        self.info(doc)
+            .and_then(|info| info.get("dirty").and_then(Value::as_bool))
+            .unwrap_or(false)
+    }
+
+    /// Whether the tab showing is an empty, untouched new document, which
+    /// a file opened next can take the place of.
+    pub fn is_blank(&self) -> bool {
+        let Some(doc) = self.inner.tabs.borrow().current() else {
+            return false;
+        };
+        self.info(doc).is_some_and(|info| {
+            info.get("path").is_none_or(Value::is_null)
+                && !info.get("dirty").and_then(Value::as_bool).unwrap_or(false)
+        })
+    }
+
+    /// Opens the document `doc` (`doc.open` or `doc.new`'s answer) as a tab
+    /// of the pane with the keyboard, in place of a blank tab showing there.
+    pub fn show(&self, doc: &Value) {
+        let (id, view) = ids(doc);
+        self.inner.first_views.borrow_mut().insert(id, view);
+        let blank = self
+            .is_blank()
+            .then(|| self.inner.tabs.borrow().current())
+            .flatten();
+        match blank {
+            Some(old) if old != id => {
+                self.drop_doc_views(old);
+                self.inner.tabs.borrow_mut().replace(old, id);
+                let _ = self.engine().run("doc.close", json!({ "doc": old }));
+            }
+            _ => self.inner.tabs.borrow_mut().open(id),
+        }
+        self.render();
+    }
+
+    // MARK: Drawing
+
+    /// Makes a view for every pane and tab that has none, lets go of
+    /// views no longer needed, and lays the panes out again.
+    fn render(&self) {
+        self.reconcile();
+        let inner = &self.inner;
+        if let Some(child) = inner.grid.first_child() {
+            inner.grid.remove(&child);
+        }
+        for shown in inner.shown.borrow().values() {
+            detach(&shown.scroller);
+        }
+        inner.labels.borrow_mut().clear();
+        inner.bars.borrow_mut().clear();
+        let layout = inner.tabs.borrow().layout().clone();
+        let widget = match layout.zoomed() {
+            Some(pane) => self.pane_widget(pane),
+            None => self.node_widget(layout.root(), Vec::new()),
+        };
+        inner.grid.append(&widget);
+        self.update();
+        if let Some(editor) = self.editor() {
+            editor.grab_focus();
+        }
+    }
+
+    fn reconcile(&self) {
+        let wanted = self.inner.tabs.borrow().views();
+        // Let go of what no pane holds now.
+        let gone: Vec<(Pane, Doc)> = self
+            .inner
+            .shown
+            .borrow()
+            .keys()
+            .filter(|key| !wanted.contains(key))
+            .copied()
+            .collect();
+        for key in gone {
+            if let Some(shown) = self.inner.shown.borrow_mut().remove(&key) {
+                detach(&shown.scroller);
+                let first = self.inner.first_views.borrow().get(&key.1) == Some(&shown.view);
+                let open = self.inner.tabs.borrow().order().contains(&key.1);
+                if open && !first {
+                    let _ = self
+                        .engine()
+                        .run("view.close", json!({ "view": shown.view }));
+                }
+            }
+        }
+        // Make what a pane holds and has no view of.
+        for (pane, doc) in wanted {
+            if self.inner.shown.borrow().contains_key(&(pane, doc)) {
+                continue;
+            }
+            let Some(view) = self.free_view(doc) else {
+                continue;
+            };
+            let editor = EditorView::new(
+                self.engine().clone(),
+                doc,
+                view,
+                self.inner.theme.clone(),
+            );
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_hexpand(true);
+            scroller.set_vexpand(true);
+            scroller.set_child(Some(&editor));
+            self.watch(&editor, pane);
+            self.inner.shown.borrow_mut().insert(
+                (pane, doc),
+                Shown {
+                    editor,
+                    scroller,
+                    view,
+                },
+            );
+        }
+    }
+
+    /// A view of `doc` no pane is using: its first view if that is free,
+    /// or another opened from it, with its cursors where those of the view
+    /// it came from are.
+    fn free_view(&self, doc: Doc) -> Option<u64> {
+        let first = *self.inner.first_views.borrow().get(&doc)?;
+        let used = self
+            .inner
+            .shown
+            .borrow()
+            .values()
+            .any(|shown| shown.view == first);
+        if !used {
+            return Some(first);
+        }
+        // Open it from the view the pane with the keyboard has of `doc`,
+        // so a split starts where the caret was.
+        let from = {
+            let tabs = self.inner.tabs.borrow();
+            self.inner
+                .shown
+                .borrow()
+                .iter()
+                .find(|((pane, shown_doc), _)| *shown_doc == doc && *pane != tabs.focus())
+                .map_or(first, |(_, shown)| shown.view)
+        };
+        match self.engine().run("view.open", json!({ "view": from })) {
+            Ok(answer) => answer.get("view").and_then(Value::as_u64),
+            Err(failure) => {
+                crate::log::problem("another view could not be opened", &failure.message);
+                None
+            }
+        }
+    }
+
+    fn watch(&self, editor: &EditorView, pane: Pane) {
         let this = self.clone();
-        editor.connect_changed(move |_| this.update());
+        editor.connect_changed(move |changed| {
+            // Other panes on the same document draw what changed.
+            let doc = changed.doc();
+            for ((_, shown_doc), shown) in this.inner.shown.borrow().iter() {
+                if *shown_doc == doc && shown.editor != *changed {
+                    shown.editor.queue_draw();
+                }
+            }
+            this.update();
+        });
+        let focus = gtk::EventControllerFocus::new();
+        let this = self.clone();
+        focus.connect_enter(move |_| {
+            let moved = this.inner.tabs.borrow().focus() != pane;
+            if moved && this.inner.tabs.borrow_mut().set_focus(pane) {
+                this.update();
+            }
+        });
+        editor.add_controller(focus);
     }
 
-    /// The document's name, its folder, whether it is saved, and where the caret is.
+    fn node_widget(&self, node: &Node, path: Vec<usize>) -> gtk::Widget {
+        match node {
+            Node::Pane(pane) => self.pane_widget(*pane),
+            Node::Split {
+                axis,
+                first,
+                second,
+                ..
+            } => {
+                let orientation = match axis {
+                    Axis::Horizontal => gtk::Orientation::Horizontal,
+                    Axis::Vertical => gtk::Orientation::Vertical,
+                };
+                let paned = gtk::Paned::new(orientation);
+                paned.set_wide_handle(false);
+                paned.set_shrink_start_child(false);
+                paned.set_shrink_end_child(false);
+                let mut lead = path.clone();
+                lead.push(0);
+                let mut rest = path.clone();
+                rest.push(1);
+                paned.set_start_child(Some(&self.node_widget(first, lead)));
+                paned.set_end_child(Some(&self.node_widget(second, rest)));
+                self.follow_divider(&paned, path);
+                paned.upcast()
+            }
+        }
+    }
+
+    /// Keeps a divider at its split's ratio as the window changes size,
+    /// and the ratio where a drag leaves the divider.
+    fn follow_divider(&self, paned: &gtk::Paned, path: Vec<usize>) {
+        let extent = Rc::new(Cell::new(0));
+        let this = self.clone();
+        let seen = Rc::clone(&extent);
+        let at = path.clone();
+        paned.connect_max_position_notify(move |paned| {
+            let max = paned.max_position();
+            seen.set(max);
+            if max > 0
+                && let Some(ratio) = ratio_at(this.inner.tabs.borrow().layout().root(), &at)
+            {
+                paned.set_position((ratio * f64::from(max)).round() as i32);
+            }
+        });
+        let this = self.clone();
+        paned.connect_position_notify(move |paned| {
+            let max = paned.max_position();
+            // A change of size moves the divider too: only one the size
+            // did not change for is a drag.
+            if max > 0 && max == extent.get() {
+                this.inner
+                    .tabs
+                    .borrow_mut()
+                    .set_ratio(&path, f64::from(paned.position()) / f64::from(max));
+            }
+        });
+    }
+
+    fn pane_widget(&self, pane: Pane) -> gtk::Widget {
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.add_css_class("drift-pane");
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bar.add_css_class("drift-tabbar");
+        let strip = gtk::ScrolledWindow::new();
+        strip.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
+        strip.set_child(Some(&bar));
+        column.append(&strip);
+
+        let (tabs, showing) = {
+            let tabs = self.inner.tabs.borrow();
+            (tabs.tabs(pane), tabs.showing(pane))
+        };
+        for doc in tabs {
+            bar.append(&self.tab_widget(pane, doc, Some(doc) == showing));
+        }
+        self.inner.bars.borrow_mut().insert(pane, bar);
+
+        if let Some(doc) = showing
+            && let Some(shown) = self.inner.shown.borrow().get(&(pane, doc))
+        {
+            column.append(&shown.scroller);
+        }
+        column.upcast()
+    }
+
+    fn tab_widget(&self, pane: Pane, doc: Doc, showing: bool) -> gtk::Widget {
+        let tab = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        tab.add_css_class("drift-tab");
+        if showing {
+            tab.add_css_class("drift-tab-showing");
+        }
+        let label = gtk::Label::new(None);
+        let pick = gtk::Button::new();
+        pick.set_child(Some(&label));
+        pick.add_css_class("flat");
+        pick.add_css_class("drift-tab-name");
+        let this = self.clone();
+        pick.connect_clicked(move |_| {
+            if this.inner.tabs.borrow_mut().select(pane, doc) {
+                this.render();
+            }
+        });
+        let close = gtk::Button::from_icon_name("window-close-symbolic");
+        close.add_css_class("flat");
+        close.add_css_class("circular");
+        close.add_css_class("drift-tab-close");
+        close.set_tooltip_text(Some("Close Tab"));
+        let this = self.clone();
+        close.connect_clicked(move |_| this.close_tab(pane, doc));
+        tab.append(&pick);
+        tab.append(&close);
+        self.inner.labels.borrow_mut().insert((pane, doc), label);
+        tab.upcast()
+    }
+
+    /// The names on the tabs, the title, the pane with the keyboard, and
+    /// the status line.
     fn update(&self) {
-        let editor = self.editor();
-        let Ok(info) = self.engine.run("doc.info", json!({ "doc": editor.doc() })) else {
+        let focus = self.inner.tabs.borrow().focus();
+        for (pane, bar) in self.inner.bars.borrow().iter() {
+            if *pane == focus {
+                bar.add_css_class("drift-tabbar-focused");
+            } else {
+                bar.remove_css_class("drift-tabbar-focused");
+            }
+        }
+        for ((_, doc), label) in self.inner.labels.borrow().iter() {
+            let Some(info) = self.info(*doc) else {
+                continue;
+            };
+            let name = info
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled");
+            let dirty = info.get("dirty").and_then(Value::as_bool).unwrap_or(false);
+            label.set_text(&if dirty {
+                format!("{name} \u{2022}")
+            } else {
+                name.to_owned()
+            });
+        }
+
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let Some(info) = self.info(editor.doc()) else {
             return;
         };
         let name = info
@@ -120,12 +477,13 @@ impl Window {
             .and_then(|path| Path::new(path).parent())
             .map(home_relative)
             .unwrap_or_default();
-        self.title.set_title(&if dirty {
+        let title = &self.inner.title;
+        title.set_title(&if dirty {
             format!("{name} \u{2022}")
         } else {
             name.to_owned()
         });
-        self.title.set_subtitle(&folder);
+        title.set_subtitle(&folder);
         self.window.set_title(Some(&format!("{name} - drift")));
         let (line, column) = editor.caret();
         let language = info
@@ -148,79 +506,214 @@ impl Window {
         } else {
             String::new()
         };
-        self.status.set_text(&format!(
+        self.inner.status.set_text(&format!(
             "{cursors}Ln {}, Col {}    {language}    {encoding}    {ending}",
             line + 1,
             column + 1
         ));
     }
 
+    // MARK: Commands
+
     fn add_actions(&self) {
-        let save = gio::SimpleAction::new("save", None);
-        let this = self.clone();
-        save.connect_activate(move |_, _| this.save(false));
-        self.window.add_action(&save);
-        let save_as = gio::SimpleAction::new("save-as", None);
-        let this = self.clone();
-        save_as.connect_activate(move |_, _| this.save(true));
-        self.window.add_action(&save_as);
-        let close = gio::SimpleAction::new("close", None);
-        let this = self.clone();
-        close.connect_activate(move |_, _| this.window.close());
-        self.window.add_action(&close);
+        let window = &self.window;
+        let add = |name: &str, run: Box<dyn Fn(&Self)>| {
+            let action = gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| run(&this));
+            window.add_action(&action);
+        };
+        add("save", Box::new(|this| this.save(false)));
+        add("save-as", Box::new(|this| this.save(true)));
+        add("new-tab", Box::new(Self::new_tab));
+        add("close", Box::new(Self::close));
+        add(
+            "close-tab",
+            Box::new(|this| {
+                let (pane, doc) = {
+                    let tabs = this.inner.tabs.borrow();
+                    (tabs.focus(), tabs.current())
+                };
+                if let Some(doc) = doc {
+                    this.close_tab(pane, doc);
+                }
+            }),
+        );
+        add("split-right", Box::new(|this| this.split(Direction::Right)));
+        add("split-down", Box::new(|this| this.split(Direction::Down)));
+        for (name, direction) in [
+            ("focus-left", Direction::Left),
+            ("focus-right", Direction::Right),
+            ("focus-up", Direction::Up),
+            ("focus-down", Direction::Down),
+        ] {
+            add(
+                name,
+                Box::new(move |this| {
+                    let moved = this
+                        .inner
+                        .tabs
+                        .borrow_mut()
+                        .focus_toward(direction)
+                        .is_some();
+                    if moved {
+                        this.update();
+                        if let Some(editor) = this.editor() {
+                            editor.grab_focus();
+                        }
+                    }
+                }),
+            );
+        }
+        add(
+            "next-tab",
+            Box::new(|this| {
+                this.inner.tabs.borrow_mut().step(1);
+                this.render();
+            }),
+        );
+        add(
+            "previous-tab",
+            Box::new(|this| {
+                this.inner.tabs.borrow_mut().step(-1);
+                this.render();
+            }),
+        );
+        add(
+            "zoom",
+            Box::new(|this| {
+                this.inner.tabs.borrow_mut().toggle_zoom();
+                this.render();
+            }),
+        );
+        add(
+            "equalize",
+            Box::new(|this| {
+                this.inner.tabs.borrow_mut().equalize();
+                this.render();
+            }),
+        );
 
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
     }
 
-    /// Whether the document has changes that are not saved.
-    fn dirty(&self) -> bool {
-        self.engine
-            .run("doc.info", json!({ "doc": self.editor().doc() }))
-            .ok()
-            .and_then(|info| info.get("dirty").and_then(Value::as_bool))
-            .unwrap_or(false)
+    fn new_tab(&self) {
+        match self.engine().run("doc.new", json!({})) {
+            Ok(doc) => {
+                let (id, view) = ids(&doc);
+                self.inner.first_views.borrow_mut().insert(id, view);
+                self.inner.tabs.borrow_mut().open(id);
+                self.render();
+            }
+            Err(failure) => {
+                crate::log::problem("a new document could not be made", &failure.message);
+            }
+        }
     }
 
-    /// Whether this window shows only an empty, untouched new document,
-    /// which a file opened next can take the place of.
-    pub fn is_blank(&self) -> bool {
-        self.engine
-            .run("doc.info", json!({ "doc": self.editor().doc() }))
-            .ok()
-            .is_some_and(|info| {
-                info.get("path").is_none_or(Value::is_null)
-                    && !info.get("dirty").and_then(Value::as_bool).unwrap_or(false)
-            })
+    fn split(&self, direction: Direction) {
+        if self.inner.tabs.borrow_mut().split(direction).is_some() {
+            self.render();
+        }
     }
 
-    /// Shows the document `doc` in place of what the window had.
-    pub fn show(&self, doc: &Value) {
-        let old = self.editor().doc();
-        let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
-        let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
-        let editor = EditorView::new(self.engine.clone(), id, view, self.theme.clone());
-        self.scroller.set_child(Some(&editor));
-        self.editor.replace(editor.clone());
-        self.watch(&editor);
-        let _ = self.engine.run("doc.close", json!({ "doc": old }));
-        self.update();
-        editor.grab_focus();
+    /// Close: the pane with the keyboard while the window is split, else
+    /// the tab showing; the last tab goes with the window.
+    fn close(&self) {
+        let (pane, split, doc) = {
+            let tabs = self.inner.tabs.borrow();
+            (tabs.focus(), tabs.layout().panes().len() > 1, tabs.current())
+        };
+        if split {
+            self.inner.tabs.borrow_mut().close_pane(pane);
+            self.render();
+        } else if let Some(doc) = doc {
+            self.close_tab(pane, doc);
+        }
+    }
+
+    /// Takes `doc` out of `pane`, asking first if that is the last pane
+    /// holding it and it has changes that are not saved.
+    fn close_tab(&self, pane: Pane, doc: Doc) {
+        let last = self.inner.tabs.borrow().holders(doc) == [pane];
+        if !last || !self.dirty(doc) {
+            self.close_tab_now(pane, doc);
+            return;
+        }
+        if self.inner.tabs.borrow_mut().select(pane, doc) {
+            self.render();
+        }
+        let alert = save_alert(
+            "Save changes before closing?",
+            "What you have not saved is lost if you close without saving.",
+        );
+        let this = self.clone();
+        alert.connect_response(None, move |_, response| match response {
+            "discard" => this.close_tab_now(pane, doc),
+            "save" => {
+                let this = this.clone();
+                this.clone().save_then(doc, move || this.close_tab_now(pane, doc));
+            }
+            _ => {}
+        });
+        alert.present(Some(&self.window));
+    }
+
+    fn close_tab_now(&self, pane: Pane, doc: Doc) {
+        let closed = self.inner.tabs.borrow_mut().close_tab(pane, doc);
+        if closed.left_window {
+            self.drop_doc_views(doc);
+            self.inner.first_views.borrow_mut().remove(&doc);
+            let _ = self.engine().run("doc.close", json!({ "doc": doc }));
+        }
+        if closed.window_empty {
+            self.inner.shown.borrow_mut().clear();
+            self.window.destroy();
+            return;
+        }
+        self.render();
+    }
+
+    /// Forgets every view of `doc`, which is about to close with its views.
+    fn drop_doc_views(&self, doc: Doc) {
+        self.inner.shown.borrow_mut().retain(|(_, shown), view| {
+            if *shown == doc {
+                detach(&view.scroller);
+            }
+            *shown != doc
+        });
     }
 
     fn save(&self, choose: bool) {
-        let editor = self.editor();
+        let Some(doc) = self.inner.tabs.borrow().current() else {
+            return;
+        };
+        if choose {
+            self.save_as(doc, || {});
+        } else {
+            self.save_then(doc, || {});
+        }
+    }
+
+    /// Saves `doc`, asking where if it has no file yet, then runs `then`
+    /// if it saved.
+    fn save_then(&self, doc: Doc, then: impl Fn() + 'static) {
         let has_path = self
-            .engine
-            .run("doc.info", json!({ "doc": editor.doc() }))
-            .ok()
+            .info(doc)
             .and_then(|info| info.get("path").and_then(Value::as_str).map(str::to_owned))
             .is_some();
-        if has_path && !choose {
-            self.save_to(None);
-            return;
+        if has_path {
+            if self.save_to(doc, None) {
+                then();
+            }
+        } else {
+            self.save_as(doc, then);
         }
+    }
+
+    fn save_as(&self, doc: Doc, then: impl Fn() + 'static) {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Save As");
         let this = self.clone();
@@ -228,20 +721,21 @@ impl Window {
             Some(&self.window),
             None::<&gio::Cancellable>,
             move |chosen| {
-                if let Some(path) = chosen.ok().and_then(|file| file.path()) {
-                    this.save_to(Some(&path));
+                if let Some(path) = chosen.ok().and_then(|file| file.path())
+                    && this.save_to(doc, Some(&path))
+                {
+                    then();
                 }
             },
         );
     }
 
-    fn save_to(&self, path: Option<&Path>) -> bool {
-        let editor = self.editor();
-        let mut args = json!({ "doc": editor.doc() });
+    fn save_to(&self, doc: Doc, path: Option<&Path>) -> bool {
+        let mut args = json!({ "doc": doc });
         if let Some(path) = path {
             args["path"] = json!(path.to_string_lossy());
         }
-        match self.engine.run("doc.save", args) {
+        match self.engine().run("doc.save", args) {
             Ok(_) => {
                 self.update();
                 true
@@ -258,47 +752,150 @@ impl Window {
         }
     }
 
+    fn close_everything(&self) {
+        let docs: Vec<Doc> = self.inner.tabs.borrow().order().to_vec();
+        self.inner.shown.borrow_mut().clear();
+        for doc in docs {
+            let _ = self.engine().run("doc.close", json!({ "doc": doc }));
+        }
+    }
+
     fn close_request(&self) -> glib::Propagation {
-        if !self.dirty() {
-            let _ = self
-                .engine
-                .run("doc.close", json!({ "doc": self.editor().doc() }));
+        let dirty: Vec<Doc> = self
+            .inner
+            .tabs
+            .borrow()
+            .order()
+            .iter()
+            .copied()
+            .filter(|doc| self.dirty(*doc))
+            .collect();
+        if dirty.is_empty() {
+            self.close_everything();
             return glib::Propagation::Proceed;
         }
-        let alert = adw::AlertDialog::new(
-            Some("Save changes before closing?"),
-            Some("What you have not saved is lost if you close without saving."),
+        let alert = save_alert(
+            if dirty.len() == 1 {
+                "Save changes before closing?"
+            } else {
+                "Save changes to these documents before closing?"
+            },
+            "What you have not saved is lost if you close without saving.",
         );
-        alert.add_responses(&[
-            ("cancel", "Cancel"),
-            ("discard", "Close Without Saving"),
-            ("save", "Save"),
-        ]);
-        alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
-        alert.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-        alert.set_default_response(Some("save"));
-        alert.set_close_response("cancel");
         let this = self.clone();
         alert.connect_response(None, move |_, response| match response {
             "discard" => {
-                let _ = this
-                    .engine
-                    .run("doc.close", json!({ "doc": this.editor().doc() }));
+                this.close_everything();
                 this.window.destroy();
             }
-            "save" => {
-                this.save(false);
-                if !this.dirty() {
-                    let _ = this
-                        .engine
-                        .run("doc.close", json!({ "doc": this.editor().doc() }));
-                    this.window.destroy();
-                }
-            }
+            "save" => this.save_all_then_close(dirty.clone()),
             _ => {}
         });
         alert.present(Some(&self.window));
         glib::Propagation::Stop
+    }
+
+    /// Saves each of `docs` in turn (asking where for one with no file),
+    /// then closes the window; stops at the first that does not save.
+    fn save_all_then_close(&self, mut docs: Vec<Doc>) {
+        let Some(doc) = docs.pop() else {
+            self.close_everything();
+            self.window.destroy();
+            return;
+        };
+        if let Some(pane) = self.inner.tabs.borrow().holders(doc).first().copied() {
+            self.inner.tabs.borrow_mut().select(pane, doc);
+        }
+        self.render();
+        let this = self.clone();
+        self.save_then(doc, move || this.save_all_then_close(docs.clone()));
+    }
+}
+
+/// The main menu of the header bar.
+fn main_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let file = gio::Menu::new();
+    file.append(Some("New Window"), Some("app.new"));
+    file.append(Some("New Tab"), Some("win.new-tab"));
+    file.append(Some("Open..."), Some("app.open"));
+    file.append(Some("Save"), Some("win.save"));
+    file.append(Some("Save As..."), Some("win.save-as"));
+    file.append(Some("Close"), Some("win.close"));
+    file.append(Some("Close Tab"), Some("win.close-tab"));
+    menu.append_section(None, &file);
+    let panes = gio::Menu::new();
+    panes.append(Some("Split Right"), Some("win.split-right"));
+    panes.append(Some("Split Down"), Some("win.split-down"));
+    panes.append(Some("Zoom Pane"), Some("win.zoom"));
+    panes.append(Some("Equalize Panes"), Some("win.equalize"));
+    panes.append(Some("Show Next Tab"), Some("win.next-tab"));
+    panes.append(Some("Show Previous Tab"), Some("win.previous-tab"));
+    menu.append_section(None, &panes);
+    let app_section = gio::Menu::new();
+    app_section.append(Some("About drift"), Some("app.about"));
+    app_section.append(Some("Quit"), Some("app.quit"));
+    menu.append_section(None, &app_section);
+    menu
+}
+
+/// The keys of the window's commands: the Mac's with Ctrl for Cmd, except
+/// where the editor already has the key (Ctrl+D is Select Next Occurrence
+/// here), where the usual Linux key is taken instead.
+pub const KEYS: &[(&str, &[&str])] = &[
+    ("win.save", &["<Control>s"]),
+    ("win.save-as", &["<Control><Shift>s"]),
+    ("win.new-tab", &["<Control>t"]),
+    ("win.close", &["<Control>w"]),
+    ("win.split-right", &["<Control>backslash"]),
+    ("win.split-down", &["<Control><Shift>backslash", "<Control><Shift>d"]),
+    ("win.focus-left", &["<Control><Alt>Left"]),
+    ("win.focus-right", &["<Control><Alt>Right"]),
+    ("win.focus-up", &["<Control><Alt>Up"]),
+    ("win.focus-down", &["<Control><Alt>Down"]),
+    ("win.next-tab", &["<Control>Page_Down"]),
+    ("win.previous-tab", &["<Control>Page_Up"]),
+    ("win.zoom", &["<Control><Shift>Return"]),
+];
+
+fn save_alert(heading: &str, body: &str) -> adw::AlertDialog {
+    let alert = adw::AlertDialog::new(Some(heading), Some(body));
+    alert.add_responses(&[
+        ("cancel", "Cancel"),
+        ("discard", "Close Without Saving"),
+        ("save", "Save"),
+    ]);
+    alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+    alert.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    alert.set_default_response(Some("save"));
+    alert.set_close_response("cancel");
+    alert
+}
+
+/// The document and view numbers of `doc.open` or `doc.new`'s answer.
+fn ids(doc: &Value) -> (Doc, u64) {
+    let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
+    let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
+    (id, view)
+}
+
+/// The ratio of the split at `path`.
+fn ratio_at(node: &Node, path: &[usize]) -> Option<f64> {
+    match (node, path.split_first()) {
+        (Node::Split { ratio, .. }, None) => Some(*ratio),
+        (Node::Split { first, .. }, Some((0, rest))) => ratio_at(first, rest),
+        (Node::Split { second, .. }, Some((1, rest))) => ratio_at(second, rest),
+        _ => None,
+    }
+}
+
+/// Takes `widget` out of the pane it was in, so another can hold it.
+fn detach(widget: &impl IsA<gtk::Widget>) {
+    if let Some(parent) = widget.parent() {
+        match parent.downcast::<gtk::Box>() {
+            Ok(column) => column.remove(widget),
+            Err(_) => widget.unparent(),
+        }
     }
 }
 
