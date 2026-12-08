@@ -728,6 +728,70 @@ impl GraphRow {
     }
 }
 
+/// A place a merge left in conflict (`git.conflicts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Conflict {
+    /// What names this place and no other, for `git.resolve_region`.
+    pub key: String,
+    /// The line its `<<<<<<<` is on, from 0.
+    pub start_line: u64,
+    /// What our side is called.
+    pub ours_label: String,
+    /// What the lines both started from are called, if git wrote them.
+    pub base_label: Option<String>,
+    /// What their side is called.
+    pub theirs_label: String,
+    /// Our lines.
+    pub ours: Vec<String>,
+    /// The lines both started from, if git wrote them.
+    pub base: Option<Vec<String>>,
+    /// Their lines.
+    pub theirs: Vec<String>,
+}
+
+/// `git.conflicts`' answer, in the file's order.
+#[must_use]
+pub fn conflicts(answer: &Value) -> Vec<Conflict> {
+    let text = |region: &Value, key: &str| {
+        region
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let lines = |value: Option<&Value>| -> Option<Vec<String>> {
+        Some(
+            value?
+                .as_array()?
+                .iter()
+                .filter_map(|line| line.as_str().map(str::to_owned))
+                .collect(),
+        )
+    };
+    answer
+        .get("regions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|region| Conflict {
+            key: text(region, "key"),
+            start_line: region
+                .get("start_line")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            ours_label: text(region, "ours_label"),
+            base_label: region
+                .get("base_label")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            theirs_label: text(region, "theirs_label"),
+            ours: lines(region.get("ours")).unwrap_or_default(),
+            base: lines(region.get("base")),
+            theirs: lines(region.get("theirs")).unwrap_or_default(),
+        })
+        .collect()
+}
+
 /// A tag (`git.tags`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tag {
@@ -1487,7 +1551,40 @@ mod tests {
         ]}));
         assert_eq!(all[0].path, "a");
         assert_eq!(all[0].summary(), "not checked out yet: 1111111 is recorded");
-        assert_eq!(all[1].summary(), "moved: 2222222 is checked out, 1111111 is recorded");
+        assert_eq!(
+            all[1].summary(),
+            "moved: 2222222 is checked out, 1111111 is recorded"
+        );
+    }
+
+    #[test]
+    fn conflicts_are_read() {
+        let all = conflicts(&json!({"regions": [{
+            "key": "k1", "start_line": 4, "end_line": 8,
+            "ours_label": "HEAD", "base_label": null, "theirs_label": "feature",
+            "ours": ["a\n"], "base": null, "theirs": ["b\n", "c\n"],
+        }]}));
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].key, "k1");
+        assert_eq!(all[0].start_line, 4);
+        assert_eq!(all[0].theirs, ["b\n", "c\n"]);
+        assert_eq!(all[0].base, None);
+        assert!(conflicts(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn stashable_files_are_listed_once() {
+        let changes = Changes::new(&json!({
+            "repository": true, "root": "/r", "head": {},
+            "entries": [
+                {"path": "b.rs", "index": "modified", "worktree": "modified", "conflicted": false},
+                {"path": "a.txt", "index": "untracked", "worktree": "untracked", "conflicted": false},
+            ]
+        }));
+        assert_eq!(
+            stashable(&changes),
+            [("a.txt".to_owned(), true), ("b.rs".to_owned(), false)]
+        );
     }
 
     #[test]

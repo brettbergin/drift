@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
+use crate::git;
 use crate::gitcmds::{repo, run_remote};
 use crate::gitui::{self, Prompt, item};
 use crate::window::Window;
-use crate::git;
 use drift_shell::git::{self as model, Tag};
 
 /// Asks for the tags, then has the person choose one with `placeholder`
@@ -75,7 +75,13 @@ pub fn new(window: &Window) {
             .head
             .branch
             .clone()
-            .or_else(|| changes.head.commit.as_deref().map(|c| model::short(c).to_owned()))
+            .or_else(|| {
+                changes
+                    .head
+                    .commit
+                    .as_deref()
+                    .map(|c| model::short(c).to_owned())
+            })
             .unwrap_or_else(|| "the checkout".to_owned());
         let asked = Prompt {
             heading: "New Tag",
@@ -105,9 +111,15 @@ pub fn new(window: &Window) {
                         }
                         let said = this.clone();
                         let name = name.clone();
-                        gitui::act(&this.window, &this.engine(), "git.tag_create", args, move |_| {
-                            said.say_briefly(&format!("Made the tag {name}."));
-                        });
+                        gitui::act(
+                            &this.window,
+                            &this.engine(),
+                            "git.tag_create",
+                            args,
+                            move |_| {
+                                said.say_briefly(&format!("Made the tag {name}."));
+                            },
+                        );
                     }
                 };
                 if chosen == 0 {
@@ -315,12 +327,18 @@ fn ask_and_stash(window: &Window, workspace: u64, chosen: &[(String, bool)]) {
         } else {
             format!("Stashed {} files.", paths.len())
         };
-        gitui::act(&this.window, &this.engine(), "git.stash", args, move |answer: Value| {
-            if answer.get("stashed").and_then(Value::as_bool) == Some(false) {
-                said.say_briefly("There is nothing to stash.");
-            } else {
-                said.say_briefly(&done);
-            }
-        });
+        gitui::act(
+            &this.window,
+            &this.engine(),
+            "git.stash",
+            args,
+            move |answer: Value| {
+                if answer.get("stashed").and_then(Value::as_bool) == Some(false) {
+                    said.say_briefly("There is nothing to stash.");
+                } else {
+                    said.say_briefly(&done);
+                }
+            },
+        );
     });
 }

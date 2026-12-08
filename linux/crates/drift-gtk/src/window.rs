@@ -1389,6 +1389,18 @@ impl Window {
         let view = GitView::new(&self.window, &self.inner.engine);
         let this = self.clone();
         view.connect_goto(move |path, line| this.goto(&path, line));
+        let this = self.clone();
+        view.connect_save_first(move |path| {
+            let open = this
+                .documents()
+                .into_iter()
+                .find(|(_, each)| each.as_deref() == Some(path));
+            if let Some((doc, _)) = open
+                && this.dirty(doc)
+            {
+                this.save_to(doc, None);
+            }
+        });
         self.inner.git_view.replace(Some(view.clone()));
         view
     }

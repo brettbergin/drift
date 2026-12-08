@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use adw::prelude::*;
-use gtk::gio;
+use gtk::{gio, glib};
 use serde_json::{Value, json};
 
 use crate::changes::Section;
@@ -309,28 +309,68 @@ fn switch_branch(window: &Window) {
 
 fn new_branch(window: &Window) {
     let this = window.clone();
-    repo(window, move |workspace, changes| {
+    with_branches(window, move |workspace, changes, branches| {
+        let at = changes.head.summary();
         let asked = Prompt {
             heading: "New Branch",
-            body: &format!(
-                "It starts where the checkout is ({}), and is checked out.",
-                changes.head.summary()
-            ),
+            body: "Name the new branch. It is checked out once it is made.",
             text: "",
-            go: "Create",
+            go: "Next",
             empty: false,
         };
         let parent = this.window.clone();
         gitui::prompt(&parent, &asked, move |name| {
-            let said = this.clone();
-            let made = name.clone();
-            gitui::act(
-                &this.window,
-                &this.engine(),
-                "git.branch_create",
-                json!({ "workspace": workspace, "name": name, "switch": true }),
-                move |_| said.say_briefly(&format!("Switched to a new branch, {made}.")),
-            );
+            let make = {
+                let this = this.clone();
+                let name = name.clone();
+                move |base: Option<String>| {
+                    let mut args = json!({ "workspace": workspace, "name": name, "switch": true });
+                    if let Some(base) = &base {
+                        args["base"] = json!(base);
+                    }
+                    let said = this.clone();
+                    let made = name.clone();
+                    gitui::act(
+                        &this.window,
+                        &this.engine(),
+                        "git.branch_create",
+                        args,
+                        move |_| said.say_briefly(&format!("Switched to a new branch, {made}.")),
+                    );
+                }
+            };
+            // The second row starts the branch elsewhere.
+            let items = vec![
+                item(
+                    format!("Create {name}"),
+                    format!("where the checkout is: {at}"),
+                ),
+                item(
+                    format!("Create {name} from another branch..."),
+                    "here or on a remote",
+                ),
+            ];
+            let others: Vec<model::Branch> = branches
+                .iter()
+                .filter(|branch| !branch.current)
+                .cloned()
+                .collect();
+            let window = this.clone();
+            gitui::pick(&this.window, "Where it starts", items, move |chosen| {
+                if chosen == 0 {
+                    make(None);
+                    return;
+                }
+                let others = others.clone();
+                let make = make.clone();
+                let window = window.clone();
+                glib::idle_add_local_once(move || {
+                    let items = branch_items(&others);
+                    gitui::pick(&window.window, "Start it from", items, move |at| {
+                        make(Some(others[at].name.clone()));
+                    });
+                });
+            });
         });
     });
 }
@@ -705,6 +745,11 @@ fn blame(window: &Window) {
     let Some(editor) = window.front_editor() else {
         return;
     };
+    // Again puts it away.
+    if window.git_view().shows_blame_of(editor.doc()) {
+        window.git_view().close();
+        return;
+    }
     let this = window.clone();
     repo(window, move |workspace, changes| {
         let Some(path) = front_file(&this, &changes.root) else {
@@ -874,29 +919,106 @@ fn worktree_new(window: &Window) {
             body: "A branch to check out in a folder beside the repository's, named for \
                    both. A branch there is not yet is made where the checkout is.",
             text: "",
-            go: "Create",
+            go: "Next",
             empty: false,
         };
         let parent = this.window.clone();
         gitui::prompt(&parent, &asked, move |branch| {
-            let path = model::worktree_folder(&changes.root, &branch);
             let exists = branches
                 .iter()
                 .any(|known| !known.remote && known.name == branch);
-            let mut args = json!({ "workspace": workspace, "path": path });
-            if exists {
-                args["existing"] = json!(branch);
-            } else {
-                args["branch"] = json!(branch);
-            }
-            let opener = this.clone();
-            gitui::act(
-                &this.window,
-                &this.engine(),
-                "git.worktree_add",
-                args,
-                move |_| open_folder(&opener, &path),
-            );
+            let beside = model::worktree_folder(&changes.root, &branch);
+            let make = {
+                let this = this.clone();
+                let branch = branch.clone();
+                move |base: Option<String>, path: String| {
+                    let mut args = json!({ "workspace": workspace, "path": path });
+                    if exists {
+                        args["existing"] = json!(branch);
+                    } else {
+                        args["branch"] = json!(branch);
+                        if let Some(base) = base {
+                            args["base"] = json!(base);
+                        }
+                    }
+                    let opener = this.clone();
+                    gitui::act(
+                        &this.window,
+                        &this.engine(),
+                        "git.worktree_add",
+                        args,
+                        move |_| open_folder(&opener, &path),
+                    );
+                }
+            };
+            let mut items = vec![item(
+                format!("Create the worktree for {branch}"),
+                beside.clone(),
+            )];
+            items.push(item(
+                if exists {
+                    format!("Create the worktree for {branch} somewhere else...")
+                } else {
+                    format!("Start {branch} elsewhere, or put it somewhere else...")
+                },
+                "choose where the branch starts and where the folder goes",
+            ));
+            let others: Vec<model::Branch> = branches
+                .iter()
+                .filter(|known| !known.current)
+                .cloned()
+                .collect();
+            let window = this.clone();
+            gitui::pick(&this.window, "New worktree", items, move |chosen| {
+                if chosen == 0 {
+                    make(None, beside.clone());
+                    return;
+                }
+                let (window, make, beside, others) =
+                    (window.clone(), make.clone(), beside.clone(), others.clone());
+                glib::idle_add_local_once(move || {
+                    let parent = window.window.clone();
+                    let place = move |base: Option<String>| {
+                        let (window, make, beside) = (window.clone(), make.clone(), beside.clone());
+                        glib::idle_add_local_once(move || {
+                            let items = vec![
+                                item("Put the folder beside the repository's", beside.clone()),
+                                item("Put the folder somewhere else...", "chosen in a panel"),
+                            ];
+                            let parent = window.window.clone();
+                            gitui::pick(&parent, "Where the folder goes", items, move |at| {
+                                if at == 0 {
+                                    make(base.clone(), beside.clone());
+                                    return;
+                                }
+                                let dialog = gtk::FileDialog::new();
+                                dialog.set_title("Where the worktree's folder goes");
+                                let (make, base) = (make.clone(), base.clone());
+                                dialog.select_folder(
+                                    Some(&window.window),
+                                    gio::Cancellable::NONE,
+                                    move |chosen| {
+                                        if let Ok(folder) = chosen
+                                            && let Some(path) = folder.path()
+                                        {
+                                            make(base.clone(), path.to_string_lossy().into_owned());
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    };
+                    if exists {
+                        place(None);
+                        return;
+                    }
+                    let mut items = vec![item("Start it where the checkout is", "")];
+                    items.extend(branch_items(&others));
+                    gitui::pick(&parent, "Where the branch starts", items, move |at| {
+                        place(at.checked_sub(1).map(|at| others[at].name.clone()));
+                    });
+                });
+            });
         });
     });
 }
