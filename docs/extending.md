@@ -21,7 +21,8 @@ python3 ~/drift-features/todo/todo.py      # while drift is running
 ```
 
 drift's menu bar now has a Features menu with "Add to Todo" and "Show
-Todo", and the command palette has them too. Saving a file adds an
+Todo", and the command palette has them too (on Linux, which has no
+menu bar, the palette alone). Saving a file adds an
 item to look it over, and marks the file's first line. The same items
 are a tree, a table, and what a form adds to, each under Features >
 Show; how many are left is at the end of the status line. Stop the
@@ -112,10 +113,16 @@ result, as JSON. Its exit status:
 `drift` is the launcher `make install` puts in `~/.local/bin`; the
 program it runs for `ctl` is in the app, at
 `Contents/Helpers/drift-ctl`, and can be run by itself.
+On Linux `drift ctl` is the `drift` binary itself, which answers it
+before it starts a window; so is `drift --wait`, which opens the files
+in the drift that is running (starting one if none is) and returns once
+their tabs have closed.
 
 ## The socket
 
-drift listens at `~/Library/Application Support/drift/ctl.sock`.
+drift listens at `~/Library/Application Support/drift/ctl.sock`; on
+Linux at `$XDG_RUNTIME_DIR/drift/ctl.sock` (or in drift's state folder,
+`~/.local/state/drift/ctl.sock`, without one).
 `DRIFT_SOCKET` names another place, for drift and for whatever talks
 to it. `control.socket = false` in [config.toml](config.md) stops
 drift listening.

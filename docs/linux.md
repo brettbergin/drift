@@ -597,6 +597,33 @@ Each is usable on its own; screenshots go in the PR that lands it.
     and requirements, with how each stands, and writes them on Apply
     (`drift_shell::arch_edit`, a port of `ArchRuleEdit`).
 
+- The command line and features (docs/extending.md), done. drift
+  listens on a Unix socket, `$XDG_RUNTIME_DIR/drift/ctl.sock` (beside
+  the session with `DRIFT_SESSION_FILE`, `DRIFT_SOCKET` to name it;
+  the state folder without a runtime folder), served with GIO on the
+  main context (`drift-gtk/src/control.rs`): the Mac's JSON lines, its
+  shell commands by the same names (`app.windows`, `app.open`,
+  `app.add_folder`, `app.say`, `app.commands`, `app.run`), every
+  engine command, its events, tokens and permissions (`ctl.token`
+  beside the socket, `control.require_token`), and `control.socket =
+  false` to stop listening. What each line does is
+  `drift_shell::control_server` (the Mac's `ControlServer`), with
+  `control`, `features`, `feature_list` and `feature_programs`, all
+  tested there. The `drift` binary answers `drift ctl <command>
+  [json]` and `drift --wait FILE...` itself before GTK starts
+  (`drift_shell::ctl`): `git config core.editor "drift --wait"` opens
+  the file in the drift running, or starts one, and returns when its
+  tab closes. Features drift starts from `~/.config/drift/features`
+  run as GIO subprocesses with a token of their own, are started again
+  with the Mac's backoff, and are read again when the folder changes.
+  A feature's commands and Show <panel> are in the palette, not in the
+  header bar's menus, which are the command table's; its panel (list,
+  tree, table, text or form) is a page down the side, on a folder or
+  not; its status item is at the end of the status line; its marks are
+  dots in the margin, their notes a tooltip. `make feature` writes a
+  feature that finds the Linux socket. Not yet: keys.toml keys for a
+  feature's commands, and the Mac's Features menu.
+
 ## Parity gaps (audit of 2026-12-08)
 
 What the Mac app does that drift for Linux does not yet, from
@@ -619,7 +646,3 @@ meaning and stay without one.
   self-update with rollback for a tarball install; `updates.check`.
   The Flatpak and AppImage need Flathub and linuxdeploy, which the
   cloud threads cannot reach: later, from a machine that can.
-- The command line: `drift ctl <command>` over the control socket,
-  `drift --wait` (git's editor), and features (programs that add
-  commands, panels, status items and margin marks over the socket,
-  docs/extending.md).
