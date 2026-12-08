@@ -3,5 +3,8 @@
 //! shell for another platform could share it.
 
 pub mod columns;
+pub mod commands;
+pub mod fuzzy;
+pub mod keys;
 pub mod places;
 pub mod theme;
