@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=drift
+GenericName=Code Editor
+Comment=Edit code, and see where its data can go
+Exec=drift %F
+Icon=io.github.brettbergin.drift
+Terminal=false
+Categories=Development;TextEditor;IDE;
+Keywords=code;editor;git;ide;
+MimeType=text/plain;text/x-csrc;text/x-chdr;text/x-python;text/x-rust;text/x-go;text/x-ruby;text/javascript;application/javascript;application/json;text/markdown;text/x-toml;application/x-yaml;text/x-shellscript;text/html;text/css;
+StartupNotify=true
+StartupWMClass=io.github.brettbergin.drift
+SingleMainWindow=false

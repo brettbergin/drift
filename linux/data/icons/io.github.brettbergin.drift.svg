@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- drift's app icon for Linux: three currents on the Drift Dark ground. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b1d2a"/>
+      <stop offset="1" stop-color="#0a0a0a"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#ground)"/>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="25.5" fill="none" stroke="#334057" stroke-width="1"/>
+  <g fill="none" stroke-linecap="round" stroke-width="9">
+    <path d="M28 44 C44 32, 58 56, 74 44 S 96 34, 100 40" stroke="#89b4fa"/>
+    <path d="M28 66 C44 54, 58 78, 74 66 S 96 56, 100 62" stroke="#f5c2e7"/>
+    <path d="M28 88 C44 76, 58 100, 74 88 S 96 78, 100 84" stroke="#a6e3a1"/>
+  </g>
+</svg>

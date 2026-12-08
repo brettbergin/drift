@@ -27,7 +27,7 @@ TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/
 
 .PHONY: engine build test app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
 	release release-key publish check-update grammars pack-types feature notices icons \
-	linux linux-run linux-test linux-lint linux-smoke linux-check
+	linux linux-run linux-test linux-lint linux-smoke linux-check linux-install linux-dist
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
 # not track the archive, so a changed archive touches the C header, which
@@ -211,6 +211,19 @@ linux-smoke: linux
 	Scripts/linux-smoke.sh linux/target/$(CONFIG)/drift build/linux
 
 linux-check: linux-lint linux-test linux-smoke
+
+# Installs the app under PREFIX (~/.local unless set): the binary, the packs,
+# grammars and icons it reads, and its desktop file, metadata and icon.
+# CONFIG=release for an optimized build.
+PREFIX ?= $(HOME)/.local
+linux-install: linux
+	Scripts/linux-install.sh linux/target/$(CONFIG)/drift "$(DESTDIR)$(PREFIX)"
+
+# A release tarball for Linux in dist/: the installed layout under one
+# folder, for distributions with GTK 4.14 and libadwaita 1.5 or later.
+linux-dist:
+	$(MAKE) linux CONFIG=release
+	Scripts/linux-dist.sh linux/target/release/drift dist
 
 clean:
 	$(CARGO) clean $(CARGO_FLAGS)

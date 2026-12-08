@@ -201,3 +201,13 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (PaneTabs, with the tab each pane shows and the focus). Still owed:
   dragging tabs between panes and windows, moving dividers by key,
   Move Tab to New Window, and the session restore.
+- L10, first part: the app's icon (`linux/data/icons`), desktop file
+  and AppStream metadata (both validate), `make linux-install`
+  (PREFIX, ~/.local by default; the app finds its packs, grammars and
+  icons in `PREFIX/share/drift`), and `make linux-dist`, a tarball of
+  that layout that runs from wherever it is unpacked, on systems with
+  GTK 4.14 and libadwaita 1.5 or later. CI has a `linux-app` job
+  (`make linux-check` in the engine's image with Debian's GTK).
+  Still owed: the Flatpak (it needs Flathub, which the cloud threads
+  cannot reach), an AppImage, signed Linux releases, and the license
+  the metadata names (the repository has none yet).
