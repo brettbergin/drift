@@ -40,6 +40,7 @@ pub mod session;
 pub mod settings;
 pub mod side_views;
 pub mod tab_titles;
+pub mod status_line;
 pub mod tabs;
 pub mod tasks;
 pub mod theme;

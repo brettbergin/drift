@@ -218,6 +218,49 @@ impl Changes {
         changes
     }
 
+    /// Where the checkout is, in a few words for the status line, as
+    /// the Mac says it (`Git.Status.summary`): the branch, how far it
+    /// is from the one it follows, and how much has changed, as `main,
+    /// 2 ahead, 1 conflict, 3 changed`. None outside a repository.
+    #[must_use]
+    pub fn status_summary(&self) -> Option<String> {
+        if !self.repository {
+            return None;
+        }
+        let mut parts = vec![match (&self.head.branch, &self.head.commit) {
+            (Some(branch), _) => branch.clone(),
+            (None, commit) => format!("at {}", short(commit.as_deref().unwrap_or(""))),
+        }];
+        if self.head.commit.is_none() {
+            parts.push("no commits yet".to_owned());
+        }
+        if self.head.ahead > 0 {
+            parts.push(format!("{} ahead", self.head.ahead));
+        }
+        if self.head.behind > 0 {
+            parts.push(format!("{} behind", self.head.behind));
+        }
+        match self.conflicted.len() {
+            0 => {}
+            1 => parts.push("1 conflict".to_owned()),
+            n => parts.push(format!("{n} conflicts")),
+        }
+        // A file with some changes staged and some not is one changed.
+        let mut changed: Vec<&str> = self
+            .conflicted
+            .iter()
+            .chain(&self.staged)
+            .chain(&self.unstaged)
+            .map(|file| file.path.as_str())
+            .collect();
+        changed.sort_unstable();
+        changed.dedup();
+        if !changed.is_empty() {
+            parts.push(format!("{} changed", changed.len()));
+        }
+        Some(parts.join(", "))
+    }
+
     /// Whether nothing has changed.
     #[must_use]
     pub fn is_clean(&self) -> bool {
@@ -1419,6 +1462,38 @@ pub fn refusal(error: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_status_line_summary_is_the_macs() {
+        let changes = Changes::new(&json!({
+            "repository": true,
+            "root": "/r",
+            "head": {"commit": "1a2b3c4d5e", "branch": "main", "ahead": 2, "behind": 1},
+            "entries": [
+                {"path": "a.rs", "index": "modified", "worktree": "modified"},
+                {"path": "b.rs", "worktree": "untracked", "index": "untracked"},
+                {"path": "c.rs", "conflicted": true},
+            ],
+        }));
+        assert_eq!(
+            changes.status_summary().as_deref(),
+            Some("main, 2 ahead, 1 behind, 1 conflict, 3 changed")
+        );
+        let detached = Changes::new(&json!({
+            "repository": true,
+            "head": {"commit": "1a2b3c4d5e"},
+        }));
+        assert_eq!(detached.status_summary().as_deref(), Some("at 1a2b3c4"));
+        let fresh = Changes::new(&json!({"repository": true, "head": {"branch": "main"}}));
+        assert_eq!(
+            fresh.status_summary().as_deref(),
+            Some("main, no commits yet")
+        );
+        assert_eq!(
+            Changes::new(&json!({"repository": false})).status_summary(),
+            None
+        );
+    }
 
     #[test]
     fn status_falls_into_sections() {
