@@ -1295,10 +1295,7 @@ impl Window {
         add(
             "task.stop",
             Box::new(|this| {
-                let panel = this.inner.task_panel.clone();
-                if panel.running().is_some() {
-                    panel.stop();
-                } else {
+                if !this.inner.task_panel.stop_one() {
                     this.say_briefly("No task is running");
                 }
             }),

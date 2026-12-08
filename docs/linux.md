@@ -373,14 +373,21 @@ Each is usable on its own; screenshots go in the PR that lands it.
   while the field has the keyboard the commands on those keys stand
   aside. Stop Task (or the panel's stop button) ends the group,
   killing what is left two seconds later; the panel says "finished",
-  "exit N" or "stopped". Running the same task again starts it over;
-  another task, or putting the panel away, asks before stopping one
-  that runs; Open Folder and Close Folder ask before a window's folder
-  with a task running goes, and Remove Folder from Window before the
-  folder a task runs in goes (`tasks::runs_in`); closing the window
-  stops it. `make linux-smoke` runs a Makefile target. Still owed:
-  several tasks at once (one panel a window), and a task's output kept
-  with the session.
+  "exit N" or "stopped". Several tasks run at once: each run has its
+  own output and its own tab at the panel's head (its command, the
+  folder said when the window has several, how it stands, its own X),
+  one shown at a time (`tasks::Runs`), where the Mac gives each a tab
+  among the documents. Running the same task again starts it over in
+  its run; another task runs beside the ones running. Stop Task ends
+  the task shown, or the one running when that one is not. Closing a
+  run's tab asks before stopping its task, and the panel goes with the
+  last run; putting the panel away asks once for all that run ("Stop
+  the tasks?", `tasks::stop_all_question`). As on the Mac, a task's
+  output is not part of a session: it stays in its run for the
+  window's life. Open Folder and Close Folder ask before a window's
+  folder with a task running goes, and Remove Folder from Window
+  before the folder a task runs in goes (`tasks::runs_in`); closing
+  the window stops them. `make linux-smoke` runs a Makefile target.
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
   tabs of the window in front (a blank tab gives its place up, and a
   file open already has its tab shown). Split Right (Ctrl+D) and Split
