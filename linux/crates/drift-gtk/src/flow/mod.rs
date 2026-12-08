@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use crate::engine::Shared;
 use crate::picker;
 use crate::window::Window;
-use drift_shell::flow::{FlowList, MenuAction, Progress, Verdict, What};
+use drift_shell::flow::{FlowList, Grouping, MenuAction, Progress, Verdict, What};
 use drift_shell::theme::{Accent, Rgb, ThemeColors};
 use drift_shell::{arch, commands};
 
@@ -214,6 +214,27 @@ pub fn install(window: &Window) {
         if let Some(index) = index.and_then(glib::Variant::get::<u32>) {
             do_menu_action(&this, index as usize);
         }
+    });
+    window.window.add_action(&action);
+    // How the list puts its paths together: by kind, by file, or not.
+    let action = gio::SimpleAction::new_stateful(
+        "flow-group",
+        Some(glib::VariantTy::STRING),
+        &"kind".to_variant(),
+    );
+    let this = window.clone();
+    action.connect_activate(move |action, wanted| {
+        let Some(wanted) = wanted.and_then(glib::Variant::get::<String>) else {
+            return;
+        };
+        let grouping = match wanted.as_str() {
+            "sink" => Grouping::Sink,
+            "file" => Grouping::File,
+            "none" => Grouping::None,
+            _ => Grouping::Kind,
+        };
+        action.set_state(&wanted.to_variant());
+        list_do(&this, |list| list.set_grouping(grouping));
     });
     window.window.add_action(&action);
     enable(window);
@@ -1497,6 +1518,10 @@ pub fn style(theme: &ThemeColors) -> String {
          .drift-flow-heading {{ font-size: 0.75em; font-weight: bold; letter-spacing: 1px;
             color: {subtext}; padding-top: 8px; }}
          .drift-flow-path {{ font-weight: 600; }}
+         .drift-flow-group {{ font-weight: bold; }}
+         .drift-flow list row.drift-flow-group-row {{ margin-top: 4px; }}
+         .drift-flow-count {{ font-size: 0.78em; color: {subtext}; padding: 0 6px;
+            border-radius: 8px; background-color: alpha({subtext}, 0.16); }}
          .drift-flow-small {{ font-size: 0.82em; color: {subtext}; }}
          .drift-flow-code {{ font-family: monospace; font-size: 0.82em; color: {subtext}; }}
          .drift-flow-arrow {{ color: {subtext}; min-width: 12px; }}
