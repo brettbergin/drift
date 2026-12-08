@@ -106,3 +106,48 @@ Each is usable on its own; screenshots go in the PR that lands it.
   outdent, toggle comment, select next occurrence, save, save as, and
   a prompt for unsaved changes on close. `make linux-smoke` types into
   it and checks what is saved.
+- L1, first part: folding (click the margin, Ctrl+Alt+[ and ]; the
+  view scrolls by rows through a fold map, `drift-shell::folds`),
+  long lines drawn a screen's worth at a time from `drift_line_slice`,
+  font size keys (Ctrl+= / Ctrl+- / Ctrl+0, every window), and the
+  find bar (Ctrl+F; Ctrl+H or Ctrl+Alt+F to replace; Ctrl+G and F3
+  for next, with Shift for previous) marking matches for its window
+  alone.
+- L1, soft wrap: View > Soft Wrap in the menu, Alt+Z (or
+  Ctrl+Shift+Alt+L, the Mac's key with Cmd as Ctrl). Rows are counted
+  from the engine's row estimate in blocks of 32 lines
+  (`drift-shell::wrap`) and laid out exactly within a block, so a
+  scroll finds its place without laying out the lines above it. Up and
+  Down move by rows through wrapped lines; a long line wraps in slices.
+  Still owed in L1: the rest of the editor commands in keys.md, each
+  an action as L4 below says.
+- L4, first part: the command palette (Ctrl+Shift+P), the file finder
+  (Ctrl+P), and `keys.toml`.
+  - **A command is an action named after it.** `file.save_as` is the
+    `gio` action `file.save-as` (actions take no `_`), in the app's
+    group (`app.`) for `app.*`, `file.new` and `file.open`, in the
+    window's (`win.`) for the rest (`drift-gtk/src/keys.rs`). The
+    commands, titles and Mac keys come from the table in docs/keys.md
+    (`drift-shell::commands`), so a slice that adds a command adds
+    only the action: the palette offers it while it is enabled, and it
+    gets its key. Do not set accelerators by hand.
+  - **Keys.** `keys.toml` is read as on the Mac (`drift-shell::keys`)
+    and again when it is saved; a mistake is reported with its line.
+    `cmd` is Ctrl, `ctrl` is Ctrl too, both together are Ctrl+Super,
+    and `opt` is Alt. The Mac's defaults that would share a key here
+    have Linux defaults of their own (`LINUX_DEFAULTS`): Go to Line is
+    Ctrl+I, Back Ctrl+Alt+-, Show Callers Ctrl+Alt+H, Format Document
+    Ctrl+Alt+Shift+F, Show Changes Ctrl+Alt+Shift+G, Replace Ctrl+H,
+    Soft Wrap Ctrl+Alt+Shift+L; Hide and Hide Others have none. A test
+    holds every default to one command a key.
+  - A window's keys come before its widgets' (GTK runs application
+    accelerators in the capture phase), so the edit commands act on a
+    text field when one has the keyboard (the find bar, a picker), and
+    the editor keeps only keys that are no command's (Ctrl+Y, Ctrl+L,
+    Ctrl+[ and ], the keypad's font keys). F3 and Alt+Z are gone with
+    the hand-set accelerators: one key a command, as on the Mac.
+  - The finder looks through the window's folder; until windows have
+    folders (L2) that is the git repository the file is in, or its
+    folder. A file it opens gets a window until there are tabs (L3).
+  - Still owed in L4: a menu per area in the header bar, the jump
+    list, breadcrumbs, the outline.

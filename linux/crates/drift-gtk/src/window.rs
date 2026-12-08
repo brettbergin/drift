@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::editor::EditorView;
 use crate::engine::Shared;
+use crate::findbar::FindBar;
 use crate::{keys, palette};
 use drift_shell::commands;
 use drift_shell::theme::ThemeColors;
@@ -31,6 +32,13 @@ pub struct Window {
     /// its number and its path. Until windows have folders of their own
     /// (L2), it is the repository the file is in, or the file's folder.
     folder: Rc<RefCell<Option<(u64, PathBuf)>>>,
+    find: FindBar,
+    /// Who this window is to the engine's marks: its find is its own.
+    scope: u64,
+}
+
+thread_local! {
+    static LAST_SCOPE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl Window {
@@ -40,6 +48,14 @@ impl Window {
         let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
         let editor = EditorView::new(engine.clone(), id, view, theme.clone());
+        let scope = LAST_SCOPE.with(|last| {
+            last.set(last.get() + 1);
+            last.get()
+        });
+        editor.set_scope(scope);
+        let shown = Rc::new(RefCell::new(editor.clone()));
+        let reach = Rc::clone(&shown);
+        let find = FindBar::new(Rc::new(move || reach.borrow().clone()), scope);
 
         let title = adw::WindowTitle::new("drift", "");
         let header = adw::HeaderBar::new();
@@ -59,6 +75,11 @@ impl Window {
         go.append(Some("Command Palette..."), Some("win.go.command-palette"));
         go.append(Some("Go to File..."), Some("win.go.file"));
         menu.append_section(None, &go);
+        let view_section = gio::Menu::new();
+        view_section.append(Some("Find..."), Some("win.find.show"));
+        view_section.append(Some("Find and Replace..."), Some("win.find.replace"));
+        view_section.append(Some("Soft Wrap"), Some("win.view.soft-wrap"));
+        menu.append_section(None, &view_section);
         let app_section = gio::Menu::new();
         app_section.append(Some("About drift"), Some("app.app.about"));
         app_section.append(Some("Quit"), Some("app.app.quit"));
@@ -81,6 +102,7 @@ impl Window {
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
         body.set_content(Some(&scroller));
+        body.add_bottom_bar(&find.revealer);
         body.add_bottom_bar(&status);
 
         let window = adw::ApplicationWindow::new(app);
@@ -90,13 +112,15 @@ impl Window {
 
         let this = Self {
             window,
-            editor: Rc::new(RefCell::new(editor.clone())),
+            editor: shown,
             scroller,
             title,
             status,
             engine: engine.clone(),
             theme: theme.clone(),
             folder: Rc::new(RefCell::new(None)),
+            find,
+            scope,
         };
         this.add_actions();
         this.watch(&editor);
@@ -188,11 +212,42 @@ impl Window {
         add("file.save_as", Box::new(|this| this.save(true)));
         add("file.close", Box::new(|this| this.window.close()));
         add("file.close_window", Box::new(|this| this.window.close()));
+        // What a text field does with the keyboard in it (the find bar's,
+        // a picker's), since a window's keys come before its widgets'.
+        for (command, field) in [
+            ("edit.undo", "text.undo"),
+            ("edit.redo", "text.redo"),
+            ("edit.select_all", "selection.select-all"),
+            ("edit.cut", "clipboard.cut"),
+            ("edit.copy", "clipboard.copy"),
+            ("edit.paste", "clipboard.paste"),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    if let Some(focus) = this.field() {
+                        let _ = focus.activate_action(field, None);
+                        return;
+                    }
+                    let editor = this.editor();
+                    match command {
+                        "edit.cut" => editor.cut(),
+                        "edit.copy" => {
+                            editor.copy();
+                        }
+                        "edit.paste" => editor.paste(),
+                        "edit.select_all" => {
+                            let _ = editor.command("cursor.select_all", json!({}));
+                        }
+                        _ => {
+                            let _ = editor.command(command, json!({}));
+                        }
+                    }
+                }),
+            );
+        }
         // What the editor does, run in it.
         for (command, engine) in [
-            ("edit.undo", "edit.undo"),
-            ("edit.redo", "edit.redo"),
-            ("edit.select_all", "cursor.select_all"),
             ("edit.toggle_comment", "edit.toggle_comment"),
             (
                 "selection.select_next_occurrence",
@@ -206,14 +261,31 @@ impl Window {
                 }),
             );
         }
-        add("edit.cut", Box::new(|this| this.editor().cut()));
-        add(
-            "edit.copy",
-            Box::new(|this| {
-                this.editor().copy();
-            }),
-        );
-        add("edit.paste", Box::new(|this| this.editor().paste()));
+        for (command, engine) in [
+            ("view.fold", "fold.at"),
+            ("view.unfold", "fold.open"),
+            ("view.fold_all", "fold.all"),
+            ("view.unfold_all", "fold.none"),
+        ] {
+            add(
+                command,
+                Box::new(move |this| {
+                    let _ = this.editor().command(engine, json!({}));
+                }),
+            );
+        }
+        for (command, points) in [
+            ("view.increase_font_size", Some(1.0)),
+            ("view.decrease_font_size", Some(-1.0)),
+            ("view.reset_font_size", None),
+        ] {
+            add(
+                command,
+                Box::new(move |_| {
+                    crate::editor::font_size(points);
+                }),
+            );
+        }
         for (command, direction) in [
             ("selection.add_cursor_above", -1),
             ("selection.add_cursor_below", 1),
@@ -237,9 +309,37 @@ impl Window {
         );
         add("go.file", Box::new(palette::file_finder));
 
+        let find = |name: &str, run: Box<dyn Fn(&FindBar)>| {
+            let action = gio::SimpleAction::new(&commands::action_name(name), None);
+            let bar = self.find.clone();
+            action.connect_activate(move |_, _| run(&bar));
+            self.window.add_action(&action);
+        };
+        find("find.show", Box::new(|bar| bar.show(false)));
+        find("find.replace", Box::new(|bar| bar.show(true)));
+        find("find.next", Box::new(|bar| bar.look(false, false)));
+        find("find.previous", Box::new(|bar| bar.look(true, false)));
+
+        let wrap = gio::SimpleAction::new_stateful("view.soft-wrap", None, &false.to_variant());
+        let this = self.clone();
+        wrap.connect_activate(move |action, _| {
+            let on = !action
+                .state()
+                .and_then(|state| state.get::<bool>())
+                .unwrap_or(false);
+            action.set_state(&on.to_variant());
+            this.editor().set_wrap(on);
+        });
+        self.window.add_action(&wrap);
+
         let this = self.clone();
         self.window
             .connect_close_request(move |_| this.close_request());
+    }
+
+    /// The text field that has the keyboard, if one has it.
+    fn field(&self) -> Option<gtk::Widget> {
+        GtkWindowExt::focus(&self.window).filter(|focus| focus.is::<gtk::Text>())
     }
 
     /// The engine.
@@ -309,6 +409,8 @@ impl Window {
         let id = doc.get("id").and_then(Value::as_u64).unwrap_or(0);
         let view = doc.get("view").and_then(Value::as_u64).unwrap_or(id);
         let editor = EditorView::new(self.engine.clone(), id, view, self.theme.clone());
+        editor.set_scope(self.scope);
+        editor.set_wrap(self.editor().wraps());
         self.scroller.set_child(Some(&editor));
         self.editor.replace(editor.clone());
         self.watch(&editor);

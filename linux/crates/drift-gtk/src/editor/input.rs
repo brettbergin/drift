@@ -99,8 +99,8 @@ fn press(editor: &EditorView, key: gdk::Key, modifiers: gdk::ModifierType) -> bo
             let _ = editor.command("cursor.add_vertically", json!({ "direction": 1 }));
             true
         }
-        gdk::Key::Up | gdk::Key::KP_Up => motion("up"),
-        gdk::Key::Down | gdk::Key::KP_Down => motion("down"),
+        gdk::Key::Up | gdk::Key::KP_Up => editor.imp().move_by_row(-1, shift) || motion("up"),
+        gdk::Key::Down | gdk::Key::KP_Down => editor.imp().move_by_row(1, shift) || motion("down"),
         gdk::Key::Home | gdk::Key::KP_Home => motion(if control {
             "document_start"
         } else {
@@ -148,31 +148,17 @@ fn press(editor: &EditorView, key: gdk::Key, modifiers: gdk::ModifierType) -> bo
     }
 }
 
-/// The editor's own Ctrl keys. Opening, saving and closing are the
-/// window's (its actions and their accelerators).
+/// The editor's own Ctrl keys, which are no command's. What is a command
+/// (undo, the clipboard, comments, the font size, folds) is the window's
+/// action, with the key keys.toml gives it.
 fn control_key(editor: &EditorView, key: gdk::Key, shift: bool) -> bool {
     let run = |name: &str| {
         let _ = editor.command(name, json!({}));
         true
     };
     match key.to_lower() {
-        gdk::Key::z if shift => run("edit.redo"),
-        gdk::Key::z => run("edit.undo"),
-        gdk::Key::y => run("edit.redo"),
-        gdk::Key::a => run("cursor.select_all"),
-        gdk::Key::c => {
-            editor.copy();
-            true
-        }
-        gdk::Key::x => {
-            editor.cut();
-            true
-        }
-        gdk::Key::v => {
-            editor.paste();
-            true
-        }
-        gdk::Key::d => run("cursor.select_next_occurrence"),
+        // Linux's other key for Redo.
+        gdk::Key::y if !shift => run("edit.redo"),
         gdk::Key::l => {
             let (line, column) = editor.caret();
             let _ = editor.command(
@@ -181,9 +167,12 @@ fn control_key(editor: &EditorView, key: gdk::Key, shift: bool) -> bool {
             );
             true
         }
-        gdk::Key::slash => run("edit.toggle_comment"),
         gdk::Key::bracketright => run("edit.indent"),
         gdk::Key::bracketleft => run("edit.outdent"),
+        // The keypad's, beside the font size commands' keys.
+        gdk::Key::KP_Add => font_size(Some(1.0)),
+        gdk::Key::KP_Subtract => font_size(Some(-1.0)),
+        gdk::Key::KP_0 => font_size(None),
         _ => false,
     }
 }
@@ -197,6 +186,11 @@ fn attach_mouse(editor: &EditorView) {
     click.connect_pressed(move |gesture, presses, x, y| {
         let Some(editor) = weak.upgrade() else { return };
         editor.grab_focus();
+        if let Some(line) = editor.imp().gutter_line_at(x, y) {
+            let _ = editor.command("fold.toggle", json!({ "line": line }));
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            return;
+        }
         let Some((line, column)) = editor.imp().place_at(x, y) else {
             return;
         };
@@ -252,4 +246,51 @@ fn attach_mouse(editor: &EditorView) {
         }
     });
     editor.add_controller(drag);
+
+    // Over the margin, what could be folded shows its mark.
+    let motion = gtk::EventControllerMotion::new();
+    let weak = editor.downgrade();
+    motion.connect_motion(move |_, x, y| {
+        if let Some(editor) = weak.upgrade() {
+            let over = editor.imp().gutter_line_at(x, y).is_some();
+            editor.imp().set_hover_gutter(over);
+            editor.set_cursor_from_name(Some(if over { "default" } else { "text" }));
+        }
+    });
+    let weak = editor.downgrade();
+    motion.connect_leave(move |_| {
+        if let Some(editor) = weak.upgrade() {
+            editor.imp().set_hover_gutter(false);
+        }
+    });
+    editor.add_controller(motion);
+}
+
+/// Every editor in every window draws at the new size.
+pub(crate) fn font_size(points: Option<f64>) -> bool {
+    super::metrics::change_font_size(points);
+    for window in gtk::Window::list_toplevels() {
+        if let Ok(window) = window.downcast::<gtk::Window>() {
+            window.queue_resize();
+            queue_draw_all(window.upcast_ref());
+        }
+    }
+    true
+}
+
+fn queue_draw_all(widget: &gtk::Widget) {
+    widget.queue_draw();
+    if let Some(editor) = widget.downcast_ref::<EditorView>() {
+        let weak = editor.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(editor) = weak.upgrade() {
+                editor.scroll_to_caret();
+            }
+        });
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        queue_draw_all(&next);
+        child = next.next_sibling();
+    }
 }

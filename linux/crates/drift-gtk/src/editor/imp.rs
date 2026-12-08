@@ -3,17 +3,25 @@
 use std::cell::{Cell, RefCell};
 
 use drift_kernel::{
-    MARK_BRACKET, MARK_ERROR, MARK_FOUND, MARK_HINT, MARK_INFO, MARK_KEPT, MARK_WARNING,
+    FOLD_CAN, FOLD_FOLDED, MARK_BRACKET, MARK_ERROR, MARK_FOUND, MARK_HINT, MARK_INFO, MARK_KEPT,
+    MARK_WARNING, ViewLine, Viewport,
 };
 use drift_shell::columns::{byte_of_column, column_of_byte};
 use drift_shell::theme::{Accent, Rgb, role_is_bold, role_is_italic};
+use drift_shell::wrap::Blocks;
 use gtk::glib::Properties;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, pango};
 
-use super::metrics::{Look, Metrics};
+use super::metrics::{self, Metrics};
 use super::{Listeners, State};
+
+/// Soft wrap's estimate, with the revision, columns and folds it is for.
+type MadeBlocks = (u64, u32, Vec<(u64, u64)>, Blocks);
+
+/// Lines in each block of soft wrap's estimate.
+const WRAP_BLOCK: u32 = 32;
 
 /// How long the caret stays on, then off.
 const BLINK_MS: u64 = 530;
@@ -33,14 +41,18 @@ pub struct EditorView {
     pub(crate) state: RefCell<Option<State>>,
     pub(crate) listeners: Listeners,
     pub(crate) im: RefCell<Option<gtk::IMMulticontext>>,
-    metrics: RefCell<Option<Metrics>>,
+    /// The sizes, and the generation of the look they were measured for.
+    metrics: RefCell<Option<(u64, Metrics)>>,
     /// Whether the caret is drawn in this half of its blink.
     caret_on: Cell<bool>,
     blink: RefCell<Option<glib::SourceId>>,
     /// A redraw is booked because the colors were still coming.
     pending_redraw: Cell<bool>,
-    /// Lines last drawn: their numbers and text, for turning a point into a place.
-    pub(crate) drawn: RefCell<Vec<(u64, String)>>,
+    /// The pointer is over the margin.
+    hover_gutter: Cell<bool>,
+    /// Soft wrap's estimate, summed, and what it was made for: the
+    /// text's revision, the columns, and the folds.
+    blocks: RefCell<Option<MadeBlocks>>,
 }
 
 impl Default for EditorView {
@@ -57,7 +69,8 @@ impl Default for EditorView {
             caret_on: Cell::new(true),
             blink: RefCell::default(),
             pending_redraw: Cell::new(false),
-            drawn: RefCell::default(),
+            hover_gutter: Cell::new(false),
+            blocks: RefCell::default(),
         }
     }
 }
@@ -117,6 +130,19 @@ impl WidgetImpl for EditorView {
 
 impl ScrollableImpl for EditorView {}
 
+/// Where a line is drawn and what it is drawn from.
+struct Row<'a> {
+    top: f64,
+    left: f64,
+    /// The text drawn, and the column it starts at: 0, or a slice's start.
+    text: &'a str,
+    start: u64,
+    viewport: &'a Viewport,
+    line: &'a ViewLine,
+    /// Where the line wraps, if the view wraps.
+    columns: Option<u32>,
+}
+
 impl EditorView {
     fn set_hadjustment(&self, adjustment: Option<gtk::Adjustment>) {
         self.set_adjustment(&self.hadjustment, adjustment);
@@ -143,15 +169,21 @@ impl EditorView {
         self.configure_adjustments();
     }
 
+    /// The sizes everything is laid out by, measured again when the look
+    /// changes (a font size key, say).
     pub(crate) fn metrics(&self) -> Metrics {
-        if let Some(metrics) = self.metrics.borrow().as_ref() {
-            return metrics.clone();
+        let generation = metrics::generation();
+        if let Some((measured, metrics)) = self.metrics.borrow().as_ref()
+            && *measured == generation
+        {
+            return metrics.clone().for_lines(self.total_lines());
         }
-        let metrics = Metrics::measure(&self.obj().pango_context(), &Look::default());
-        self.metrics.replace(Some(metrics.clone()));
-        metrics
+        let metrics = Metrics::measure(&self.obj().pango_context(), &metrics::look());
+        self.metrics.replace(Some((generation, metrics.clone())));
+        metrics.for_lines(self.total_lines())
     }
 
+    /// Lines in the document.
     fn total_lines(&self) -> u64 {
         let state = self.state.borrow();
         let Some(state) = state.as_ref() else {
@@ -163,6 +195,16 @@ impl EditorView {
             .map_or(1, |viewport| viewport.total_lines.max(1))
     }
 
+    /// Rows the view shows: the lines less those folded away.
+    fn total_rows(&self) -> u64 {
+        let lines = self.total_lines();
+        self.state
+            .borrow()
+            .as_ref()
+            .map_or(lines, |state| state.folds.shown(lines))
+            .max(1)
+    }
+
     /// Sets the scroll bars' ranges from the document's size and the view's.
     pub(crate) fn configure_adjustments(&self) {
         let editor = self.obj();
@@ -172,11 +214,15 @@ impl EditorView {
             return;
         }
         let metrics = self.metrics();
-        let lines = self.total_lines();
+        let columns = self.wrap_columns(&metrics);
+        let rows = match columns.and_then(|columns| self.blocks(columns)) {
+            Some(blocks) => blocks.total().max(1),
+            None => self.total_rows(),
+        };
         if let Some(adjustment) = self.vadjustment.borrow().as_ref() {
             // The last line can be scrolled up to the top, less a few rows.
             let content = metrics.look.padding_y * 2.0
-                + lines as f64 * metrics.line_height
+                + rows as f64 * metrics.line_height
                 + (height - metrics.line_height * 3.0).max(0.0);
             let value = adjustment.value().min((content - height).max(0.0));
             adjustment.configure(
@@ -189,7 +235,7 @@ impl EditorView {
             );
         }
         if let Some(adjustment) = self.hadjustment.borrow().as_ref() {
-            let gutter = metrics.gutter_width(lines);
+            let gutter = metrics.gutter_width(self.total_lines());
             let widest = self
                 .state
                 .borrow()
@@ -236,11 +282,102 @@ impl EditorView {
         layout
     }
 
-    /// The caret's place on the screen of `column` in `text`, before scrolling.
+    /// The columns a wrapped line takes before it goes on to another row:
+    /// None when the view does not wrap.
+    pub(crate) fn wrap_columns(&self, metrics: &Metrics) -> Option<u32> {
+        let wrapping = self.state.borrow().as_ref().is_some_and(|state| state.wrap);
+        if !wrapping {
+            return None;
+        }
+        let width = f64::from(self.obj().width())
+            - metrics.gutter_width(self.total_lines())
+            - metrics.look.padding_x * 2.0;
+        Some(((width / metrics.char_width).floor() as u32).max(10))
+    }
+
+    /// A layout of a line as the view draws it: wrapped at `columns`, its
+    /// rows a row apart, or one row.
+    pub(crate) fn line_layout(
+        &self,
+        metrics: &Metrics,
+        text: &str,
+        columns: Option<u32>,
+    ) -> pango::Layout {
+        let layout = self.layout(metrics, text);
+        if let Some(columns) = columns {
+            let scale = f64::from(pango::SCALE);
+            layout.set_width((f64::from(columns) * metrics.char_width * scale) as i32);
+            layout.set_wrap(pango::WrapMode::WordChar);
+            layout.set_spacing(((metrics.line_height - metrics.natural) * scale) as i32);
+        }
+        layout
+    }
+
+    /// The stretches between two columns of a laid-out line, one for each
+    /// row it is on: from and to across, and the row, from 0.
+    pub(crate) fn pieces(
+        &self,
+        layout: &pango::Layout,
+        text: &str,
+        start: u32,
+        end: u32,
+    ) -> Vec<(f64, f64, u64)> {
+        let scale = f64::from(pango::SCALE);
+        let (from, to) = (
+            byte_of_column(text, start) as i32,
+            byte_of_column(text, end) as i32,
+        );
+        let mut pieces = Vec::new();
+        let rows = layout.line_count();
+        for index in 0..rows {
+            let Some(line) = layout.line_readonly(index) else {
+                continue;
+            };
+            let first = line.start_index();
+            let last = first + line.length();
+            let (piece_from, piece_to) = (from.max(first), to.min(last));
+            let touches = piece_from < piece_to
+                || (from == to && from >= first && (from < last || index == rows - 1));
+            if !touches {
+                continue;
+            }
+            let x0 = f64::from(line.index_to_x(piece_from, false)) / scale;
+            let x1 = f64::from(line.index_to_x(piece_to, false)) / scale;
+            pieces.push((x0, x1, u64::try_from(index).unwrap_or(0)));
+        }
+        pieces
+    }
+
+    /// Where a column is in a laid-out line: across, and its row.
+    pub(crate) fn place_of(
+        &self,
+        metrics: &Metrics,
+        layout: &pango::Layout,
+        text: &str,
+        column: u32,
+    ) -> (f64, u64) {
+        let byte = byte_of_column(text, column);
+        let position = layout.index_to_pos(i32::try_from(byte).unwrap_or(i32::MAX));
+        let scale = f64::from(pango::SCALE);
+        let row = ((f64::from(position.y()) / scale + 1.0) / metrics.line_height)
+            .floor()
+            .max(0.0) as u64;
+        (f64::from(position.x()) / scale, row)
+    }
+
+    /// How far into `text` column `column` is, in pixels.
     pub(crate) fn x_of(&self, layout: &pango::Layout, text: &str, column: u32) -> f64 {
         let byte = byte_of_column(text, column);
         let position = layout.index_to_pos(i32::try_from(byte).unwrap_or(i32::MAX));
         f64::from(position.x()) / f64::from(pango::SCALE)
+    }
+
+    /// The row a line is drawn on.
+    fn row_of(&self, line: u64) -> u64 {
+        self.state
+            .borrow()
+            .as_ref()
+            .map_or(line, |state| state.folds.row_of(line))
     }
 
     /// Scrolls so the primary caret is in sight.
@@ -257,8 +394,18 @@ impl EditorView {
             )
         };
         let metrics = self.metrics();
+        if let Some(columns) = self.wrap_columns(&metrics)
+            && let Some(blocks) = self.blocks(columns)
+        {
+            let within = self
+                .wrapped_place(&metrics, columns, line, column)
+                .map_or(0, |place| place.1);
+            let row = self.wrapped_row_of(&metrics, columns, &blocks, line) + within;
+            self.show_row(&metrics, row);
+            return;
+        }
         if let Some(adjustment) = self.vadjustment.borrow().as_ref() {
-            let top = metrics.look.padding_y + line as f64 * metrics.line_height;
+            let top = metrics.look.padding_y + self.row_of(line) as f64 * metrics.line_height;
             let page = adjustment.page_size();
             let margin = metrics.line_height;
             if top - margin < adjustment.value() {
@@ -267,23 +414,35 @@ impl EditorView {
                 adjustment.set_value(top + metrics.line_height + margin - page);
             }
         }
-        let text = {
+        // How far across the caret is: measured in its line, or, in a long
+        // line, counted in characters of the fixed-width font.
+        let across = {
             let engine = engine.borrow();
             engine.viewport(view, line, 1).and_then(|viewport| {
-                viewport
+                let first = viewport
                     .lines
                     .first()
-                    .filter(|first| first.number == line && !first.long)
-                    .map(|first| viewport.text(first).to_owned())
+                    .filter(|first| first.number == line)?;
+                Some(if first.long {
+                    (
+                        f64::from(column) * metrics.char_width,
+                        first.length as f64 * metrics.char_width,
+                    )
+                } else {
+                    let text = viewport.text(first);
+                    let layout = self.layout(&metrics, text);
+                    (
+                        self.x_of(&layout, text, column),
+                        f64::from(layout.pixel_size().0),
+                    )
+                })
             })
         };
-        if let (Some(text), Some(adjustment)) = (text, self.hadjustment.borrow().as_ref()) {
-            let layout = self.layout(&metrics, &text);
-            let x = self.x_of(&layout, &text, column);
-            let width = f64::from(layout.pixel_size().0);
+        if let (Some((x, width)), Some(adjustment)) = (across, self.hadjustment.borrow().as_ref()) {
             if let Some(state) = self.state.borrow_mut().as_mut() {
                 state.widest = state.widest.max(width);
             }
+            self.configure_adjustments();
             let left = self.text_left(&metrics);
             let visible = adjustment.page_size() - left - metrics.look.padding_x;
             let margin = metrics.char_width * 4.0;
@@ -293,6 +452,159 @@ impl EditorView {
                 adjustment.set_value(x + margin - visible);
             }
         }
+    }
+
+    /// Scrolls so content row `row` is in sight.
+    fn show_row(&self, metrics: &Metrics, row: u64) {
+        if let Some(adjustment) = self.vadjustment.borrow().as_ref() {
+            let top = metrics.look.padding_y + row as f64 * metrics.line_height;
+            let page = adjustment.page_size();
+            let margin = metrics.line_height;
+            if top - margin < adjustment.value() {
+                adjustment.set_value((top - margin).max(0.0));
+            } else if top + metrics.line_height + margin > adjustment.value() + page {
+                adjustment.set_value(top + metrics.line_height + margin - page);
+            }
+        }
+    }
+
+    /// Where a column of a line is when the line wraps at `columns`:
+    /// across, and the row of the line it is on. With the line's layout.
+    fn wrapped_place(
+        &self,
+        metrics: &Metrics,
+        columns: u32,
+        line: u64,
+        column: u32,
+    ) -> Option<(f64, u64)> {
+        let (engine, view) = self
+            .state
+            .borrow()
+            .as_ref()
+            .map(|state| (state.engine.clone(), state.view))?;
+        let engine = engine.borrow();
+        let viewport = engine.viewport(view, line, 1)?;
+        let first = viewport
+            .lines
+            .first()
+            .filter(|first| first.number == line)?;
+        if first.long {
+            let columns = f64::from(columns);
+            let row = (f64::from(column) / columns).floor();
+            return Some((
+                (f64::from(column) - row * columns) * metrics.char_width,
+                row as u64,
+            ));
+        }
+        let text = viewport.text(first);
+        let layout = self.line_layout(metrics, text, Some(columns));
+        Some(self.place_of(metrics, &layout, text, column))
+    }
+
+    /// The column of a line at a point of it: `x` across, on the line's
+    /// row `row`, wrapped at `columns`; the row is kept to the line's.
+    fn wrapped_column_at(
+        &self,
+        metrics: &Metrics,
+        columns: u32,
+        line: u64,
+        row: Option<u64>,
+        x: f64,
+    ) -> Option<(u64, u32, u64)> {
+        let (engine, view) = self
+            .state
+            .borrow()
+            .as_ref()
+            .map(|state| (state.engine.clone(), state.view))?;
+        let engine = engine.borrow();
+        let viewport = engine.viewport(view, line, 1)?;
+        let first = viewport.lines.first()?;
+        if first.long {
+            let rows = first.length.div_ceil(u64::from(columns)).max(1);
+            let row = row.unwrap_or(rows - 1).min(rows - 1);
+            let column =
+                row * u64::from(columns) + (x / metrics.char_width).round().max(0.0) as u64;
+            return Some((
+                first.number,
+                u32::try_from(column.min(first.length)).unwrap_or(u32::MAX),
+                rows,
+            ));
+        }
+        let text = viewport.text(first);
+        let layout = self.line_layout(metrics, text, Some(columns));
+        let rows = u64::try_from(layout.line_count()).unwrap_or(1).max(1);
+        let row = row.unwrap_or(rows - 1).min(rows - 1);
+        let scale = f64::from(pango::SCALE);
+        let y = (row as f64 + 0.5) * metrics.line_height;
+        let (_, index, trailing) = layout.xy_to_index((x * scale) as i32, (y * scale) as i32);
+        let mut byte = usize::try_from(index).unwrap_or(0);
+        if trailing > 0 {
+            byte += text[byte..]
+                .chars()
+                .take(usize::try_from(trailing).unwrap_or(0))
+                .map(char::len_utf8)
+                .sum::<usize>();
+        }
+        Some((first.number, column_of_byte(text, byte), rows))
+    }
+
+    /// Moves the caret a row up (`-1`) or down (`1`) through wrapped
+    /// lines, keeping across where it is. False when the view does not
+    /// wrap, which leaves it to the engine's line motion.
+    pub(crate) fn move_by_row(&self, by: i64, extend: bool) -> bool {
+        let metrics = self.metrics();
+        let Some(columns) = self.wrap_columns(&metrics) else {
+            return false;
+        };
+        let (line, column, total, folds) = {
+            let state = self.state.borrow();
+            let Some(state) = state.as_ref() else {
+                return false;
+            };
+            (
+                state.caret.0,
+                state.caret.1,
+                self.total_lines(),
+                state.folds.clone(),
+            )
+        };
+        let Some((x, row)) = self.wrapped_place(&metrics, columns, line, column) else {
+            return false;
+        };
+        let Some((_, _, rows)) = self.wrapped_column_at(&metrics, columns, line, Some(row), x)
+        else {
+            return false;
+        };
+        let target = if by < 0 && row > 0 {
+            self.wrapped_column_at(&metrics, columns, line, Some(row - 1), x)
+        } else if by > 0 && row + 1 < rows {
+            self.wrapped_column_at(&metrics, columns, line, Some(row + 1), x)
+        } else {
+            let here = folds.row_of(line);
+            let next = if by < 0 {
+                here.checked_sub(1).map(|row| folds.line_at(row))
+            } else {
+                Some(folds.line_at(here + 1)).filter(|next| *next < total)
+            };
+            match next {
+                Some(next) => self.wrapped_column_at(
+                    &metrics,
+                    columns,
+                    next,
+                    if by < 0 { None } else { Some(0) },
+                    x,
+                ),
+                None => return false,
+            }
+        };
+        let Some((line, column, _)) = target else {
+            return false;
+        };
+        let _ = self.obj().command(
+            "cursor.set",
+            serde_json::json!({ "line": line, "column": column, "extend": extend }),
+        );
+        true
     }
 
     /// Starts the caret's blink over, on.
@@ -332,23 +644,243 @@ impl EditorView {
         });
     }
 
-    fn draw(&self, snapshot: &gtk::Snapshot) {
-        let editor = self.obj();
-        let width = f64::from(editor.width());
-        let height = f64::from(editor.height());
-        let guard = self.state.borrow();
-        let Some(state) = guard.as_ref() else { return };
-        let theme = &state.theme;
-        let metrics = self.metrics();
-        let (scroll_x, scroll_y) = self.scroll_offsets();
-        fill(snapshot, theme.background, 0.0, 0.0, width, height);
-
+    /// The first row in sight, and the lines on the rows from it.
+    fn rows_in_sight(&self, metrics: &Metrics, height: f64) -> (u64, u64, u32) {
+        let (_, scroll_y) = self.scroll_offsets();
         let first_row = ((scroll_y - metrics.look.padding_y) / metrics.line_height)
             .floor()
             .max(0.0) as u64;
         let rows = (height / metrics.line_height).ceil() as u32 + 2;
+        let first_line = self
+            .state
+            .borrow()
+            .as_ref()
+            .map_or(first_row, |state| state.folds.line_at(first_row));
+        (first_row, first_line, rows)
+    }
+
+    /// Soft wrap's estimate for `columns`, made again when the text, the
+    /// columns or the folds change. None if the text is too large to
+    /// count quickly, which then does not wrap.
+    pub(crate) fn blocks(&self, columns: u32) -> Option<Blocks> {
+        let (engine, view, folds) = {
+            let state = self.state.borrow();
+            let state = state.as_ref()?;
+            (
+                state.engine.clone(),
+                state.view,
+                state.folds.hidden().to_vec(),
+            )
+        };
+        let revision = engine.borrow().viewport(view, 0, 0)?.revision;
+        if let Some((made, made_columns, made_folds, blocks)) = self.blocks.borrow().as_ref()
+            && *made == revision
+            && *made_columns == columns
+            && *made_folds == folds
+        {
+            return Some(blocks.clone());
+        }
+        let estimate = engine.borrow().row_estimate(view, columns, WRAP_BLOCK)?;
+        let blocks = Blocks::new(estimate.block, &estimate.rows);
+        self.blocks
+            .replace(Some((revision, columns, folds, blocks.clone())));
+        Some(blocks)
+    }
+
+    /// How many rows a line takes, wrapped at `columns`.
+    fn rows_of(
+        &self,
+        metrics: &Metrics,
+        viewport: &Viewport,
+        line: &ViewLine,
+        columns: u32,
+    ) -> u64 {
+        if line.long {
+            return line.length.div_ceil(u64::from(columns)).max(1);
+        }
+        let layout = self.line_layout(metrics, viewport.text(line), Some(columns));
+        u64::try_from(layout.line_count()).unwrap_or(1).max(1)
+    }
+
+    /// The wrapped lines from the one that holds content row `row` on:
+    /// each line's number and the row it starts on, until `rows` rows
+    /// are covered.
+    fn wrapped_from(
+        &self,
+        metrics: &Metrics,
+        columns: u32,
+        blocks: &Blocks,
+        row: u64,
+        rows: u64,
+    ) -> Vec<(u64, u64, u64)> {
+        let Some((engine, view)) = self
+            .state
+            .borrow()
+            .as_ref()
+            .map(|state| (state.engine.clone(), state.view))
+        else {
+            return Vec::new();
+        };
+        let mut block = blocks.at_row(row);
+        let mut placed = Vec::new();
+        let engine = engine.borrow();
+        while block < blocks.len() {
+            let first = blocks.first_line(block);
+            let mut at = blocks.first_row(block);
+            let Some(viewport) = engine.viewport(view, first, blocks.block) else {
+                break;
+            };
+            for line in viewport
+                .lines
+                .iter()
+                .take_while(|line| line.number < first + u64::from(blocks.block))
+            {
+                let taken = self.rows_of(metrics, &viewport, line, columns);
+                if at + taken > row {
+                    placed.push((line.number, at, taken));
+                }
+                at += taken;
+                if at >= row + rows {
+                    return placed;
+                }
+            }
+            block += 1;
+        }
+        placed
+    }
+
+    /// The content row a line starts on, wrapped at `columns`.
+    fn wrapped_row_of(&self, metrics: &Metrics, columns: u32, blocks: &Blocks, line: u64) -> u64 {
+        let Some((engine, view)) = self
+            .state
+            .borrow()
+            .as_ref()
+            .map(|state| (state.engine.clone(), state.view))
+        else {
+            return 0;
+        };
+        let block = blocks.of_line(line);
+        let first = blocks.first_line(block);
+        let mut at = blocks.first_row(block);
+        let engine = engine.borrow();
+        if let Some(viewport) = engine.viewport(view, first, blocks.block) {
+            for shown in viewport
+                .lines
+                .iter()
+                .take_while(|shown| shown.number < line)
+            {
+                at += self.rows_of(metrics, &viewport, shown, columns);
+            }
+        }
+        at
+    }
+
+    fn draw_wrapped(
+        &self,
+        snapshot: &gtk::Snapshot,
+        metrics: &Metrics,
+        columns: u32,
+        blocks: &Blocks,
+    ) {
+        let editor = self.obj();
+        let height = f64::from(editor.height());
+        let (_, scroll_y) = self.scroll_offsets();
+        let first_row = ((scroll_y - metrics.look.padding_y) / metrics.line_height)
+            .floor()
+            .max(0.0) as u64;
+        let rows = (height / metrics.line_height).ceil() as u64 + 2;
+        let placed = self.wrapped_from(metrics, columns, blocks, first_row, rows);
+        let guard = self.state.borrow();
+        let Some(state) = guard.as_ref() else { return };
         let engine = state.engine.borrow();
-        let Some(viewport) = engine.viewport(state.view, first_row, rows) else {
+        let Some(&(first_line, _, _)) = placed.first() else {
+            return;
+        };
+        let Some(viewport) = engine.viewport_for(
+            state.scope,
+            state.view,
+            first_line,
+            u32::try_from(placed.len()).unwrap_or(u32::MAX),
+        ) else {
+            return;
+        };
+        if viewport.pending {
+            self.book_redraw();
+        }
+        let gutter = metrics.gutter_width(viewport.total_lines);
+        let left = gutter + metrics.look.padding_x;
+        let width = f64::from(editor.width());
+        snapshot.push_clip(&rect(gutter, 0.0, (width - gutter).max(0.0), height));
+        let mut gutter_rows = Vec::with_capacity(placed.len());
+        for (line, &(number, at, taken)) in viewport.lines.iter().zip(&placed) {
+            debug_assert_eq!(line.number, number);
+            let top = metrics.look.padding_y + at as f64 * metrics.line_height - scroll_y;
+            gutter_rows.push(top);
+            if line.long {
+                // A screen's worth of slices, a row each.
+                for piece_row in 0..taken {
+                    let y = top + piece_row as f64 * metrics.line_height;
+                    if y + metrics.line_height < 0.0 || y > height {
+                        continue;
+                    }
+                    let Some(slice) = engine.line_slice(
+                        state.view,
+                        line.number,
+                        piece_row * u64::from(columns),
+                        columns,
+                    ) else {
+                        continue;
+                    };
+                    let Some(piece) = slice.lines.first() else {
+                        continue;
+                    };
+                    let row = Row {
+                        top: y,
+                        left,
+                        text: slice.text(piece),
+                        start: piece.start,
+                        viewport: &slice,
+                        line: piece,
+                        columns: None,
+                    };
+                    self.draw_line(snapshot, state, metrics, &row);
+                }
+                continue;
+            }
+            let row = Row {
+                top,
+                left,
+                text: viewport.text(line),
+                start: 0,
+                viewport: &viewport,
+                line,
+                columns: Some(columns),
+            };
+            self.draw_line(snapshot, state, metrics, &row);
+        }
+        snapshot.pop();
+        self.draw_gutter_rows(snapshot, state, metrics, &viewport, &gutter_rows, height);
+    }
+
+    fn draw(&self, snapshot: &gtk::Snapshot) {
+        let editor = self.obj();
+        let width = f64::from(editor.width());
+        let height = f64::from(editor.height());
+        let metrics = self.metrics();
+        if let Some(columns) = self.wrap_columns(&metrics)
+            && let Some(blocks) = self.blocks(columns)
+        {
+            self.draw_wrapped(snapshot, &metrics, columns, &blocks);
+            return;
+        }
+        let (first_row, first_line, rows) = self.rows_in_sight(&metrics, height);
+        let (scroll_x, scroll_y) = self.scroll_offsets();
+        let guard = self.state.borrow();
+        let Some(state) = guard.as_ref() else { return };
+        let theme = &state.theme;
+        fill(snapshot, theme.background, 0.0, 0.0, width, height);
+        let engine = state.engine.borrow();
+        let Some(viewport) = engine.viewport_for(state.scope, state.view, first_line, rows) else {
             return;
         };
         if viewport.pending {
@@ -356,11 +888,11 @@ impl EditorView {
         }
         let gutter = metrics.gutter_width(viewport.total_lines);
         let text_left = gutter + metrics.look.padding_x;
-        let focused = editor.has_focus();
-        let subtext = theme.color(Accent::Subtext.source());
-        let overlay = theme.color(Accent::Overlay.source());
-        let mut drawn = Vec::with_capacity(viewport.lines.len());
         let mut widest = state.widest;
+        // How many characters fit across, for slicing long lines.
+        let columns_in_sight =
+            ((width - text_left) / metrics.char_width).ceil().max(1.0) as u32 + 2;
+        let first_column = ((scroll_x / metrics.char_width).floor().max(0.0)) as u64;
 
         // The text, clipped to the right of the line numbers.
         snapshot.push_clip(&rect(gutter, 0.0, (width - gutter).max(0.0), height));
@@ -368,180 +900,46 @@ impl EditorView {
             let top = metrics.look.padding_y
                 + (first_row + index as u64) as f64 * metrics.line_height
                 - scroll_y;
-            let text = if line.long { "" } else { viewport.text(line) };
-            let layout = self.layout(&metrics, text);
-            let attributes = pango::AttrList::new();
-            for style in viewport.styles(line) {
-                let role = state.engine.role(style.role);
-                let start = byte_of_column(text, style.start) as u32;
-                let end = byte_of_column(text, style.end) as u32;
-                let color = theme.role_color(role);
-                let mut attribute = pango::AttrColor::new_foreground(
-                    u16::from(color.r) * 257,
-                    u16::from(color.g) * 257,
-                    u16::from(color.b) * 257,
-                );
-                attribute.set_start_index(start);
-                attribute.set_end_index(end);
-                attributes.insert(attribute);
-                if role_is_bold(role) {
-                    let mut bold = pango::AttrInt::new_weight(pango::Weight::Bold);
-                    bold.set_start_index(start);
-                    bold.set_end_index(end);
-                    attributes.insert(bold);
-                }
-                if role_is_italic(role) {
-                    let mut italic = pango::AttrInt::new_style(pango::Style::Italic);
-                    italic.set_start_index(start);
-                    italic.set_end_index(end);
-                    attributes.insert(italic);
-                }
-            }
-            layout.set_attributes(Some(&attributes));
-            let left = text_left - scroll_x;
-
-            // Marks under the text: what is being looked for, the bracket.
-            for mark in viewport.marks(line) {
-                let x0 = left + self.x_of(&layout, text, mark.start);
-                let x1 = left + self.x_of(&layout, text, mark.end);
-                match mark.kind {
-                    MARK_BRACKET => {
-                        outline(snapshot, overlay, x0, top, x1 - x0, metrics.line_height)
-                    }
-                    MARK_KEPT => {}
-                    kind if (MARK_FOUND..MARK_ERROR).contains(&kind) => {
-                        fill_alpha(
-                            snapshot,
-                            theme.palette[3],
-                            0.30,
-                            x0,
-                            top,
-                            x1 - x0,
-                            metrics.line_height,
-                        );
-                    }
-                    // What servers found is drawn over the text, below.
-                    _ => {}
-                }
-            }
-            // Selections.
-            for span in viewport.selections(line) {
-                let x0 = left + self.x_of(&layout, text, span.start);
-                let mut x1 = left + self.x_of(&layout, text, span.end);
-                if span.through_line_end {
-                    x1 += metrics.char_width * 0.6;
-                }
-                fill(
-                    snapshot,
-                    theme.selection_background,
-                    x0,
-                    top,
-                    (x1 - x0).max(0.0),
-                    metrics.line_height,
-                );
-            }
-            // The text.
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(
-                left as f32,
-                (top + metrics.text_offset) as f32,
-            ));
-            snapshot.append_layout(&layout, &rgba(theme.foreground, 1.0));
-            snapshot.restore();
-            // Squiggles for what language servers found.
-            for mark in viewport.marks(line) {
-                let color = match mark.kind {
-                    MARK_ERROR => theme.palette[1],
-                    MARK_WARNING => theme.palette[3],
-                    MARK_INFO | MARK_HINT => theme.palette[4],
-                    _ => continue,
-                };
-                let x0 = left + self.x_of(&layout, text, mark.start);
-                let x1 = left + self.x_of(&layout, text, mark.end);
-                fill(
-                    snapshot,
-                    color,
-                    x0,
-                    top + metrics.line_height - 2.0,
-                    (x1 - x0).max(metrics.char_width),
-                    1.5,
-                );
-            }
-            // Carets.
-            if self.caret_on.get() || !focused {
-                for caret in viewport.carets(line) {
-                    let x = left + self.x_of(&layout, text, caret.column);
-                    let alpha = if focused { 1.0 } else { 0.45 };
-                    fill_alpha(
-                        snapshot,
-                        theme.cursor,
-                        alpha,
-                        x - 1.0,
-                        top,
-                        2.0,
-                        metrics.line_height,
-                    );
-                }
-            }
             if line.long {
-                let note = self.layout(&metrics, "(a long line: L1 draws it in slices)");
-                snapshot.save();
-                snapshot.translate(&graphene::Point::new(
-                    left as f32,
-                    (top + metrics.text_offset) as f32,
-                ));
-                snapshot.append_layout(&note, &rgba(overlay, 1.0));
-                snapshot.restore();
+                widest = widest.max(line.length as f64 * metrics.char_width);
+                let Some(slice) =
+                    engine.line_slice(state.view, line.number, first_column, columns_in_sight)
+                else {
+                    continue;
+                };
+                let Some(piece) = slice.lines.first() else {
+                    continue;
+                };
+                let row = Row {
+                    top,
+                    left: text_left - scroll_x + piece.start as f64 * metrics.char_width,
+                    text: slice.text(piece),
+                    start: piece.start,
+                    viewport: &slice,
+                    line: piece,
+                    columns: None,
+                };
+                self.draw_line(snapshot, state, &metrics, &row);
+            } else {
+                let row = Row {
+                    top,
+                    left: text_left - scroll_x,
+                    text: viewport.text(line),
+                    start: 0,
+                    viewport: &viewport,
+                    line,
+                    columns: None,
+                };
+                let drawn = self.draw_line(snapshot, state, &metrics, &row);
+                widest = widest.max(drawn);
             }
-            widest = widest.max(f64::from(layout.pixel_size().0));
-            drawn.push((line.number, text.to_owned()));
         }
         snapshot.pop();
 
-        // The line numbers.
-        fill(snapshot, theme.background, 0.0, 0.0, gutter, height);
-        for (index, line) in viewport.lines.iter().enumerate() {
-            let top = metrics.look.padding_y
-                + (first_row + index as u64) as f64 * metrics.line_height
-                - scroll_y;
-            let current = line.number == viewport.primary_line;
-            let number = self.layout(&metrics, &(line.number + 1).to_string());
-            let number_width = f64::from(number.pixel_size().0);
-            let x = gutter - metrics.char_width * 1.5 - number_width;
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(
-                x as f32,
-                (top + metrics.text_offset) as f32,
-            ));
-            let color = if current {
-                theme.foreground
-            } else {
-                subtext.mixed(theme.background, 0.35)
-            };
-            snapshot.append_layout(&number, &rgba(color, 1.0));
-            snapshot.restore();
-            // Git's mark beside the line.
-            let change = match line.change {
-                drift_kernel::CHANGE_ADDED => Some(theme.palette[2]),
-                drift_kernel::CHANGE_MODIFIED => Some(theme.palette[4]),
-                drift_kernel::CHANGE_REMOVED => Some(theme.palette[1]),
-                _ => None,
-            };
-            if let Some(color) = change {
-                fill(
-                    snapshot,
-                    color,
-                    gutter - metrics.char_width * 0.6,
-                    top,
-                    2.0,
-                    metrics.line_height,
-                );
-            }
-        }
+        self.draw_gutter(snapshot, state, &metrics, &viewport, first_row, height);
         drop(engine);
         let grew = widest > state.widest;
         drop(guard);
-        self.drawn.replace(drawn);
         if grew {
             if let Some(state) = self.state.borrow_mut().as_mut() {
                 state.widest = widest;
@@ -555,6 +953,285 @@ impl EditorView {
         }
     }
 
+    /// Draws one line, or one slice of one: marks, selections, text,
+    /// squiggles, carets. Answers how wide the text is.
+    fn draw_line(
+        &self,
+        snapshot: &gtk::Snapshot,
+        state: &State,
+        metrics: &Metrics,
+        row: &Row<'_>,
+    ) -> f64 {
+        let theme = &state.theme;
+        let overlay = theme.color(Accent::Overlay.source());
+        let (top, left, text) = (row.top, row.left, row.text);
+        let layout = self.line_layout(metrics, text, row.columns);
+        let attributes = pango::AttrList::new();
+        for style in row.viewport.styles(row.line) {
+            let role = state.engine.role(style.role);
+            let start = byte_of_column(text, style.start) as u32;
+            let end = byte_of_column(text, style.end) as u32;
+            let color = theme.role_color(role);
+            let mut attribute = pango::AttrColor::new_foreground(
+                u16::from(color.r) * 257,
+                u16::from(color.g) * 257,
+                u16::from(color.b) * 257,
+            );
+            attribute.set_start_index(start);
+            attribute.set_end_index(end);
+            attributes.insert(attribute);
+            if role_is_bold(role) {
+                let mut bold = pango::AttrInt::new_weight(pango::Weight::Bold);
+                bold.set_start_index(start);
+                bold.set_end_index(end);
+                attributes.insert(bold);
+            }
+            if role_is_italic(role) {
+                let mut italic = pango::AttrInt::new_style(pango::Style::Italic);
+                italic.set_start_index(start);
+                italic.set_end_index(end);
+                attributes.insert(italic);
+            }
+        }
+        layout.set_attributes(Some(&attributes));
+        let line_height = metrics.line_height;
+        let pieces = |start: u32, end: u32| {
+            self.pieces(&layout, text, start, end)
+                .into_iter()
+                .map(move |(x0, x1, at)| (left + x0, left + x1, top + at as f64 * line_height))
+        };
+
+        // Marks under the text: what is being looked for, the bracket.
+        for mark in row.viewport.marks(row.line) {
+            for (x0, x1, y) in pieces(mark.start, mark.end) {
+                match mark.kind {
+                    MARK_BRACKET => outline(snapshot, overlay, x0, y, x1 - x0, line_height),
+                    MARK_KEPT => {
+                        fill_alpha(
+                            snapshot,
+                            theme.palette[4],
+                            0.10,
+                            x0,
+                            y,
+                            x1 - x0,
+                            line_height,
+                        );
+                    }
+                    kind if (MARK_FOUND..MARK_ERROR).contains(&kind) => {
+                        let color = if kind == MARK_FOUND {
+                            theme.palette[3]
+                        } else {
+                            theme.palette[usize::from(kind % 6) + 1]
+                        };
+                        fill_alpha(snapshot, color, 0.30, x0, y, x1 - x0, line_height);
+                    }
+                    // What servers found is drawn over the text, below.
+                    _ => {}
+                }
+            }
+        }
+        // Selections.
+        for span in row.viewport.selections(row.line) {
+            let all: Vec<_> = pieces(span.start, span.end).collect();
+            let count = all.len();
+            for (index, (x0, mut x1, y)) in all.into_iter().enumerate() {
+                if span.through_line_end && index + 1 == count {
+                    x1 += metrics.char_width * 0.6;
+                }
+                fill(
+                    snapshot,
+                    theme.selection_background,
+                    x0,
+                    y,
+                    (x1 - x0).max(0.0),
+                    line_height,
+                );
+            }
+        }
+        // The text.
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(
+            left as f32,
+            (top + metrics.text_offset) as f32,
+        ));
+        snapshot.append_layout(&layout, &rgba(theme.foreground, 1.0));
+        snapshot.restore();
+        let width = f64::from(layout.pixel_size().0);
+        // A folded line ends in dots, which unfold it when clicked.
+        if row.line.fold == FOLD_FOLDED && row.start == 0 {
+            let dots = self.layout(metrics, " \u{22ef} ");
+            let end = u32::try_from(row.line.length).unwrap_or(u32::MAX);
+            let (end_x, end_row) = self.place_of(metrics, &layout, text, end);
+            let top = top + end_row as f64 * line_height;
+            let x = left + end_x + metrics.char_width;
+            let (dots_width, _) = dots.pixel_size();
+            let bounds = gtk::gsk::RoundedRect::from_rect(
+                rect(x, top + 2.0, f64::from(dots_width), line_height - 4.0),
+                3.0,
+            );
+            snapshot.push_rounded_clip(&bounds);
+            fill(
+                snapshot,
+                theme.foreground.mixed(theme.background, 0.8),
+                x,
+                top,
+                f64::from(dots_width),
+                line_height,
+            );
+            snapshot.pop();
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(
+                x as f32,
+                (top + metrics.text_offset) as f32,
+            ));
+            snapshot.append_layout(&dots, &rgba(theme.foreground, 0.8));
+            snapshot.restore();
+        }
+        // Squiggles for what language servers found.
+        for mark in row.viewport.marks(row.line) {
+            let color = match mark.kind {
+                MARK_ERROR => theme.palette[1],
+                MARK_WARNING => theme.palette[3],
+                MARK_INFO | MARK_HINT => theme.palette[4],
+                _ => continue,
+            };
+            for (x0, x1, y) in pieces(mark.start, mark.end) {
+                fill(
+                    snapshot,
+                    color,
+                    x0,
+                    y + line_height - 2.0,
+                    (x1 - x0).max(metrics.char_width),
+                    1.5,
+                );
+            }
+        }
+        // Carets.
+        let focused = self.obj().has_focus();
+        if self.caret_on.get() || !focused {
+            let alpha = if focused { 1.0 } else { 0.45 };
+            for caret in row.viewport.carets(row.line) {
+                let (x, at) = self.place_of(metrics, &layout, text, caret.column);
+                let (x, y) = (left + x, top + at as f64 * line_height);
+                fill_alpha(snapshot, theme.cursor, alpha, x - 1.0, y, 2.0, line_height);
+            }
+        }
+        width
+    }
+
+    /// The line numbers, the fold marks, and git's marks beside lines.
+    fn draw_gutter(
+        &self,
+        snapshot: &gtk::Snapshot,
+        state: &State,
+        metrics: &Metrics,
+        viewport: &Viewport,
+        first_row: u64,
+        height: f64,
+    ) {
+        let (_, scroll_y) = self.scroll_offsets();
+        let tops: Vec<f64> = (0..viewport.lines.len())
+            .map(|index| {
+                metrics.look.padding_y + (first_row + index as u64) as f64 * metrics.line_height
+                    - scroll_y
+            })
+            .collect();
+        self.draw_gutter_rows(snapshot, state, metrics, viewport, &tops, height);
+    }
+
+    /// The margin, for lines whose rows start at `tops`.
+    fn draw_gutter_rows(
+        &self,
+        snapshot: &gtk::Snapshot,
+        state: &State,
+        metrics: &Metrics,
+        viewport: &Viewport,
+        tops: &[f64],
+        height: f64,
+    ) {
+        let theme = &state.theme;
+        let gutter = metrics.gutter_width(viewport.total_lines);
+        let subtext = theme.color(Accent::Subtext.source());
+        fill(snapshot, theme.background, 0.0, 0.0, gutter, height);
+        let hovering = self.hover_gutter.get();
+        for (line, &top) in viewport.lines.iter().zip(tops) {
+            let current = line.number == viewport.primary_line;
+            let number = self.layout(metrics, &(line.number + 1).to_string());
+            let number_width = f64::from(number.pixel_size().0);
+            let x = metrics.numbers_right() - number_width;
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(
+                x as f32,
+                (top + metrics.text_offset) as f32,
+            ));
+            let color = if current {
+                theme.foreground
+            } else {
+                subtext.mixed(theme.background, 0.35)
+            };
+            snapshot.append_layout(&number, &rgba(color, 1.0));
+            snapshot.restore();
+            // The fold mark: always for a fold, and for what could be
+            // folded while the pointer is over the margin.
+            let mark = match line.fold {
+                FOLD_FOLDED => Some("\u{203a}"),
+                FOLD_CAN if hovering => Some("\u{2335}"),
+                _ => None,
+            };
+            if let Some(mark) = mark {
+                let glyph = self.layout(metrics, mark);
+                let (glyph_width, _) = glyph.pixel_size();
+                let x = metrics.fold_center() - f64::from(glyph_width) / 2.0;
+                snapshot.save();
+                snapshot.translate(&graphene::Point::new(
+                    x as f32,
+                    (top + metrics.text_offset) as f32,
+                ));
+                snapshot.append_layout(&glyph, &rgba(subtext, 1.0));
+                snapshot.restore();
+            }
+            // Git's mark beside the line.
+            let change = match line.change {
+                drift_kernel::CHANGE_ADDED => Some(theme.palette[2]),
+                drift_kernel::CHANGE_MODIFIED => Some(theme.palette[4]),
+                drift_kernel::CHANGE_REMOVED => Some(theme.palette[1]),
+                _ => None,
+            };
+            if let Some(color) = change {
+                let (y, tall) = if line.change == drift_kernel::CHANGE_REMOVED {
+                    (top - 1.5, 3.0)
+                } else {
+                    (top, metrics.line_height)
+                };
+                fill(
+                    snapshot,
+                    color,
+                    gutter - metrics.char_width * 0.6,
+                    y,
+                    2.0,
+                    tall,
+                );
+            }
+        }
+    }
+
+    /// The line beside a point in the margin, if the point is in it.
+    pub(crate) fn gutter_line_at(&self, x: f64, y: f64) -> Option<u64> {
+        let metrics = self.metrics();
+        if x >= metrics.gutter_width(self.total_lines()) {
+            return None;
+        }
+        self.place_at(metrics.gutter_width(self.total_lines()), y)
+            .map(|(line, _)| line)
+    }
+
+    /// Whether the pointer is over the margin, which shows what can fold.
+    pub(crate) fn set_hover_gutter(&self, over: bool) {
+        if self.hover_gutter.replace(over) != over {
+            self.obj().queue_draw();
+        }
+    }
+
     /// The place in the document at a point in the widget: line and column.
     pub(crate) fn place_at(&self, x: f64, y: f64) -> Option<(u64, u32)> {
         let metrics = self.metrics();
@@ -564,17 +1241,41 @@ impl EditorView {
             let state = state.as_ref()?;
             (state.view, state.engine.clone())
         };
-        let total = self.total_lines();
-        let row = ((y + scroll_y - metrics.look.padding_y) / metrics.line_height).floor();
-        let row = (row.max(0.0) as u64).min(total.saturating_sub(1));
-        let (line, text) = {
-            let engine = engine.borrow();
-            let viewport = engine.viewport(view, row, 1)?;
-            let first = viewport.lines.first()?;
-            (first.number, viewport.text(first).to_owned())
-        };
-        let layout = self.layout(&metrics, &text);
         let across = (x + scroll_x - self.text_left(&metrics)).max(0.0);
+        if let Some(columns) = self.wrap_columns(&metrics)
+            && let Some(blocks) = self.blocks(columns)
+        {
+            let row = ((y + scroll_y - metrics.look.padding_y) / metrics.line_height)
+                .floor()
+                .max(0.0) as u64;
+            let row = row.min(blocks.total().saturating_sub(1));
+            let (line, at, _) = *self
+                .wrapped_from(&metrics, columns, &blocks, row, 1)
+                .first()?;
+            return self
+                .wrapped_column_at(&metrics, columns, line, Some(row - at), across)
+                .map(|(line, column, _)| (line, column));
+        }
+        let rows = self.total_rows();
+        let row = ((y + scroll_y - metrics.look.padding_y) / metrics.line_height).floor();
+        let row = (row.max(0.0) as u64).min(rows.saturating_sub(1));
+        let line = self
+            .state
+            .borrow()
+            .as_ref()
+            .map_or(row, |state| state.folds.line_at(row));
+        let across = (x + scroll_x - self.text_left(&metrics)).max(0.0);
+        let (line, long, text) = {
+            let engine = engine.borrow();
+            let viewport = engine.viewport(view, line, 1)?;
+            let first = viewport.lines.first()?;
+            (first.number, first.long, viewport.text(first).to_owned())
+        };
+        if long {
+            let column = (across / metrics.char_width).round() as u64;
+            return Some((line, u32::try_from(column).unwrap_or(u32::MAX)));
+        }
+        let layout = self.layout(&metrics, &text);
         let (_, index, trailing) = layout.xy_to_index((across * f64::from(pango::SCALE)) as i32, 0);
         let mut byte = usize::try_from(index).unwrap_or(0);
         if trailing > 0 {

@@ -7,6 +7,7 @@
 
 mod editor;
 mod engine;
+mod findbar;
 mod keys;
 mod log;
 mod palette;

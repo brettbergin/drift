@@ -4,7 +4,9 @@
 
 pub mod columns;
 pub mod commands;
+pub mod folds;
 pub mod fuzzy;
 pub mod keys;
 pub mod places;
 pub mod theme;
+pub mod wrap;

@@ -219,6 +219,10 @@ pub const LINUX_DEFAULTS: &[(&str, Option<&str>)] = &[
     // Hiding an app is the Mac's; Linux has no Hide.
     ("app.hide", None),
     ("app.hide_others", None),
+    // Replace is Ctrl+H on Linux, which Hide leaves free.
+    ("find.replace", Some("ctrl+h")),
+    // ctrl+shift+cmd+l would be Ctrl+Super+Shift+L.
+    ("view.soft_wrap", Some("ctrl+opt+shift+l")),
     // cmd+g is Find Next; Ctrl+G stays with it, and Go to Line has
     // Ctrl+I, as in GNOME's text editor.
     ("go.line", Some("ctrl+i")),
