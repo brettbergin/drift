@@ -119,6 +119,24 @@ name in the same function is no path. Where a source is put in
 nothing that can be told (`read -r line`, an extractor in a
 handler's parameters), the names written in it are taken to hold it.
 
+A sink handed only what is written out in full is no sink, however
+the calls lead to it: nothing a program is sent can be in
+`execute("PRAGMA user_version = 1;")`, `open("settings.json")`, or
+`subprocess.run(["ls", "-l"])`. Written out means strings with
+nothing put in them, numbers, and the brackets about them: any name
+at all, an f-string or a template with something in braces, a string
+joined to a name, `%` or `.format` with a name, and a shell string
+with a `$` in it are not. A sink that is a query (`sql`) is judged by
+its query alone, the first thing it is handed, because the values
+beside a query are kept apart from it by the database:
+`execute("... WHERE id = ?", (id,))` is no sink, and `id` does not
+reach it in one function either, while `execute("... WHERE id = " +
+id)` and `execute(query, (id,))` are. A call handed nothing
+(`statement.execute()`) is still a sink: what it is called on may be
+what was put together. This too is read from the text and not
+proved: a query held in a name is a sink even if that name is only
+ever a fixed string.
+
 - **A call to an imported name goes where the import says.** If the
   calling file imports the name (`from store import run`, `import
   store as s` then `s.run()`, `const { run } = require('./store')`,
@@ -435,6 +453,16 @@ symbols = ["*.execute", "sqlalchemy.text"]
   the callee as written: `os.system`. `*` is anything at all, and
   something: `*.execute` is `execute` called on anything, and is not
   a bare `execute`. Spacing does not matter, nor `?.` and `!.`.
+- A sink's `argument` says which one thing its calls are handed is the
+  one that must not be reached, counted from 0: `argument = 0` for
+  the query of `execute(query, values)`. The rest are not looked at,
+  for whether the call is written out in full and for what reaches it
+  in one function. Where what is handed up to it is handed by a name
+  (`sql=query`) or spread out (`*parts`), counting says nothing and
+  all of it is looked at. Without `argument`, all of it always is.
+- A sink's `builds = true` says what its calls make is handed more by
+  the calls that follow (`Command::new("ping").arg(host)`): one
+  handed only what is written out is a sink all the same.
 - `inherits = "javascript"` makes a catalog another pack's, with its
   own rules added. A rule of the same name takes the other's place.
   Packs that inherit are of one family.

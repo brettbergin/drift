@@ -135,6 +135,9 @@ symbols = ["json.load", "csv.reader", "csv.DictReader", "*.read_text", "*.read_b
 name = "SQL execution"
 kind = "sql"
 symbols = ["*.execute", "*.executemany", "*.executescript", "*.objects.raw", "sqlalchemy.text"]
+# The query is what must not be reached; the values handed beside it
+# are kept apart from it by the database.
+argument = 0
 
 [[sink]]
 name = "Command execution"

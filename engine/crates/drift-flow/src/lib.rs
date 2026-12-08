@@ -23,7 +23,9 @@
 //! This is reachability, not proof. Between functions nothing here
 //! follows a value; in one function a source's data is followed by
 //! name, roughly, so that a sink there is reached only if it is
-//! handed something of it. A path says that calls lead from a function
+//! handed something of it. A sink handed only what is written out in
+//! full (`execute("PRAGMA user_version = 1;")`) is no sink at all,
+//! and one that is a query is judged by its query alone. A path says that calls lead from a function
 //! that reads a stranger's data to one that does something dangerous with what it is handed,
 //! and how each step of it was worked out.
 

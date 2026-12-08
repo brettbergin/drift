@@ -163,6 +163,9 @@ symbols = ["localStorage.getItem", "sessionStorage.getItem"]
 name = "SQL execution"
 kind = "sql"
 symbols = ["*.query", "*.execute", "*.raw", "*.prepare"]
+# The query is what must not be reached; the values handed beside it
+# are kept apart from it by the database.
+argument = 0
 
 [[sink]]
 name = "Command execution"

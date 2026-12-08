@@ -50,6 +50,9 @@ pub struct Call {
     pub callee: String,
     /// All of the call, as bytes of the file.
     pub bytes: Range<usize>,
+    /// What it is handed, brackets and all, as bytes of the file: what
+    /// follows what is called.
+    pub arguments: Range<usize>,
     /// Where what is called is.
     pub at: Place,
     /// Whether it is taken to be a method of the language's own: one
@@ -101,6 +104,12 @@ pub struct Site {
     /// For a sink: what it is handed, as bytes of the file, and the
     /// names written there. None where that was not worked out.
     pub handed: Option<(Range<usize>, Vec<String>)>,
+    /// For a sink that is a call: whether what it is handed is
+    /// written out in full (`execute("PRAGMA user_version = 1;")`), so
+    /// that nothing a program is sent can be in it. Only the one thing
+    /// its rule says is the dangerous one is looked at, if it says
+    /// ([`crate::Rule::argument`]). No path ends at one that is.
+    pub fixed: bool,
 }
 
 /// What a catalog finds in one file. Everything is in the order of the
@@ -374,7 +383,7 @@ impl Reader {
     pub fn read(&self, syntax: &Syntax, text: &Rope) -> Facts {
         let functions = self.functions(syntax, text);
         let calls = self.calls(syntax, text);
-        let sites = |finders: &[Finder]| -> Vec<Site> {
+        let sites = |finders: &[Finder], sinks: bool| -> Vec<Site> {
             // Each place, and which rule found it: in the order of the
             // file, and of the rules where two find one place.
             let mut found: Vec<(usize, Site)> = Vec::new();
@@ -389,6 +398,7 @@ impl Reader {
                     defined: finder.rule.defined.clone(),
                     carried: None,
                     handed: None,
+                    fixed: false,
                 };
                 let mut places: Vec<Site> = Vec::new();
                 if let Some((pattern, capture)) = &finder.query {
@@ -412,18 +422,22 @@ impl Reader {
                 // What a rule finds twice is one place: as the query
                 // found it, if a query did.
                 let mut once: Vec<Site> = Vec::new();
-                for place in places {
-                    if !once.iter().any(|had| had.bytes == place.bytes) {
-                        once.push(place);
+                for mut place in places {
+                    if once.iter().any(|had| had.bytes == place.bytes) {
+                        continue;
                     }
+                    if sinks && !finder.rule.builds {
+                        Self::handed(&mut place, finder.rule.argument, &calls, text);
+                    }
+                    once.push(place);
                 }
                 found.extend(once.into_iter().map(|site| (which, site)));
             }
             found.sort_by_key(|(which, site)| (site.bytes.start, Reverse(site.bytes.end), *which));
             found.into_iter().map(|(_, site)| site).collect()
         };
-        let (mut sources, mut sinks) = (sites(&self.sources), sites(&self.sinks));
-        let marks = sites(&self.marks);
+        let (mut sources, mut sinks) = (sites(&self.sources, false), sites(&self.sinks, true));
+        let marks = sites(&self.marks, false);
         if !sources.is_empty() && !sinks.is_empty() {
             let written = text.slice_to_string(0..text.len_bytes());
             let statements = Statements::of(&written);
@@ -439,7 +453,9 @@ impl Reader {
                 source.carried = Some(link::carried(&written, &statements, &within, &source.bytes));
             }
             for sink in &mut sinks {
-                sink.handed = Some(link::handed(&written, &statements, &sink.bytes));
+                if sink.handed.is_none() {
+                    sink.handed = Some(link::handed(&written, &statements, &sink.bytes));
+                }
             }
         }
         Facts {
@@ -449,6 +465,49 @@ impl Reader {
             sources,
             sinks,
             marks,
+        }
+    }
+
+    /// Says of `sink`, if it is one of `calls`, whether what it is
+    /// handed is written out in full; and where its rule says which
+    /// one thing it is handed is the dangerous one (`argument`, from
+    /// 0), that that is all it is handed. A call handed nothing says
+    /// nothing: what it is called on may be what was put together.
+    fn handed(sink: &mut Site, argument: Option<usize>, calls: &[Call], text: &Rope) {
+        let first = calls.partition_point(|call| call.bytes.start < sink.bytes.start);
+        let Some(call) = calls[first..]
+            .iter()
+            .take_while(|call| call.bytes.start == sink.bytes.start)
+            .find(|call| call.bytes == sink.bytes)
+        else {
+            return;
+        };
+        let written = text.slice_to_string(call.arguments.clone());
+        let (pieces, apart) = link::pieces(&written);
+        if pieces.is_empty() {
+            return;
+        }
+        // Counting says which it is only if nothing up to it is handed
+        // by a name, or spread out.
+        let one = argument.filter(|_| apart).and_then(|argument| {
+            let piece = pieces.get(argument)?;
+            let counted = pieces[..=argument]
+                .iter()
+                .all(|piece| !link::placed(&written[piece.clone()]));
+            counted.then(|| piece.clone())
+        });
+        match one {
+            Some(piece) => {
+                let dangerous = &written[piece.clone()];
+                sink.fixed = link::fixed(dangerous);
+                let from = call.arguments.start;
+                sink.handed = Some((from + piece.start..from + piece.end, link::named(dangerous)));
+            }
+            None => {
+                sink.fixed = pieces
+                    .iter()
+                    .all(|piece| link::fixed(link::unnamed(&written[piece.clone()])));
+            }
         }
     }
 
@@ -544,6 +603,7 @@ impl Reader {
                 builtin: builtin(&written, &self.builtins),
                 callee: callee_text,
                 at: place(text, &callee),
+                arguments: callee.end.min(bytes.end)..bytes.end,
                 bytes,
             });
         }
