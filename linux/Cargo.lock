@@ -175,6 +175,8 @@ dependencies = [
 name = "drift-shell"
 version = "0.0.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "toml",
 ]
 
