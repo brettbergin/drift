@@ -38,7 +38,6 @@ struct Inner {
     title: adw::WindowTitle,
     status: gtk::Label,
     engine: Shared,
-    theme: ThemeColors,
     tabs: RefCell<WindowTabs<Doc>>,
     /// Each pane's view of each document it holds.
     shown: RefCell<HashMap<(Pane, Doc), Shown>>,
@@ -72,7 +71,7 @@ pub struct Window {
 impl Window {
     /// A window on a document already open in the engine (`doc.open` or
     /// `doc.new`'s answer).
-    pub fn new(app: &adw::Application, engine: &Shared, theme: &ThemeColors, doc: &Value) -> Self {
+    pub fn new(app: &adw::Application, engine: &Shared, _theme: &ThemeColors, doc: &Value) -> Self {
         let (id, view) = ids(doc);
         let scope = LAST_SCOPE.with(|last| {
             last.set(last.get() + 1);
@@ -133,7 +132,6 @@ impl Window {
                 title,
                 status,
                 engine: engine.clone(),
-                theme: theme.clone(),
                 tabs: RefCell::new(WindowTabs::new(id)),
                 shown: RefCell::new(HashMap::new()),
                 first_views: RefCell::new(HashMap::from([(id, view)])),
@@ -220,8 +218,11 @@ impl Window {
         if let Some(child) = inner.grid.first_child() {
             inner.grid.remove(&child);
         }
+        // The theme may have changed while a tab was not in sight.
+        let colors = crate::config::colors();
         for shown in inner.shown.borrow().values() {
             detach(&shown.scroller);
+            shown.editor.set_theme(colors.clone());
         }
         inner.labels.borrow_mut().clear();
         inner.bars.borrow_mut().clear();
@@ -268,8 +269,7 @@ impl Window {
             let Some(view) = self.free_view(doc) else {
                 continue;
             };
-            let editor =
-                EditorView::new(self.engine().clone(), doc, view, self.inner.theme.clone());
+            let editor = EditorView::new(self.engine().clone(), doc, view, crate::config::colors());
             editor.set_scope(self.inner.scope);
             editor.set_wrap(self.inner.wrap.get());
             let scroller = gtk::ScrolledWindow::new();
@@ -636,7 +636,11 @@ impl Window {
             self.window.add_action(&action);
         }
 
-        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &false.to_variant());
+        // A window starts as editor.soft_wrap says (docs/config.md); the
+        // action then switches this window alone, every pane of it.
+        let wraps = crate::config::loaded().settings.soft_wrap;
+        self.inner.wrap.set(wraps);
+        let wrap = gio::SimpleAction::new_stateful("soft-wrap", None, &wraps.to_variant());
         let this = self.clone();
         wrap.connect_activate(move |action, _| {
             let on = !this.inner.wrap.get();
@@ -897,6 +901,7 @@ fn main_menu() -> gio::Menu {
     panes.append(Some("Show Previous Tab"), Some("win.previous-tab"));
     menu.append_section(None, &panes);
     let app_section = gio::Menu::new();
+    app_section.append(Some("Settings..."), Some("app.settings"));
     app_section.append(Some("About drift"), Some("app.about"));
     app_section.append(Some("Quit"), Some("app.quit"));
     menu.append_section(None, &app_section);
