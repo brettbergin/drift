@@ -28,6 +28,7 @@ use crate::sidebar::Sidebar;
 use crate::{keys, palette};
 use side_split::SideSplit;
 
+mod features_side;
 mod folders;
 mod side_split;
 mod tree_commands;
@@ -115,6 +116,9 @@ fn by_scope(scope: u64) -> Option<Window> {
 /// How far a key moves a divider, in points: the Mac's step.
 const DIVIDER_STEP: f64 = 10.0;
 
+/// Where a caret is: its document, line and column.
+type Caret = (Doc, u64, u64);
+
 /// Panes and the tabs they hold.
 type Views = Vec<(Pane, Doc)>;
 
@@ -195,6 +199,15 @@ struct Inner {
     tracked: RefCell<std::collections::HashSet<Doc>>,
     /// The folder whose repository the window listens to for marks.
     git_listening: Cell<Option<u64>>,
+    /// The documents the control socket has been told this window has
+    /// tabs on, with their files then (`features_side`).
+    announced: RefCell<HashMap<Doc, Option<PathBuf>>>,
+    /// What `app.say` said, and where the caret was then.
+    said: RefCell<Option<(String, Option<Caret>)>>,
+    /// The features' status items, at the end of the status line.
+    feature_status: gtk::Label,
+    /// A feature's panel, once one has been shown down the side.
+    feature_panel: RefCell<Option<crate::feature_panel::FeaturePanel>>,
 }
 
 thread_local! {
@@ -289,6 +302,10 @@ impl Window {
         status_line.append(&pins);
         status_line.append(&git_status);
         status_line.append(&status);
+        let feature_status = gtk::Label::new(None);
+        feature_status.add_css_class("drift-status");
+        feature_status.set_visible(false);
+        status_line.append(&feature_status);
 
         // The breadcrumbs over the panes, and a task's output under them.
         let crumbs = crate::crumbs::Bar::new();
@@ -364,6 +381,10 @@ impl Window {
                 folder: RefCell::new(None),
                 tracked: RefCell::default(),
                 git_listening: Cell::new(None),
+                announced: RefCell::default(),
+                said: RefCell::new(None),
+                feature_status,
+                feature_panel: RefCell::new(None),
             }),
         };
         this.add_actions();
@@ -393,6 +414,7 @@ impl Window {
         });
         this.render();
         this.show_pins();
+        this.features_changed();
         this
     }
 
@@ -529,6 +551,7 @@ impl Window {
             None => self.node_widget(layout.root(), Vec::new()),
         };
         inner.grid.append(&widget);
+        self.announce();
         self.update();
         self.grab_focus();
         // The tree follows the file in front.
@@ -1044,6 +1067,13 @@ impl Window {
             }
         }
         let (line, column) = editor.caret();
+        self.caret_now((editor.doc(), line, u64::from(column)));
+        crate::control::caret(
+            editor.doc(),
+            info.get("path").and_then(Value::as_str).map(str::to_owned),
+            line,
+            u64::from(column),
+        );
         let language = info
             .get("language_title")
             .and_then(Value::as_str)
@@ -2716,6 +2746,7 @@ impl Window {
                     let closed = self.inner.tabs.borrow_mut().close_tab(holder, preview);
                     if closed.window_empty {
                         self.inner.shown.borrow_mut().clear();
+                        self.announce_all_closed();
                         self.window.destroy();
                         return;
                     }
@@ -2725,6 +2756,7 @@ impl Window {
         }
         if closed.window_empty {
             self.inner.shown.borrow_mut().clear();
+            self.announce_all_closed();
             self.window.destroy();
             return;
         }
@@ -2901,6 +2933,11 @@ impl Window {
             Ok(_) => {
                 self.update();
                 crate::flow::saved(self);
+                crate::control::saved(
+                    doc,
+                    self.path_of(doc)
+                        .map(|path| path.to_string_lossy().into_owned()),
+                );
                 true
             }
             Err(failure) => {
@@ -2930,6 +2967,7 @@ impl Window {
         self.inner.shown.borrow_mut().clear();
         self.inner.preview_views.borrow_mut().clear();
         self.inner.previews.borrow_mut().clear();
+        self.announce_all_closed();
         for doc in docs {
             let _ = self.engine().run("doc.close", json!({ "doc": doc }));
         }
