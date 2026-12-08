@@ -112,6 +112,14 @@ impl Side {
         self.buttons();
     }
 
+    /// Takes `page` out of the side, if it has it.
+    pub fn remove(&self, page: Page) {
+        if let Some(old) = self.inner.stack.child_by_name(page.name()) {
+            self.inner.stack.remove(&old);
+        }
+        self.buttons();
+    }
+
     /// Calls `changed` when another page is shown.
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
         self.inner

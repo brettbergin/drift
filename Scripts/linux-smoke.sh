@@ -6,6 +6,10 @@
 #
 #   Scripts/linux-smoke.sh BINARY OUT_DIR
 #
+# On a folder: its tree opens a file, a search finds it, the changes panel
+# stages one, Duplicate copies one, and `drift --add` puts a second folder
+# in the window, which the file finder looks through.
+#
 # Then a Markdown file's preview: Ctrl+Shift+V opens it beside the file, it
 # shows what is typed before it is saved, and what it shows is copied back.
 #
@@ -18,10 +22,10 @@ binary=$(realpath "$1")
 out=$(realpath -m "$2")
 mkdir -p "$out"
 work=$(mktemp -d)
-trap 'kill "${app:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill "${app:-0}" "${bus:-0}" "${xvfb:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
-export DRIFT_CONFIG_DIR="$work/config" GTK_A11Y=none
+export DRIFT_CONFIG_DIR="$work/config" XDG_STATE_HOME="$work/state" GTK_A11Y=none
 # The session is kept here, and forgotten before each start but the one
 # that brings it back.
 export DRIFT_SESSION_FILE="$work/state/session.json"
@@ -148,7 +152,10 @@ git -C "$folder" init -q
 git -C "$folder" add src/lib.rs
 git -C "$folder" -c user.name=smoke -c user.email=smoke@example.com commit -qm first
 rm -rf "$work/state"
-dbus-launch --exit-with-session "$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
+# A session bus of its own that a second `drift --add` (below) reaches too.
+eval "$(dbus-launch --sh-syntax)"
+bus=$DBUS_SESSION_BUS_PID
+"$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
     xdotool search --name " - drift" >/dev/null 2>&1 && break
@@ -225,11 +232,85 @@ git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs || {
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-stage-change.png" 2>/dev/null || true
 echo "linux-smoke: Stage Change staged a line typed; picture in $out/linux-smoke-stage-change.png"
 
+# The tree's commands: Duplicate copies what is selected in the tree (the
+# file in front, only.txt) beside itself.
+xdotool key --delay 60 ctrl+shift+e ctrl+shift+p
+sleep 0.5
+xdotool type --delay 30 'duplicate'
+xdotool key --delay 60 Return
+for _ in $(seq 25); do
+    [[ -f "$folder/only copy.txt" ]] && break
+    sleep 0.2
+done
+[[ "$(cat "$folder/only copy.txt" 2>/dev/null)" == "tree" ]] || {
+    echo "linux-smoke: Duplicate did not copy only.txt beside itself" >&2
+    ls "$folder" >&2
+    exit 1
+}
+
+# Several folders: `drift --add` puts another folder in the window in
+# front, and the file finder looks through both.
+second="$work/second"
+mkdir -p "$second"
+printf 'second\n' >"$second/elsewhere.md"
+timeout 20 "$binary" --add "$second" >>"$out/smoke-tree.log" 2>&1
+sleep 1
+xdotool key --delay 60 ctrl+p
+sleep 0.5
+xdotool type --delay 30 'elsewh'
+sleep 0.5
+xdotool key --delay 40 Return
+for _ in $(seq 25); do
+    xdotool search --name "elsewhere.md" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "elsewhere.md" >/dev/null || {
+    echo "linux-smoke: a folder added with --add was not looked through" >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders.png" 2>/dev/null || true
+echo "linux-smoke: Duplicate copied a file, and a folder added with --add was searched; picture in $out/linux-smoke-folders.png"
+
+# The window's two folders, and how wide its side was, are kept with the
+# session: Ctrl+Q, then drift started with nothing named puts the window
+# back on both, which it keeps again as it comes back.
+xdotool key --delay 60 Escape ctrl+q
+for _ in $(seq 25); do
+    kill -0 "$app" 2>/dev/null || break
+    sleep 0.2
+done
+grep -q "\"$second\"" "$work/state/session.json" && grep -q '"side_width"' "$work/state/session.json" || {
+    echo "linux-smoke: the session did not keep the window's folders:" >&2
+    cat "$work/state/session.json" >&2 || true
+    exit 1
+}
+touch "$work/before-restart"
+sleep 1
+"$binary" >>"$out/smoke-tree.log" 2>&1 &
+app=$!
+kept_again() {
+    [[ "$work/state/session.json" -nt "$work/before-restart" ]] \
+        && grep -q "\"$second\"" "$work/state/session.json" \
+        && grep -q "\"$folder\"" "$work/state/session.json"
+}
+for _ in $(seq 50); do
+    kept_again && break
+    sleep 0.2
+done
+kept_again || {
+    echo "linux-smoke: a window of two folders did not come back on both" >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-folders-session.png" 2>/dev/null || true
+echo "linux-smoke: a window of two folders was quit and came back on both; picture in $out/linux-smoke-folders-session.png"
+
 # Markdown preview: Ctrl+Shift+V opens "Preview: readme.md" in a pane on the
 # right, drawing the file's unsaved text as what it says. Its text is copied
 # from there and pasted back into the file, which is saved and read.
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
+kill "$bus" 2>/dev/null || true
+unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
 readme="$work/readme.md"
 printf '# Title\n\nSome **bold** text.\n' >"$readme"
 rm -rf "$work/state"

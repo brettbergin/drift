@@ -7,9 +7,10 @@
 //! (a file beside the session, `drafts/<name>.txt`); how it was split, what
 //! each pane held and showed, and where each pane was in each document it
 //! held (the caret, the scroll, what was folded); which pane had the
-//! keyboard; its size; whether it wrapped; its folder, what was down its
-//! side, and what its search panel asked for. Pins are every window's, and
-//! kept once. A Markdown preview is not kept, as on the Mac.
+//! keyboard; its size; whether it wrapped; its folders in order and
+//! what was open in each one's tree, what was down its side and how wide
+//! the side was, and what its search panel asked for. Pins are every
+//! window's, and kept once. A Markdown preview is not kept, as on the Mac.
 //!
 //! A session file is outside input: what cannot be read costs that part,
 //! not the session, and nothing in it names a file outside its folder.
@@ -99,6 +100,17 @@ pub struct Search {
     pub exclude: String,
 }
 
+/// One folder of a window, and what was open in its tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    /// The folder, by its absolute path.
+    pub path: String,
+    /// The folders open in its tree, by their paths from it; the empty
+    /// path for its top row (in a window of several folders).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<String>,
+}
+
 /// One window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Window {
@@ -126,9 +138,16 @@ pub struct Window {
     /// Whether its long lines wrapped.
     #[serde(default)]
     pub wrap: bool,
-    /// The folder it was on.
+    /// The folder it was on: the first of `folders`, kept for a drift
+    /// that knows only one (and read from a session written by one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Every folder it was on, in the order of the tree's top rows, each
+    /// with what was open in its tree. Empty in a session written by a
+    /// drift with one folder a window: `folder` and `tree_open` say it
+    /// (`Window::all_folders`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Folder>,
     /// Which page was down its side (`files`, `search`, `changes`,
     /// `flows`), and whether the side was shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,7 +155,8 @@ pub struct Window {
     /// Whether the side was shown.
     #[serde(default)]
     pub side_shown: bool,
-    /// The folders open in its tree, by their paths from `folder`.
+    /// The folders open in its tree, by their paths from `folder`: the
+    /// first of `folders`' `open`, without its top row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tree_open: Vec<String>,
     /// How wide its side was, in points; `None` for the usual width.
@@ -187,6 +207,7 @@ impl Default for Window {
             maximized: false,
             wrap: false,
             folder: None,
+            folders: Vec::new(),
             side: None,
             side_shown: false,
             tree_open: Vec::new(),
@@ -310,8 +331,9 @@ impl Session {
 
     /// The part of the session that can be brought back now: tabs on
     /// absolute paths to files that are there (`is_file`) or drafts that
-    /// are (`has_draft`), each once in the whole session; a folder that is
-    /// there (`is_folder`), or none. A window with no tab left comes back
+    /// are (`has_draft`), each once in the whole session; the folders that
+    /// are there (`is_folder`), and the folders open in their trees that
+    /// are. A window with no tab left comes back
     /// only if it is on a folder. A pane's numbers are mended to what is
     /// left (`settled`), and a side width is brought within bounds.
     #[must_use]
@@ -327,9 +349,7 @@ impl Session {
             .iter()
             .filter_map(|saved| {
                 let mut window = saved.clone();
-                window.folder = window
-                    .folder
-                    .filter(|folder| folder.starts_with('/') && is_folder(Path::new(folder)));
+                window.set_folders(restorable_folders(&saved.all_folders(), &is_folder));
                 // Which tabs come back, and where each goes.
                 let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
                 let mut kept = Vec::new();
@@ -371,12 +391,7 @@ impl Session {
                     window.side = None;
                     window.side_shown = false;
                     window.search = None;
-                    window.tree_open.clear();
                     window.side_width = None;
-                } else if let Some(folder) = &window.folder {
-                    window.tree_open.retain(|path| {
-                        is_inside_folder(path) && is_folder(&Path::new(folder).join(path))
-                    });
                 }
                 window.jumps = window
                     .jumps
@@ -404,7 +419,70 @@ impl Session {
     }
 }
 
+/// `folders` with only the folders that are there (`is_folder`), each
+/// once, and in each only the open folders inside it that are there.
+fn restorable_folders(folders: &[Folder], is_folder: &impl Fn(&Path) -> bool) -> Vec<Folder> {
+    let mut kept: Vec<Folder> = Vec::new();
+    for folder in folders {
+        let root = Path::new(&folder.path);
+        if !folder.path.starts_with('/')
+            || !is_folder(root)
+            || kept.iter().any(|had| had.path == folder.path)
+        {
+            continue;
+        }
+        let mut open: Vec<String> = Vec::new();
+        for path in &folder.open {
+            let usable = path.is_empty() || (is_inside_folder(path) && is_folder(&root.join(path)));
+            if usable && !open.contains(path) {
+                open.push(path.clone());
+            }
+        }
+        kept.push(Folder {
+            path: folder.path.clone(),
+            open,
+        });
+    }
+    kept
+}
+
 impl Window {
+    /// Every folder the window was on, in order, with what was open in
+    /// each one's tree: `folders`, or for a session written by a drift
+    /// with one folder a window, `folder` with `tree_open`.
+    #[must_use]
+    pub fn all_folders(&self) -> Vec<Folder> {
+        if !self.folders.is_empty() {
+            return self.folders.clone();
+        }
+        self.folder
+            .iter()
+            .map(|path| Folder {
+                path: path.clone(),
+                open: self.tree_open.clone(),
+            })
+            .collect()
+    }
+
+    /// Puts the window on `folders`: `folders` itself, and `folder` and
+    /// `tree_open` as the first of them, for a drift that reads only
+    /// those.
+    pub fn set_folders(&mut self, folders: Vec<Folder>) {
+        self.folder = folders.first().map(|folder| folder.path.clone());
+        self.tree_open = folders
+            .first()
+            .map(|folder| {
+                folder
+                    .open
+                    .iter()
+                    .filter(|path| !path.is_empty())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.folders = folders;
+    }
+
     /// The layout to bring back: the one kept, or one pane if it cannot be
     /// used.
     #[must_use]
@@ -575,6 +653,108 @@ mod tests {
         assert_eq!(second.tree_open, vec!["src".to_owned()]);
         assert_eq!(second.side_width, Some(SIDE_WIDTHS.0));
         assert_eq!(back.windows[2].tabs, vec![Tab::Draft("kept.txt".into())]);
+    }
+
+    fn folder(path: &str, open: &[&str]) -> Folder {
+        Folder {
+            path: path.to_owned(),
+            open: open.iter().map(|path| (*path).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_window_of_several_folders_keeps_them_in_order() {
+        let mut saved = window(&["/a"]);
+        saved.set_folders(vec![
+            folder("/two", &["", "src", "src/deep"]),
+            folder("/one", &["docs"]),
+        ]);
+        saved.side_width = Some(310.0);
+        // The first stands for them all to a drift that knows only one.
+        assert_eq!(saved.folder.as_deref(), Some("/two"));
+        assert_eq!(saved.tree_open, vec!["src", "src/deep"]);
+        let session = Session {
+            windows: vec![saved],
+            ..Session::default()
+        };
+        let text = session.write();
+        let stored: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(stored["windows"][0]["folders"][1]["path"], "/one");
+        assert_eq!(stored["windows"][0]["folders"][1]["open"][0], "docs");
+        assert_eq!(stored["windows"][0]["side_width"], 310.0);
+        let back = Session::read(&text).unwrap();
+        assert_eq!(back, session);
+        let folders = back.windows[0].all_folders();
+        assert_eq!(folders[0], folder("/two", &["", "src", "src/deep"]));
+        assert_eq!(folders[1], folder("/one", &["docs"]));
+    }
+
+    #[test]
+    fn a_session_of_one_folder_a_window_reads_as_its_folders() {
+        let back = Session::read(
+            r#"{"version": 1, "windows": [{"tabs": [{"path": "/a"}], "folder": "/proj",
+                "tree_open": ["src"], "side_width": 200.0}]}"#,
+        )
+        .unwrap();
+        let window = &back.windows[0];
+        assert!(window.folders.is_empty());
+        assert_eq!(window.all_folders(), vec![folder("/proj", &["src"])]);
+        let restored = back.restorable(
+            |_| true,
+            |path| path == Path::new("/proj") || path == Path::new("/proj/src"),
+            |_| false,
+        );
+        let window = &restored.windows[0];
+        assert_eq!(window.folders, vec![folder("/proj", &["src"])]);
+        assert_eq!(window.side_width, Some(200.0));
+        // No folder at all is no folder.
+        assert!(Window::default().all_folders().is_empty());
+    }
+
+    #[test]
+    fn only_folders_that_are_there_come_back() {
+        let mut saved = window(&[]);
+        saved.set_folders(vec![
+            folder("/gone", &["x"]),
+            folder("/two", &["", "src", "../up", "/abs", "nope", "src"]),
+            folder("relative", &[]),
+            folder("/two", &[]),
+            folder("/one", &[]),
+        ]);
+        let session = Session {
+            windows: vec![saved],
+            ..Session::default()
+        };
+        let back = session.restorable(
+            |_| false,
+            |path| {
+                ["/one", "/two", "/two/src"]
+                    .iter()
+                    .any(|there| path == Path::new(there))
+            },
+            |_| false,
+        );
+        let window = &back.windows[0];
+        assert_eq!(
+            window.folders,
+            vec![folder("/two", &["", "src"]), folder("/one", &[])]
+        );
+        // The first that is left is the one a drift of one folder sees.
+        assert_eq!(window.folder.as_deref(), Some("/two"));
+        assert_eq!(window.tree_open, vec!["src"]);
+        // None left: no window, as it has no tab either.
+        let mut lost = window.clone();
+        lost.set_folders(vec![folder("/gone", &[])]);
+        let session = Session {
+            windows: vec![lost],
+            ..Session::default()
+        };
+        assert!(
+            session
+                .restorable(|_| true, |_| false, |_| false)
+                .windows
+                .is_empty()
+        );
     }
 
     #[test]
