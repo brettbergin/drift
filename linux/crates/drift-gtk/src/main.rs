@@ -14,6 +14,8 @@ mod findbar;
 mod flow;
 mod git;
 mod gitcmds;
+mod gitmarks;
+mod gittags;
 mod gitui;
 mod gitview;
 mod keys;
@@ -26,6 +28,7 @@ mod picker;
 mod preview;
 mod screenshot;
 mod search_panel;
+mod session;
 mod settings_window;
 mod side;
 mod sidebar;
@@ -126,6 +129,13 @@ impl App {
                 self.open_window(&doc);
             }
         }
+    }
+
+    /// Brings back what was open when drift last ran, the first time it is
+    /// asked; how many windows came back.
+    fn restore(self: &Rc<Self>) -> usize {
+        let app = Rc::clone(self);
+        session::restore(&self.engine, &self.icons, &move |doc| app.open_window(doc))
     }
 
     /// The window in front, if it is one of drift's.
@@ -238,6 +248,8 @@ fn add_actions(app: &Rc<App>) {
     action(
         "app.quit",
         Box::new(move || {
+            // The session is kept as it is now, whatever closes next.
+            session::set_quitting(true);
             for window in this.windows.borrow().clone() {
                 window.window.close();
             }
@@ -322,6 +334,7 @@ fn main() -> glib::ExitCode {
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);
+        session::start(&shared.engine);
         // A tab taken out to a window of its own: one like any other.
         let maker = Rc::downgrade(&shared);
         window::set_window_maker(move |folder| {
@@ -345,7 +358,9 @@ fn main() -> glib::ExitCode {
     let activated = Rc::clone(&state);
     app.connect_activate(move |_| {
         if let Some(app) = activated.borrow().as_ref() {
-            app.new_document();
+            if app.restore() == 0 {
+                app.new_document();
+            }
             screenshot::maybe(app.app.clone());
         }
     });
@@ -353,6 +368,7 @@ fn main() -> glib::ExitCode {
     let opened = Rc::clone(&state);
     app.connect_open(move |_, files, _| {
         if let Some(app) = opened.borrow().as_ref() {
+            app.restore();
             // Folders first: a file named with one opens in its window.
             let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
             if paths.len() < files.len() {

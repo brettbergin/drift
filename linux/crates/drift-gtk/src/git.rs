@@ -20,13 +20,24 @@ type Answered = Box<dyn FnOnce(Result<Value, Value>)>;
 type Progressed = Box<dyn Fn(&Value)>;
 /// Told a workspace may have changed; false once it no longer listens.
 type Changed = Box<dyn Fn() -> bool>;
+/// Told a document's lines were marked again; false once it no longer
+/// listens.
+type Lines = Box<dyn Fn(u64) -> bool>;
 
 #[derive(Default)]
 struct Waiting {
     answers: HashMap<u64, Answered>,
     progress: HashMap<u64, Progressed>,
     listeners: Vec<(u64, Changed)>,
+    /// Told a document's lines were compared with the index again; false
+    /// once it no longer listens.
+    lines: Vec<Lines>,
     polling: bool,
+    /// A document's text changed since the last poll: the next poll has
+    /// it compared.
+    expects_lines: bool,
+    /// The engine said a comparison is still going on.
+    comparing: bool,
 }
 
 thread_local! {
@@ -96,6 +107,19 @@ pub fn listen(workspace: u64, changed: impl Fn() -> bool + 'static) {
     });
 }
 
+/// Calls `marked` with a document's number whenever its lines have been
+/// compared with the index again (`git.track`), until it answers false.
+pub fn listen_lines(marked: impl Fn(u64) -> bool + 'static) {
+    WAITING.with(|waiting| waiting.borrow_mut().lines.push(Box::new(marked)));
+}
+
+/// Says that the text of a tracked document has changed: polling, which
+/// has the engine compare it with the index, goes on until it is done.
+pub fn text_changed(engine: &Shared) {
+    WAITING.with(|waiting| waiting.borrow_mut().expects_lines = true);
+    poll_soon(engine);
+}
+
 fn poll_soon(engine: &Shared) {
     let start = WAITING.with(|waiting| {
         let mut waiting = waiting.borrow_mut();
@@ -109,7 +133,8 @@ fn poll_soon(engine: &Shared) {
         poll(&engine);
         let more = WAITING.with(|waiting| {
             let mut waiting = waiting.borrow_mut();
-            waiting.polling = !waiting.answers.is_empty();
+            waiting.polling =
+                !waiting.answers.is_empty() || waiting.comparing || waiting.expects_lines;
             waiting.polling
         });
         if more {
@@ -124,6 +149,12 @@ fn poll(engine: &Shared) {
     let Ok(polled) = engine.run("git.poll", json!({})) else {
         return;
     };
+    let comparing = polled.get("busy").and_then(Value::as_bool) == Some(true);
+    WAITING.with(|waiting| {
+        let mut waiting = waiting.borrow_mut();
+        waiting.expects_lines = false;
+        waiting.comparing = comparing;
+    });
     let events = polled
         .get("events")
         .and_then(Value::as_array)
@@ -163,6 +194,11 @@ fn poll(engine: &Shared) {
                     });
                 }
             }
+            Some("lines") => {
+                if let Some(doc) = event.get("doc").and_then(Value::as_u64) {
+                    lines_marked(doc);
+                }
+            }
             Some("changed") => {
                 if let Some(workspace) = event.get("workspace").and_then(Value::as_u64) {
                     changed(workspace);
@@ -182,5 +218,13 @@ fn changed(workspace: u64) {
         .collect();
     WAITING.with(|waiting| {
         waiting.borrow_mut().listeners.splice(0..0, kept);
+    });
+}
+
+fn lines_marked(doc: u64) {
+    let listeners = WAITING.with(|waiting| std::mem::take(&mut waiting.borrow_mut().lines));
+    let kept: Vec<_> = listeners.into_iter().filter(|marked| marked(doc)).collect();
+    WAITING.with(|waiting| {
+        waiting.borrow_mut().lines.splice(0..0, kept);
     });
 }

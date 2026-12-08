@@ -458,6 +458,65 @@ impl SearchPanel {
         inner.list.add_controller(keys);
     }
 
+    /// What the fields ask for, as a session keeps it.
+    pub fn fields(&self) -> drift_shell::session::Search {
+        let query = self.query_now();
+        drift_shell::session::Search {
+            pattern: query.pattern,
+            regex: query.regex,
+            case_sensitive: query.case_sensitive,
+            whole_word: query.whole_word,
+            include: query.include,
+            exclude: query.exclude,
+        }
+    }
+
+    /// Puts back what a session kept the fields asking for, and looks for
+    /// it again.
+    pub fn set_fields(&self, kept: &drift_shell::session::Search) {
+        let inner = &self.inner;
+        inner.filling.set(true);
+        inner.case.set_active(kept.case_sensitive);
+        inner.word.set_active(kept.whole_word);
+        inner.regex.set_active(kept.regex);
+        inner.include.set_text(&kept.include);
+        inner.exclude.set_text(&kept.exclude);
+        inner.field.set_text(&kept.pattern);
+        inner.filling.set(false);
+        if !kept.pattern.is_empty() {
+            self.start();
+        }
+    }
+
+    /// What was looked for, oldest first.
+    pub fn history(&self) -> Vec<String> {
+        self.inner.history.borrow().entries().to_vec()
+    }
+
+    /// Puts back what a session kept as looked for.
+    pub fn set_history(&self, entries: &[String]) {
+        self.inner
+            .history
+            .replace(drift_shell::search::History::of(entries));
+    }
+
+    /// What the panel is looking for, as a pin picks it out; `None` while
+    /// its field is empty.
+    pub fn looking_for(&self) -> Option<drift_shell::pins::Query> {
+        let query = self.query_now();
+        (!query.pattern.is_empty()).then_some(drift_shell::pins::Query {
+            pattern: query.pattern,
+            regex: query.regex,
+            case_sensitive: query.case_sensitive,
+            whole_word: query.whole_word,
+        })
+    }
+
+    /// Whether `widget` is part of the panel: the keyboard is in it.
+    pub fn holds(&self, widget: &gtk::Widget) -> bool {
+        widget.is_ancestor(self.widget()) || widget == self.widget().upcast_ref::<gtk::Widget>()
+    }
+
     /// The query the fields hold now.
     fn query_now(&self) -> Query {
         let inner = &self.inner;
