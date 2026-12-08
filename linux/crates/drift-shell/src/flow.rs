@@ -403,6 +403,45 @@ impl Path {
         format!("{} to {}", self.source.rule, self.sink.rule)
     }
 
+    /// What its row in a list is called, grouped `grouping`'s way: what
+    /// the group's heading does not already say. Under a kind, where it
+    /// starts and ends ("app.py:7 to db.py:2", or "app.py:7 to line 12" in
+    /// one file); under a sink, its source's rule and then that; under the
+    /// file it ends in, its kind, where it starts, and the line it ends on.
+    pub fn row_title(&self, grouping: Grouping) -> String {
+        match grouping {
+            Grouping::None => self.title(),
+            Grouping::Sink => format!("{}: {}", self.source.rule, self.row_title(Grouping::Kind)),
+            Grouping::Kind => {
+                let name = |file: &str| file.rsplit('/').next().unwrap_or(file).to_owned();
+                let from = format!("{}:{}", name(&self.source.file), self.source.at.line + 1);
+                if self.source.file == self.sink.file {
+                    format!("{from} to line {}", self.sink.at.line + 1)
+                } else {
+                    format!(
+                        "{from} to {}:{}",
+                        name(&self.sink.file),
+                        self.sink.at.line + 1
+                    )
+                }
+            }
+            Grouping::File => {
+                let name = self
+                    .source
+                    .file
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&self.source.file);
+                format!(
+                    "{}: {name}:{} to line {}",
+                    self.title(),
+                    self.source.at.line + 1,
+                    self.sink.at.line + 1
+                )
+            }
+        }
+    }
+
     /// How long it is and how far to trust it: "2 hops, trust 0.36".
     pub fn summary(&self) -> String {
         let long = match self.hops.len() {
@@ -498,18 +537,93 @@ impl Path {
 }
 
 /// The two parts of a list in which something has been said of a path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
     New,
     Reviewed,
 }
 
+/// How a list puts its paths together under headings it can fold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Grouping {
+    /// By kind: the rule at each end, as "Command line to Code
+    /// evaluation".
+    #[default]
+    Kind,
+    /// By the sink's rule alone: what must not be reached, as "SQL
+    /// execution", whatever reaches it.
+    Sink,
+    /// By the file the path ends in: where the data must not reach.
+    File,
+    /// Not at all: one path after another, as they were found.
+    None,
+}
+
+impl Grouping {
+    /// Every way, in the order a menu lists them.
+    pub const ALL: [Grouping; 4] = [
+        Grouping::Kind,
+        Grouping::Sink,
+        Grouping::File,
+        Grouping::None,
+    ];
+
+    /// What a menu calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Kind => "Kind",
+            Self::Sink => "Sink",
+            Self::File => "File",
+            Self::None => "None",
+        }
+    }
+
+    /// What a path is put under: its kind, or its sink's file.
+    pub fn key(self, path: &Path) -> String {
+        match self {
+            Self::Kind => path.title(),
+            Self::Sink => path.sink.rule.clone(),
+            Self::File => path.sink.file.clone(),
+            Self::None => String::new(),
+        }
+    }
+}
+
+/// A group of a list: the paths of one section that share a key, which
+/// lie together from `start`, the most trusted first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub section: Section,
+    /// What they share: a kind, or a file.
+    pub key: String,
+    pub start: usize,
+    pub count: usize,
+    /// How far the most trusted of them is to be trusted.
+    pub trust: f64,
+}
+
+impl Group {
+    /// The paths in it.
+    pub fn paths(&self) -> std::ops::Range<usize> {
+        self.start..self.start + self.count
+    }
+}
+
+/// Paths a list is to hold more of than this have their groups folded
+/// when they are first seen, so a big look starts as its groups.
+pub const FOLD_OVER: usize = 15;
+
 /// A row of a flow list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Heading(Section),
+    /// The heading of group `n`, which folds its paths away.
+    Group(usize),
     Path(usize),
-    Step { path: usize, step: usize },
+    Step {
+        path: usize,
+        step: usize,
+    },
 }
 
 impl Row {
@@ -521,12 +635,84 @@ impl Row {
 /// What flow found, as a list for a panel: each path a row, and under
 /// each that is open, its steps. Any number of paths may be open; one row
 /// is selected. Once anything has been said of a path, the new paths come
-/// first under a heading, then the reviewed under theirs.
+/// first under a heading, then the reviewed under theirs. Within each, the
+/// paths are put together in groups, by kind or by file, if there is more
+/// than one kind or file: each under a heading that says how many it has and
+/// folds them away, the most trusted group first and the most trusted
+/// path first in each.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowList {
     paths: Vec<Path>,
     opened: BTreeSet<usize>,
     selection: usize,
+    grouping: Grouping,
+    groups: Vec<Group>,
+    /// The groups folded away, and every group seen, by section and key:
+    /// a group seen before keeps how it was through a new look.
+    folded: BTreeSet<(Section, String)>,
+    seen: BTreeSet<(Section, String)>,
+}
+
+fn section_of(path: &Path) -> Section {
+    if path.review.is_some() {
+        Section::Reviewed
+    } else {
+        Section::New
+    }
+}
+
+/// `paths` in the order a list shows them, by `grouping`, and the groups
+/// they make: none, if they would all have one key.
+fn arrange(paths: Vec<Path>, grouping: Grouping) -> (Vec<Path>, Vec<Group>) {
+    let (new, reviewed): (Vec<Path>, Vec<Path>) =
+        paths.into_iter().partition(|path| path.review.is_none());
+    if grouping == Grouping::None {
+        return (new.into_iter().chain(reviewed).collect(), Vec::new());
+    }
+    let mut ordered = Vec::new();
+    let mut groups = Vec::new();
+    for (section, paths) in [(Section::New, new), (Section::Reviewed, reviewed)] {
+        // Each key's paths, in the order the first of each was found.
+        let mut buckets: Vec<(String, Vec<Path>)> = Vec::new();
+        for path in paths {
+            let key = grouping.key(&path);
+            match buckets.iter_mut().find(|(known, _)| *known == key) {
+                Some((_, bucket)) => bucket.push(path),
+                None => buckets.push((key, vec![path])),
+            }
+        }
+        for (_, bucket) in &mut buckets {
+            bucket.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+        }
+        // The most trusted group first; then the biggest; then as found.
+        buckets.sort_by(|(_, a), (_, b)| {
+            b[0].confidence
+                .total_cmp(&a[0].confidence)
+                .then(b.len().cmp(&a.len()))
+        });
+        for (key, bucket) in buckets {
+            groups.push(Group {
+                section,
+                key,
+                start: ordered.len(),
+                count: bucket.len(),
+                trust: bucket[0].confidence,
+            });
+            ordered.extend(bucket);
+        }
+    }
+    // Groups are worth their headings only if the paths are of more
+    // than one kind (or file).
+    if groups.iter().all(|g| g.key == groups[0].key) {
+        groups.clear();
+    }
+    (ordered, groups)
+}
+
+/// What the list was on: a path and maybe a step of it, or a group.
+enum Was {
+    Path(Box<Path>, Option<usize>),
+    Group(Section, String),
 }
 
 impl FlowList {
@@ -540,25 +726,76 @@ impl FlowList {
         self.opened.contains(&path)
     }
 
+    /// How the paths are put together.
+    pub fn grouping(&self) -> Grouping {
+        self.grouping
+    }
+
+    /// The groups the paths are in, in order: none if they are not
+    /// grouped, or would make only one.
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    /// How the paths are put together as the rows show it: `None` if
+    /// they make no groups.
+    pub fn grouping_shown(&self) -> Grouping {
+        if self.groups.is_empty() {
+            Grouping::None
+        } else {
+            self.grouping
+        }
+    }
+
+    /// Whether group `group` has its paths folded away.
+    pub fn is_folded(&self, group: usize) -> bool {
+        self.groups
+            .get(group)
+            .is_some_and(|g| self.folded.contains(&(g.section, g.key.clone())))
+    }
+
+    /// The group path `path` is in, if the paths are grouped.
+    pub fn group_of(&self, path: usize) -> Option<usize> {
+        self.groups.iter().position(|g| g.paths().contains(&path))
+    }
+
     /// The rows, in order.
     pub fn rows(&self) -> Vec<Row> {
         let split = self.paths.iter().any(|path| path.review.is_some());
         let mut rows = Vec::new();
-        for (index, path) in self.paths.iter().enumerate() {
-            if split {
-                let reviewed = path.review.is_some();
-                let first = index == 0 || self.paths[index - 1].review.is_some() != reviewed;
-                if first {
-                    rows.push(Row::Heading(if reviewed {
-                        Section::Reviewed
-                    } else {
-                        Section::New
-                    }));
-                }
+        let mut section = None;
+        let mut push_path = |rows: &mut Vec<Row>, index: usize| {
+            if split && section != Some(section_of(&self.paths[index])) {
+                section = Some(section_of(&self.paths[index]));
+                rows.push(Row::Heading(section_of(&self.paths[index])));
             }
             rows.push(Row::Path(index));
             if self.opened.contains(&index) {
-                rows.extend((0..path.step_count()).map(|step| Row::Step { path: index, step }));
+                let count = self.paths[index].step_count();
+                rows.extend((0..count).map(|step| Row::Step { path: index, step }));
+            }
+        };
+        if self.groups.is_empty() {
+            for index in 0..self.paths.len() {
+                push_path(&mut rows, index);
+            }
+            return rows;
+        }
+        let mut section = None;
+        for (number, group) in self.groups.iter().enumerate() {
+            if split && section != Some(group.section) {
+                section = Some(group.section);
+                rows.push(Row::Heading(group.section));
+            }
+            rows.push(Row::Group(number));
+            if !self.is_folded(number) {
+                for index in group.paths() {
+                    rows.push(Row::Path(index));
+                    if self.opened.contains(&index) {
+                        let count = self.paths[index].step_count();
+                        rows.extend((0..count).map(|step| Row::Step { path: index, step }));
+                    }
+                }
             }
         }
         rows
@@ -584,7 +821,7 @@ impl FlowList {
     pub fn current(&self) -> Option<usize> {
         match self.selected()? {
             Row::Path(path) | Row::Step { path, .. } => Some(path),
-            Row::Heading(_) => None,
+            Row::Heading(_) | Row::Group(_) => None,
         }
     }
 
@@ -607,7 +844,7 @@ impl FlowList {
         match self.selected()? {
             Row::Path(path) => Some((path, None)),
             Row::Step { path, step } => Some((path, Some(step))),
-            Row::Heading(_) => None,
+            Row::Heading(_) | Row::Group(_) => None,
         }
     }
 
@@ -630,44 +867,86 @@ impl FlowList {
         }
     }
 
+    fn key(&self, group: usize) -> Option<(Section, String)> {
+        self.groups.get(group).map(|g| (g.section, g.key.clone()))
+    }
+
+    /// Unfolds the group path `path` is in, so that its row is listed.
+    fn reveal(&mut self, path: usize) {
+        if let Some(key) = self.group_of(path).and_then(|g| self.key(g)) {
+            self.folded.remove(&key);
+        }
+    }
+
     /// Takes in what was found. The selection stays on the path and step
     /// it was on, if that path is still there, and each path that was open
     /// and is still there stays open; otherwise the first path is open and
-    /// selected.
+    /// selected. A group seen before is folded as it was; one not seen is
+    /// folded if there are more than `FOLD_OVER` paths, and then nothing
+    /// is opened for itself.
     pub fn update(&mut self, paths: Vec<Path>) {
-        let was = self
-            .picked()
-            .map(|(path, step)| (self.paths[path].clone(), step));
+        let was = match self.selected() {
+            Some(Row::Path(path)) => Some(Was::Path(Box::new(self.paths[path].clone()), None)),
+            Some(Row::Step { path, step }) => {
+                Some(Was::Path(Box::new(self.paths[path].clone()), Some(step)))
+            }
+            Some(Row::Group(group)) => self.key(group).map(|(s, k)| Was::Group(s, k)),
+            Some(Row::Heading(_)) | None => None,
+        };
         let was_open: Vec<Path> = self
             .opened
             .iter()
             .filter_map(|&index| self.paths.get(index).cloned())
             .collect();
-        let (new, reviewed): (Vec<Path>, Vec<Path>) =
-            paths.into_iter().partition(|path| path.review.is_none());
-        self.paths = new.into_iter().chain(reviewed).collect();
+        let many = paths.len() > FOLD_OVER;
+        (self.paths, self.groups) = arrange(paths, self.grouping);
+        for group in &self.groups {
+            let key = (group.section, group.key.clone());
+            if self.seen.insert(key.clone()) && many {
+                self.folded.insert(key);
+            }
+        }
         let index_of = |wanted: &Path, paths: &[Path]| paths.iter().position(|p| p.is_same(wanted));
-        let still_open: BTreeSet<usize> = was_open
+        self.opened = was_open
             .iter()
             .filter_map(|path| index_of(path, &self.paths))
             .collect();
         self.selection = 0;
-        match was.and_then(|(path, step)| Some((index_of(&path, &self.paths)?, step))) {
-            Some((still, step)) => {
-                self.opened = still_open;
+        match was {
+            Some(Was::Path(path, step)) if let Some(still) = index_of(&path, &self.paths) => {
+                self.reveal(still);
                 match step {
                     Some(step) => self.go(Row::Step { path: still, step }),
                     None => self.go(Row::Path(still)),
                 }
             }
-            None => {
-                self.opened = still_open;
-                if !self.paths.is_empty() {
+            Some(Was::Group(section, key))
+                if let Some(group) = self
+                    .groups
+                    .iter()
+                    .position(|g| g.section == section && g.key == key) =>
+            {
+                self.go(Row::Group(group));
+            }
+            _ => {
+                if !self.paths.is_empty() && !(self.is_folded(0) && !self.groups.is_empty()) {
                     self.opened.insert(0);
+                    self.go(Row::Path(0));
                 }
             }
         }
         self.settle();
+    }
+
+    /// Puts the paths together `grouping`'s way, keeping the selection
+    /// and what is open.
+    pub fn set_grouping(&mut self, grouping: Grouping) {
+        if grouping == self.grouping {
+            return;
+        }
+        self.grouping = grouping;
+        let paths = self.paths.clone();
+        self.update(paths);
     }
 
     /// Moves the selection by `delta` rows, passing over headings,
@@ -696,21 +975,25 @@ impl FlowList {
         }
     }
 
-    /// Goes to step `step` of path `path`, opening it. Whether there is
-    /// such a step.
+    /// Goes to step `step` of path `path`, opening it and unfolding its
+    /// group. Whether there is such a step.
     pub fn select_step(&mut self, path: usize, step: usize) -> bool {
         if self.paths.get(path).is_none_or(|p| step >= p.step_count()) {
             return false;
         }
+        self.reveal(path);
         self.opened.insert(path);
         self.go(Row::Step { path, step });
         true
     }
 
-    /// Opens the selected path, or closes it.
+    /// Opens the selected path, or closes it; folds the selected group,
+    /// or unfolds it.
     pub fn toggle(&mut self) {
-        if let Some(Row::Path(path)) = self.selected() {
-            self.toggle_path(path);
+        match self.selected() {
+            Some(Row::Path(path)) => self.toggle_path(path),
+            Some(Row::Group(group)) => self.toggle_group(group),
+            _ => {}
         }
     }
 
@@ -719,40 +1002,83 @@ impl FlowList {
         if path >= self.paths.len() {
             return;
         }
+        self.reveal(path);
         if !self.opened.remove(&path) {
             self.opened.insert(path);
         }
         self.go(Row::Path(path));
     }
 
-    /// Opens or closes the path the selection is in, as Left and Right
-    /// ask: `open` true opens it. A step's row goes to its path's on close.
+    /// Folds group `group` away, or unfolds it, and selects its row.
+    pub fn toggle_group(&mut self, group: usize) {
+        let Some(key) = self.key(group) else { return };
+        if !self.folded.remove(&key) {
+            self.folded.insert(key);
+        }
+        self.go(Row::Group(group));
+    }
+
+    /// Opens or closes what the selection is on, as Right and Left ask:
+    /// `open` true opens it. A group unfolds or folds. A step's row goes to
+    /// its path's on close, and a closed path's row to its group's.
     pub fn set_open(&mut self, open: bool) {
+        if let Some(Row::Group(group)) = self.selected() {
+            if let Some(key) = self.key(group) {
+                if open {
+                    self.folded.remove(&key);
+                } else {
+                    self.folded.insert(key);
+                }
+            }
+            return;
+        }
         let Some(path) = self.current() else { return };
         if open {
             self.opened.insert(path);
+        } else if !self.opened.remove(&path)
+            && matches!(self.selected(), Some(Row::Path(_)))
+            && let Some(group) = self.group_of(path)
+        {
+            self.go(Row::Group(group));
         } else {
-            self.opened.remove(&path);
             self.go(Row::Path(path));
         }
     }
 
-    /// Opens every path.
+    /// Unfolds every group and opens every path.
     pub fn open_all(&mut self) {
         let was = self.selected();
+        self.folded.clear();
         self.opened = (0..self.paths.len()).collect();
         if let Some(was) = was {
             self.go(was);
         }
     }
 
-    /// Closes every path.
+    /// Closes every path and folds every group. The selection goes to the
+    /// row of the group it was in, or of the path if there are no groups.
     pub fn close_all(&mut self) {
         let was = match self.selected() {
-            Some(Row::Step { path, .. }) => Some(Row::Path(path)),
+            Some(Row::Step { path, .. } | Row::Path(path)) => {
+                Some(self.group_of(path).map_or(Row::Path(path), Row::Group))
+            }
             row => row,
         };
         self.opened.clear();
+        self.folded = self
+            .groups
+            .iter()
+            .map(|g| (g.section, g.key.clone()))
+            .collect();
+        if let Some(was) = was {
+            self.go(was);
+        }
+    }
+
+    /// Unfolds every group, leaving each path as it is.
+    pub fn unfold_all(&mut self) {
+        let was = self.selected();
+        self.folded.clear();
         if let Some(was) = was {
             self.go(was);
         }
@@ -763,7 +1089,7 @@ impl FlowList {
     /// its sink. Whether there was a step to go to.
     pub fn walk(&mut self, delta: i64) -> bool {
         match self.selected() {
-            None | Some(Row::Heading(_)) => false,
+            None | Some(Row::Heading(_) | Row::Group(_)) => false,
             Some(Row::Path(path)) => {
                 if delta == 0 {
                     return false;
@@ -1003,7 +1329,7 @@ impl FlowList {
     /// or a row that is not there. A port of the Mac's `FlowMenu`.
     pub fn menu(&self, row: usize) -> Vec<Option<MenuItem>> {
         let (number, step_number) = match self.rows().get(row) {
-            None | Some(Row::Heading(_)) => return Vec::new(),
+            None | Some(Row::Heading(_) | Row::Group(_)) => return Vec::new(),
             Some(Row::Path(path)) => (*path, None),
             Some(Row::Step { path, step }) => (*path, Some(*step)),
         };
@@ -1528,6 +1854,140 @@ pub(crate) mod tests {
         );
         assert_eq!(list.selected(), Some(Row::Path(0)));
         assert_eq!(list.counts(), (1, 1));
+    }
+
+    fn trusted(mut path: Path, confidence: f64) -> Path {
+        path.confidence = confidence;
+        path
+    }
+
+    #[test]
+    fn paths_of_several_kinds_go_under_a_heading_each_the_most_trusted_first() {
+        let mut list = FlowList::default();
+        list.update(vec![
+            trusted(path("a", &[], "SQL"), 0.4),
+            trusted(path("b", &[], "Shell"), 0.9),
+            trusted(path("c", &[], "SQL"), 0.7),
+        ]);
+        let groups = list.groups();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].key, "Flask request data to Shell");
+        assert_eq!((groups[1].count, groups[1].trust), (2, 0.7));
+        // In a group, the most trusted path first.
+        assert_eq!(list.paths()[1].source.function.as_deref(), Some("c"));
+        assert_eq!(
+            list.rows(),
+            vec![
+                Row::Group(0),
+                Row::Path(0),
+                Row::Step { path: 0, step: 0 },
+                Row::Step { path: 0, step: 1 },
+                Row::Group(1),
+                Row::Path(1),
+                Row::Path(2),
+            ]
+        );
+        assert_eq!(list.selected(), Some(Row::Path(0)));
+        assert_eq!(
+            list.paths()[1].row_title(Grouping::Kind),
+            "app.py:7 to db.py:2"
+        );
+    }
+
+    #[test]
+    fn a_group_folds_and_the_keys_fold_it_and_go_to_it() {
+        let mut list = FlowList::default();
+        list.update(vec![path("a", &[], "SQL"), path("b", &[], "Shell")]);
+        list.close_all();
+        assert_eq!(list.rows(), vec![Row::Group(0), Row::Group(1)]);
+        assert_eq!(list.selected(), Some(Row::Group(0)));
+        assert_eq!(list.current(), None);
+        assert!(!list.walk(1), "a group is not walked");
+        list.set_open(true);
+        assert_eq!(
+            list.rows(),
+            vec![Row::Group(0), Row::Path(0), Row::Group(1)]
+        );
+        list.move_by(1);
+        // Left on a closed path goes to its group; again folds it.
+        list.set_open(false);
+        assert_eq!(list.selected(), Some(Row::Group(0)));
+        list.set_open(false);
+        assert!(list.is_folded(0));
+        // Going to a step unfolds the group it is in.
+        assert!(list.select_step(1, 1));
+        assert!(!list.is_folded(1));
+        assert_eq!(list.selected(), Some(Row::Step { path: 1, step: 1 }));
+        list.toggle();
+        assert_eq!(
+            list.selected(),
+            Some(Row::Step { path: 1, step: 1 }),
+            "a step's row toggles nothing"
+        );
+        list.open_all();
+        assert!(!list.is_folded(0) && list.is_open(0));
+    }
+
+    #[test]
+    fn a_big_look_starts_folded_and_a_new_look_keeps_the_folds() {
+        let mut list = FlowList::default();
+        let many: Vec<Path> = (0..20)
+            .map(|n| {
+                path(
+                    &format!("f{n}"),
+                    &[],
+                    if n % 2 == 0 { "SQL" } else { "Shell" },
+                )
+            })
+            .collect();
+        list.update(many.clone());
+        assert_eq!(list.rows(), vec![Row::Group(0), Row::Group(1)]);
+        assert_eq!(list.open(), None);
+        list.toggle_group(1);
+        list.update(many);
+        assert!(list.is_folded(0) && !list.is_folded(1));
+        assert_eq!(
+            list.selected(),
+            Some(Row::Group(1)),
+            "the selection stays on its group"
+        );
+    }
+
+    #[test]
+    fn grouping_by_file_or_not_at_all_keeps_the_selection() {
+        let mut list = FlowList::default();
+        let mut elsewhere = path("b", &[], "SQL");
+        elsewhere.sink.file = "other.py".into();
+        list.update(vec![
+            path("a", &[], "SQL"),
+            path("c", &[], "Shell"),
+            elsewhere,
+        ]);
+        assert_eq!(list.groups().len(), 2);
+        list.select_step(1, 1);
+        let picked = list.paths()[1].clone();
+        list.set_grouping(Grouping::File);
+        assert_eq!(
+            list.groups()
+                .iter()
+                .map(|g| g.key.as_str())
+                .collect::<Vec<_>>(),
+            ["store/db.py", "other.py"]
+        );
+        let (path, step) = list.picked().unwrap();
+        assert!(list.paths()[path].is_same(&picked));
+        assert_eq!(step, Some(1));
+        assert_eq!(
+            list.paths()[0].row_title(Grouping::File),
+            "Flask request data to SQL: app.py:7 to line 2"
+        );
+        assert_eq!(
+            list.paths()[0].row_title(Grouping::Sink),
+            "Flask request data: app.py:7 to db.py:2"
+        );
+        list.set_grouping(Grouping::None);
+        assert!(list.groups().is_empty());
+        assert!(!list.rows().iter().any(|row| matches!(row, Row::Group(_))));
     }
 
     #[test]
