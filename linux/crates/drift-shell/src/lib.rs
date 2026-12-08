@@ -18,6 +18,7 @@ pub mod keys;
 pub mod languages;
 pub mod lsp;
 pub mod markdown;
+pub mod menus;
 pub mod navigate;
 pub mod panes;
 pub mod pins;

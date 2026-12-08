@@ -23,6 +23,7 @@ mod gitview;
 mod keys;
 mod log;
 mod lsp;
+mod menus;
 mod navigate;
 mod palette;
 mod peek;

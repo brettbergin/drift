@@ -119,8 +119,30 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (`drift-shell::wrap`) and laid out exactly within a block, so a
   scroll finds its place without laying out the lines above it. Up and
   Down move by rows through wrapped lines; a long line wraps in slices.
-  Still owed in L1: the rest of the editor commands in keys.md, each
-  an action as L4 below says.
+- L1: done. Every editor command in keys.md is an action. Use
+  Selection for Find (Ctrl+E) takes one selection on one line as what
+  Find Next looks for, without the bar; Find in Selection (Ctrl+Alt+L,
+  or the switch on the bar beside Regular Expression) keeps the bar to
+  what is selected (`find.within`), shaded, until the bar is put away
+  or another document is in front; Expand and Shrink Selection are the
+  engine's `selection.expand` and `shrink`; Set Language... lists the
+  packs, Automatic first (`drift-shell::languages`), and puts the
+  document in the one chosen (`doc.set_language`). Undo Replace in
+  Files is a command too, on while the search panel has a Replace All
+  to undo.
+- The editor's right-click menu (`drift-gtk/src/menus.rs`, what it
+  offers in `drift-shell::menus::editor_menu`, the Mac's EditorMenu):
+  the caret goes where was clicked first, unless that is inside what is
+  selected; then a `GtkPopoverMenu` of command actions, in the Mac's
+  groups: Go to Definition, Peek Definition, Find References, Go to
+  Implementation and Show Callers when there is a name there; Rename
+  Symbol, Quick Fix, Format Document; Cut and Copy with a selection,
+  Paste; Where Does This Go, What Reaches Here, When Did This Path Come
+  In?, and the Mark as a Source, Sink and Check with a name; Blame
+  Line, Show Function History, and Stage Change and Discard Change on a
+  changed line. Each shows its key, and one that is off is grey. Not
+  there: the Mac's Add to Split Screen and Exit Split Screen, which
+  Linux has no split screen of tabs for.
 - L9, settings: `config.toml`, `theme.toml` and `themes/` are read
   from the settings folder (`DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`
   or `~/.config/drift`) at start and again the moment one is saved
@@ -258,8 +280,18 @@ Each is usable on its own; screenshots go in the PR that lands it.
     several); a window on no folder looks through the git repository its
     file is in, or the file's folder. A file it opens is a tab of the
     window (L3).
-  - Still owed in L4: a menu per area in the header bar,
-    breadcrumbs, the outline. (The jump list is L8's.)
+  - **The menus.** The header bar has a menu per area, as the Mac's
+    menu bar: File, Edit, Selection, View, Go, Project, Git, Flow and
+    Window, and the app's own (Settings, About, Quit) behind the
+    button at its end. They are made from the command table
+    (`drift-shell::menus::main_menu`): each command that has an action
+    in the window or the app, in its area's menu, grouped where the
+    Mac has separators, so a command given an action shows by itself.
+    GTK shows each one's key from the app's accelerators and greys one
+    that is off. Hide drift, Hide Others and Open in Full Window are
+    left out (`NOT_ON_LINUX`).
+  - Still owed in L4: breadcrumbs, the outline. (The jump list is
+    L8's.)
 - L3: tabs and panes, partly. Each pane has a tab bar; files open as
   tabs of the window in front (a blank tab gives its place up, and a
   file open already has its tab shown). Split Right (Ctrl+D) and Split
@@ -386,8 +418,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
   kept on their text with `mark.set`); a definition, a symbol, a line,
   a search result opened, a Flow step and a blame line each record a
   jump (`navigate::record`). `navigate::jumps` and `set_jumps` are for
-  the session to keep. Still owed: the right-click menu's group (the
-  parity thread's).
+  the session to keep. The editor's right-click menu offers them (L1
+  above).
 - L6, git: done. A window on a folder has two sidebar pages,
   Files and Changes, with a switcher over them (another panel adds a
   page to the same `ViewStack`). Show Changes (Ctrl+Alt+Shift+G) shows
@@ -516,7 +548,7 @@ What the Mac app does that drift for Linux does not yet, from
 `Sources/`, docs/keys.md, docs/PLAN.md and the README, against `linux/`
 as of main at 598abe3 with the several-folder windows. Each line names
 the thread that owns it; a line goes when its PR merges. Commands are
-by their name in docs/keys.md: 12 of its 182 have no action on Linux
+by their name in docs/keys.md: 6 of its 182 have no action on Linux
 yet. Three of those, `app.hide`, `app.hide_others` and
 `file.open_in_full_window` (Quick Edit, from Finder), have no Linux
 meaning and stay without one.
@@ -532,13 +564,6 @@ meaning and stay without one.
   self-update with rollback for a tarball install; `updates.check`.
   The Flatpak and AppImage need Flathub and linuxdeploy, which the
   cloud threads cannot reach: later, from a machine that can.
-- Editor: `find.use_selection`, `find.in_selection`,
-  `find.undo_replace_in_files`, `selection.expand`,
-  `selection.shrink`, `view.language` (the document's language
-  picked by hand), the editor's right-click menu.
-- A menu per area in the header bar (File, Edit, Selection, Find,
-  View, Go, Pane, Git, Flow, Window, Help), made from the command
-  table so each command shows once it has an action.
 - Breadcrumbs over the editor and the outline (`symbols`), L4.
 - Tasks: the folder's project profile (`workspace.profile`),
   `task.run` (Ctrl+Shift+B) and `task.stop`, the task's output panel,
