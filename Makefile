@@ -213,11 +213,13 @@ linux-smoke: linux
 
 linux-check: linux-lint linux-test linux-smoke
 
-# The editor measured against its limits under a virtual display, as make
-# bench on the Mac: a release build scrolls, jumps and types, unwrapped
-# and wrapped (Scripts/linux-bench.sh). Not part of linux-check: it takes
-# a release build and half a minute of a quiet machine. NO_LIMITS=1 says
-# the numbers without failing.
+# drift for Linux measured against its limits under a virtual display, as
+# make bench on the Mac: a release build scrolls, jumps and types,
+# unwrapped and wrapped, then the Markdown preview, the file finder, the
+# search, the index and flows over folders written once under build/bench
+# (Scripts/linux-bench.sh). Not part of linux-check: it takes a release
+# build and some minutes of a quiet machine. NO_LIMITS=1 says the numbers
+# without failing.
 linux-bench:
 	$(MAKE) linux CONFIG=release
 	Scripts/linux-bench.sh linux/target/release/drift $(if $(NO_LIMITS),--no-limits)

@@ -312,6 +312,258 @@ pub const LIMITS: [Limit; 6] = [
     },
 ];
 
+// MARK: The Mac's other benchmarks
+
+/// `drift --benchmark-preview FILE --report REPORT [--no-limits]`: the
+/// Markdown preview of FILE made, in a window of its own, and its first
+/// frame drawn, once and then twenty times more, as the Mac's
+/// `PreviewBenchmark` measures its space-bar preview (drift for Linux
+/// has no Quick Look; its preview is the Markdown one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewOptions {
+    /// The Markdown file.
+    pub file: String,
+    /// Where the report is written.
+    pub report: String,
+    /// Fail on a missed limit.
+    pub enforce: bool,
+}
+
+impl PreviewOptions {
+    /// Reads `--benchmark-preview FILE --report REPORT`. None without
+    /// `--benchmark-preview`.
+    ///
+    /// # Errors
+    /// What is wrong with the arguments.
+    pub fn parse(arguments: &[String]) -> Option<Result<Self, String>> {
+        let at = |flag: &str| {
+            arguments
+                .iter()
+                .position(|word| word == flag)
+                .map(|index| arguments.get(index + 1).cloned())
+        };
+        let file = at("--benchmark-preview")?;
+        Some((|| {
+            Ok(Self {
+                file: file.ok_or("--benchmark-preview needs a file")?,
+                report: at("--report")
+                    .flatten()
+                    .ok_or("--benchmark-preview needs --report REPORT")?,
+                enforce: !arguments.iter().any(|word| word == "--no-limits"),
+            })
+        })())
+    }
+}
+
+/// What `drift --benchmark-folders` measures, as the Mac's `make bench`
+/// does after the editor and the preview (the engine's `find-budget`,
+/// `search-budget`, `symbols-budget` and `flow-budget`), here through
+/// the engine's commands as drift for Linux asks them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    /// The file finder: each key typed, over half a million paths.
+    Finder,
+    /// The search of a folder of about a gigabyte.
+    Search,
+    /// The index of what twenty thousand files define.
+    Index,
+    /// A look for flows over twelve thousand files.
+    Flow,
+}
+
+impl Folder {
+    /// Every one, in the Mac's order.
+    pub const ALL: [Self; 4] = [Self::Finder, Self::Search, Self::Index, Self::Flow];
+
+    /// Its name on the command line and its folder under `build/bench`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Finder => "finder",
+            Self::Search => "search",
+            Self::Index => "symbols",
+            Self::Flow => "flow",
+        }
+    }
+}
+
+/// `drift --benchmark-folders DIR [--only finder,search,symbols,flow]
+/// [--no-limits]`: each made-up folder written under DIR once, then
+/// measured.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderOptions {
+    /// Where the folders are written (`build/bench`).
+    pub root: String,
+    /// Which to measure.
+    pub only: Vec<Folder>,
+    /// Fail on a missed limit.
+    pub enforce: bool,
+}
+
+impl FolderOptions {
+    /// Reads `--benchmark-folders DIR ...`. None without
+    /// `--benchmark-folders`.
+    ///
+    /// # Errors
+    /// What is wrong with the arguments.
+    pub fn parse(arguments: &[String]) -> Option<Result<Self, String>> {
+        let at = |flag: &str| {
+            arguments
+                .iter()
+                .position(|word| word == flag)
+                .map(|index| arguments.get(index + 1).cloned())
+        };
+        let root = at("--benchmark-folders")?;
+        Some((|| {
+            let root = root.ok_or("--benchmark-folders needs a folder")?;
+            let only = match at("--only") {
+                None => Folder::ALL.to_vec(),
+                Some(names) => {
+                    let names = names.ok_or("--only needs finder, search, symbols or flow")?;
+                    names
+                        .split(',')
+                        .map(|name| {
+                            Folder::ALL
+                                .into_iter()
+                                .find(|folder| folder.name() == name.trim())
+                                .ok_or_else(|| format!("--only: there is no benchmark {name}"))
+                        })
+                        .collect::<Result<_, _>>()?
+                }
+            };
+            Ok(Self {
+                root,
+                only,
+                enforce: !arguments.iter().any(|word| word == "--no-limits"),
+            })
+        })())
+    }
+}
+
+/// The Markdown preview's run: the first, with all that is loaded once
+/// in a process, and the ones after.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewReport {
+    /// The file's name.
+    pub file: String,
+    /// Its size.
+    pub bytes: u64,
+    /// The first preview, in ms.
+    pub first_ms: f64,
+    /// The previews after it.
+    pub again: Summary,
+}
+
+impl PreviewReport {
+    /// The report as written: the Mac's keys (`kind` "preview"), and
+    /// `platform`.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        json!({
+            "kind": "preview",
+            "platform": "linux",
+            "file": self.file,
+            "bytes": self.bytes,
+            "language": "markdown",
+            "firstMs": self.first_ms,
+            "again": self.again.json(),
+        })
+    }
+
+    /// Each number against its limit, and how many were missed.
+    #[must_use]
+    pub fn checked(&self) -> (Vec<String>, usize) {
+        let mut lines = vec![format!(
+            "{}: {} bytes, previewed as Markdown",
+            self.file, self.bytes
+        )];
+        let values = [self.first_ms, self.again.p50, self.again.max];
+        let mut missed = 0;
+        for (limit, value) in PREVIEW_LIMITS.iter().zip(values) {
+            let (line, over) = limit.said(value);
+            lines.push(line);
+            missed += usize::from(over);
+        }
+        (lines, missed)
+    }
+}
+
+impl Limit {
+    /// `value` against this limit, as a line to print, and whether it
+    /// missed.
+    #[must_use]
+    pub fn said(&self, value: f64) -> (String, bool) {
+        let over = value.is_nan() || value > self.most;
+        let unit = if self.count { "" } else { " ms" };
+        let shown = if self.count {
+            format!("{value}")
+        } else {
+            format!("{value:.2}")
+        };
+        (
+            format!(
+                "  {:36} {shown:>9}{unit}   limit {}{unit}{}",
+                self.label,
+                self.most,
+                if over { "   MISSED" } else { "" }
+            ),
+            over,
+        )
+    }
+}
+
+const fn ms(label: &'static str, most: f64) -> Limit {
+    Limit {
+        label,
+        most,
+        count: false,
+    }
+}
+
+/// The Markdown preview's limits, of a megabyte: the first, all to load;
+/// again, p50; again, the worst. Like the editor's, for a release build
+/// under the virtual display, about twice what one measured (1.0 s,
+/// 1.1 s and 1.6 s: the Mac's space-bar preview of a megabyte of
+/// source is held to 100 ms, but Linux's is a Markdown preview, which
+/// lays out every block and colors every fence of the file).
+pub const PREVIEW_LIMITS: [Limit; 3] = [
+    ms("preview: the first, all to load", 2000.0),
+    ms("preview: again, p50", 2500.0),
+    ms("preview: again, worst", 3200.0),
+];
+
+/// The folders' limits, about twice what a release build measured on a
+/// shared machine of four cores (the Mac's where that is more).
+///
+/// The file finder's: the worst key, over half a million paths (the
+/// Mac's is one 60 Hz frame for its ranking alone; here each key is a
+/// `workspace.find`, with its answer as JSON; measured 89 ms, p50 25).
+pub const FINDER_LIMITS: [Limit; 1] = [ms("find: the slowest key", 180.0)];
+
+/// The search's: its first result and the whole of it, the worst of
+/// three, over about a gigabyte read once before.
+pub const SEARCH_LIMITS: [Limit; 2] = [
+    ms("search: the first result", 100.0),
+    ms("search: all of it", 1000.0),
+];
+
+/// The index's: the whole folder from nothing, again unchanged, a key
+/// in Go to Symbol in Folder at the median, and a name's definitions.
+pub const INDEX_LIMITS: [Limit; 4] = [
+    ms("symbols: reading the whole folder", 16_000.0),
+    ms("symbols: reading it again unchanged", 1500.0),
+    ms("symbols: a key in the list, p50", 1500.0),
+    ms("symbols: a name's definitions", 100.0),
+];
+
+/// A look for flows: the first, again with nothing changed, and after
+/// one file changed (the best of three for the last two, as the Mac's).
+pub const FLOW_LIMITS: [Limit; 3] = [
+    ms("flow: the first look", 9000.0),
+    ms("flow: again, nothing changed", 4800.0),
+    ms("flow: after one file changed", 4800.0),
+];
+
 /// The Mac's fixed sequence (xorshift), so every run jumps to the same
 /// places.
 #[derive(Clone, Debug)]
@@ -417,6 +669,59 @@ mod tests {
         let (lines, missed) = slow.checked();
         assert_eq!(missed, 2);
         assert!(lines[1].ends_with("MISSED"));
+    }
+
+    #[test]
+    fn the_other_benchmarks_are_read_from_the_command_line() {
+        assert_eq!(PreviewOptions::parse(&words("--benchmark f.py")), None);
+        let preview = PreviewOptions::parse(&words("--benchmark-preview a.md --report r.json"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((preview.file.as_str(), preview.enforce), ("a.md", true));
+        assert!(
+            PreviewOptions::parse(&words("--benchmark-preview a.md"))
+                .unwrap()
+                .is_err()
+        );
+        let folders = FolderOptions::parse(&words("--benchmark-folders build/bench"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(folders.only, Folder::ALL);
+        let some = FolderOptions::parse(&words(
+            "--benchmark-folders b --only search,flow --no-limits",
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(some.only, [Folder::Search, Folder::Flow]);
+        assert!(!some.enforce);
+        assert!(
+            FolderOptions::parse(&words("--benchmark-folders b --only nope"))
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_preview_report_has_the_macs_keys_and_limits() {
+        let report = PreviewReport {
+            file: "big.md".to_owned(),
+            bytes: 1_000_000,
+            first_ms: 50.0,
+            again: Summary::of(&[10.0, 20.0]).unwrap(),
+        };
+        let json = report.json();
+        assert_eq!(json["kind"], "preview");
+        assert_eq!(json["again"]["max"], 20.0);
+        let (lines, missed) = report.checked();
+        assert_eq!((lines.len(), missed), (4, 0));
+        let slow = PreviewReport {
+            first_ms: 1e6,
+            ..report
+        };
+        assert_eq!(slow.checked().1, 1);
+        // What could not be measured is a miss.
+        assert!(FLOW_LIMITS[0].said(f64::NAN).1);
+        assert!(!FINDER_LIMITS[0].said(1.0).1);
     }
 
     #[test]

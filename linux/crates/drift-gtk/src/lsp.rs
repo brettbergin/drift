@@ -385,7 +385,10 @@ fn pump(engine: &Shared) {
                 let doc = event.get("doc").and_then(Value::as_u64);
                 redraw(doc);
             }
-            "edited" => redraw(None),
+            "edited" => {
+                redraw(None);
+                crate::window::documents_changed(&changed_docs(&event));
+            }
             "server" => server_changed(engine, &event),
             "message" => {
                 let level = event.get("level").and_then(Value::as_str).unwrap_or("");
@@ -446,6 +449,17 @@ fn server_changed(engine: &Shared, event: &Value) {
 
 /// Draws the editors of `doc` again, or every editor, and has their
 /// windows say the counts again.
+/// The open documents an edit across files changed (its `changed`).
+fn changed_docs(applied: &Value) -> Vec<u64> {
+    applied
+        .get("changed")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect()
+}
+
 fn redraw(doc: Option<u64>) {
     let editors: Vec<EditorView> = with(|servers| {
         servers
@@ -1302,6 +1316,7 @@ fn apply_now(edit: &Value, confirmed: bool) {
     };
     match engine.run("lsp.apply", json!({ "edit": edit, "confirmed": confirmed })) {
         Ok(applied) => {
+            crate::window::documents_changed(&changed_docs(&applied));
             if let Some(asked) = applied.get("asked").filter(|asked| asked.is_object()) {
                 let message = asked.get("message").and_then(Value::as_str).unwrap_or("");
                 let detail = asked.get("detail").and_then(Value::as_str).unwrap_or("");
@@ -1665,6 +1680,9 @@ fn format(window: &Window) {
             );
         }
         redraw(Some(editor.doc()));
+        if applied {
+            crate::window::documents_changed(&[editor.doc()]);
+        }
         editor.scroll_to_caret();
     });
 }

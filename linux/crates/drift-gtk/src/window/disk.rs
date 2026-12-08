@@ -40,8 +40,21 @@ impl Window {
     /// Brings every view of `docs` up to date: their files were read
     /// again by the engine (Revert, a change on disk, a large file read
     /// whole), so what was known of their lines goes, and each view
-    /// takes in where its carets and folds are now.
+    /// takes in where its carets and folds are now. Each feature with
+    /// marks in one is told which it has now (`marks.changed`).
     pub(crate) fn documents_reloaded(&self, docs: &[Doc]) {
+        self.take_in_reloaded(docs);
+        for doc in docs {
+            crate::control::reloaded(
+                *doc,
+                self.path_of(*doc)
+                    .map(|path| path.to_string_lossy().into_owned()),
+            );
+        }
+    }
+
+    /// What `documents_reloaded` does to the window's own views of `docs`.
+    fn take_in_reloaded(&self, docs: &[Doc]) {
         let editors: Vec<_> = self
             .inner
             .shown
@@ -57,13 +70,6 @@ impl Window {
             self.inner.asked_disk.borrow_mut().remove(doc);
         }
         self.update();
-        for doc in docs {
-            crate::control::reloaded(
-                *doc,
-                self.path_of(*doc)
-                    .map(|path| path.to_string_lossy().into_owned()),
-            );
-        }
     }
 
     // MARK: Large files
@@ -139,19 +145,25 @@ impl Window {
         !self.inner.loading.borrow().is_empty()
     }
 
-    /// Says in the status line how far each file being read has got;
-    /// clears that once none is.
+    /// Draws how far each file being read has got as a thin bar along
+    /// the top of every pane on it, and says it in the status line;
+    /// clears both once none is.
     fn show_loading(&self) {
         let docs: Vec<Doc> = self.inner.loading.borrow().iter().copied().collect();
+        let mut fractions = std::collections::HashMap::new();
         let notes: Vec<String> = docs
             .into_iter()
             .filter_map(|doc| {
                 let info = self.info(doc)?;
                 let fraction = status_line::loading_fraction(info.get("loading")?)?;
+                fractions.insert(doc, fraction);
                 let name = info.get("name").and_then(Value::as_str).unwrap_or("file");
                 Some(status_line::loading_note(name, fraction))
             })
             .collect();
+        for ((_, doc), shown) in self.inner.shown.borrow().iter() {
+            shown.editor.set_load_progress(fractions.get(doc).copied());
+        }
         if !notes.is_empty() {
             self.say(&notes.join(BETWEEN));
         } else if self.said().starts_with(LOADING) {
@@ -260,5 +272,34 @@ impl Window {
             self.window.close();
         }
         true
+    }
+}
+
+/// Something other than typing changed the text of `docs` (a Replace in
+/// Files or its undo, a language server's edit across files, a format):
+/// every window's views of them take it in, as the Mac's
+/// `documentsWereReloaded`, and each feature with marks in one is told
+/// once which it has now (`marks.changed`).
+pub(crate) fn documents_changed(docs: &[Doc]) {
+    if docs.is_empty() {
+        return;
+    }
+    let mut paths = std::collections::BTreeMap::new();
+    for window in super::all() {
+        let own: Vec<Doc> = window
+            .own_docs()
+            .into_iter()
+            .filter(|doc| docs.contains(doc))
+            .collect();
+        if own.is_empty() {
+            continue;
+        }
+        window.take_in_reloaded(&own);
+        for doc in own {
+            paths.entry(doc).or_insert_with(|| window.path_of(doc));
+        }
+    }
+    for (doc, path) in paths {
+        crate::control::reloaded(doc, path.map(|path| path.to_string_lossy().into_owned()));
     }
 }

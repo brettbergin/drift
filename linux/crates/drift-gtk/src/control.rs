@@ -26,11 +26,16 @@ use drift_shell::control::{self, Changed, Failure, Lines};
 use drift_shell::control_server::{Ran, Server, Shell, ShellCommand, TabInfo, WindowInfo};
 use drift_shell::features::{Connection, Features};
 
+/// Opens a path; for `drift --wait` (the second argument) in a window of
+/// its own. Whether it could.
+pub type Open = Box<dyn Fn(&Path, bool) -> bool>;
+
 /// What the app does for the socket that is not a window's.
 pub struct Hooks {
-    /// Opens a file as a tab of the window in front, or a folder in a
+    /// Opens a file as a tab of the window in front (in a window of its
+    /// own for `drift --wait`, the second argument), or a folder in a
     /// window on it. Whether it could.
-    pub open: Box<dyn Fn(&Path) -> bool>,
+    pub open: Open,
     /// Adds a folder to the window in front. Whether it could.
     pub add_folder: Box<dyn Fn(&Path) -> bool>,
 }
@@ -428,8 +433,8 @@ impl Shell for GtkShell {
         windows
     }
 
-    fn open(&self, path: &Path) -> bool {
-        (self.hooks.open)(path)
+    fn open(&self, path: &Path, waiter: bool) -> bool {
+        (self.hooks.open)(path, waiter)
     }
 
     fn add_folder(&self, path: &Path) -> bool {
@@ -444,17 +449,27 @@ impl Shell for GtkShell {
         let catalog = crate::keys::shared()
             .map(|keys| keys.catalog().to_vec())
             .unwrap_or_else(commands::catalog);
+        // Its key as keys.toml set it, written as the file writes keys;
+        // its default before the keys are read.
+        let keys = crate::keys::shared();
         catalog
             .into_iter()
             .map(|command| ShellCommand {
-                key: drift_shell::keys::default_key(&command).map(str::to_owned),
+                key: match &keys {
+                    Some(keys) => keys.key_text(&command.id),
+                    None => drift_shell::keys::default_key(&command).map(str::to_owned),
+                },
                 id: command.id,
                 title: command.title,
             })
             .collect()
     }
 
-    fn run(&self, command: &str) -> Ran {
+    fn key(&self, command: &str) -> Option<String> {
+        crate::keys::shared().and_then(|keys| keys.key_text(command))
+    }
+
+    fn run(&self, command: &str, run: u64) -> Ran {
         let known = commands::catalog().iter().any(|each| each.id == command);
         let detailed = crate::keys::detailed_action(command);
         let Some((group, name)) = detailed.split_once('.') else {
@@ -467,8 +482,17 @@ impl Shell for GtkShell {
         };
         match action {
             Some(action) if action.is_enabled() => {
-                action.activate(None);
-                Ran::Ran
+                // On the main loop's next turn, once the server is free, as
+                // the Mac's menu runs it: what it does (a tab opened, a
+                // dialog up) is told of before it is answered. One that
+                // ends drift is not answered; its connection closes.
+                glib::idle_add_local_once(move || {
+                    action.activate(None);
+                    if !crate::session::quitting() {
+                        with(move |server, _| server.menu_done(run));
+                    }
+                });
+                Ran::Started
             }
             Some(_) => Ran::NotNow,
             None if known => Ran::NotNow,

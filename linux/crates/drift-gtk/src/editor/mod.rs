@@ -214,6 +214,14 @@ impl EditorView {
         }
     }
 
+    /// Says how far the file is read (0 to 1) with a thin bar along the
+    /// top, or takes the bar away (None).
+    pub fn set_load_progress(&self, progress: Option<f64>) {
+        if self.imp().load_progress.replace(progress) != progress {
+            self.queue_draw();
+        }
+    }
+
     pub fn set_theme(&self, theme: ThemeColors) {
         if let Some(state) = self.imp().state.borrow_mut().as_mut() {
             state.theme = theme;

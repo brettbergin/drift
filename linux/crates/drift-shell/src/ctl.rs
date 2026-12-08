@@ -434,7 +434,7 @@ pub fn wait(
     for path in &paths {
         match client.call(
             "app.open",
-            json!({ "path": path.to_string_lossy() }),
+            json!({ "path": path.to_string_lossy(), "waiter": true }),
             minute,
         ) {
             Ok(Ok(_)) => {}

@@ -3,7 +3,9 @@
 //! of buttons at its foot to switch between them, as the Mac's
 //! `SideSwitcherView`. A page is added under its kind; adding one again
 //! puts the new widget in the old one's place. The row's width is shared
-//! out among the pages; when they would need shares narrower than the
+//! out among the pages, and each panel features added has a button of its
+//! own (the Mac's `SideViews.all`), all shown in the one feature page;
+//! when they would need shares narrower than the
 //! narrowest, the last is a "More" button whose menu lists the rest
 //! (`drift_shell::side_views::RowLayout`), the page shown keeping a
 //! button of its own.
@@ -14,7 +16,7 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 
-use drift_shell::side_views::RowLayout;
+use drift_shell::side_views::{self, RowLayout, Slot};
 
 /// A page of the side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +83,9 @@ impl Page {
     }
 }
 
+/// What a feature panel's button does, with the panel's id.
+type PickPanel = Rc<dyn Fn(&str)>;
+
 /// The side. Cheap to clone.
 #[derive(Clone)]
 pub struct Side {
@@ -91,7 +96,14 @@ struct Inner {
     widget: gtk::Box,
     stack: gtk::Stack,
     row: gtk::Box,
-    buttons: RefCell<Vec<(Page, gtk::ToggleButton)>>,
+    buttons: RefCell<Vec<(Slot<Page>, gtk::ToggleButton)>>,
+    /// The panels features added, as id and title, in order: a button
+    /// for each.
+    panels: RefCell<Vec<(String, String)>>,
+    /// The id of the panel the feature page shows.
+    panel_shown: RefCell<Option<String>>,
+    /// What a panel's button does: show that panel, by its id.
+    on_panel: RefCell<Option<PickPanel>>,
     /// The button for the pages that did not fit.
     more: gtk::MenuButton,
     /// How wide the row is, in pixels, as it was last laid out.
@@ -130,6 +142,9 @@ impl Side {
                 stack,
                 row,
                 buttons: RefCell::new(Vec::new()),
+                panels: RefCell::default(),
+                panel_shown: RefCell::default(),
+                on_panel: RefCell::default(),
                 more,
                 width: Cell::new(0),
             }),
@@ -179,6 +194,27 @@ impl Side {
         self.buttons();
     }
 
+    /// The panels features added, as id and title: a button for each.
+    pub fn set_panels(&self, panels: Vec<(String, String)>) {
+        if *self.inner.panels.borrow() != panels {
+            self.inner.panels.replace(panels);
+            self.buttons();
+        }
+    }
+
+    /// The feature page shows the panel `id` now.
+    pub fn set_panel_shown(&self, id: Option<&str>) {
+        if self.inner.panel_shown.borrow().as_deref() != id {
+            self.inner.panel_shown.replace(id.map(str::to_owned));
+            self.buttons();
+        }
+    }
+
+    /// Calls `pick` with a panel's id when its button is pressed.
+    pub fn connect_panel(&self, pick: impl Fn(&str) + 'static) {
+        self.inner.on_panel.replace(Some(Rc::new(pick)));
+    }
+
     /// Calls `changed` when another page is shown.
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
         self.inner
@@ -203,19 +239,65 @@ impl Side {
             return;
         }
         self.inner.stack.set_visible_child_name(page.name());
+        let (_, chosen) = self.views();
         let has_button = self
             .inner
             .buttons
             .borrow()
             .iter()
-            .any(|(each, _)| *each == page);
+            .any(|(each, _)| Some(*each) == chosen);
         if !has_button {
             // From "More": it takes a button of its own.
             self.buttons();
             return;
         }
         for (each, button) in self.inner.buttons.borrow().iter() {
-            button.set_active(*each == page);
+            button.set_active(Some(*each) == chosen);
+        }
+    }
+
+    /// The row's views, and the one down the side.
+    fn views(&self) -> (Vec<Slot<Page>>, Option<Slot<Page>>) {
+        let panels = self.inner.panels.borrow();
+        let panel_shown = self.inner.panel_shown.borrow();
+        let at = panel_shown
+            .as_deref()
+            .and_then(|id| panels.iter().position(|(each, _)| each == id));
+        side_views::row(&self.pages(), Page::Feature, panels.len(), self.shown(), at)
+    }
+
+    /// The symbol a view's button is drawn with, and its name for the
+    /// pointer.
+    fn look(&self, view: Slot<Page>) -> (&'static str, String) {
+        match view {
+            Slot::Page(page) => (page.icon(), page.help().to_owned()),
+            Slot::Panel(index) => (
+                Page::Feature.icon(),
+                self.inner
+                    .panels
+                    .borrow()
+                    .get(index)
+                    .map_or_else(String::new, |(_, title)| title.clone()),
+            ),
+        }
+    }
+
+    /// Shows what `view` stands for: its page, or a feature's panel.
+    fn pick(&self, view: Slot<Page>) {
+        match view {
+            Slot::Page(page) => self.show(page),
+            Slot::Panel(index) => {
+                let id = self
+                    .inner
+                    .panels
+                    .borrow()
+                    .get(index)
+                    .map(|(id, _)| id.clone());
+                let pick = self.inner.on_panel.borrow().clone();
+                if let (Some(id), Some(pick)) = (id, pick) {
+                    pick(&id);
+                }
+            }
         }
     }
 
@@ -234,25 +316,25 @@ impl Side {
         while let Some(child) = row.first_child() {
             row.remove(&child);
         }
-        let shown = self.shown();
-        let pages = self.pages();
+        let (views, chosen) = self.views();
         let width = self.inner.width.get();
         let layout = if width > 0 {
-            RowLayout::fit(&pages, shown, f64::from(width), 1.0)
+            RowLayout::fit(&views, chosen, f64::from(width), 1.0)
         } else {
             RowLayout {
-                shown: pages.clone(),
+                shown: views.clone(),
                 overflow: Vec::new(),
             }
         };
         let mut buttons = Vec::new();
         let mut group: Option<gtk::ToggleButton> = None;
         for page in layout.shown.iter().copied() {
+            let (icon, help) = self.look(page);
             let button = gtk::ToggleButton::new();
-            button.set_icon_name(page.icon());
-            button.set_tooltip_text(Some(page.help()));
+            button.set_icon_name(icon);
+            button.set_tooltip_text(Some(&help));
             button.add_css_class("flat");
-            button.set_active(shown == Some(page));
+            button.set_active(chosen == Some(page));
             if let Some(first) = &group {
                 button.set_group(Some(first));
             } else {
@@ -261,7 +343,7 @@ impl Side {
             let weak = Rc::downgrade(&self.inner);
             button.connect_clicked(move |_| {
                 if let Some(inner) = weak.upgrade() {
-                    Self { inner }.show(page);
+                    Self { inner }.pick(page);
                 }
             });
             row.append(&button);
@@ -274,12 +356,12 @@ impl Side {
             row.append(&self.inner.more);
         }
         // One page needs no row to switch.
-        row.set_visible(pages.len() > 1);
+        row.set_visible(views.len() > 1);
         self.inner.buttons.replace(buttons);
     }
 
     /// The menu behind "More": each page that did not fit, in order.
-    fn more_menu(&self, overflow: &[Page]) -> gtk::Popover {
+    fn more_menu(&self, overflow: &[Slot<Page>]) -> gtk::Popover {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
@@ -287,8 +369,9 @@ impl Side {
         popover.set_position(gtk::PositionType::Top);
         for page in overflow.iter().copied() {
             let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            line.append(&gtk::Image::from_icon_name(page.icon()));
-            let name = page.help().split(" (").next().unwrap_or_default();
+            let (icon, help) = self.look(page);
+            line.append(&gtk::Image::from_icon_name(icon));
+            let name = help.split(" (").next().unwrap_or_default();
             line.append(&gtk::Label::new(Some(name)));
             let button = gtk::Button::new();
             button.set_child(Some(&line));
@@ -300,7 +383,7 @@ impl Side {
                     popover.popdown();
                 }
                 if let Some(inner) = weak.upgrade() {
-                    Self { inner }.show(page);
+                    Self { inner }.pick(page);
                 }
             });
             list.append(&button);

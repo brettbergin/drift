@@ -26,7 +26,7 @@ milestone you are in.
 | `make feature NAME=x` | Start a feature in `features/x`, or under `DIR=`: a program outside drift that adds commands and panels to a drift that is running (`docs/extending.md`) |
 | `make linux-check` | drift for Linux (`linux/`, docs/linux.md): fmt, clippy, tests, and a smoke run that types into the GTK app under a virtual display and saves. Not part of `make check`; `make linux-run FILE=x` runs it |
 | `make linux-update-check` | Real self-updates of a Linux tarball install against a local feed signed with a throwaway key: installs and each refusal |
-| `make linux-bench` | drift for Linux's editor measured against its limits under a virtual display (a release build scrolls, jumps and types, unwrapped then wrapped); `NO_LIMITS=1` to only see the numbers |
+| `make linux-bench` | drift for Linux measured against its limits under a virtual display: a release build's editor scrolls, jumps and types, unwrapped then wrapped, then the Markdown preview of a megabyte, the file finder, the search of a folder, the index of names and a look for flows (the first run writes about 1.4 GB under `build/bench`; needs `make grammars`); `NO_LIMITS=1` to only see the numbers |
 
 Always build through make. Bare `swift build` links whatever engine was
 staged last and does not notice Rust changes. Rust comes from rustup
