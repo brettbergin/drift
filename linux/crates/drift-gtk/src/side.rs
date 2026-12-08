@@ -20,11 +20,19 @@ pub enum Page {
     Changes,
     /// What flow found (docs/flow.md).
     Flows,
+    /// What the document in front defines.
+    Outline,
 }
 
 impl Page {
     /// Every page, in the order the row shows them.
-    pub const ALL: [Self; 4] = [Self::Files, Self::Search, Self::Changes, Self::Flows];
+    pub const ALL: [Self; 5] = [
+        Self::Files,
+        Self::Search,
+        Self::Changes,
+        Self::Outline,
+        Self::Flows,
+    ];
 
     /// Its name in the stack.
     pub(crate) fn name(self) -> &'static str {
@@ -33,6 +41,7 @@ impl Page {
             Self::Search => "search",
             Self::Changes => "changes",
             Self::Flows => "flows",
+            Self::Outline => "outline",
         }
     }
 
@@ -43,6 +52,7 @@ impl Page {
             Self::Search => "system-search-symbolic",
             Self::Changes => "document-edit-symbolic",
             Self::Flows => "emblem-shared-symbolic",
+            Self::Outline => "view-list-symbolic",
         }
     }
 
@@ -53,6 +63,7 @@ impl Page {
             Self::Search => "Search (Ctrl+Shift+F)",
             Self::Changes => "Changes (Ctrl+Alt+Shift+G)",
             Self::Flows => "Flows",
+            Self::Outline => "Outline",
         }
     }
 }

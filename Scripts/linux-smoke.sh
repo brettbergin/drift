@@ -159,11 +159,13 @@ folder="$work/tree"
 mkdir -p "$folder/src"
 printf 'tree\n' >"$folder/only.txt"
 printf 'fn f() {}\n' >"$folder/src/lib.rs"
+# A Makefile whose target Run Task runs, below.
+printf 'smoke:\n\t@echo ran >ran.txt\n' >"$folder/Makefile"
 # A repository with src/lib.rs committed and only.txt new, for the changes
 # panel below; git runs with no settings of the person's.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git -C "$folder" init -q
-git -C "$folder" add src/lib.rs
+git -C "$folder" add src/lib.rs Makefile
 git -C "$folder" -c user.name=smoke -c user.email=smoke@example.com commit -qm first
 rm -rf "$work/state"
 # A session bus of its own that a second `drift --add` (below) reaches too.
@@ -178,8 +180,9 @@ done
 window=$(xdotool search --name " - drift" | head -1)
 [[ -n "$window" ]] || { echo "linux-smoke: no window on the folder" >&2; exit 1; }
 sleep 0.8
-# Rows: src, then only.txt, from the top of the tree under the header bar.
-xdotool mousemove --window "$window" 90 80 click 1
+# Rows: src, Makefile, then only.txt, from the top of the tree under the
+# header bar.
+xdotool mousemove --window "$window" 90 100 click 1
 for _ in $(seq 25); do
     xdotool search --name "only.txt" >/dev/null 2>&1 && break
     sleep 0.2
@@ -245,6 +248,25 @@ git -C "$folder" diff --cached --name-only | grep -qx src/lib.rs || {
 }
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-stage-change.png" 2>/dev/null || true
 echo "linux-smoke: Stage Change staged a line typed; picture in $out/linux-smoke-stage-change.png"
+
+# Run Task: Ctrl+Shift+B lists the Makefile's targets; the one chosen runs
+# in the folder, its output in the panel under the panes, with the
+# breadcrumbs over them.
+xdotool key --delay 60 ctrl+shift+b
+sleep 0.6
+xdotool type --delay 30 'make smoke'
+xdotool key --delay 60 Return
+for _ in $(seq 25); do
+    [[ "$(cat "$folder/ran.txt" 2>/dev/null)" == "ran" ]] && break
+    sleep 0.2
+done
+[[ "$(cat "$folder/ran.txt" 2>/dev/null)" == "ran" ]] || {
+    echo "linux-smoke: Run Task did not run the Makefile's target" >&2
+    exit 1
+}
+sleep 0.5
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-task.png" 2>/dev/null || true
+echo "linux-smoke: Run Task ran a Makefile target; picture in $out/linux-smoke-task.png"
 
 # The tree's commands: Duplicate copies what is selected in the tree (the
 # file in front, only.txt) beside itself.

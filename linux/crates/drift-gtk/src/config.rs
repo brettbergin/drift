@@ -237,6 +237,9 @@ fn apply() {
         }
     }
     crate::preview::redraw_all();
+    for window in crate::window::all() {
+        window.restyle();
+    }
 }
 
 fn each_editor(widget: &gtk::Widget, run: &dyn Fn(&EditorView)) {
@@ -338,6 +341,9 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
          .drift-picker-key {{ font-size: 0.9em; }}
          @define-color accent_bg_color {focus};
          @define-color accent_color {focus};
+         {crumbs}
+         {outline}
+         {tasks}
          {sidebar}
          {git}
          {flow}",
@@ -351,6 +357,9 @@ fn css(theme: &ThemeColors, settings: &Settings) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
+        crumbs = crate::crumbs::style(&rule),
+        outline = crate::outline::style(&subtext),
+        tasks = crate::tasks::style(&rule, &subtext),
         sidebar = crate::sidebar::style(theme),
         git = crate::gitview::style(theme),
         flow = crate::flow::style(theme),

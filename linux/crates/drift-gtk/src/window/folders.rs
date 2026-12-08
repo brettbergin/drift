@@ -267,6 +267,7 @@ impl Window {
             search.close();
         }
         self.inner.changes.replace(None);
+        self.inner.outline.replace(None);
         self.inner.flows.close(&self.engine());
         for page in Page::ALL {
             self.inner.side.remove(page);
