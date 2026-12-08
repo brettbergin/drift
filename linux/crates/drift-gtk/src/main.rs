@@ -10,6 +10,7 @@
 //! --report REPORT` measures the editor (`bench`, `make linux-bench`).
 
 mod bench;
+mod bench_more;
 mod changes;
 mod config;
 mod control;
@@ -588,6 +589,22 @@ fn main() -> glib::ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match drift_shell::bench::Options::parse(&arguments) {
         Some(Ok(options)) => return bench::run(options),
+        Some(Err(why)) => {
+            eprintln!("drift: {why}");
+            return glib::ExitCode::from(64);
+        }
+        None => {}
+    }
+    match drift_shell::bench::PreviewOptions::parse(&arguments) {
+        Some(Ok(options)) => return bench_more::preview(options),
+        Some(Err(why)) => {
+            eprintln!("drift: {why}");
+            return glib::ExitCode::from(64);
+        }
+        None => {}
+    }
+    match drift_shell::bench::FolderOptions::parse(&arguments) {
+        Some(Ok(options)) => return bench_more::folders(&options),
         Some(Err(why)) => {
             eprintln!("drift: {why}");
             return glib::ExitCode::from(64);

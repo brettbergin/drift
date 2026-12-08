@@ -827,8 +827,36 @@ Each is usable on its own; screenshots go in the PR that lands it.
     snapshot, which GTK renders after). Typing in wrapped text is the
     slowest part (p50 about 18 ms against 4 ms unwrapped): the row
     estimate of the whole file is asked again at each new revision. It is not part of `make linux-check`, which the
-    numbers of a shared machine would make flaky. The Mac's preview,
-    finder, search, index and flow benchmarks are not ported.
+    numbers of a shared machine would make flaky.
+  - **The Mac's other benchmarks** (`drift-gtk/src/bench_more.rs`,
+    the made-up files in `drift_shell::bench_fixtures`, the limits in
+    `drift_shell::bench`), run by `make linux-bench` after the
+    editor's. `drift --benchmark-preview FILE --report REPORT` makes the
+    Markdown preview of FILE (a megabyte written there if there is
+    none) in a window and draws its first frame, once and twenty times
+    more, as the Mac's `PreviewBenchmark` does its space-bar preview,
+    which Linux has no counterpart of. `drift --benchmark-folders DIR
+    [--only finder,search,symbols,flow]` writes the Mac's folders under
+    DIR once (the search's, the index's and the flow's byte for byte,
+    so the two platforms share them; the finder's half a million paths
+    as empty files two or three folders deep) and, with no window,
+    measures through the engine's commands as the windows ask them:
+    each key of the file finder (`workspace.find`), the first and last
+    results of a search of a gigabyte (`search.start`, `search.poll`),
+    the index of twenty thousand files from nothing, again, a key of Go
+    to Symbol in Folder and a name's definitions (`symbols.*`), and a
+    look for flows first, again, and after one file changed
+    (`flow.*`). The limits are about twice what a release build
+    measured on a shared machine of four cores, or the Mac's where that
+    is more: the preview of a megabyte 2 s first and 2.5 s at the median
+    (measured 1.0 s and 1.1 s: it lays out every block and colors every
+    fence, where the Mac's space-bar preview of source is held to 100
+    ms), a key of the finder 180 ms (89), a search's first result 100
+    ms and all of it 1 s (35 ms and 96 ms), the index 16 s from nothing
+    and 1.5 s again (8.2 s and 0.6 s), a key in its list 1.5 s at the
+    median (0.6 s), a name's definitions 100 ms (16), and a look for
+    flows 9 s first and 4.8 s again or after one change (4.6 s, 2.3 s
+    and 2.3 s). The first run writes about 1.4 GB under `build/bench`.
 
 ## Parity gaps (audit of 2026-12-08)
 
