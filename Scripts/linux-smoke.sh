@@ -122,6 +122,12 @@ folder="$work/tree"
 mkdir -p "$folder/src"
 printf 'tree\n' >"$folder/only.txt"
 printf 'fn f() {}\n' >"$folder/src/lib.rs"
+# A repository with src/lib.rs committed and only.txt new, for the changes
+# panel below; git runs with no settings of the person's.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git -C "$folder" init -q
+git -C "$folder" add src/lib.rs
+git -C "$folder" -c user.name=smoke -c user.email=smoke@example.com commit -qm first
 dbus-launch --exit-with-session "$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
 app=$!
 for _ in $(seq 50); do
@@ -157,6 +163,23 @@ xdotool search --name "lib.rs" >/dev/null || { echo "linux-smoke: a search opene
 sleep 0.3
 import -window root -crop 1100x760+0+0 "$out/linux-smoke-search.png" 2>/dev/null || true
 echo "linux-smoke: a search in files showed its match; picture in $out/linux-smoke-search.png"
+
+# The changes panel: Show Changes puts the keyboard on the first file
+# changed, only.txt, which Space stages.
+xdotool key --delay 60 ctrl+alt+shift+g
+sleep 1
+xdotool key --delay 60 space
+for _ in $(seq 25); do
+    [[ "$(git -C "$folder" status --porcelain)" == "A  only.txt" ]] && break
+    sleep 0.2
+done
+[[ "$(git -C "$folder" status --porcelain)" == "A  only.txt" ]] || {
+    echo "linux-smoke: Space in the changes panel did not stage only.txt:" >&2
+    git -C "$folder" status --porcelain >&2
+    exit 1
+}
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-changes.png" 2>/dev/null || true
+echo "linux-smoke: the changes panel staged a file; picture in $out/linux-smoke-changes.png"
 
 # Markdown preview: Ctrl+Shift+V opens "Preview: readme.md" in a pane on the
 # right, drawing the file's unsaved text as what it says. Its text is copied

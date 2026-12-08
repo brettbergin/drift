@@ -6,11 +6,15 @@
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
 
+mod changes;
 mod config;
 mod editor;
 mod engine;
 mod findbar;
 mod git;
+mod gitcmds;
+mod gitui;
+mod gitview;
 mod keys;
 mod log;
 mod lsp;
@@ -159,6 +163,30 @@ impl App {
         window.window.present();
     }
 
+    /// Puts a window on the folder at `path`: the one already on it if
+    /// there is one, else a new one, leaving the window in front on its
+    /// own folder.
+    fn open_folder_apart(self: &Rc<Self>, path: &Path) {
+        let wanted = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let on_it = self
+            .windows
+            .borrow()
+            .iter()
+            .find(|window| window.folder().is_some_and(|folder| folder == wanted))
+            .cloned();
+        if let Some(window) = on_it {
+            window.window.present();
+            return;
+        }
+        match self.engine.run("doc.new", json!({})) {
+            Ok(doc) => {
+                let window = self.open_window(&doc);
+                window.open_folder(path, &self.icons);
+            }
+            Err(failure) => log::problem("a new document could not be made", &failure.message),
+        }
+    }
+
     fn choose_folder(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Open Folder");
@@ -240,6 +268,16 @@ fn add_actions(app: &Rc<App>) {
         }
     });
     app.app.add_action(&open_path);
+    // A folder to open by its path: a worktree chosen in Show Worktrees.
+    let open_folder_path =
+        gio::SimpleAction::new("open-folder-path", Some(glib::VariantTy::STRING));
+    let this = Rc::clone(app);
+    open_folder_path.connect_activate(move |_, path| {
+        if let Some(path) = path.and_then(glib::Variant::get::<String>) {
+            this.open_folder_apart(Path::new(&path));
+        }
+    });
+    app.app.add_action(&open_folder_path);
     // Every command's key, from keys.toml and the defaults.
     keys::Keys::install(&app.app);
 }

@@ -268,3 +268,38 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (call hierarchy), the fallback to the folder's index of names when no
   server answers, Ctrl+click to a definition, the jump list (Back), and
   references in a search panel (L5) in place of a list.
+- L6, git: mostly done. A window on a folder has two sidebar pages,
+  Files and Changes, with a switcher over them (another panel adds a
+  page to the same `ViewStack`). Show Changes (Ctrl+Alt+Shift+G) shows
+  the changes panel: the branch with Fetch, Pull and Push beside it, a
+  field for the commit's message (Return commits, Alt+Return starts a
+  line), Commit and Amend, then what is in conflict, what is staged and
+  what is not, each file with buttons to stage, unstage or discard it.
+  In the list Space stages or unstages, Delete discards (asking first,
+  as the engine says), Right or a click shows the file's changes and
+  Return opens it. Show File Changes, Show History, Show File History,
+  Blame File and a commit chosen from Show Log or Show Reflog are shown
+  in a window beside this one (`drift-gtk/src/gitview.rs`): a file's
+  changes a hunk at a time, staged and not, each hunk with Stage,
+  Unstage or Discard for the whole hunk or the lines chosen in it; the
+  log of every branch, read a page at a time as its end is scrolled
+  near, with the chosen commit's message and files below (a click on a
+  file shows what the commit did to it); blame in runs of one commit,
+  Return on a line going to it. Branches (switch, new, rename, delete),
+  stashes (stash, with new files, pop, apply, drop) and worktrees
+  (open, new beside the repository, remove, lock, unlock, prune) are
+  pickers from the palette; Take Our Side and Take Their Side settle a
+  conflicted file whole. Fetch, Pull and Push say how far they have got
+  at the left of the status line ("Fetching... Receiving objects 45%"),
+  and Stop Fetch, Pull, or Push calls one off; Push follows a branch of
+  the same name when the branch follows none. Blame Line says the
+  caret's line's commit there. Everything asks git through
+  `git::ask` and the one `git.poll` loop (which now hands progress
+  events to whoever asked, `git::ask_watching`); what git's answers
+  say is read in `drift_shell::git`, with tests. Still owed: the
+  history's graph drawn beside the log, Show Function History, the
+  change marks beside lines with Next/Previous Change and Stage/Discard
+  Change, a conflict shown a place at a time (Take Ours/Theirs by
+  block), Stash Selected Files, tags and submodules, the keyboard
+  inside a file's changes (arrows by hunk, Space and Delete), and
+  blame read again as the text changes.
