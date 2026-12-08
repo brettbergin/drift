@@ -135,7 +135,7 @@ struct FlowListTests {
 
     @Test("A list of what was found has the first path open: its row, then its steps, then the other paths")
     func rows() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         #expect(list.rows.isEmpty)
         #expect(list.selected == nil)
         list.update([through, direct])
@@ -147,7 +147,7 @@ struct FlowListTests {
 
     @Test("Moving goes row by row and stops at the ends")
     func moving() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, direct])
         list.move(by: 1)
         #expect(list.selected == .step(path: 0, step: 0))
@@ -168,7 +168,7 @@ struct FlowListTests {
 
     @Test("Opening a path leaves the others as they were, and the selection stays on the path")
     func toggling() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, direct])
         list.select(5)
         #expect(list.selected == .path(1))
@@ -195,7 +195,7 @@ struct FlowListTests {
 
     @Test("A path can be opened or closed from any of its rows, and every path at once")
     func openingEvery() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, direct])
         list.move(by: 2)
         #expect(list.selected == .step(path: 0, step: 1))
@@ -220,7 +220,7 @@ struct FlowListTests {
 
     @Test("Walking a path goes step by step from its source to its sink, and no further")
     func walking() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, direct])
         // Whether each of some walks found a step to go to.
         func walked(_ deltas: Int...) -> [Bool] { deltas.map { list.walk(by: $0) } }
@@ -245,14 +245,14 @@ struct FlowListTests {
         #expect(list.selected == .step(path: 1, step: 1))
         #expect(list.selectedStep?.title == "Sink: Command execution")
         // With nothing found there is nowhere to walk.
-        var empty = FlowList()
+        var empty = FlowList(grouping: .none)
         let anywhere = empty.walk(by: 1)
         #expect(!anywhere)
     }
 
     @Test("When what was found changes, the selection stays on the path it was on if that path is still there")
     func updating() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, direct])
         list.select(5)
         list.toggle()
@@ -276,7 +276,7 @@ struct FlowListTests {
 
     @Test("The path the selection is in is the current one, and a step of any path can be gone straight to")
     func going() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         #expect(list.current == nil)
         list.update([through, direct])
         #expect(list.current == 0)
@@ -327,7 +327,7 @@ struct FlowListTests {
 
     @Test("Once a path is reviewed the list splits in two: the new paths first, under a heading, then the reviewed")
     func sections() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         let fine = reviewed(through, .fine)
         list.update([fine, direct])
         #expect(list.paths == [direct, fine], "new first, reviewed after")
@@ -360,7 +360,7 @@ struct FlowListTests {
 
     @Test("Reviewing the path the selection is on keeps the selection on it, wherever it now is")
     func reviewingKeepsTheSelection() {
-        var list = FlowList()
+        var list = FlowList(grouping: .none)
         list.update([through, direct])
         list.move(by: 2)
         #expect(list.selected == .step(path: 0, step: 1))
@@ -413,5 +413,122 @@ struct FlowListTests {
         // Asked again, it is the function of that name nearest where it was.
         #expect(asked.again == Flow.Ask(what: .reaches, file: "store/db.py", line: 3, column: 4, name: "run_query"))
         #expect(goes.again == Flow.Ask(what: .goes, file: "store/db.py", line: 3, column: 4, name: nil), "one with no name is asked by its place")
+    }
+
+    // MARK: Groups
+
+    /// Request data in `function`, straight to `rule` in store/db.py.
+    private func found(_ function: String, _ rule: String, trust: Double = 1) -> Flow.Path {
+        Flow.Path(
+            source: end("Flask request data", "request", "app.py", function, 6), hops: [],
+            sink: end(rule, "sql", "store/db.py", "run", 1), confidence: trust
+        )
+    }
+
+    @Test("Paths of several kinds go under a row for each kind: the most trusted kind first, and the most trusted path first in it")
+    func groupsByKind() {
+        var list = FlowList()
+        list.update([found("a", "SQL", trust: 0.4), found("b", "Shell", trust: 0.9), found("c", "SQL", trust: 0.7)])
+        let groups = list.groups
+        #expect(groups.count == 2)
+        #expect(groups.first?.key == "Flask request data to Shell")
+        #expect(groups.last?.count == 2)
+        #expect(groups.last?.trust == 0.7)
+        #expect(list.paths[1].source.function == "c", "in a group, the most trusted path first")
+        #expect(list.rows == [
+            .group(0), .path(0), .step(path: 0, step: 0), .step(path: 0, step: 1), .group(1), .path(1), .path(2),
+        ])
+        #expect(list.selected == .path(0))
+        #expect(list.groupingShown == .kind)
+        #expect(list.paths[1].rowTitle(.kind) == "app.py:7 to db.py:2")
+        #expect(direct.rowTitle(.kind) == "server.js:31 to line 31", "in one file, only the line it ends on")
+        #expect(list.paths[1].rowTitle(.none) == list.paths[1].title)
+    }
+
+    @Test("A group folds, and the keys fold it and go to it")
+    func groupsFold() {
+        var list = FlowList()
+        list.update([found("a", "SQL"), found("b", "Shell")])
+        list.closeAll()
+        #expect(list.rows == [.group(0), .group(1)])
+        #expect(list.selected == .group(0))
+        #expect(list.current == nil)
+        let walked = list.walk(by: 1)
+        #expect(!walked, "a group is not walked")
+        list.setOpen(true)
+        #expect(list.rows == [.group(0), .path(0), .group(1)])
+        list.move(by: 1)
+        // Left on a closed path goes to its group; again folds it.
+        list.setOpen(false)
+        #expect(list.selected == .group(0))
+        list.setOpen(false)
+        #expect(list.isFolded(0))
+        // Going to a step unfolds the group it is in.
+        let went = list.select(path: 1, step: 1)
+        #expect(went)
+        #expect(!list.isFolded(1))
+        #expect(list.selected == .step(path: 1, step: 1))
+        list.toggle()
+        #expect(list.selected == .step(path: 1, step: 1), "a step's row toggles nothing")
+        list.openAll()
+        #expect(!list.isFolded(0) && list.opened.contains(0))
+        // A group's row toggles it.
+        list.toggle(group: 1)
+        #expect(list.isFolded(1) && list.selected == .group(1))
+        list.toggle()
+        #expect(!list.isFolded(1))
+        #expect(FlowMenu.items(for: list, row: list.selection).isEmpty, "a group's row has no menu")
+    }
+
+    @Test("A big look starts with its groups folded, and a new look keeps the folds")
+    func bigLooksStartFolded() {
+        var list = FlowList()
+        let many = (0 ..< 20).map { found("f\($0)", $0 % 2 == 0 ? "SQL" : "Shell") }
+        list.update(many)
+        #expect(list.rows == [.group(0), .group(1)])
+        #expect(list.open == nil)
+        list.toggle(group: 1)
+        list.update(many)
+        #expect(list.isFolded(0) && !list.isFolded(1))
+        #expect(list.selected == .group(1), "the selection stays on its group")
+    }
+
+    @Test("Grouping by file, by sink, or not at all keeps the selection on its step")
+    func groupingKeepsTheSelection() throws {
+        var list = FlowList()
+        var elsewhere = found("b", "SQL")
+        elsewhere.sink.file = "other.py"
+        list.update([found("a", "SQL"), found("c", "Shell"), elsewhere])
+        #expect(list.groups.count == 2)
+        list.select(path: 1, step: 1)
+        let picked = list.paths[1]
+        list.setGrouping(.file)
+        #expect(list.groups.map(\.key) == ["store/db.py", "other.py"])
+        guard case let .step(path, step) = list.selected else {
+            Issue.record("the selection left its step")
+            return
+        }
+        #expect(list.paths[path] == picked)
+        #expect(step == 1)
+        #expect(list.paths[0].rowTitle(.file) == "Flask request data to SQL: app.py:7 to line 2")
+        #expect(list.paths[0].rowTitle(.sink) == "Flask request data: app.py:7 to db.py:2")
+        list.setGrouping(.sink)
+        #expect(list.groups.map(\.key) == ["SQL", "Shell"])
+        list.setGrouping(.none)
+        #expect(list.groups.isEmpty)
+        let groupRows = list.rows.filter { row in
+            if case .group = row { true } else { false }
+        }
+        #expect(groupRows.isEmpty)
+        #expect(list.groupingShown == .none)
+    }
+
+    @Test("Paths that would all be in one group make none")
+    func oneGroupIsNone() {
+        var list = FlowList()
+        list.update([found("a", "SQL"), found("b", "SQL")])
+        #expect(list.groups.isEmpty)
+        #expect(list.groupingShown == .none)
+        #expect(list.rows.first == .path(0))
     }
 }

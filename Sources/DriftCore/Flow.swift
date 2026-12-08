@@ -329,6 +329,31 @@ extension Flow.Path {
     /// What the path is called: where it starts, and where it ends.
     public var title: String { "\(source.rule) to \(sink.rule)" }
 
+    /// What its row in a list is called, grouped `grouping`'s way: what
+    /// the group's heading does not already say. Under a kind, where it
+    /// starts and ends ("app.py:7 to db.py:2", or "app.py:7 to line 12"
+    /// in one file); under a sink, its source's rule and then that;
+    /// under the file it ends in, its kind, where it starts, and the
+    /// line it ends on. Not grouped, its title.
+    public func rowTitle(_ grouping: FlowGrouping) -> String {
+        func name(_ file: String) -> String {
+            file.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? file
+        }
+        switch grouping {
+        case .none:
+            return title
+        case .sink:
+            return "\(source.rule): \(rowTitle(.kind))"
+        case .kind:
+            let from = "\(name(source.file)):\(source.at.line + 1)"
+            return source.file == sink.file
+                ? "\(from) to line \(sink.at.line + 1)"
+                : "\(from) to \(name(sink.file)):\(sink.at.line + 1)"
+        case .file:
+            return "\(title): \(name(source.file)):\(source.at.line + 1) to line \(sink.at.line + 1)"
+        }
+    }
+
     /// How long it is and how far to trust it, in a few words.
     public var summary: String {
         let hopped = switch hops.count {
@@ -405,6 +430,41 @@ extension Flow.Path {
     }
 }
 
+/// How a flow list puts its paths together under headings it can fold.
+public enum FlowGrouping: String, CaseIterable, Sendable {
+    /// By kind: the rule at each end, as "Command line to Code
+    /// evaluation".
+    case kind
+    /// By the sink's rule alone: what must not be reached, as "SQL
+    /// execution", whatever reaches it.
+    case sink
+    /// By the file the path ends in: where the data must not reach.
+    case file
+    /// Not at all: one path after another, as they were found.
+    case none
+
+    /// What a menu calls it.
+    public var name: String {
+        switch self {
+        case .kind: "Kind"
+        case .sink: "Sink"
+        case .file: "File"
+        case .none: "None"
+        }
+    }
+
+    /// What a path is put under: its kind, its sink's rule, or its
+    /// sink's file.
+    public func key(_ path: Flow.Path) -> String {
+        switch self {
+        case .kind: path.title
+        case .sink: path.sink.rule
+        case .file: path.sink.file
+        case .none: ""
+        }
+    }
+}
+
 /// What flow found, as a list for a panel: each path a row, and under
 /// each that is open, its steps. Any number of paths may be open. One
 /// row is selected.
@@ -412,10 +472,18 @@ extension Flow.Path {
 /// Once anything has been said of a path, the list is in two: the new
 /// paths first, under a heading, then the reviewed ones under theirs.
 /// A heading is never selected.
+///
+/// Within each part the paths are put together in groups, by kind, by
+/// sink or by file (`grouping`), if there is more than one: each under
+/// a row that says how many it has and folds them away, the most
+/// trusted group first and the most trusted path first in each.
 public struct FlowList: Equatable, Sendable {
-    /// A row: a heading, a path, or a step of the path that is open.
+    /// A row: a heading, a group's row, a path, or a step of the path
+    /// that is open.
     public enum Row: Equatable, Sendable {
         case heading(Section)
+        /// The row of group `n`, which folds its paths away.
+        case group(Int)
         case path(Int)
         case step(path: Int, step: Int)
 
@@ -427,12 +495,37 @@ public struct FlowList: Equatable, Sendable {
 
     /// The two parts of a list in which something has been said of a
     /// path.
-    public enum Section: Equatable, Sendable {
+    public enum Section: Hashable, Sendable {
         /// Paths nothing has been said of.
         case new
         /// Paths someone has said something of.
         case reviewed
     }
+
+    /// A group: the paths of one part that share a key, which lie
+    /// together from `start`, the most trusted first.
+    public struct Group: Equatable, Sendable {
+        public var section: Section
+        /// What they share: a kind, a sink, or a file.
+        public var key: String
+        public var start: Int
+        public var count: Int
+        /// How far the most trusted of them is to be trusted.
+        public var trust: Double
+
+        /// The paths in it.
+        public var paths: Range<Int> { start ..< start + count }
+    }
+
+    /// A group as it is known through a new look: by its part and key.
+    private struct GroupName: Hashable, Sendable {
+        var section: Section
+        var key: String
+    }
+
+    /// A look of more paths than this has its groups folded when they
+    /// are first seen, so a big look starts as its groups.
+    public static let foldOver = 15
 
     /// How many paths are in each part.
     public struct Counts: Equatable, Sendable {
@@ -457,8 +550,92 @@ public struct FlowList: Equatable, Sendable {
     }
     /// Which row is selected.
     public private(set) var selection = 0
+    /// How the paths are put together.
+    public private(set) var grouping: FlowGrouping = .kind
+    /// The groups the paths are in, in order: none if they are not
+    /// grouped, or would all be in one.
+    public private(set) var groups: [Group] = []
+    /// The groups folded away, and every group seen: a group seen
+    /// before keeps how it was through a new look.
+    private var folded: Set<GroupName> = []
+    private var seen: Set<GroupName> = []
 
-    public init() {}
+    /// A list that puts its paths together `grouping`'s way.
+    public init(grouping: FlowGrouping = .kind) {
+        self.grouping = grouping
+    }
+
+    /// How the paths are put together as the rows show it: `.none` if
+    /// they make no groups.
+    public var groupingShown: FlowGrouping {
+        groups.isEmpty ? .none : grouping
+    }
+
+    /// Whether group `group` has its paths folded away.
+    public func isFolded(_ group: Int) -> Bool {
+        name(of: group).map(folded.contains) ?? false
+    }
+
+    /// The group path `path` is in, if the paths are grouped.
+    public func group(of path: Int) -> Int? {
+        groups.firstIndex { $0.paths.contains(path) }
+    }
+
+    private func name(of group: Int) -> GroupName? {
+        groups.indices.contains(group) ? GroupName(section: groups[group].section, key: groups[group].key) : nil
+    }
+
+    /// Unfolds the group path `path` is in, so that its row is listed.
+    private mutating func reveal(_ path: Int) {
+        if let name = group(of: path).flatMap(name(of:)) { folded.remove(name) }
+    }
+
+    /// `paths` in the order a list shows them, by `grouping`, and the
+    /// groups they make: none, if they would all have one key.
+    static func arrange(_ paths: [Flow.Path], by grouping: FlowGrouping) -> ([Flow.Path], [Group]) {
+        let new = paths.filter { $0.review == nil }
+        let reviewed = paths.filter { $0.review != nil }
+        guard grouping != .none else { return (new + reviewed, []) }
+        var ordered: [Flow.Path] = []
+        var groups: [Group] = []
+        for (section, paths) in [(Section.new, new), (.reviewed, reviewed)] {
+            // Each key's paths, in the order the first of each was found.
+            var buckets: [(key: String, paths: [Flow.Path])] = []
+            for path in paths {
+                let key = grouping.key(path)
+                if let at = buckets.firstIndex(where: { $0.key == key }) {
+                    buckets[at].paths.append(path)
+                } else {
+                    buckets.append((key, [path]))
+                }
+            }
+            // The most trusted path first in each; as found when even.
+            for at in buckets.indices {
+                buckets[at].paths = buckets[at].paths.enumerated().sorted {
+                    $0.element.confidence != $1.element.confidence
+                        ? $0.element.confidence > $1.element.confidence : $0.offset < $1.offset
+                }.map(\.element)
+            }
+            // The most trusted group first; then the biggest; then as found.
+            let sorted = buckets.enumerated().sorted { a, b in
+                let (one, other) = (a.element.paths, b.element.paths)
+                if one[0].confidence != other[0].confidence { return one[0].confidence > other[0].confidence }
+                if one.count != other.count { return one.count > other.count }
+                return a.offset < b.offset
+            }.map(\.element)
+            for bucket in sorted {
+                groups.append(Group(
+                    section: section, key: bucket.key, start: ordered.count, count: bucket.paths.count,
+                    trust: bucket.paths[0].confidence
+                ))
+                ordered += bucket.paths
+            }
+        }
+        // Groups are worth their rows only if the paths are of more
+        // than one kind (or sink, or file).
+        if groups.allSatisfy({ $0.key == groups[0].key }) { groups = [] }
+        return (ordered, groups)
+    }
 
     /// How many paths are new, and how many reviewed.
     public var counts: Counts {
@@ -469,6 +646,25 @@ public struct FlowList: Equatable, Sendable {
     /// The rows, in order.
     public var rows: [Row] {
         let split = paths.contains { $0.review != nil }
+        guard groups.isEmpty else {
+            var rows: [Row] = []
+            var section: Section?
+            for (number, group) in groups.enumerated() {
+                if split, section != group.section {
+                    section = group.section
+                    rows.append(.heading(group.section))
+                }
+                rows.append(.group(number))
+                guard !isFolded(number) else { continue }
+                for path in group.paths {
+                    rows.append(.path(path))
+                    if opened.contains(path) {
+                        rows += paths[path].steps.indices.map { .step(path: path, step: $0) }
+                    }
+                }
+            }
+            return rows
+        }
         return paths.indices.flatMap { path -> [Row] in
             var rows: [Row] = []
             if split {
@@ -516,16 +712,17 @@ public struct FlowList: Equatable, Sendable {
         switch selected {
         case let .path(path): path
         case let .step(path, _): path
-        case .heading, nil: nil
+        case .heading, .group, nil: nil
         }
     }
 
     /// Goes straight to step `step` of path `path`, opening the path
-    /// if it is closed. Whether there is such a step: nothing moves
-    /// if there is not.
+    /// if it is closed and unfolding its group. Whether there is such a
+    /// step: nothing moves if there is not.
     @discardableResult
     public mutating func select(path: Int, step: Int) -> Bool {
         guard paths.indices.contains(path), paths[path].steps.indices.contains(step) else { return false }
+        reveal(path)
         opened.insert(path)
         go(to: .step(path: path, step: step))
         return true
@@ -537,35 +734,61 @@ public struct FlowList: Equatable, Sendable {
     }
 
     /// Takes in what was found. The selection stays on the path and
-    /// the step it was on, if that path is still there, and each path
-    /// that was open and is still there stays open; otherwise the
-    /// first path is open and selected.
+    /// the step it was on, if that path is still there, or on the group
+    /// it was on; and each path that was open and is still there stays
+    /// open; otherwise the first path is open and selected.
+    ///
+    /// A group seen before is folded as it was; one not seen is folded
+    /// if there are more than `foldOver` paths, and then nothing is
+    /// opened by itself.
     ///
     /// A path is the one it was whatever is said of it now, so a path
     /// just reviewed keeps the selection, among the reviewed.
     public mutating func update(_ paths: [Flow.Path]) {
-        // The path the selection was in, and the path that was open.
-        let was: (path: Flow.Path, step: Int?)? = switch selected {
-        case let .path(path): (self.paths[path], nil)
-        case let .step(path, step): (self.paths[path], step)
+        // What the selection was on, and the paths that were open.
+        enum Was {
+            case path(Flow.Path, step: Int?)
+            case group(GroupName)
+        }
+        let was: Was? = switch selected {
+        case let .path(path): .path(self.paths[path], step: nil)
+        case let .step(path, step): .path(self.paths[path], step: step)
+        case let .group(group): name(of: group).map(Was.group)
         case .heading, nil: nil
         }
         let wasOpen = opened.sorted().map { self.paths[$0] }
-        // New first, reviewed after; each as they were found.
-        self.paths = paths.filter { $0.review == nil } + paths.filter { $0.review != nil }
+        let many = paths.count > Self.foldOver
+        (self.paths, groups) = Self.arrange(paths, by: grouping)
+        for group in groups {
+            let name = GroupName(section: group.section, key: group.key)
+            if seen.insert(name).inserted, many { folded.insert(name) }
+        }
         let now = self.paths
         let index = { (wanted: Flow.Path) in now.firstIndex { $0.isSame(as: wanted) } }
-        let stillOpen = Set(wasOpen.compactMap(index))
-        guard let was, let still = index(was.path) else {
-            opened = self.paths.isEmpty ? [] : stillOpen.union([0])
-            selection = 0
-            settle()
-            return
-        }
-        opened = stillOpen
+        opened = Set(wasOpen.compactMap(index))
         selection = 0
-        go(to: was.step.map { .step(path: still, step: $0) } ?? .path(still))
+        switch was {
+        case let .path(path, step) where index(path) != nil:
+            let still = index(path)!
+            reveal(still)
+            go(to: step.map { .step(path: still, step: $0) } ?? .path(still))
+        case let .group(name) where groups.contains(where: { $0.section == name.section && $0.key == name.key }):
+            go(to: .group(groups.firstIndex { $0.section == name.section && $0.key == name.key }!))
+        default:
+            if !self.paths.isEmpty, !isFolded(0) {
+                opened.insert(0)
+                go(to: .path(0))
+            }
+        }
         settle()
+    }
+
+    /// Puts the paths together `grouping`'s way, keeping the selection
+    /// and what is open.
+    public mutating func setGrouping(_ grouping: FlowGrouping) {
+        guard grouping != self.grouping else { return }
+        self.grouping = grouping
+        update(paths)
     }
 
     /// Moves the selection by `delta` rows, stopping at the ends.
@@ -590,36 +813,72 @@ public struct FlowList: Equatable, Sendable {
         if rows.indices.contains(index), rows[index].isSelectable { selection = index }
     }
 
-    /// Opens the selected path, or closes it if it is open; the
-    /// others stay as they are. Nothing on a step's row.
+    /// Opens the selected path, or closes it if it is open, the others
+    /// staying as they are; folds the selected group, or unfolds it.
+    /// Nothing on a step's row.
     public mutating func toggle() {
-        guard case let .path(path) = selected else { return }
-        toggle(path: path)
+        switch selected {
+        case let .path(path): toggle(path: path)
+        case let .group(group): toggle(group: group)
+        default: break
+        }
     }
 
     /// Opens path `path`, or closes it if it is open, and selects its
-    /// row. The others stay as they are.
+    /// row, unfolding its group. The others stay as they are.
     public mutating func toggle(path: Int) {
         guard paths.indices.contains(path) else { return }
+        reveal(path)
         if opened.remove(path) == nil { opened.insert(path) }
         go(to: .path(path))
     }
 
-    /// Opens every path. The selection stays on its row.
+    /// Folds group `group` away, or unfolds it, and selects its row.
+    public mutating func toggle(group: Int) {
+        guard let name = name(of: group) else { return }
+        if folded.remove(name) == nil { folded.insert(name) }
+        go(to: .group(group))
+    }
+
+    /// Opens or closes what the selection is on, as Right and Left ask:
+    /// `open` true opens it. A group unfolds or folds. A step's row goes
+    /// to its path's on close, and a closed path's row to its group's.
+    public mutating func setOpen(_ open: Bool) {
+        if case let .group(group) = selected {
+            if let name = name(of: group) {
+                if open { folded.remove(name) } else { folded.insert(name) }
+            }
+            return
+        }
+        guard let path = current else { return }
+        if open {
+            opened.insert(path)
+        } else if opened.remove(path) == nil, case .path = selected, let group = group(of: path) {
+            go(to: .group(group))
+        } else {
+            go(to: .path(path))
+        }
+    }
+
+    /// Unfolds every group and opens every path. The selection stays on
+    /// its row.
     public mutating func openAll() {
         let was = selected
+        folded = []
         opened = Set(paths.indices)
         if let was { go(to: was) }
     }
 
-    /// Closes every path. A selection on a step moves to its path's
-    /// row.
+    /// Closes every path and folds every group. The selection goes to
+    /// the row of the group it was in, or of its path if there are no
+    /// groups.
     public mutating func closeAll() {
         let was: Row? = switch selected {
-        case let .step(path, _): .path(path)
+        case let .step(path, _), let .path(path): group(of: path).map(Row.group) ?? .path(path)
         case let row: row
         }
         opened = []
+        folded = Set(groups.map { GroupName(section: $0.section, key: $0.key) })
         if let was { go(to: was) }
     }
 
@@ -629,7 +888,7 @@ public struct FlowList: Equatable, Sendable {
     /// not walked off either end.
     public mutating func walk(by delta: Int) -> Bool {
         switch selected {
-        case .heading, nil:
+        case .heading, .group, nil:
             return false
         case let .path(path):
             let last = paths[path].steps.count - 1
