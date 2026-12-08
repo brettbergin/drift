@@ -348,6 +348,19 @@ impl EditorView {
     pub fn scroll_to_caret(&self) {
         self.imp().scroll_to_caret();
     }
+
+    /// The document's text was put in place of what it had (its file
+    /// read again, or a large file read whole): what was known of its
+    /// lines goes, and the caret and folds are where the engine has
+    /// them now.
+    pub fn text_replaced(&self) {
+        self.imp().forget_lines();
+        if let Some(state) = self.imp().state.borrow_mut().as_mut() {
+            state.widest = 0.0;
+        }
+        // Its carets and folds, as the engine kept them.
+        self.refresh_caret();
+    }
 }
 
 impl Default for EditorView {

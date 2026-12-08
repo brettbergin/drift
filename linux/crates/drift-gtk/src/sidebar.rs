@@ -69,6 +69,9 @@ struct Folder {
     root: PathBuf,
     name: String,
     marks: Marks,
+    /// git's word on its checkout for the status line ("main, 2
+    /// changed"); None outside a repository, or until git has answered.
+    summary: Option<String>,
 }
 
 /// A folder's tree. Cheap to clone.
@@ -95,6 +98,12 @@ struct Inner {
     open: RefCell<Option<OpenFile>>,
     reorder: RefCell<Option<Reorder>>,
     dropped: RefCell<Option<Dropped>>,
+    /// Told when git has said how a folder's repository stands.
+    git_said: RefCell<Option<Box<dyn Fn()>>>,
+    /// Told when git did something to a folder's repository through the
+    /// engine (a pull, a checkout, a stash popped): files may have been
+    /// written.
+    git_changed: RefCell<Option<Box<dyn Fn()>>>,
     /// When a row was last clicked, so that the activation of the same
     /// click (a double click's) does not act twice.
     clicked: Cell<Option<Instant>>,
@@ -171,6 +180,8 @@ impl Sidebar {
                 open: RefCell::new(None),
                 reorder: RefCell::new(None),
                 dropped: RefCell::new(None),
+                git_said: RefCell::new(None),
+                git_changed: RefCell::new(None),
                 clicked: Cell::new(None),
                 widget,
                 list,
@@ -296,6 +307,48 @@ impl Sidebar {
             .select_region(0, i32::try_from(selected).unwrap_or(-1));
         true
     }
+
+    /// Calls `said` whenever git has said again how one of the folders'
+    /// repositories stands (`git_summary` may have changed).
+    pub fn connect_git_said(&self, said: impl Fn() + 'static) {
+        self.inner.git_said.replace(Some(Box::new(said)));
+    }
+
+    /// Asks git again how each folder's repository stands: something
+    /// outside drift may have changed it.
+    pub fn refresh_git(&self) {
+        let workspaces: Vec<u64> = self
+            .inner
+            .folders
+            .borrow()
+            .iter()
+            .map(|folder| folder.workspace)
+            .collect();
+        for workspace in workspaces {
+            self.ask_status_of(workspace);
+        }
+    }
+
+    /// Calls `changed` whenever git did something to one of the folders'
+    /// repositories through the engine, which may have written files.
+    pub fn connect_git_changed(&self, changed: impl Fn() + 'static) {
+        self.inner.git_changed.replace(Some(Box::new(changed)));
+    }
+
+    /// git's word for the status line on the checkout `path` is in (the
+    /// folder holding it, or the first folder for a file in none), as
+    /// "main, 2 ahead, 3 changed". None outside a repository.
+    pub fn git_summary(&self, path: Option<&Path>) -> Option<String> {
+        let folders = self.inner.folders.borrow();
+        let holding = path.and_then(|path| {
+            folders
+                .iter()
+                .filter(|folder| path.starts_with(&folder.root))
+                .max_by_key(|folder| folder.root.as_os_str().len())
+        });
+        holding.or_else(|| folders.first())?.summary.clone()
+    }
+
     /// Lets go of every folder: the engine's workspaces and the watching.
     pub fn close(&self) {
         for (_, monitor) in self.inner.monitors.borrow_mut().drain() {
@@ -382,6 +435,7 @@ impl Sidebar {
             root,
             name,
             marks: Marks::default(),
+            summary: None,
         });
         let weak = Rc::downgrade(&self.inner);
         git::listen(workspace, move || {
@@ -397,6 +451,9 @@ impl Sidebar {
                 .any(|folder| folder.workspace == workspace);
             if mine {
                 sidebar.ask_status_of(workspace);
+                if let Some(changed) = sidebar.inner.git_changed.borrow().as_ref() {
+                    changed();
+                }
             }
             mine
         });
@@ -1378,6 +1435,10 @@ impl Sidebar {
                         return;
                     };
                     folder.marks = Marks::new(&status, &folder.root.to_string_lossy());
+                    folder.summary = drift_shell::git::Changes::new(&status).status_summary();
+                }
+                if let Some(said) = inner.git_said.borrow().as_ref() {
+                    said();
                 }
                 Self { inner }.draw_all();
             },
