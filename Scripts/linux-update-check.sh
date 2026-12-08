@@ -68,7 +68,8 @@ standin() { # standin VERSION SAYS STATUS
 }
 
 publish() { # publish: the site, from what is in files/
-  DRIFT_TARBALL_BASE="file://$work/files" Scripts/linux-apt-repo.sh "$site" "$work/files" >/dev/null
+  # Relative folders, as the release workflow passes them.
+  (cd "$work" && DRIFT_TARBALL_BASE="file://$work/files" "$here/Scripts/linux-apt-repo.sh" site files >/dev/null)
 }
 
 fresh_install() {
