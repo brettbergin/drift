@@ -2422,6 +2422,46 @@ fn lsp_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     engine.lsp_attach(id)
 }
 
+/// Stops showing a document to its server, as closing it would, while
+/// it stays open: one put in another language (`doc.set_language`) is
+/// let go of by the server of the language it had, and `lsp.open` then
+/// shows it to its new language's. The server keeps running, with what
+/// else it was shown.
+fn lsp_close(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let DocArgs { target } = parse(args)?;
+    let (document, _) = engine.target(&target)?;
+    let id = document.id;
+    let path = document
+        .path()
+        .map(|path| path.to_string_lossy().into_owned());
+    let shown = engine
+        .lsp
+        .servers
+        .iter()
+        .any(|server| server.open.contains_key(&id));
+    engine.lsp_closing(id);
+    if !shown {
+        return Ok(Value::Null);
+    }
+    // What that server found wrong is not this language's to show.
+    if let Some(path) = &path {
+        for server in &mut engine.lsp.servers {
+            server.problems.remove(path);
+        }
+    }
+    if let Some(document) = engine.documents.get_mut(&id) {
+        document.set_problems(Vec::new());
+    }
+    engine.lsp.events.push_back(json!({
+        "type": "diagnostics",
+        "path": path,
+        "doc": id,
+        "errors": 0,
+        "warnings": 0,
+    }));
+    Ok(Value::Null)
+}
+
 #[derive(Deserialize)]
 struct AskArgs {
     #[serde(flatten)]
@@ -2958,6 +2998,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "lsp.cancel",
         title: "Call a Request Off",
         run: lsp_cancel,
+    },
+    CommandSpec {
+        name: "lsp.close",
+        title: "Stop Showing a Document to Its Server",
+        run: lsp_close,
     },
     CommandSpec {
         name: "lsp.code_actions",

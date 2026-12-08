@@ -596,10 +596,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
   (`notes.txt` named `notes.py`) is shown to its new language's. Set
   Language does the same for a document put in another language: the
   server it was shown to lets go of it and its new language's is shown
-  it. The engine has no command that closes one document with its
-  server, so that server is started again (`lsp.restart` with its
-  number), with what else it had; the Mac shows the document to no new
-  server on Set Language.
+  it: `lsp.close` closes that one document with its server (which
+  keeps running for what else it has, and lets go of what it found
+  wrong there), then `lsp.open` shows it to its new language's. The Mac
+  does the same.
   Getting around by name (`drift-gtk/src/navigate.rs`, logic in
   `drift-shell::navigate`, tested there): Go to Definition asks the
   server and gives it 0.6 s, then goes by the folder's index of names

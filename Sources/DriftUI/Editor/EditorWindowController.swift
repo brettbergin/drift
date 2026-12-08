@@ -2538,6 +2538,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             show(error, doing: "change the language of")
             return
         }
+        serveInNewLanguage()
         for pane in editors where pane.document.id == editorDocument.id {
             pane.documentChangedInAnotherView()
         }

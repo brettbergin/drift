@@ -323,25 +323,25 @@ pub fn moved(docs: &[u64]) {
 }
 
 /// The document of `editor` was put in another language (Set Language):
-/// the server it was shown to lets go of it, and its new language's server
-/// is shown it. The engine has no command that closes one document with
-/// its server, so that server is started again, which shows it the
-/// documents it still has, each by its language now, and this one to the
-/// server of its new language (`lsp.restart`).
+/// the server it was shown to lets go of it (`lsp.close`, which clears
+/// what that server found wrong with it), and its new language's server
+/// is shown it. The old server keeps running for what else it has.
 pub fn language_changed(editor: &EditorView) {
     if !wanted() {
         return;
     }
     let doc = editor.doc();
-    let Some(server) = with(|servers| servers.serving.get(&doc).copied()) else {
-        open(editor);
-        return;
-    };
     let engine = editor.engine();
-    if let Err(failure) = engine.run("lsp.restart", json!({ "server": server })) {
-        crate::log::problem("a language server could not be restarted", &failure.message);
+    with(|servers| servers.serving.remove(&doc));
+    match engine.run("lsp.close", json!({ "doc": doc })) {
+        // Its marks go with the `diagnostics` event this leaves.
+        Ok(_) => poll_soon(&engine),
+        Err(failure) => crate::log::problem(
+            "a document could not be closed with its server",
+            &failure.message,
+        ),
     }
-    reopen_all();
+    open(editor);
 }
 
 /// Whether there is anything to start again: a document that has been
