@@ -167,6 +167,25 @@ struct LanguageServersTests {
         #expect(servers.isServing(document))
     }
 
+    @Test("A document closed with its server is no longer served by it, and the server keeps running")
+    func closing() throws {
+        let (project, servers, document) = try served()
+        try servers.waitForEvents(timeout: 10) { $0.contains { if case .server(_, _, .running, _) = $0 { true } else { false } } }
+        try servers.close(document)
+        #expect(!servers.isServing(document))
+        let sent = project.sent(until: "textDocument/didClose")
+        let closed = sent.filter { $0["method"] as? String == "textDocument/didClose" }
+        #expect(closed.count == 1)
+        let status = try servers.status()
+        #expect(status.servers.first?.state == .running)
+        // Shown again, it is served by the same server.
+        let shown = try servers.open(document)
+        #expect(shown.server?.id == status.servers.first?.id)
+        #expect(servers.isServing(document))
+        let started = project.sent(until: "textDocument/didClose").filter { $0["method"] as? String == "initialize" }
+        #expect(started.count == 1)
+    }
+
     @Test("A server is answered from your settings file, told when it changes, and started as it says")
     func settingsFile() throws {
         let asks = #"{"textDocument/didOpen": [{"request": "workspace/configuration", "params": {"items": [{"section": "demo.level"}]}}]}"#

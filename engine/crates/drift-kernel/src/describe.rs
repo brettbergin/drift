@@ -2870,6 +2870,25 @@ const ALL: &[Described] = &[
         result: "Nothing: `null`.",
     },
     Described {
+        name: "lsp.close",
+        about: "Stops showing a document to its server, as closing it would, while it stays open: for one put in another language, before `lsp.open` shows it to its new language's server. The server keeps running with what else it was shown.",
+        access: "run",
+        changes: "everything",
+        params: &[
+            opt(
+                "doc",
+                NUMBER,
+                "The document, by its number. Its first view is acted through unless `view` is given.",
+            ),
+            opt(
+                "view",
+                NUMBER,
+                "A view of a document, by its number: the cursors acted on are that view's.",
+            ),
+        ],
+        result: "Nothing: `null`.",
+    },
+    Described {
         name: "lsp.code_actions",
         about: "Asks the document's server what can be done at a place: fixes and refactorings.",
         access: "read",
