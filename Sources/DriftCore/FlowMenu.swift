@@ -53,7 +53,7 @@ public enum FlowMenu {
         let number: Int
         let stepNumber: Int?
         switch rows[row] {
-        case .heading: return []
+        case .heading, .group: return []
         case let .path(path): (number, stepNumber) = (path, nil)
         case let .step(path, step): (number, stepNumber) = (path, step)
         }

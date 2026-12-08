@@ -11,11 +11,19 @@ import DriftCore
 /// has the row's whole width, since a panel is narrow and what these
 /// say is long.
 ///
+/// Paths of more than one kind (or sink, or file: `FlowList.grouping`)
+/// go under a row for each group, with its name and how many paths it
+/// holds, which folds them away; the paths and their steps are a step
+/// in from it.
+///
 /// Clicking a row selects it; clicking a path's arrow opens or closes
-/// it. A right click offers everything that can be done to the path or
-/// the step (`FlowMenu`). With the keyboard, the arrows move,
-/// Return opens or closes a path and on a step goes to it, and Escape
-/// gives the editor the keyboard. A step that is come to is shown: the
+/// it, and clicking anywhere on a group's row folds or unfolds it. A
+/// right click offers everything that can be done to the path or the
+/// step (`FlowMenu`). With the keyboard, Up and Down move, Right and
+/// Left open and close a path or fold a group (Left on a closed path
+/// goes to its group), Return or Space opens or closes a path or folds
+/// a group and on a step goes to it, and Escape gives the editor the
+/// keyboard. A step that is come to is shown: the
 /// editor follows.
 ///
 /// It is as tall as its rows, and is meant to sit in a scroll view.
@@ -26,6 +34,10 @@ public final class FlowListView: NSView {
     static let stepHeight: CGFloat = 54
     /// How tall a heading is: New, or Reviewed.
     static let headingHeight: CGFloat = 22
+    /// How tall a group's row is.
+    static let groupHeight: CGFloat = 28
+    /// How far in a path and its steps are under a group's row.
+    static let groupIndent: CGFloat = 14
     /// How far apart the lines of a row are.
     private static let lineStep: CGFloat = 16
     /// Space above the first row.
@@ -83,6 +95,7 @@ public final class FlowListView: NSView {
     private func height(of row: FlowList.Row) -> CGFloat {
         switch row {
         case .heading: theme.scaled(Self.headingHeight)
+        case .group: theme.scaled(Self.groupHeight)
         case .path: pathRowHeight
         case .step: stepRowHeight
         }
@@ -140,13 +153,24 @@ public final class FlowListView: NSView {
         if let step = flows.selectedStep { onShow?(step) }
     }
 
+    /// How far in a path's row and a step's are: a step in under a
+    /// group's row, if there are groups.
+    var indent: CGFloat {
+        flows.groups.isEmpty ? 0 : theme.scaled(Self.groupIndent)
+    }
+
     /// What a click at `point` does: selects the row there, and shows
     /// its step if it is one. On a path's arrow, it opens the path or
-    /// closes it as well.
+    /// closes it as well; anywhere on a group's row, it folds the group
+    /// or unfolds it.
     func click(at point: CGPoint) {
         guard let row = row(at: point) else { return }
         select(row)
-        if case .path = flows.rows[row], point.x < theme.scaled(26) { toggleSelected() }
+        switch flows.rows[row] {
+        case .group: toggleSelected()
+        case .path where point.x < theme.scaled(26) + indent: toggleSelected()
+        default: break
+        }
     }
 
     /// Selects row `index`, and shows its step if it is one.
@@ -191,6 +215,14 @@ public final class FlowListView: NSView {
         scrollToVisible(lineFrame(flows.selection))
     }
 
+    /// Opens what the selection is on (`open` true) or closes it, as
+    /// Right and Left do: a path, or a group, which folds. Left on a
+    /// step goes to its path, and on a closed path to its group.
+    func setOpen(_ open: Bool) {
+        flows.setOpen(open)
+        selectionMoved()
+    }
+
     /// Opens every path.
     func openAll() {
         flows.openAll()
@@ -215,7 +247,10 @@ public final class FlowListView: NSView {
 
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        click(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        // One click folds a group: a second is not taken as two more.
+        if event.clickCount > 1, let row = row(at: point), case .group = flows.rows[row] { return }
+        click(at: point)
         if event.clickCount == 2 { activateSelected() }
     }
 
@@ -231,7 +266,10 @@ public final class FlowListView: NSView {
     /// there. Nil over no row, or a heading.
     func menu(at point: CGPoint) -> NSMenu? {
         guard let row = row(at: point) else { return nil }
-        if case .heading = flows.rows[row] { return nil }
+        switch flows.rows[row] {
+        case .heading, .group: return nil
+        default: break
+        }
         window?.makeFirstResponder(self)
         select(row)
         return onMenu?(flows.selection)
@@ -241,6 +279,8 @@ public final class FlowListView: NSView {
         switch event.specialKey {
         case .upArrow: move(by: -1)
         case .downArrow: move(by: 1)
+        case .rightArrow: setOpen(true)
+        case .leftArrow: setOpen(false)
         case .carriageReturn, .enter: activateSelected()
         default:
             if event.charactersIgnoringModifiers == " " {
@@ -286,7 +326,20 @@ public final class FlowListView: NSView {
                 theme.text.withAlphaComponent(focused ? 0.16 : 0.09).setFill()
                 pill.fill()
             }
-            let right = frame.maxX - 12 * scale
+            var right = frame.maxX - 12 * scale
+            // Under a group's row, a path and its steps are a step in.
+            let inset: CGFloat = switch row {
+            case .path, .step: indent
+            case .heading, .group: 0
+            }
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            if inset > 0 {
+                let shift = NSAffineTransform()
+                shift.translateX(by: inset, yBy: 0)
+                shift.concat()
+                right -= inset
+            }
             switch row {
             case let .heading(section):
                 let counts = flows.counts
@@ -299,25 +352,17 @@ public final class FlowListView: NSView {
                 heading.draw(in: CGRect(
                     x: start, y: frame.maxY - heading.size().height - 3 * scale, width: right - start, height: heading.size().height
                 ))
+            case let .group(number):
+                drawGroup(number, in: frame, right: right, focused: focused)
             case let .path(number):
                 let path = flows.paths[number]
                 // An arrow: down for a path that is open, across for
                 // one that is closed.
-                let arrow = NSBezierPath()
                 let center = CGPoint(x: 15 * scale, y: frame.minY + 12 * scale)
-                if flows.opened.contains(number) {
-                    arrow.move(to: CGPoint(x: center.x - 3.5 * scale, y: center.y - 2 * scale))
-                    arrow.line(to: CGPoint(x: center.x + 3.5 * scale, y: center.y - 2 * scale))
-                    arrow.line(to: CGPoint(x: center.x, y: center.y + 3 * scale))
-                } else {
-                    arrow.move(to: CGPoint(x: center.x - 2 * scale, y: center.y - 3.5 * scale))
-                    arrow.line(to: CGPoint(x: center.x + 3 * scale, y: center.y))
-                    arrow.line(to: CGPoint(x: center.x - 2 * scale, y: center.y + 3.5 * scale))
-                }
-                arrow.close()
+                let arrow = Self.arrow(at: center, open: flows.opened.contains(number), scale: scale)
                 theme.statusText.setFill()
                 arrow.fill()
-                let title = text(path.title, 12, theme.text.withAlphaComponent(0.92))
+                let title = text(path.rowTitle(flows.groupingShown), 12, theme.text.withAlphaComponent(0.92))
                 let summary = text(path.listedSummary, 11, theme.statusText)
                 let height = title.size().height
                 let start = 26 * scale
@@ -357,6 +402,68 @@ public final class FlowListView: NSView {
     }
 }
 
+extension FlowListView {
+    /// The arrow of a row that opens: down if `open`, across if not,
+    /// about `center`.
+    static func arrow(at center: CGPoint, open: Bool, scale: CGFloat) -> NSBezierPath {
+        let arrow = NSBezierPath()
+        if open {
+            arrow.move(to: CGPoint(x: center.x - 3.5 * scale, y: center.y - 2 * scale))
+            arrow.line(to: CGPoint(x: center.x + 3.5 * scale, y: center.y - 2 * scale))
+            arrow.line(to: CGPoint(x: center.x, y: center.y + 3 * scale))
+        } else {
+            arrow.move(to: CGPoint(x: center.x - 2 * scale, y: center.y - 3.5 * scale))
+            arrow.line(to: CGPoint(x: center.x + 3 * scale, y: center.y))
+            arrow.line(to: CGPoint(x: center.x - 2 * scale, y: center.y + 3.5 * scale))
+        }
+        arrow.close()
+        return arrow
+    }
+
+    /// Group `number`'s row: an arrow, what its paths share in bold (a
+    /// file's name, then its folder, dimmed), and how many there are in
+    /// a capsule at the right.
+    fileprivate func drawGroup(_ number: Int, in frame: CGRect, right: CGFloat, focused _: Bool) {
+        let group = flows.groups[number]
+        let scale = theme.scale
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let middle = frame.midY
+        theme.statusText.setFill()
+        Self.arrow(at: CGPoint(x: 15 * scale, y: middle), open: !flows.isFolded(number), scale: scale).fill()
+        // How many: small, in a capsule at the right.
+        let count = NSAttributedString(string: "\(group.count)", attributes: [
+            .font: theme.mono(10, weight: .medium), .foregroundColor: theme.statusText,
+        ])
+        let countSize = count.size()
+        let capsule = CGRect(
+            x: right - countSize.width - 12 * scale, y: middle - countSize.height / 2 - 1.5 * scale,
+            width: countSize.width + 12 * scale, height: countSize.height + 3 * scale
+        )
+        theme.statusText.withAlphaComponent(0.16).setFill()
+        NSBezierPath(roundedRect: capsule, xRadius: capsule.height / 2, yRadius: capsule.height / 2).fill()
+        count.draw(at: CGPoint(x: capsule.minX + 6 * scale, y: capsule.minY + 1.5 * scale))
+        // What its paths share; a file by its name, its folder after.
+        var name = group.key
+        var folder = ""
+        if flows.grouping == .file, let slash = group.key.lastIndex(of: "/") {
+            name = String(group.key[group.key.index(after: slash)...])
+            folder = String(group.key[..<slash])
+        }
+        let said = NSMutableAttributedString(string: name, attributes: [
+            .font: theme.mono(12, weight: .bold), .foregroundColor: theme.text.withAlphaComponent(0.95), .paragraphStyle: cut,
+        ])
+        if !folder.isEmpty {
+            said.append(NSAttributedString(string: "  \(folder)", attributes: [
+                .font: theme.mono(11), .foregroundColor: theme.statusText, .paragraphStyle: cut,
+            ]))
+        }
+        let start = 26 * scale
+        let height = said.size().height
+        said.draw(in: CGRect(x: start, y: middle - height / 2, width: max(0, capsule.minX - 8 * scale - start), height: height))
+    }
+}
+
 /// The flow panel: down the left of a window on a folder, in the tree's
 /// place. One line on how the look is getting on or what it found, and
 /// the list of the paths.
@@ -369,6 +476,12 @@ public final class FlowPanelView: NSView {
     /// What was found.
     public let list: FlowListView
     private let scroll = NSScrollView()
+    /// How the paths are put together: a pull-down of the ways.
+    let groupBy = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// Where the way chosen is remembered.
+    private let remembered: UserDefaults
+    /// Its key there.
+    static let groupingKey = "FlowGrouping"
 
     /// The folder looked through, in a window of several, which the
     /// panel names; nil in a window of one.
@@ -394,10 +507,15 @@ public final class FlowPanelView: NSView {
         summaryHeight?.constant = theme.scaled(14)
     }
 
-    public init(theme: EditorTheme) {
+    public init(theme: EditorTheme, remembered: UserDefaults = .standard) {
         self.theme = theme
+        self.remembered = remembered
         list = FlowListView(theme: theme)
         super.init(frame: .zero)
+        if let name = remembered.string(forKey: Self.groupingKey), let grouping = FlowGrouping(rawValue: name) {
+            list.flows.setGrouping(grouping)
+        }
+        setUpGroupBy()
 
         summaryLabel.lineBreakMode = .byTruncatingTail
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -411,7 +529,7 @@ public final class FlowPanelView: NSView {
         scroll.scrollerStyle = .overlay
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [summaryLabel, scroll] { addSubview(view) }
+        for view in [summaryLabel, groupBy, scroll] { addSubview(view) }
         let edge: CGFloat = 10
         let summaryHeight = summaryLabel.heightAnchor.constraint(equalToConstant: 14)
         self.summaryHeight = summaryHeight
@@ -419,8 +537,10 @@ public final class FlowPanelView: NSView {
         NSLayoutConstraint.activate([
             summaryLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge + 2),
-            summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            summaryLabel.trailingAnchor.constraint(equalTo: groupBy.leadingAnchor, constant: -4),
             summaryHeight,
+            groupBy.centerYAnchor.constraint(equalTo: summaryLabel.centerYAnchor),
+            groupBy.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge + 2),
 
             scroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -434,6 +554,58 @@ public final class FlowPanelView: NSView {
     @available(*, unavailable)
     public required init?(coder _: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// The Group By pull-down: a small button with no border, whose
+    /// menu has each way, the one in use checked.
+    private func setUpGroupBy() {
+        groupBy.translatesAutoresizingMaskIntoConstraints = false
+        groupBy.isBordered = false
+        groupBy.controlSize = .small
+        groupBy.toolTip = "Group By"
+        groupBy.setAccessibilityLabel("Group By")
+        (groupBy.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        let menu = NSMenu()
+        // A pull-down's first item is its button's face.
+        let face = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        face.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: "Group By")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+        menu.addItem(face)
+        let header = NSMenuItem(title: "Group By", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        for grouping in FlowGrouping.allCases {
+            let item = NSMenuItem(title: grouping.name, action: #selector(chooseGrouping(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = grouping.rawValue
+            menu.addItem(item)
+        }
+        menu.delegate = self
+        groupBy.menu = menu
+        groupBy.setContentHuggingPriority(.required, for: .horizontal)
+        groupBy.setContentCompressionResistancePriority(.required, for: .horizontal)
+        checkGrouping()
+    }
+
+    /// Checks the way in use in the pull-down.
+    private func checkGrouping() {
+        for item in groupBy.menu?.items ?? [] {
+            guard let name = item.representedObject as? String else { continue }
+            item.state = name == list.flows.grouping.rawValue ? .on : .off
+        }
+    }
+
+    @objc private func chooseGrouping(_ item: NSMenuItem) {
+        guard let name = item.representedObject as? String, let grouping = FlowGrouping(rawValue: name) else { return }
+        group(by: grouping)
+    }
+
+    /// Puts the paths together `grouping`'s way, and remembers it.
+    func group(by grouping: FlowGrouping) {
+        list.flows.setGrouping(grouping)
+        remembered.set(grouping.rawValue, forKey: Self.groupingKey)
+        checkGrouping()
+        list.scrollToVisible(list.lineFrame(list.flows.selection))
     }
 
     override public func draw(_ dirty: NSRect) {
@@ -490,5 +662,11 @@ public final class FlowPanelView: NSView {
         let summary = Self.summary(of: progress, onlyChanged: onlyChanged)
         summaryLabel.stringValue = folderName.map { "In \($0): \(summary)" } ?? summary
         if progress.done { list.flows.update(listed(progress)) }
+    }
+}
+
+extension FlowPanelView: NSMenuDelegate {
+    public func menuNeedsUpdate(_: NSMenu) {
+        checkGrouping()
     }
 }

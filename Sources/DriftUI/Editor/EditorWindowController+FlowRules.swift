@@ -37,7 +37,7 @@ extension EditorWindowController {
         canvas.picked = switch list.selected {
         case let .path(path): FlowCanvasView.Picked(path: path, step: nil)
         case let .step(path, step): FlowCanvasView.Picked(path: path, step: step)
-        case .heading, nil: nil
+        case .heading, .group, nil: nil
         }
     }
 
