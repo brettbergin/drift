@@ -192,6 +192,13 @@ impl EditorView {
     }
 
     /// Changes the colors.
+    /// Draws this editor faded, or not: a pane without the keyboard.
+    pub fn set_faded(&self, faded: bool) {
+        if self.imp().faded.replace(faded) != faded {
+            self.queue_draw();
+        }
+    }
+
     pub fn set_theme(&self, theme: ThemeColors) {
         if let Some(state) = self.imp().state.borrow_mut().as_mut() {
             state.theme = theme;
