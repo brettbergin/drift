@@ -293,6 +293,8 @@ fn css(theme: &ThemeColors) -> String {
          .drift-picker-row {{ padding: 5px 14px; }}
          .drift-picker-key {{ font-size: 0.9em; }}
          @define-color accent_bg_color {focus};
-         @define-color accent_color {focus};"
+         @define-color accent_color {focus};
+         {sidebar}",
+        sidebar = crate::sidebar::style(theme),
     )
 }

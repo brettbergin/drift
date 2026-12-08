@@ -17,7 +17,7 @@ use drift_shell::keys::Keymap;
 use drift_shell::places;
 
 /// Commands that are the app's, not a window's, besides `app.*`.
-const APP_COMMANDS: &[&str] = &["file.new", "file.open"];
+const APP_COMMANDS: &[&str] = &["file.new", "file.open", "file.open_folder"];
 
 /// The detailed action of `command`: `win.file.save-as`, `app.app.quit`.
 pub fn detailed_action(command: &str) -> String {

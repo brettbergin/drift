@@ -74,7 +74,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
 |---|---|---|
 | L0 | **An editor window** | Window with a header bar; open a file (argument or Ctrl+O); text drawn by our view with line numbers and syntax colors from the engine; typing, deleting, arrows, Home/End, page keys, mouse placement and drag selection, undo/redo, cut/copy/paste, save (Ctrl+S); the Drift Dark theme |
 | L1 | **The editor, whole** | Multiple cursors, input methods (preedit), find and replace in a file, folding gutter, git change marks beside lines, long lines in slices, soft wrap with the row estimate, bracket marks, font size keys, every editor command in keys.md |
-| L2 | **Folder tree with icons** | Open a folder (argument or Ctrl+Shift+O), `workspace.children` tree in a sidebar with the Material icons from `icons/`, open on click, file watching, git status colors in the tree, sidebar width remembered |
+| L2 | **Folder tree with icons** | Open a folder (argument or Open Folder...), `workspace.children` tree in a sidebar with the Material icons from `icons/`, open on click, file watching, git status colors in the tree, sidebar width remembered |
 | L3 | **Tabs and split panes** | Tab bar per pane, pane grid (split right/down, move, close, zoom), the same session restore as the Mac |
 | L4 | **Commands and keys** | Command palette, file finder (`workspace.find`), `keys.toml`, a menu per area in the header bar, jump list, breadcrumbs, outline |
 | L5 | **Search** | Search across folders with the Mac's options, results panel, replace across files with undo |
@@ -140,6 +140,22 @@ Each is usable on its own; screenshots go in the PR that lands it.
   are written but not yet drawn (they wait on L3's panes), the Keys
   page (with L4's key table), the Project and Architecture Rules
   pages, and the Markdown preview tab.
+- Keys that clash once Cmd is Ctrl (the Mac's `go.line` is Ctrl+G and
+  `go.back` Ctrl+-, which on Linux are find next and smaller text)
+  are settled with the key table in L4.
+- L2: mostly done. Open Folder... (Ctrl+Alt+Shift+O; Ctrl+Shift+O is
+  Go to Symbol, as on the Mac) or a folder on the
+  command line puts the window on a folder, with its tree down the left
+  in a sidebar (Ctrl+B shows and hides it): the engine's
+  `workspace.children`, a folder read when first opened, each row with
+  its picture from `icons/` by the Mac's lookup (`drift_shell::icons`),
+  and a dot in green, blue or red where git says it was added, changed
+  or deleted (`drift_shell::tree::Marks`, the Mac's `TreeMarks`). A click
+  on a file opens it as a tab of the window, or shows its tab. The open
+  folders are watched (GIO file monitors) and read again, and git asked
+  again, a moment after something in them changes. Still owed: the
+  sidebar's width remembered, and the tree's own commands (new, rename,
+  trash, reveal).
 - L4, first part: the command palette (Ctrl+Shift+P), the file finder
   (Ctrl+P), and `keys.toml`.
   - **A command is an action named after it.** `file.save_as` is the

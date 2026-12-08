@@ -1,7 +1,8 @@
 //! drift for Linux: the GTK 4 and libadwaita shell (docs/linux.md).
 //!
 //! `drift [FILE...]` opens the files as tabs of one window, or an empty
-//! document without any. `DRIFT_SCREENSHOT=out.png` writes the first
+//! document without any; a folder named opens a window on that folder,
+//! with its tree. `DRIFT_SCREENSHOT=out.png` writes the first
 //! window to a picture once it has drawn, and quits: what the smoke run
 //! and the pictures in pull requests use.
 
@@ -9,12 +10,14 @@ mod config;
 mod editor;
 mod engine;
 mod findbar;
+mod git;
 mod keys;
 mod log;
 mod palette;
 mod picker;
 mod screenshot;
 mod settings_window;
+mod sidebar;
 mod window;
 
 use std::cell::RefCell;
@@ -40,6 +43,8 @@ fn source_root() -> PathBuf {
 struct App {
     app: adw::Application,
     engine: Shared,
+    /// The folder the file pictures are in (`icons/`).
+    icons: PathBuf,
     windows: RefCell<Vec<Window>>,
 }
 
@@ -100,12 +105,7 @@ impl App {
         }
         // A tab of the window in front, in place of a blank tab showing
         // there; a window of its own if there is none.
-        let front = self.app.active_window();
-        let window = windows
-            .iter()
-            .find(|window| front.as_ref() == Some(window.window.upcast_ref()))
-            .or_else(|| windows.last())
-            .cloned();
+        let window = self.front().or_else(|| windows.last().cloned());
         match window {
             Some(window) => {
                 window.show(&doc);
@@ -115,6 +115,56 @@ impl App {
                 self.open_window(&doc);
             }
         }
+    }
+
+    /// The window in front, if it is one of drift's.
+    fn front(&self) -> Option<Window> {
+        let active = self.app.active_window()?;
+        self.windows
+            .borrow()
+            .iter()
+            .find(|window| window.window.upcast_ref::<gtk::Window>() == &active)
+            .cloned()
+    }
+
+    /// Puts a window on the folder at `path`: the one already on it if
+    /// there is one, else the window in front, else a new one.
+    fn open_folder(self: &Rc<Self>, path: &Path) {
+        let wanted = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let on_it = self
+            .windows
+            .borrow()
+            .iter()
+            .find(|window| window.folder().is_some_and(|folder| folder == wanted))
+            .cloned();
+        if let Some(window) = on_it {
+            window.window.present();
+            return;
+        }
+        let window = match self.front() {
+            Some(window) => window,
+            None => match self.engine.run("doc.new", json!({})) {
+                Ok(doc) => self.open_window(&doc),
+                Err(failure) => {
+                    log::problem("a new document could not be made", &failure.message);
+                    return;
+                }
+            },
+        };
+        window.open_folder(path, &self.icons);
+        window.window.present();
+    }
+
+    fn choose_folder(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Open Folder");
+        let app = Rc::clone(self);
+        let parent = self.app.active_window();
+        dialog.select_folder(parent.as_ref(), None::<&gio::Cancellable>, move |chosen| {
+            if let Some(path) = chosen.ok().and_then(|folder| folder.path()) {
+                app.open_folder(&path);
+            }
+        });
     }
 
     fn choose_and_open(self: &Rc<Self>) {
@@ -147,6 +197,8 @@ fn add_actions(app: &Rc<App>) {
     action("file.new", Box::new(move || this.new_document()));
     let this = Rc::clone(app);
     action("file.open", Box::new(move || this.choose_and_open()));
+    let this = Rc::clone(app);
+    action("file.open-folder", Box::new(move || this.choose_folder()));
     let this = Rc::clone(app);
     action(
         "app.quit",
@@ -212,6 +264,7 @@ fn main() -> glib::ExitCode {
         let shared = Rc::new(App {
             app: app.clone(),
             engine: Shared::new(&resources),
+            icons: resources.icons.clone(),
             windows: RefCell::new(Vec::new()),
         });
         add_actions(&shared);
@@ -229,11 +282,16 @@ fn main() -> glib::ExitCode {
     let opened = Rc::clone(&state);
     app.connect_open(move |_, files, _| {
         if let Some(app) = opened.borrow().as_ref() {
-            for file in files {
-                match file.path() {
-                    Some(path) => app.open_path(&path),
-                    None => log::problem("only local files can be opened", ""),
-                }
+            // Folders first: a file named with one opens in its window.
+            let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
+            if paths.len() < files.len() {
+                log::problem("only local files can be opened", "");
+            }
+            for path in paths.iter().filter(|path| path.is_dir()) {
+                app.open_folder(path);
+            }
+            for path in paths.iter().filter(|path| !path.is_dir()) {
+                app.open_path(path);
             }
             if app.windows.borrow().is_empty() {
                 app.new_document();

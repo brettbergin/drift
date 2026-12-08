@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::editor::EditorView;
 use crate::engine::Shared;
 use crate::findbar::FindBar;
+use crate::sidebar::Sidebar;
 use crate::{keys, palette};
 use drift_shell::commands;
 use drift_shell::panes::{Axis, Direction, Node, Pane};
@@ -37,6 +38,10 @@ struct Shown {
 
 struct Inner {
     grid: gtk::Box,
+    split: adw::OverlaySplitView,
+    /// The folder's tree, once the window is on a folder.
+    sidebar: RefCell<Option<Sidebar>>,
+    sidebar_button: gtk::ToggleButton,
     title: adw::WindowTitle,
     status: gtk::Label,
     engine: Shared,
@@ -107,6 +112,11 @@ impl Window {
         split.set_tooltip_text(Some("Split Right"));
         split.set_action_name(Some("win.pane.split-right"));
         header.pack_start(&split);
+        let sidebar_button = gtk::ToggleButton::new();
+        sidebar_button.set_icon_name("sidebar-show-symbolic");
+        sidebar_button.set_tooltip_text(Some("Sidebar (Ctrl+B)"));
+        sidebar_button.set_visible(false);
+        header.pack_start(&sidebar_button);
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
         menu_button.set_menu_model(Some(&main_menu()));
@@ -121,9 +131,22 @@ impl Window {
         status.set_xalign(1.0);
         status.add_css_class("drift-status");
 
+        // The tree goes beside the panes once the window is on a folder.
+        let split = adw::OverlaySplitView::new();
+        split.set_content(Some(&grid));
+        split.set_show_sidebar(false);
+        split.set_min_sidebar_width(180.0);
+        split.set_max_sidebar_width(420.0);
+        split.set_sidebar_width_fraction(0.22);
+        split
+            .bind_property("show-sidebar", &sidebar_button, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+
         let body = adw::ToolbarView::new();
         body.add_top_bar(&header);
-        body.set_content(Some(&grid));
+        body.set_content(Some(&split));
         body.add_bottom_bar(&find.revealer);
         body.add_bottom_bar(&status);
 
@@ -136,6 +159,9 @@ impl Window {
             window,
             inner: Rc::new(Inner {
                 grid,
+                split,
+                sidebar: RefCell::new(None),
+                sidebar_button,
                 title,
                 status,
                 engine: engine.clone(),
@@ -510,12 +536,22 @@ impl Window {
             .and_then(Value::as_str)
             .unwrap_or("Untitled");
         let dirty = info.get("dirty").and_then(Value::as_bool).unwrap_or(false);
-        let folder = info
+        let parent = info
             .get("path")
             .and_then(Value::as_str)
-            .and_then(|path| Path::new(path).parent())
-            .map(home_relative)
-            .unwrap_or_default();
+            .and_then(|path| Path::new(path).parent());
+        // Inside the window's folder, the file's place in it; else its
+        // folder from home.
+        let folder = match (parent, self.inner.sidebar.borrow().as_ref()) {
+            (Some(parent), Some(sidebar)) => match parent.strip_prefix(sidebar.root()) {
+                Ok(rest) if rest.as_os_str().is_empty() => sidebar.name().to_owned(),
+                Ok(rest) => format!("{}/{}", sidebar.name(), rest.display()),
+                Err(_) => home_relative(parent),
+            },
+            (Some(parent), None) => home_relative(parent),
+            (None, Some(sidebar)) => sidebar.name().to_owned(),
+            (None, None) => String::new(),
+        };
         let title = &self.inner.title;
         title.set_title(&if dirty {
             format!("{name} \u{2022}")
@@ -744,6 +780,21 @@ impl Window {
             }),
         );
         add("go.file", Box::new(palette::file_finder));
+        add(
+            "view.sidebar",
+            Box::new(|this| {
+                if this.inner.sidebar.borrow().is_some() {
+                    let split = &this.inner.split;
+                    split.set_show_sidebar(!split.shows_sidebar());
+                }
+            }),
+        );
+        let this = self.clone();
+        self.window.connect_destroy(move |_| {
+            if let Some(sidebar) = this.inner.sidebar.take() {
+                sidebar.close();
+            }
+        });
 
         for (command, run) in [
             (
@@ -836,6 +887,71 @@ impl Window {
             .map_or(folder, PathBuf::from);
         self.inner.folder.replace(Some((id, root.clone())));
         Some((id, root))
+    }
+
+    /// Puts the window on the folder at `path`, in place of the one it was
+    /// on, with the folder's tree down its left. `icons` is the folder the
+    /// file pictures are in.
+    pub fn open_folder(&self, path: &Path, icons: &Path) {
+        let sidebar = match Sidebar::open(&self.inner.engine, &crate::config::colors(), icons, path)
+        {
+            Ok(sidebar) => sidebar,
+            Err(message) => {
+                crate::log::problem("a folder could not be opened", &message);
+                let alert =
+                    adw::AlertDialog::new(Some("The folder could not be opened"), Some(&message));
+                alert.add_response("ok", "OK");
+                alert.present(Some(&self.window));
+                return;
+            }
+        };
+        if let Some(old) = self.inner.sidebar.replace(Some(sidebar.clone())) {
+            old.close();
+        }
+        self.inner
+            .folder
+            .replace(Some((sidebar.workspace(), sidebar.root().to_path_buf())));
+        let this = self.clone();
+        sidebar.connect_open(move |path| this.open_file(path));
+        self.inner.split.set_sidebar(Some(sidebar.widget()));
+        // Under Xvfb, libadwaita 1.5 warns of a width that is not one while
+        // the sidebar slides in (its animation's progress is not a number
+        // for some frames); where it lands is right.
+        self.inner.split.set_show_sidebar(true);
+        self.inner.sidebar_button.set_visible(true);
+        self.update();
+    }
+
+    /// The folder the window is on, if it is on one.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.inner
+            .sidebar
+            .borrow()
+            .as_ref()
+            .map(|sidebar| sidebar.root().to_path_buf())
+    }
+
+    /// Shows the file at `path`, as a click in the tree asks: its tab if
+    /// the window has one, else a new tab in the pane with the keyboard.
+    fn open_file(&self, path: &Path) {
+        if self.reveal(|shown| shown == path).is_some() {
+            return;
+        }
+        match self
+            .engine()
+            .run("doc.open", json!({ "path": path.to_string_lossy() }))
+        {
+            Ok(doc) => self.show(&doc),
+            Err(failure) => {
+                crate::log::problem("a file could not be opened", &failure.message);
+                let alert = adw::AlertDialog::new(
+                    Some("The file could not be opened"),
+                    Some(&failure.message),
+                );
+                alert.add_response("ok", "OK");
+                alert.present(Some(&self.window));
+            }
+        }
     }
 
     fn new_tab(&self) {
@@ -1063,6 +1179,7 @@ fn main_menu() -> gio::Menu {
     file.append(Some("New Window"), Some("app.file.new"));
     file.append(Some("New Tab"), Some("win.file.new-tab"));
     file.append(Some("Open..."), Some("app.file.open"));
+    file.append(Some("Open Folder..."), Some("app.file.open-folder"));
     file.append(Some("Save"), Some("win.file.save"));
     file.append(Some("Save As..."), Some("win.file.save-as"));
     file.append(Some("Close"), Some("win.file.close"));

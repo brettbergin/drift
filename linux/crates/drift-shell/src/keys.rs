@@ -234,6 +234,9 @@ pub const LINUX_DEFAULTS: &[(&str, Option<&str>)] = &[
     ("code.format", Some("ctrl+opt+shift+f")),
     // ctrl+shift+g (Show Changes) is cmd+shift+g (Find Previous).
     ("git.changes", Some("ctrl+opt+shift+g")),
+    // Open Folder has no key on the Mac. Ctrl+Shift+O is Go to Symbol's
+    // (cmd+shift+o) and Ctrl+Alt+O Go to Symbol in Folder's (cmd+opt+o).
+    ("file.open_folder", Some("ctrl+opt+shift+o")),
 ];
 
 /// The default key of `command` on Linux, as text.

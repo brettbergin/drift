@@ -110,3 +110,31 @@ xdotool search --name "other.txt" >/dev/null || {
     exit 1
 }
 echo "linux-smoke: typed, saved and read back, settings taken in live, split, a command run from the palette and a file opened from the finder; picture in $out/linux-smoke.png"
+
+# The folder tree: a folder named on the command line opens with its tree,
+# and a click on a file's row opens the file in the window.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+folder="$work/tree"
+mkdir -p "$folder/src"
+printf 'tree\n' >"$folder/only.txt"
+printf 'fn f() {}\n' >"$folder/src/lib.rs"
+dbus-launch --exit-with-session "$binary" "$folder" >"$out/smoke-tree.log" 2>&1 &
+app=$!
+for _ in $(seq 50); do
+    xdotool search --name " - drift" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+window=$(xdotool search --name " - drift" | head -1)
+[[ -n "$window" ]] || { echo "linux-smoke: no window on the folder" >&2; exit 1; }
+sleep 0.8
+# Rows: src, then only.txt, from the top of the tree under the header bar.
+xdotool mousemove --window "$window" 90 80 click 1
+for _ in $(seq 25); do
+    xdotool search --name "only.txt" >/dev/null 2>&1 && break
+    sleep 0.2
+done
+xdotool search --name "only.txt" >/dev/null || { echo "linux-smoke: a click in the tree opened nothing" >&2; exit 1; }
+sleep 0.3
+import -window root -crop 1100x760+0+0 "$out/linux-smoke-tree.png" 2>/dev/null || true
+echo "linux-smoke: a folder's tree opened a file on a click; picture in $out/linux-smoke-tree.png"
