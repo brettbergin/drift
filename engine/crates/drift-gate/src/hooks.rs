@@ -21,9 +21,10 @@
 use std::io::Read as _;
 
 use crate::check::{self, ASSERTIONS, Options, Unreadable};
-use crate::gate::gate_check;
+use crate::gate::{Held, gate_check, seal_check};
 use crate::git::Repo;
 use crate::output::Format;
+use crate::owners::OWNERS;
 use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, install, ledger};
 
 /// Whether `oid` is the hash git writes for "no commit".
@@ -91,9 +92,15 @@ fn pre_commit() -> i32 {
     };
     // Nothing asserted, staged or on disk: nothing to hold, and no
     // tree is written out.
+    // Unless the assertions were sealed: then taking them out is a
+    // change an owner seals, and the check says so.
     if !repo.root().join(ASSERTIONS).is_file()
+        && !repo.root().join(OWNERS).is_file()
         && repo
             .git(&["ls-files", "--error-unmatch", "--", ASSERTIONS])
+            .is_err()
+        && repo
+            .git(&["cat-file", "-e", &format!("HEAD:{OWNERS}")])
             .is_err()
     {
         return EXIT_CLEAN;
@@ -157,10 +164,14 @@ fn reference_transaction(args: &[String]) -> i32 {
     let git_dir = repo.common_dir().unwrap_or_default();
     let mut passed: Vec<&str> = Vec::new();
     for (old, new, name) in moves {
-        // Already let through, here or a moment ago for another ref.
-        if passed.contains(&new) || ledger::holds(&git_dir, new) {
+        // Already let through, a moment ago for another ref.
+        if passed.contains(&new) {
             continue;
         }
+        // Let through before, by the ledger: its check is not made
+        // again, and its seal is still asked about (below), for whose
+        // keys count depends on where this branch is.
+        let entered = ledger::holds(&git_dir, new);
         // What git hands over as the old value is what the caller
         // said to expect, and all zeros when it said nothing (`git
         // update-ref <ref> <new>`): where the branch is, is asked.
@@ -187,7 +198,14 @@ fn reference_transaction(args: &[String]) -> i32 {
                 Err(_) => repo.first_parent(new),
             }
         };
-        let held = gate_check(&repo, new, base.as_deref());
+        let held = if entered {
+            seal_check(&repo, new, base.as_deref()).unwrap_or(Held {
+                exit: EXIT_CLEAN,
+                said: String::new(),
+            })
+        } else {
+            gate_check(&repo, new, base.as_deref())
+        };
         if held.passed() {
             passed.push(new);
             continue;

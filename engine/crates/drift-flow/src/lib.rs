@@ -22,6 +22,8 @@
 //!   requirement with no sources is about every call of its sinks. A
 //!   requirement can say instead where the calls of a mark may be made
 //!   (Only Here): each call made anywhere else is broken.
+//! - [`accepted`] is the breaks a person has accepted
+//!   (`.drift/accepted.toml`): its reader, and the one writer of it.
 //! - [`census`] says how a folder does each thing today: for each
 //!   family of marks (`cipher`), every function that calls it, with
 //!   how many calls there are of that function. [`propose`] says what
@@ -37,6 +39,7 @@
 //! that reads a stranger's data to one that does something dangerous with what it is handed,
 //! and how each step of it was worked out.
 
+pub mod accepted;
 mod ask;
 mod catalog;
 mod catalogs;

@@ -840,3 +840,106 @@ fn the_program_named_in_a_hook_is_run_from_anywhere() {
     );
     assert_eq!(head(&repo), before);
 }
+
+#[test]
+fn reverting_the_commit_that_fixed_a_break_is_refused() {
+    // The break was there when the gate came, and so was let be; a
+    // commit then fixed it. Taking that commit back makes the break
+    // new again: compared with the commit before the revert, it is.
+    let repo = gated(APP);
+    repo.write("app.py", APP_CHECKED);
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "check the login"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let fixed = head(&repo);
+
+    let ran = repo.try_git(&["revert", "--no-edit", "HEAD"]);
+    refused(&ran);
+    assert_eq!(head(&repo), fixed, "the branch is where it was");
+    assert!(!ledger(&repo).contains("revert"), "{}", ledger(&repo));
+    assert_eq!(ledger(&repo).lines().count(), 1, "only the fix is entered");
+    // git is left part way through the revert, as after any commit a
+    // hook refuses; calling it off puts the fix back.
+    let _ = repo.try_git(&["revert", "--abort"]);
+    repo.git(&["reset", "-q", "--hard", &fixed]);
+    assert_eq!(repo.read("app.py"), APP_CHECKED);
+
+    // With no hook of git's own run for it either.
+    let ran = repo.try_git(&["revert", "--no-edit", "--no-verify", "HEAD"]);
+    if ran.code == 0 {
+        panic!("a revert round pre-commit got through: {ran:?}");
+    }
+    assert_eq!(head(&repo), fixed);
+    let _ = repo.try_git(&["revert", "--abort"]);
+    repo.git(&["reset", "-q", "--hard", &fixed]);
+
+    // Reverting a commit that broke nothing is let through.
+    repo.write("notes.py", "def notes():\n    return 1\n");
+    repo.git(&["add", "-A"]);
+    assert_eq!(repo.try_git(&["commit", "-q", "-m", "notes"]).code, 0);
+    let ran = repo.try_git(&["revert", "--no-edit", "HEAD"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(ledger(&repo).contains(&head(&repo)));
+}
+
+#[test]
+fn what_pre_commit_checked_is_not_checked_again_for_the_commit_made_of_it() {
+    let repo = gated(APP_CHECKED);
+    let cache = repo.root().join(".git/drift/check-cache");
+    let passes = || {
+        fs::read_dir(&cache)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.file_name().to_string_lossy().ends_with(".pass"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    // With the packs gone, a commit cannot be checked: the engine is
+    // needed, and the hold refuses what it cannot check.
+    let nowhere = [("DRIFT_PACKS", "/nonexistent/packs")];
+    repo.write("notes.py", "def notes():\n    return 1\n");
+    repo.git(&["add", "-A"]);
+    let before = head(&repo);
+    let args = ["commit", "-q", "--no-verify", "-m", "notes"];
+    let ran = repo.try_git_in(&repo.root(), &args, &nowhere);
+    assert_ne!(ran.code, 0, "{ran:?}");
+    assert_eq!(head(&repo), before);
+    assert_eq!(passes(), 0);
+
+    // What is staged is checked, as pre-commit checks it, and passes.
+    let staged = repo.check(&["--staged", "--base", "HEAD"]);
+    assert_eq!(staged.code, 0, "{staged:?}");
+    assert_eq!(passes(), 1);
+    // The commit made of it is the same tree against the same commit:
+    // the hold lets it through without the engine, and enters it.
+    let ran = repo.try_git_in(&repo.root(), &args, &nowhere);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let made = head(&repo);
+    assert_ne!(made, before);
+    assert!(ledger(&repo).contains(&made));
+
+    // Another tree, or the same tree on another commit, is checked.
+    repo.write("more.py", "def more():\n    return 2\n");
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git_in(&repo.root(), &args, &nowhere);
+    assert_ne!(ran.code, 0, "{ran:?}");
+    assert_eq!(head(&repo), made);
+
+    // What is staged and breaks an assertion is not kept as passed.
+    repo.write("app.py", APP);
+    repo.git(&["add", "-A"]);
+    let staged = repo.check(&["--staged", "--base", "HEAD"]);
+    assert_eq!(staged.code, 1, "{staged:?}");
+    assert_eq!(passes(), 1);
+    let ran = repo.try_git(&["commit", "-q", "--no-verify", "-m", "skip"]);
+    refused(&ran);
+
+    // An ordinary commit: pre-commit keeps it, and it is made.
+    repo.write("app.py", APP_CHECKED);
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "more"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert_eq!(passes(), 2);
+}

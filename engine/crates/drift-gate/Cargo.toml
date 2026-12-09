@@ -24,10 +24,6 @@ drift-git = { path = "../drift-git" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1"
-# .drift/accepted.toml written by `gate accept` with a person's comments
-# left as they were: the reader drift-flow edits .drift/flow.toml with
-# (docs/PLAN.md section 5).
-toml_edit = "0.25"
 
 [dev-dependencies]
 # The SARIF schema's patterns, as drift-flow's test of its own SARIF

@@ -219,7 +219,8 @@ and sealing with that is refused.
 |---|---|
 | the working tree, `--staged` | `HEAD` |
 | `--base REV` | `REV` itself (not where the branch left it) |
-| a commit (`gate seal --status --commit`, the hooks) | its first parent |
+| a commit (`--commit REV`, `gate seal --status --commit`) | its first parent |
+| a commit a branch moves to (the hooks; `--commit REV --base B`) | where the branch was (`B`), moved on by each commit on the way that changed `.drift/owners` and was sealed by the owners before it |
 | any, with `--owners FILE` or `DRIFT_OWNERS` | `FILE`, a file outside the repository: it wins |
 
 - **A change to `.drift/owners`** (an owner added or taken out) is
@@ -234,6 +235,16 @@ and sealing with that is refused.
   runner. It wins over the commit before, holds a tree that has no
   `.drift/owners` at all, and a pin that cannot be read is exit 2, not
   a fall back to the tree.
+- **Several commits at once.** A pull, a rebase, or `git update-ref`
+  moves a branch over many commits, and only where it lands is asked
+  about. Taking that commit's parent's word would let the first of
+  two commits put in a key of its maker's own and the second seal
+  with it. So the owners that count for it are those where the branch
+  was. Each commit between (by first parents) that changed
+  `.drift/owners` and is itself sealed by the owners that counted
+  before it moves them on, so that an owner added by an owner, who
+  then seals, comes through in one move; a change of owners nobody
+  who counted sealed is passed over, and the commit is refused.
 - **An earlier seal put back** with the files it was over verifies,
   for an owner did once sign it. It is refused by its number: a seal
   that differs from the one the commit before had (for `--base REV`,
@@ -254,8 +265,9 @@ and says one of:
 | `not_owner` | The seal is over the files as they are and no key that counts made it, or its signature does not verify. |
 | `none` | The folder has no owners: nothing is sealed, and nothing about the seal blocks. |
 
-Anything but `sealed` and `none` is exit 1 for `--staged` (and for a
-commit), whatever else the change does and whoever runs the check. It
+Anything but `sealed` and `none` is exit 1 for `--staged` and for a
+commit (`--commit`, and so every hook of the gate: The gate, below),
+whatever else the change does and whoever runs the check. It
 is said before the breaks: which file changed, what changed in words,
 and how to seal.
 
@@ -365,6 +377,15 @@ any change: the command says so, and until `drift gate seal` the
 staged check blocks, saying "break ... accepted by Ada: search is
 public (weaker)".
 
+The file has one writer, the engine's (`drift_flow::accepted::append`):
+`drift gate accept`, `drift gate init`, and the editors' `flow.accept`
+(docs/commands.md) all write through it, so an entry is the same
+whoever made it: `fingerprint`, then what it has of `requirement`,
+`by`, `at`, `why`, `where`, in that order, after what the file holds.
+The engine reads the file as the gate does: `arch.poll` says an
+accepted break with `accepted: true`, counts it as `accepted` and not
+as `broken`, and does not underline it.
+
 ### In CI
 
 ```sh
@@ -383,10 +404,10 @@ one from the checkout.
   that signs without confirming, lets any program running as an owner
   seal. drift warns of the first and cannot see the second.
 - **A commit made round the gate, locally.** The owners that count are
-  the commit before's. Whoever commits a change of owners with the
-  hooks off (or deleted) has, one commit later, a commit before that
-  lists them. Locally that is said, not stopped (the ledger, `drift
-  gate status`). It is stopped where the owners are pinned, or where
+  those where the branch was. Whoever moves the branch to a change of
+  owners with the hooks off (or deleted) has, from then on, a branch
+  that lists them. Locally that is said, not stopped (the ledger,
+  `drift gate status`). It is stopped where the owners are pinned, or where
   the check is against a branch the attacker cannot move
   (`--base origin/main` in CI: every commit of the pull request is
   held to the target's owners).
@@ -465,6 +486,14 @@ Encryption (cipher): 4 ways, 10 uses
 After it, `drift-check` exits 0: every break is accepted. A new call
 of a cipher anywhere else exits 1 and says the message: "One way to
 encrypt: use app.security.crypto.seal". Commit both files.
+
+What it wrote is a change to the assertions like any other. Where the
+folder's assertions are sealed (it has `.drift/owners`) it says "This
+waits for a seal", and until an owner runs `drift gate seal` the hooks
+refuse the commit, listing the requirement added and each break
+accepted; `--json` says `waits_for_seal`. Where they are not, it
+offers `drift-check gate seal --init`. Either way it names `drift-check
+gate install`, which is what holds every commit to what was written.
 
 ## Where the packs are
 
@@ -716,23 +745,36 @@ drift-check gate check-unchecked [PATH] [--json]
 
 | Hook | When git runs it | What drift does |
 |---|---|---|
-| `pre-commit` | `git commit`, before the message | `drift-check --staged --base HEAD`. Says what is wrong early. `--no-verify` skips it. |
-| `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Checks each branch about to move to a commit the gate has not let through. Nothing on a command line skips it. |
-| `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked. `git push --no-verify` skips it. |
+| `pre-commit` | `git commit`, before the message | `drift-check --staged --base HEAD`. Says what is wrong early: assertions that are not sealed first, then what is broken. `--no-verify` skips it. |
+| `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Holds each branch about to move to the seal, and checks a commit the gate has not let through. Nothing on a command line skips it. |
+| `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked, its seal first. `git push --no-verify` skips it. |
+
+**The seal comes first.** Every check of a commit by a hook asks
+first whether its assertions are sealed by an owner (The seal, above;
+whose keys count for a branch that moves is said there). One that is
+not is refused with the seal's own report (what changed, in words, and
+how to seal), before the engine is started and whatever else the
+commit changes. So a commit that edits `.drift/flow.toml` or
+`.drift/accepted.toml`, takes them out, or replaces `.drift/owners`,
+is refused by `git commit` and by `git commit --no-verify` alike until
+an owner has run `drift gate seal` and the seal is staged with it. A
+folder with no `.drift/owners` seals nothing, and nothing of this
+applies to it.
 
 **The hold.** git runs `reference-transaction` with `prepared` when
 the refs are locked and nothing is written yet, and hands it a line
 for each: `<old> <new> <ref>`. For each ref under `refs/heads/` whose
 new value is a commit and is not the old one, in this order:
 
-1. The ledger holds the new commit: let through, no check.
+1. The ledger holds the new commit: its check is not made again. Its
+   seal is still asked about, as in 4, when it is neither 2 nor 3.
 2. The branch is going back, to a commit it already holds (`git reset
    --hard HEAD~3`): let through.
 3. The branch is new, at a commit some branch here or of a remote
    already holds (`git switch -c`, `git branch`, `git worktree add
    -b`): a new name, nothing new; let through.
-4. Otherwise the new commit is checked as `--commit` checks it,
-   compared with where the new and the old last had a commit in
+4. Otherwise the new commit is held to the seal, and then checked as
+   `--commit` checks it, compared with where the new and the old last had a commit in
    common: the old one itself for a commit, a merge, a cherry-pick, a
    fast-forward, a pull; the commit before for an amend; where the
    branch left for a rebase. A new branch is compared with where it
@@ -760,7 +802,18 @@ git runs this hook for every change of every ref, three times over
 (`prepared`, `committed`, `aborted`). The script itself looks at what
 it is handed and starts `drift-check` only when a branch is about to
 move to another commit; and a commit that carries no
-`.drift/flow.toml` is let through without a tree written out. The
+`.drift/flow.toml` (and breaks no seal) is let through without a tree
+written out.
+
+**A commit is checked once.** `pre-commit` checks what is staged, and
+a moment later `reference-transaction` is asked about the commit made
+of it: the same tree, compared with the same commit. A staged check
+that passes is kept under `.git/drift/check-cache/` by the tree, the
+commit compared with, the assertions held to, and drift's version
+(`<tree>-<hash>.pass`), and the hold lets a commit of that tree on
+that commit through without starting the engine. Its seal is asked
+about all the same. Nothing is kept for a check that blocked, was of
+`--files`, or held assertions that were not staged. The
 hooks only read the repository and add to the ledger. They move no
 ref, so the hold never sets itself off.
 
@@ -812,7 +865,7 @@ push, and CI does not read it.
 
 ```
 drift gate: in place, and gone round in /home/ada/shop.
-Installed 2026-12-09T10:00:00Z (drift 0.1.48); hooks in /home/ada/shop/.git/hooks.
+Installed 2026-12-09T10:00:00Z (drift 0.1.49); hooks in /home/ada/shop/.git/hooks.
   pre-commit: drift's; runs /usr/local/bin/drift-check
   reference-transaction: drift's; runs /usr/local/bin/drift-check
   pre-push: drift's; runs /usr/local/bin/drift-check

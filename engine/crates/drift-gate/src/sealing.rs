@@ -19,7 +19,7 @@ use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::accepted::{ACCEPTED, AcceptedFile};
+use crate::accepted::{self, ACCEPTED, Accepted, AcceptedFile};
 use crate::breaks::Status;
 use crate::check;
 use crate::describe_change::Effect;
@@ -743,66 +743,6 @@ struct Entry {
     place: Option<String>,
 }
 
-/// `text`, a `.drift/accepted.toml`, with `entries` added at its end,
-/// each accepted by `by` at `at` for `why`. Everything already in it,
-/// comments too, stays as it was written.
-///
-/// # Errors
-///
-/// When `text` is not TOML, or its `accepted` is not a list of tables.
-fn with_entries(
-    text: &str,
-    entries: &[Entry],
-    by: &str,
-    at: &str,
-    why: &str,
-) -> Result<String, String> {
-    use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
-    // What is there is read, to know new tables can follow it, and is
-    // not written again: it stays byte for byte, a comment at its end
-    // too, and the new entries are written after it.
-    let read: DocumentMut = text
-        .parse()
-        .map_err(|why: toml_edit::TomlError| format!("{ACCEPTED}: {}", why.message()))?;
-    if read
-        .get("accepted")
-        .is_some_and(|accepted| !accepted.is_array_of_tables())
-    {
-        return Err(format!(
-            "{ACCEPTED}: `accepted` is to be a list of [[accepted]] tables"
-        ));
-    }
-    let mut list = ArrayOfTables::new();
-    for entry in entries {
-        let mut table = Table::new();
-        table["fingerprint"] = value(&entry.fingerprint);
-        if let Some(requirement) = &entry.requirement {
-            table["requirement"] = value(requirement);
-        }
-        table["by"] = value(by);
-        table["at"] = match at.parse::<toml_edit::Datetime>() {
-            Ok(when) => value(when),
-            Err(_) => value(at),
-        };
-        table["why"] = value(why);
-        if let Some(place) = &entry.place {
-            table["where"] = value(place);
-        }
-        list.push(table);
-    }
-    let mut added = DocumentMut::new();
-    added.insert("accepted", Item::ArrayOfTables(list));
-    let mut new = text.to_string();
-    if !new.is_empty() {
-        if !new.ends_with('\n') {
-            new.push('\n');
-        }
-        new.push('\n');
-    }
-    new.push_str(added.to_string().trim_start());
-    Ok(new)
-}
-
 fn accept_main(args: &[String]) -> Result<i32, String> {
     let options = match AcceptOptions::parse(args) {
         Ok(options) => options,
@@ -921,8 +861,21 @@ fn accept_main(args: &[String]) -> Result<i32, String> {
     if entries.is_empty() {
         return Ok(EXIT_CLEAN);
     }
-    let new = with_entries(&text, &entries, &by, &seal::now(), why)?;
-    AcceptedFile::parse(&new).map_err(|why| format!("{ACCEPTED} as it would be written: {why}"))?;
+    // The one writer of the file (drift-flow's): `gate init` and the
+    // editors' `flow.accept` write through it too.
+    let at = seal::now();
+    let adding: Vec<Accepted> = entries
+        .iter()
+        .map(|entry| Accepted {
+            fingerprint: entry.fingerprint.clone(),
+            requirement: entry.requirement.clone(),
+            by: Some(by.clone()),
+            at: Some(at.clone()),
+            why: Some(why.to_string()),
+            place: entry.place.clone(),
+        })
+        .collect();
+    let new = accepted::append(&text, &adding).map_err(|why| format!("{ACCEPTED}: {why}"))?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
     }
@@ -961,59 +914,6 @@ fn accept_main(args: &[String]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_entry_is_added_and_what_was_written_stays_as_it_was() {
-        let text = "# What we let through, and why.\n\n[[accepted]]\nfingerprint = \"abc\"  # the search\nwhy = \"public\"\n";
-        let new = with_entries(
-            text,
-            &[Entry {
-                fingerprint: "def".into(),
-                requirement: Some("Logins are checked".into()),
-                place: Some("db.py:2".into()),
-            }],
-            "Ada",
-            "2026-12-09T10:00:00Z",
-            "the report is \"public\"",
-        )
-        .unwrap();
-        assert!(new.starts_with(text), "{new}");
-        let added = &new[text.len()..];
-        assert_eq!(
-            added,
-            "\n[[accepted]]\nfingerprint = \"def\"\nrequirement = \"Logins are checked\"\n\
-             by = \"Ada\"\nat = 2026-12-09T10:00:00Z\nwhy = 'the report is \"public\"'\n\
-             where = \"db.py:2\"\n"
-        );
-        let read = AcceptedFile::parse(&new).unwrap();
-        assert_eq!(read.len(), 2);
-        assert_eq!(
-            read.get("def").unwrap().at.as_deref(),
-            Some("2026-12-09T10:00:00Z")
-        );
-    }
-
-    #[test]
-    fn a_file_is_started_from_nothing_and_one_that_is_not_a_list_is_refused() {
-        let new = with_entries(
-            "",
-            &[Entry {
-                fingerprint: "abc".into(),
-                requirement: None,
-                place: None,
-            }],
-            "Ada",
-            "2026-12-09T10:00:00Z",
-            "later",
-        )
-        .unwrap();
-        assert!(
-            new.starts_with("[[accepted]]\nfingerprint = \"abc\"\nby = \"Ada\"\n"),
-            "{new}"
-        );
-        assert!(with_entries("accepted = 3\n", &[], "a", "b", "c").is_err());
-        assert!(with_entries("[[accepted]\n", &[], "a", "b", "c").is_err());
-    }
 
     #[test]
     fn options_that_do_not_go_together_are_refused() {

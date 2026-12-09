@@ -1119,3 +1119,222 @@ fn a_branch_is_held_to_the_owners_of_the_branch_it_goes_into() {
     assert_eq!(ran.code, 1, "{ran:?}");
     assert_eq!(state(&ran), "not_owner");
 }
+
+/// A sealed repository with the gate's hooks in.
+fn sealed_and_gated(app: &str) -> (Repo, PathBuf) {
+    let (repo, ada) = sealed(app);
+    let ran = repo.check(&["gate", "install"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    (repo, ada)
+}
+
+fn head(repo: &Repo) -> String {
+    repo.git(&["rev-parse", "HEAD"]).trim().to_string()
+}
+
+fn ledger(repo: &Repo) -> String {
+    fs::read_to_string(repo.root().join(".git/drift/ledger")).unwrap_or_default()
+}
+
+#[test]
+fn the_hooks_refuse_a_commit_that_changes_the_assertions_until_an_owner_seals_it() {
+    let (repo, ada) = sealed_and_gated(APP_CHECKED);
+    let before = head(&repo);
+    // The requirement is taken out, and with it the login check: with
+    // no seal over the assertions this would pass, for nothing is
+    // required any more.
+    repo.write(".drift/flow.toml", &without_requirement());
+    repo.write("app.py", APP);
+    repo.git(&["add", "-A"]);
+
+    // `git commit`: said early, by pre-commit.
+    let ran = repo.try_git(&["commit", "-q", "-m", "open the gate"]);
+    assert_ne!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.err
+            .contains("the assertions are not sealed by an owner"),
+        "{ran:?}"
+    );
+    assert!(
+        ran.err
+            .contains("requirement \"Logins are checked\" (every path from \"request\" to \"sql\" passes \"auth\") taken out (weaker)"),
+        "{ran:?}"
+    );
+    assert!(ran.err.contains("drift gate seal"), "{ran:?}");
+    assert!(ran.err.contains("pre-commit"), "{ran:?}");
+    assert_eq!(head(&repo), before);
+
+    // `git commit --no-verify`: held by reference-transaction.
+    let ran = repo.try_git(&["commit", "-q", "--no-verify", "-m", "open the gate"]);
+    assert_ne!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.err
+            .contains("the assertions are not sealed by an owner"),
+        "{ran:?}"
+    );
+    assert!(ran.err.contains("taken out (weaker)"), "{ran:?}");
+    assert!(ran.err.contains("refs/heads/main stays"), "{ran:?}");
+    assert_eq!(head(&repo), before, "the branch is where it was");
+    let entered = ledger(&repo).lines().count();
+
+    // An owner reads it and seals; the seal is staged with the change.
+    let ran = seal(&repo, &ada, &[]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "open the gate, sealed"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let made = head(&repo);
+    assert_ne!(made, before);
+    assert_eq!(ledger(&repo).lines().count(), entered + 1);
+    assert!(ledger(&repo).contains(&made));
+}
+
+#[test]
+fn the_hooks_refuse_a_change_that_is_only_to_the_assertions() {
+    // Taking the assertions out altogether asserts nothing, and is
+    // still a change an owner seals.
+    let (repo, _) = sealed_and_gated(APP_CHECKED);
+    let before = head(&repo);
+    fs::remove_file(repo.root().join(".drift/flow.toml")).unwrap();
+    repo.git(&["add", "-A"]);
+    for args in [
+        &["commit", "-q", "-m", "no assertions"][..],
+        &["commit", "-q", "--no-verify", "-m", "no assertions"][..],
+    ] {
+        let ran = repo.try_git(args);
+        assert_ne!(ran.code, 0, "{ran:?}");
+        assert!(
+            ran.err
+                .contains("the assertions are not sealed by an owner"),
+            "{ran:?}"
+        );
+        assert_eq!(head(&repo), before);
+    }
+}
+
+#[test]
+fn the_hooks_refuse_owners_replaced_with_another_key_and_sealed_with_it() {
+    let (repo, _) = sealed_and_gated(APP_CHECKED);
+    let before = head(&repo);
+    let eve = key(&repo, "eve");
+    repo.write(
+        ".drift/owners",
+        &format!("{EVE} namespaces=\"drift-seal\" {}\n", public(&eve)),
+    );
+    repo.write(".drift/flow.toml", &without_requirement());
+    // Sealed by hand with the new key, over the files as they are: a
+    // seal that verifies by the tree's own owners.
+    forge(&repo, &eve, EVE, 2);
+    repo.git(&["add", "-A"]);
+    for (args, hook) in [
+        (&["commit", "-q", "-m", "mine now"][..], "pre-commit"),
+        (
+            &["commit", "-q", "--no-verify", "-m", "mine now"][..],
+            "reference-transaction",
+        ),
+    ] {
+        let ran = repo.try_git(args);
+        assert_ne!(ran.code, 0, "{ran:?}");
+        assert!(
+            ran.err
+                .contains("the assertions are not sealed by an owner"),
+            "{ran:?}"
+        );
+        assert!(
+            ran.err.contains("the .drift/owners of the commit before"),
+            "{ran:?}"
+        );
+        assert!(ran.err.contains(hook), "{ran:?}");
+        assert_eq!(head(&repo), before);
+    }
+}
+
+#[test]
+fn two_commits_at_once_do_not_carry_new_owners_past_the_hold() {
+    // Round the gate: one commit puts in a key of its maker's own,
+    // the next is sealed with it. Each alone would be judged by the
+    // commit before it; a branch moved over both is judged by the
+    // owners where it was.
+    let (repo, _) = sealed_and_gated(APP_CHECKED);
+    let before = head(&repo);
+    let eve = key(&repo, "eve");
+    let round = |message: &str| {
+        repo.git(&["add", "-A"]);
+        repo.git(&[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ]);
+    };
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    repo.write(
+        ".drift/owners",
+        &format!("{EVE} namespaces=\"drift-seal\" {}\n", public(&eve)),
+    );
+    forge(&repo, &eve, EVE, 2);
+    round("owners");
+    repo.write(".drift/flow.toml", &without_requirement());
+    forge(&repo, &eve, EVE, 3);
+    round("open");
+    let side = head(&repo);
+    // By its own parent the last commit is sealed by an owner.
+    let alone = repo.check(&["--commit", "HEAD", "--json"]);
+    assert_eq!(state(&alone), json!("sealed"), "{alone:?}");
+    // The hold: main cannot be moved to it, by a merge or by hand.
+    repo.git(&["checkout", "-q", "main"]);
+    let ran = repo.try_git(&["merge", "-q", "--ff-only", "side"]);
+    assert_ne!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.err
+            .contains("the assertions are not sealed by an owner"),
+        "{ran:?}"
+    );
+    assert_eq!(head(&repo), before);
+    let ran = repo.try_git(&["update-ref", "refs/heads/main", &side]);
+    assert_ne!(ran.code, 0, "{ran:?}");
+    assert_eq!(head(&repo), before);
+    // And compared with main, the commit says the same.
+    let since = repo.check(&["--commit", "side", "--base", "main", "--json"]);
+    assert_eq!(since.code, 1, "{since:?}");
+    assert_eq!(state(&since), json!("not_owner"), "{since:?}");
+}
+
+#[test]
+fn an_owner_added_and_sealing_later_comes_through_in_one_move() {
+    // The honest way round: Ada adds Grace and seals; Grace then seals
+    // a change. A branch moved over both commits at once is let
+    // through, for the owners on the way were sealed by those before.
+    let (repo, ada) = sealed_and_gated(APP_CHECKED);
+    let grace = key(&repo, "grace");
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    let added = seal(
+        &repo,
+        &ada,
+        &[
+            "--add-owner",
+            &format!("{}.pub", grace.display()),
+            "--identity",
+            "grace@example.com",
+        ],
+    );
+    assert_eq!(added.code, 0, "{added:?}");
+    repo.git(&["add", "-A"]);
+    assert_eq!(repo.try_git(&["commit", "-q", "-m", "grace"]).code, 0);
+    repo.write(".drift/flow.toml", &format!("{RULES}\n# Read by Grace.\n"));
+    let by_grace = seal(&repo, &grace, &[]);
+    assert_eq!(by_grace.code, 0, "{by_grace:?}");
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "by grace"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let side = head(&repo);
+    repo.git(&["checkout", "-q", "main"]);
+    // As if the two commits had come by a pull: nothing here has
+    // checked them.
+    fs::remove_file(repo.root().join(".git/drift/ledger")).unwrap();
+    let ran = repo.try_git(&["merge", "-q", "--ff-only", "side"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert_eq!(head(&repo), side);
+}

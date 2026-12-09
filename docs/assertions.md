@@ -141,9 +141,14 @@ owner, whatever else it changes. `drift gate seal` shows what changed
 in words (a requirement taken out, an `only_in` widened, a break
 accepted) and signs; the Flow Console does the same with Approve.
 `drift gate accept` writes an accepted break, which then waits for a
-seal like any change. A check of the working tree says what is not
+seal like any change; the editors write one through the engine
+(`flow.accept`), by the same writer, and a break accepted is no longer
+underlined: `arch.poll` says it as accepted, as the gate does. A
+check of the working tree says what is not
 sealed and does not block on it (a person may be mid-edit) unless
-`--strict`; what is staged, and a commit, block. It is built (A4b):
+`--strict`; what is staged, and a commit, block, and so every hook
+of the gate refuses a commit whose assertions are not sealed, before
+it checks anything else. It is built (A4b):
 docs/gate.md, The seal, has the files, the commands, and what it does
 not keep out, first of all a key that does not ask its person.
 
@@ -181,7 +186,11 @@ It is built (A5). The engine takes the census (`flow.census_start`,
 without writing (`flow.census_propose`): docs/flow.md, The census.
 `drift-check gate init` prints it, asks at a terminal or takes
 `--choose cipher=app/security/crypto.py::seal`, and writes the
-requirement and the accepted breaks: docs/gate.md, Adopting it.
+requirement and the accepted breaks: docs/gate.md, Adopting it. It
+then says what is next: where the assertions are sealed, that what it
+wrote waits for `drift gate seal` (the hooks refuse it until then),
+and where they are not, `drift gate seal --init`; and `drift gate
+install`.
 Callers are counted as a look works out calls, by imports and then by
 name; one matched by name alone is counted and said as not sure. The
 mark is of kind `sanctioned`, tied to the definition.

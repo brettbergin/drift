@@ -938,6 +938,82 @@ pub fn changes_since(last: Option<&Files>, files: &Files) -> Vec<Change> {
     )
 }
 
+/// The commit whose `.drift/owners` count for `commit`, by its hash
+/// or as a revision git reads.
+///
+/// For a commit made on the commit before it, that is its first
+/// parent, and `since` is not needed (None, with `alone`). A branch
+/// can move over several commits at once (a pull, a rebase, `git
+/// update-ref`), and then only where it lands is asked about: taking
+/// that commit's parent's word would let the first of two commits put
+/// in a key of its maker's own and the second seal with it. So for a
+/// commit that came since `since` (None: with nothing before it), the
+/// owners that count are those `since` listed, moved on by each commit
+/// on the way (by first parents) that changed `.drift/owners` and was
+/// itself sealed by the owners that counted then.
+#[must_use]
+pub fn anchor_of(
+    folder: &Path,
+    sub: &Path,
+    since: Option<&str>,
+    alone: bool,
+    commit: &str,
+    pin: Option<&Path>,
+) -> String {
+    let parent = format!("{commit}^");
+    // Pinned owners count whatever any commit lists.
+    if alone || !matches!(pinned(pin), Ok(None)) {
+        return parent;
+    }
+    let Some(history) = History::discover(folder) else {
+        return parent;
+    };
+    let Some(tip) = history.commit(commit) else {
+        return parent;
+    };
+    let start = since
+        .and_then(|since| history.commit(since))
+        .map(|since| history.common(&since, &tip).unwrap_or(since));
+    if start.as_deref() == Some(tip.as_str()) {
+        return parent;
+    }
+    let range = match &start {
+        Some(start) => format!("{start}..{tip}"),
+        None => tip.clone(),
+    };
+    // A revision that names no commit: nothing before lists owners.
+    let mut anchor = start.unwrap_or_else(|| NO_COMMIT.to_string());
+    let changed = history
+        .said(&[
+            "log",
+            "--first-parent",
+            "--reverse",
+            "--format=%H",
+            &range,
+            "--",
+            &in_repo(sub, OWNERS),
+        ])
+        .unwrap_or_default();
+    for changing in changed.lines().filter(|changing| *changing != tip) {
+        let sealed = held(&Ask {
+            folder,
+            sub,
+            tree: Tree::Commit(changing),
+            anchor: Some(&anchor),
+            tip: Some(changing),
+            pin: None,
+            hold: true,
+        });
+        if sealed.is_ok_and(|said| said.state == State::Sealed) {
+            anchor = changing.to_string();
+        }
+    }
+    anchor
+}
+
+/// What is handed to git for "no commit before": the hash of nothing.
+const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
+
 /// How the seal of the tree asked about stands: what `drift check`
 /// says of it, and what a hook asks before it lets a commit by.
 ///
@@ -1089,42 +1165,7 @@ impl Said {
     }
 }
 
-/// Now, RFC 3339, in UTC to the second.
-#[must_use]
-pub fn now() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    rfc3339(seconds)
-}
-
-/// `seconds` since 1970 as RFC 3339 in UTC.
-#[must_use]
-pub fn rfc3339(seconds: u64) -> String {
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    // Days to a date, by the calendar's 400-year turn (Hinnant's
-    // civil_from_days).
-    let shifted = days + 719_468;
-    let era = shifted / 146_097;
-    let day_of_era = shifted % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_shifted = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_shifted + 2) / 5 + 1;
-    let month = if month_shifted < 10 {
-        month_shifted + 3
-    } else {
-        month_shifted - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
+pub use crate::accepted::{now, rfc3339};
 
 #[cfg(test)]
 mod tests {

@@ -23,6 +23,7 @@ mod describe;
 mod document;
 mod estimate;
 mod flow;
+mod flow_accept;
 mod flow_census;
 mod flow_config;
 mod flow_origin;
@@ -237,6 +238,7 @@ impl Engine {
             .chain(search::COMMANDS)
             .chain(flow::COMMANDS)
             .chain(flow_config::COMMANDS)
+            .chain(flow_accept::COMMANDS)
             .chain(flow_census::COMMANDS)
             .chain(arch::COMMANDS)
             .chain(flow_origin::COMMANDS)

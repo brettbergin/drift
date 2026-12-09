@@ -10,10 +10,12 @@
 //! does every check that enters a commit in the ledger: what a commit
 //! must pass to be let through is said there, once.
 
+use std::path::Path;
+
 use crate::check::{self, ASSERTIONS, Options, Unreadable};
 use crate::git::Repo;
 use crate::output::Format;
-use crate::{EXIT_BAD, EXIT_CLEAN, hooks, install, ledger, status};
+use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, cache, hooks, install, ledger, seal, status};
 
 /// What `drift gate --help` says.
 pub const USAGE: &str = "\
@@ -65,6 +67,38 @@ impl Held {
     }
 }
 
+/// Holds `commit` to the seal alone: None when its assertions are
+/// sealed by an owner that counted at `base` (or the folder seals
+/// nothing), else why it is refused. No engine is started for this,
+/// and the ledger is not asked: what the ledger says a check once
+/// passed does not say whose keys count where a branch is now.
+#[must_use]
+pub fn seal_check(repo: &Repo, commit: &str, base: Option<&str>) -> Option<Held> {
+    let anchor = seal::anchor_of(repo.root(), Path::new(""), base, false, commit, None);
+    match seal::held(&seal::Ask {
+        folder: repo.root(),
+        sub: Path::new(""),
+        tree: seal::Tree::Commit(commit),
+        anchor: Some(&anchor),
+        tip: Some(commit),
+        pin: None,
+        hold: true,
+    }) {
+        Err(why) => Some(Held {
+            exit: EXIT_BAD,
+            said: format!("drift check: {why}\n"),
+        }),
+        Ok(said) if said.blocks => Some(Held {
+            exit: EXIT_BLOCKED,
+            said: format!(
+                "{}drift check: blocked: the assertions are not sealed by an owner (above).\n",
+                said.text()
+            ),
+        }),
+        Ok(_) => None,
+    }
+}
+
 /// Holds `commit` to the gate: is it let through, compared with `base`
 /// (None: nothing before it, all it breaks is new)? What passes is
 /// entered in the ledger.
@@ -73,12 +107,12 @@ impl Held {
 /// (`reference-transaction`, `pre-push`), `gate status --check`, and
 /// nothing else call it.
 ///
-/// EXTENSION POINT (the seal, milestone A4b): a commit whose
-/// `.drift/flow.toml` or `.drift/accepted.toml` is not sealed by an
-/// owner is refused here, before the check and whatever else the
-/// commit changes: verify `.drift/seal` of `commit` against the owners
-/// `base` lists, and return a `Held` with a non-zero `exit` and the
-/// reason in `said`.
+/// The seal is asked about first: a commit whose `.drift/flow.toml`,
+/// `.drift/accepted.toml`, or `.drift/owners` is not sealed by an owner
+/// that counted before it ([`crate::seal::anchor_of`]) is refused
+/// here, before the check and whatever else the commit changes, and
+/// with the seal's own report. So a commit that takes the assertions
+/// out altogether is refused too, where they were sealed.
 #[must_use]
 pub fn gate_check(repo: &Repo, commit: &str, base: Option<&str>) -> Held {
     let entered = || {
@@ -86,11 +120,32 @@ pub fn gate_check(repo: &Repo, commit: &str, base: Option<&str>) -> Held {
             eprintln!("drift gate: the ledger could not be written: {why}");
         }
     };
+    if let Some(refused) = seal_check(repo, commit, base) {
+        return refused;
+    }
     // A commit that asserts nothing has nothing to break: no tree is
     // written out and no engine started.
     if repo
         .git(&["cat-file", "-e", &format!("{commit}:{ASSERTIONS}")])
         .is_err()
+    {
+        entered();
+        return Held {
+            exit: EXIT_CLEAN,
+            said: String::new(),
+        };
+    }
+    // The same tree, compared with the same commit and held to the same
+    // assertions, passed a moment ago as what was staged (`pre-commit`):
+    // the engine is not started again for it.
+    if let (Ok(tree), Ok(git_dir)) = (repo.tree_of(commit), repo.common_dir())
+        && cache::passed(&cache::passed_entry(
+            &git_dir,
+            &tree,
+            base,
+            &cache::assertions_of(repo, commit, ""),
+            "",
+        ))
     {
         entered();
         return Held {

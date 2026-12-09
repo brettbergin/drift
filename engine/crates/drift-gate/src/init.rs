@@ -618,6 +618,9 @@ pub fn run_init(
         }
     }
 
+    // Whether the folder's assertions are sealed: what was written
+    // then waits for an owner's seal.
+    let sealing = folder.join(crate::owners::OWNERS).is_file();
     if options.json {
         let report = json!({
             "schema": 1,
@@ -630,6 +633,7 @@ pub fn run_init(
             "accepted": debt,
             "dry_run": options.dry_run,
             "written": write_it,
+            "waits_for_seal": write_it && !proposals.is_empty() && sealing,
         });
         let text = serde_json::to_string_pretty(&report).unwrap_or_default();
         writeln!(out, "{text}").map_err(said)?;
@@ -667,6 +671,30 @@ pub fn run_init(
         "Nothing was written.".to_string()
     };
     writeln!(out, "\n{last}").map_err(said)?;
+    if write_it && !proposals.is_empty() {
+        // What is next: the change counts once sealed, where the
+        // folder's assertions are; and it is held where the gate is in.
+        if sealing {
+            writeln!(
+                out,
+                "This waits for a seal: it counts once an owner has read it and run: {}",
+                crate::seal::HOW
+            )
+            .map_err(said)?;
+        } else {
+            writeln!(
+                out,
+                "The assertions here are not sealed: whoever can change {ASSERTIONS} or \
+                 {ACCEPTED} can open the gate. To start: drift-check gate seal --init"
+            )
+            .map_err(said)?;
+        }
+        writeln!(
+            out,
+            "To hold every commit to them: drift-check gate install"
+        )
+        .map_err(said)?;
+    }
     Ok(EXIT_CLEAN)
 }
 

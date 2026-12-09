@@ -200,6 +200,36 @@ impl Repo {
             .map_err(|why| format!("what is staged could not be written out: {why}"))
     }
 
+    /// The tree a commit of what is staged would hold, by its hash. It
+    /// is made from a copy of the index in `scratch`: the repository's
+    /// own, which git may hold locked while a hook runs, is not
+    /// written to.
+    ///
+    /// # Errors
+    ///
+    /// When git cannot (the index holds a merge not yet settled).
+    pub fn staged_tree(&self, scratch: &Scratch) -> Result<String, String> {
+        let index = match std::env::var_os("GIT_INDEX_FILE").filter(|named| !named.is_empty()) {
+            Some(named) => self.root().join(named),
+            None => self.root().join(
+                self.run(&["rev-parse", "--git-path", "index"])
+                    .map_err(|why| why.to_string())?,
+            ),
+        };
+        let copy = scratch.index();
+        std::fs::copy(&index, &copy).map_err(|why| format!("the index: {why}"))?;
+        let git = self
+            .git
+            .clone()
+            .with_env("GIT_INDEX_FILE", &copy.to_string_lossy());
+        let tree = git
+            .run(self.root(), &["write-tree"])
+            .map(|printed| text(&printed))
+            .map_err(|why| why.to_string());
+        let _ = std::fs::remove_file(&copy);
+        tree
+    }
+
     /// Writes what `commit` holds out to `scratch`'s tree, by an index
     /// of the gate's own: the repository's is not touched.
     ///

@@ -818,7 +818,8 @@ app.security.crypto.seal`); a mark of kind `sanctioned` tied to the
 definition, when one function was chosen; both as the `edits`
 `flow.config_edit` takes; and each call that breaks it today, with the
 fingerprint `arch.poll` will give it, so that what is there already
-can be accepted (`.drift/accepted.toml`) and only what is new blocks.
+can be accepted (`.drift/accepted.toml`, by `flow.accept`) and only
+what is new blocks.
 A place that makes no call of the family is refused: every call would
 break it. A mark of kind `sanctioned` is the answer, not a family, and
 the census leaves it out.
@@ -896,6 +897,7 @@ many they have answered while it asks.
 | `flow.census_propose` | `census`, `kind`, `places`                 | `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: what choosing would write and would break, nothing written |
 | `flow.census_cancel` | `census`                                    | Calls it off and forgets it |
 | `flow.census_wait` | `census`                                      | For tests: does not answer until the census is over |
+| `flow.accept` | `workspace`, `breaks` (each `{fingerprint, requirement?, where?}`), `why`, `by` | `{path, written, accepted, already, waits_for_seal}`: writes each into `.drift/accepted.toml` as `drift gate accept` does (docs/gate.md); what is accepted is no longer marked, and `arch.poll` says it with `accepted: true` and counts it as `accepted`, not `broken` |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 | `flow.origin`  | `flow`, `fingerprint`                             | `{origin}`: a number for the look for where that path came in |
 | `flow.origin_poll` | `origin`                                      | `{done, cancelled, searched, checked, commit, before, uncommitted, first, problems}`: `commit` is null until it is done |

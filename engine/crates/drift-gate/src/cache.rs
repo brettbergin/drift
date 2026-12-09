@@ -4,6 +4,11 @@
 //! folder in the repository, drift's version). A tree is what it is, so
 //! what is kept is never stale; an entry that cannot be read is checked
 //! again.
+//!
+//! Beside them, `<tree>-<hash>.pass` says that a check of the tree,
+//! compared with one base, found nothing new broken: what `pre-commit`
+//! found of what was staged is not found again a moment later, when
+//! `reference-transaction` is asked about the commit made of it.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -77,5 +82,64 @@ pub fn write(entry: &Path, base: &Base) {
     let beside = entry.with_extension(format!("{}.tmp", std::process::id()));
     if fs::write(&beside, kept.to_string()).is_ok() && fs::rename(&beside, entry).is_err() {
         let _ = fs::remove_file(&beside);
+    }
+}
+
+/// What says which assertions the tree `at` holds for the folder `sub`
+/// (`at` as git names a tree: `HEAD`, a commit, or nothing for what is
+/// staged): the names git has for `.drift/flow.toml` and
+/// `.drift/accepted.toml` there.
+#[must_use]
+pub fn assertions_of(repo: &crate::git::Repo, at: &str, sub: &str) -> String {
+    let sub = sub.trim_matches('/');
+    [crate::check::ASSERTIONS, crate::accepted::ACCEPTED]
+        .map(|name| {
+            let path = if sub.is_empty() {
+                name.to_string()
+            } else {
+                format!("{sub}/{name}")
+            };
+            repo.git(&["rev-parse", "-q", "--verify", &format!("{at}:{path}")])
+                .unwrap_or_default()
+        })
+        .join(" ")
+}
+
+/// Where it is kept, under `git_dir`, that a check of `tree` compared
+/// with `base` (None: nothing, all was new) passed: by the tree, the
+/// base, the assertions it was held to (`assertions`, from
+/// [`assertions_of`]), the folder in the repository, and drift's
+/// version.
+#[must_use]
+pub fn passed_entry(
+    git_dir: &Path,
+    tree: &str,
+    base: Option<&str>,
+    assertions: &str,
+    sub: &str,
+) -> PathBuf {
+    let with = format!(
+        "{}\0{assertions}\0{sub}\0{}",
+        base.unwrap_or("-"),
+        drift_kernel::version()
+    );
+    git_dir
+        .join("drift/check-cache")
+        .join(format!("{tree}-{:016x}.pass", fnv(&with)))
+}
+
+/// Whether a check kept at `entry` passed.
+#[must_use]
+pub fn passed(entry: &Path) -> bool {
+    entry.is_file()
+}
+
+/// Keeps at `entry` that the check passed. What cannot be written is
+/// not kept, and the check is made again.
+pub fn keep_passed(entry: &Path) {
+    if let Some(folder) = entry.parent()
+        && fs::create_dir_all(folder).is_ok()
+    {
+        let _ = fs::write(entry, drift_kernel::version());
     }
 }

@@ -373,6 +373,9 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
 
     // What is checked: the folder, or what is staged written out.
     let mut scratch = None;
+    // Whether what is staged was held to assertions that are not
+    // staged: then it is not the tree a commit of it will hold.
+    let mut borrowed = false;
     // The commit checked, when one is (`--commit`), by its hash.
     let commit = match (&repo, &options.commit) {
         (Some(repo), Some(rev)) => Some(repo.commit_of(rev)?),
@@ -405,6 +408,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                     }
                     fs::copy(&ours, root.join(name)).map_err(|why| format!("{name}: {why}"))?;
                     notes.push(format!("{name} is not staged; it is held as it is on disk"));
+                    borrowed = true;
                 }
             }
             timings.say("staged: written out", started.elapsed());
@@ -431,9 +435,18 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     // strict.
     let seal = match &commit {
         // A commit's seal is judged by the owners the commit before it
-        // listed.
+        // listed; one compared with another commit (it came by several
+        // commits at once), by the owners there, and each change of
+        // owners on the way that those owners sealed.
         Some(commit) => {
-            let anchor = format!("{commit}^");
+            let anchor = crate::seal::anchor_of(
+                &folder,
+                &sub,
+                options.base.as_deref().filter(|_| !options.no_base),
+                options.base.is_none() && !options.no_base,
+                commit,
+                options.owners.as_deref(),
+            );
             crate::seal::held(&crate::seal::Ask {
                 folder: &folder,
                 sub: &sub,
@@ -605,13 +618,26 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 .iter()
                 .find(|(name, _, _)| requirement["name"].as_str() == Some(name))
                 .and_then(|(_, message, _)| message.clone());
+            // How many break it, whether accepted or not: the engine
+            // counts what is accepted apart (`arch.poll`), and here it
+            // is each break that says whether it is.
+            let count = |unsure: bool| {
+                found
+                    .broken
+                    .iter()
+                    .filter(|broken| {
+                        broken["requirement"] == requirement["name"]
+                            && broken["uncertain"].as_bool().unwrap_or(false) == unsure
+                    })
+                    .count()
+            };
             let mut said = json!({
                 "name": requirement["name"],
                 "from": requirement["from"],
                 "to": requirement["to"],
                 "through": requirement["through"],
                 "message": message,
-                "broken": requirement["broken"],
+                "broken": count(false),
             });
             // Said only where they are not the usual, as the engine
             // says them: one about where calls are made, one by value,
@@ -620,10 +646,11 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 said["calls"] = requirement["calls"].clone();
                 said["only_in"] = requirement["only_in"].clone();
             }
-            for key in ["by", "uncertain"] {
-                if !requirement[key].is_null() {
-                    said[key] = requirement[key].clone();
-                }
+            if !requirement["by"].is_null() {
+                said["by"] = requirement["by"].clone();
+            }
+            if count(true) > 0 {
+                said["uncertain"] = json!(count(true));
             }
             said
         })
@@ -645,6 +672,28 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             "the check stopped at a bound ([look] in .drift/flow.toml), so more may be broken"
                 .to_string(),
         );
+    }
+    // What is staged and passed is the tree of the commit about to be
+    // made: kept, so that the hook asked about that commit a moment
+    // later does not check the same tree again (gate::gate_check).
+    if options.staged
+        && commit.is_none()
+        && exit == EXIT_CLEAN
+        && !borrowed
+        && options.files.is_none()
+        && options.owners.is_none()
+        && let Some(repo) = &repo
+        && let Ok(scratch) = Scratch::new()
+        && let (Ok(tree), Ok(git_dir)) = (repo.staged_tree(&scratch), repo.common_dir())
+    {
+        let sub = sub.to_string_lossy();
+        cache::keep_passed(&cache::passed_entry(
+            &git_dir,
+            &tree,
+            base_said.as_ref().and_then(|base| base.commit.as_deref()),
+            &cache::assertions_of(repo, "", &sub),
+            &sub,
+        ));
     }
     timings.say("in all", timings.started.elapsed());
     let report = Report {

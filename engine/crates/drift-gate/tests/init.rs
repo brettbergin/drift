@@ -319,3 +319,112 @@ fn a_choice_that_cannot_be_is_refused_and_writes_nothing() {
     assert_eq!(help.code, 0);
     assert!(help.out.contains("--choose KIND=PLACE"), "{help:?}");
 }
+
+#[test]
+fn after_writing_it_says_what_is_next_to_seal_and_to_install() {
+    // A folder that seals nothing is offered a start.
+    let repo = app();
+    let ran = repo.check(&["gate", "init", "--choose", SEAL]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out.contains("To start: drift-check gate seal --init"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out
+            .contains("To hold every commit to them: drift-check gate install"),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("waits for a seal"), "{}", ran.out);
+    // Nothing written, nothing next.
+    let again = repo.check(&["gate", "init", "--dry-run", "--choose", SEAL]);
+    assert!(!again.out.contains("gate install"), "{}", again.out);
+}
+
+#[test]
+fn where_the_assertions_are_sealed_what_init_writes_waits_for_a_seal_and_the_hooks_hold_it() {
+    let repo = app();
+    // An owner's key, beside the repository, and the first seal.
+    let key = repo.beside("keys").join("ada");
+    let made = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "ada", "-f"])
+        .arg(&key)
+        .output()
+        .expect("ssh-keygen is needed to test the seal");
+    assert!(made.status.success(), "{made:?}");
+    let key = key.to_string_lossy().into_owned();
+    let seal = |args: &[&str]| {
+        let mut all = vec!["gate", "seal", "--key", &key, "--yes"];
+        all.extend(args);
+        repo.check(&all)
+    };
+    let ran = seal(&["--init", "--identity", "ada@example.com"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    repo.commit("sealed");
+    assert_eq!(repo.check(&["gate", "install"]).code, 0);
+    let before = repo.git(&["rev-parse", "HEAD"]);
+
+    let ran = repo.check(&["gate", "init", "--choose", SEAL]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(
+        ran.out.contains(
+            "This waits for a seal: it counts once an owner has read it and run: drift gate seal"
+        ),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("seal --init"), "{}", ran.out);
+    assert!(ran.out.contains("drift-check gate install"), "{}", ran.out);
+
+    // The hooks hold what it wrote until an owner seals it, and the
+    // seal's report says what init accepted, entry by entry.
+    repo.git(&["add", "-A"]);
+    for args in [
+        &["commit", "-q", "-m", "one way"][..],
+        &["commit", "-q", "--no-verify", "-m", "one way"][..],
+    ] {
+        let ran = repo.try_git(args);
+        assert_ne!(ran.code, 0, "{ran:?}");
+        assert!(
+            ran.err
+                .contains("the assertions are not sealed by an owner"),
+            "{ran:?}"
+        );
+        assert!(
+            ran.err.contains("requirement \"One way to encrypt\""),
+            "{ran:?}"
+        );
+        assert!(
+            ran.err.contains("there before the assertion (gate init)"),
+            "{ran:?}"
+        );
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), before);
+    }
+    let ran = seal(&[]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    repo.git(&["add", "-A"]);
+    let ran = repo.try_git(&["commit", "-q", "-m", "one way, sealed"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert_ne!(repo.git(&["rev-parse", "HEAD"]), before);
+
+    // `gate accept` and `gate init` write the same entry: one of each
+    // in one file reads the same but for who, when, and why.
+    let json = repo.check(&["gate", "init", "--json", "--dry-run", "--choose", SEAL]);
+    assert_eq!(json.json()["waits_for_seal"], json!(false), "a dry run");
+    let accepted = repo.read(".drift/accepted.toml");
+    let entry = accepted
+        .split("[[accepted]]\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{accepted}"));
+    let keys: Vec<&str> = entry
+        .lines()
+        .filter_map(|line| line.split(" = ").next())
+        .filter(|key| !key.is_empty())
+        .collect();
+    assert_eq!(
+        keys,
+        ["fingerprint", "requirement", "by", "at", "why", "where"]
+    );
+}

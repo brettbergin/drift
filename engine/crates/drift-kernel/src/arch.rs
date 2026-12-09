@@ -29,6 +29,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::thread;
 
+use drift_flow::accepted::{ACCEPTED, AcceptedFile};
 use drift_flow::{
     Bounds, Breaks, By, Path as FlowPath, Project, Readers, Requirement, check, shown,
 };
@@ -247,28 +248,49 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     Ok(json!({"check": id, "listing": listing}))
 }
 
-/// How a check is getting on; and, once it is done, what breaks each
-/// requirement. The first time it is found done, what breaks them is
-/// marked in what is open.
-fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
-    let CheckArgs { check: id } = parse(args)?;
-    let check = engine.checks.get(&id).ok_or_else(|| no_such_check(id))?;
-    let (answer, broken) = {
-        let progress = check
-            .look
-            .shared
-            .progress
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let root = &check.look.root;
-        let mut marked: Broken = BTreeMap::new();
-        let broken: Vec<Value> = progress
-            .checked
-            .broken
-            .iter()
-            .map(|broken| {
-                let place = broken.place();
-                let said = broken.said();
+/// What the folder at `root` has accepted (`.drift/accepted.toml`), as
+/// the gate reads it; and, if the file is there and cannot be read,
+/// why: nothing is accepted then, and every break is marked.
+fn accepted_in(root: &Path) -> (AcceptedFile, Option<String>) {
+    match fs::read_to_string(root.join(ACCEPTED)) {
+        Err(_) => (AcceptedFile::default(), None),
+        Ok(text) => match AcceptedFile::parse(&text) {
+            Ok(accepted) => (accepted, None),
+            Err(why) => (AcceptedFile::default(), Some(format!("{ACCEPTED}: {why}"))),
+        },
+    }
+}
+
+/// What a check found so far, as it is said and as it is marked: each
+/// break, what is marked in each file, and each requirement with how
+/// many break it. A break the folder has accepted is said, with
+/// `accepted: true`, and is not marked nor counted as broken: it is
+/// counted as accepted, as the gate counts it.
+fn found(
+    progress: &crate::flow::Progress,
+    root: &Path,
+    accepted: &AcceptedFile,
+) -> (Vec<Value>, Broken, Vec<Value>) {
+    let mut marked: Broken = BTreeMap::new();
+    // How many breaks of each requirement are accepted: of those drift
+    // is sure of, and of those it could not tell of.
+    let mut let_through: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    let broken: Vec<Value> = progress
+        .checked
+        .broken
+        .iter()
+        .map(|broken| {
+            let place = broken.place();
+            let said = broken.said();
+            let is_accepted = accepted.get(&broken.fingerprint).is_some();
+            if is_accepted {
+                let counts = let_through.entry(&broken.requirement).or_default();
+                if broken.uncertain {
+                    counts.1 += 1;
+                } else {
+                    counts.0 += 1;
+                }
+            } else {
                 marked
                     .entry(root.join(&place.file))
                     .or_default()
@@ -289,55 +311,102 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                         source: Some(SAID_BY.to_string()),
                         code: Some(broken.requirement.clone()),
                     });
-                let mut entry = json!({
-                    "requirement": broken.requirement,
-                    "through": broken.through,
-                    "by": broken.by,
-                    "uncertain": broken.uncertain,
-                    "said": said,
-                    "file": place.file,
-                    "at": place.at,
-                    "fingerprint": broken.fingerprint,
-                });
-                match &broken.breaks {
-                    Breaks::Path(path) => {
-                        entry["path"] = json!(path);
-                    }
-                    Breaks::Call {
-                        site,
-                        calls,
-                        callee,
-                        only_in,
-                    } => {
-                        // The call alone, at both ends, for what reads
-                        // only paths.
-                        let alone = FlowPath {
-                            source: site.clone(),
-                            hops: Vec::new(),
-                            sink: site.clone(),
-                            confidence: 1.0,
-                            fingerprint: broken.fingerprint.clone(),
-                            review: None,
-                            changed: None,
-                        };
-                        entry["path"] = json!(alone);
-                        entry["calls"] = json!(calls);
-                        entry["callee"] = json!(callee);
-                        entry["only_in"] = json!(only_in);
-                    }
+            }
+            let mut entry = json!({
+                "requirement": broken.requirement,
+                "through": broken.through,
+                "by": broken.by,
+                "uncertain": broken.uncertain,
+                "said": said,
+                "file": place.file,
+                "at": place.at,
+                "fingerprint": broken.fingerprint,
+            });
+            // Said only where it is so.
+            if is_accepted {
+                entry["accepted"] = json!(true);
+            }
+            match &broken.breaks {
+                Breaks::Path(path) => {
+                    entry["path"] = json!(path);
                 }
-                entry
-            })
-            .collect();
+                Breaks::Call {
+                    site,
+                    calls,
+                    callee,
+                    only_in,
+                } => {
+                    // The call alone, at both ends, for what reads
+                    // only paths.
+                    let alone = FlowPath {
+                        source: site.clone(),
+                        hops: Vec::new(),
+                        sink: site.clone(),
+                        confidence: 1.0,
+                        fingerprint: broken.fingerprint.clone(),
+                        review: None,
+                        changed: None,
+                    };
+                    entry["path"] = json!(alone);
+                    entry["calls"] = json!(calls);
+                    entry["callee"] = json!(callee);
+                    entry["only_in"] = json!(only_in);
+                }
+            }
+            entry
+        })
+        .collect();
+    let requirements: Vec<Value> = progress
+        .requirements
+        .iter()
+        .map(|requirement| {
+            let mut said = requirement.clone();
+            let Some(&(sure, unsure)) = requirement["name"]
+                .as_str()
+                .and_then(|name| let_through.get(name))
+            else {
+                return said;
+            };
+            let less = |count: &Value, by: u64| count.as_u64().unwrap_or(0).saturating_sub(by);
+            said["broken"] = json!(less(&requirement["broken"], sure));
+            if !requirement["uncertain"].is_null() {
+                said["uncertain"] = json!(less(&requirement["uncertain"], unsure));
+            }
+            said["accepted"] = json!(sure + unsure);
+            said
+        })
+        .collect();
+    (broken, marked, requirements)
+}
+
+/// How a check is getting on; and, once it is done, what breaks each
+/// requirement. The first time it is found done, what breaks them is
+/// marked in what is open.
+fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let CheckArgs { check: id } = parse(args)?;
+    let check = engine.checks.get(&id).ok_or_else(|| no_such_check(id))?;
+    let (answer, broken) = {
+        let progress = check
+            .look
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (accepted, unread) = accepted_in(&check.look.root);
+        let (broken, marked, requirements) = found(&progress, &check.look.root, &accepted);
+        let mut problems = progress.problems.clone();
+        if progress.done {
+            problems.extend(unread);
+        }
         let answer = json!({
             "done": progress.done,
             "cancelled": progress.cancelled,
             "files": progress.files,
             "read": progress.read,
-            "requirements": progress.requirements,
+            "requirements": requirements,
             "broken": broken,
             "truncated": progress.checked.truncated,
-            "problems": progress.problems,
+            "problems": problems,
         });
         let take = progress.done && !progress.cancelled && !check.taken;
         (answer, take.then_some(marked))
@@ -396,6 +465,64 @@ impl Engine {
         for id in ids {
             self.mark_arch_in(id, Some(workspace));
         }
+    }
+
+    /// What the last check of the folder `workspace` found broken, if
+    /// one is done: each break's fingerprint, the requirement it
+    /// breaks, and where it is as `file:line`, lines from 1.
+    pub(crate) fn arch_broken(&self, workspace: u64) -> Vec<(String, String, String)> {
+        let Some(check) = self
+            .checks
+            .values()
+            .rfind(|check| check.workspace == workspace)
+        else {
+            return Vec::new();
+        };
+        let progress = check
+            .look
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        progress
+            .checked
+            .broken
+            .iter()
+            .map(|broken| {
+                let place = broken.place();
+                (
+                    broken.fingerprint.clone(),
+                    broken.requirement.clone(),
+                    format!("{}:{}", place.file, place.at.line + 1),
+                )
+            })
+            .collect()
+    }
+
+    /// Marks again what the last check of the folder `workspace`
+    /// found, if what it found was taken in: after what the folder
+    /// accepts has changed, so that what is accepted now is no longer
+    /// marked.
+    pub(crate) fn mark_arch_again(&mut self, workspace: u64) {
+        let marked = {
+            let Some(check) = self
+                .checks
+                .values()
+                .rfind(|check| check.workspace == workspace && check.taken)
+            else {
+                return;
+            };
+            let progress = check
+                .look
+                .shared
+                .progress
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let (accepted, _) = accepted_in(&check.look.root);
+            found(&progress, &check.look.root, &accepted).1
+        };
+        self.arch_found.insert(workspace, marked);
+        self.mark_arch(workspace);
     }
 
     /// Lets go of the checks of the folder `workspace`, which was at
