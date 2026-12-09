@@ -1,0 +1,840 @@
+//! `drift gate init`: adopting the gate on a codebase that exists
+//! (docs/gate.md, docs/assertions.md).
+//!
+//! It takes the census the engine takes (`flow.census_start`): for
+//! each family, every way the folder does it today, the most called
+//! first, so that "encryption is done four ways" is there to read.
+//! Choosing one as the sanctioned way, with `--choose` or when asked at
+//! a terminal, writes the assertion that the family is called only
+//! there into `.drift/flow.toml` (by `flow.config_edit`, so what the
+//! file says stays as it is written), and writes each call that breaks
+//! it today into `.drift/accepted.toml`, so that the gate blocks only
+//! what is new. Nothing is written without a choice.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use drift_kernel::Engine;
+use serde_json::{Value, json};
+
+use crate::accepted::{self, ACCEPTED, Accepted};
+use crate::check::{self, ASSERTIONS};
+use crate::resources::{self, Asked};
+use crate::{EXIT_BAD, EXIT_CLEAN};
+
+/// Why each break of a new assertion is accepted.
+pub const WHY: &str = "there before the assertion (gate init)";
+
+/// What `drift gate init --help` says.
+pub const USAGE: &str = "\
+drift gate init: see how a folder does each thing today, and choose the
+sanctioned way.
+
+Usage: drift-check gate init [PATH] [options]
+
+For each family (cipher, password-hash, token, random, sql-connect,
+http-client, subprocess, deserialize, and the folder's own marks) it
+lists every way the folder does it: each function that calls it, the
+most called first. Choosing one writes the assertion that the family is
+called only there into .drift/flow.toml, and accepts the calls that
+break it today in .drift/accepted.toml, so that only a new one blocks.
+At a terminal it asks; nothing is written without a choice.
+
+  --choose KIND=PLACE   the sanctioned way of a family: a function as
+                        listed (cipher=app/security/crypto.py::seal),
+                        or a file or glob of files; several places with
+                        commas between; may be given more than once
+  --dry-run             write nothing; show what would be written
+  --all                 list every way (the first 10 of a family are)
+  --json                the census, and what was chosen, as JSON
+  --packs DIR           the language packs (or DRIFT_PACKS)
+  --grammars DIR        their built grammars (or DRIFT_GRAMMARS)
+  -h, --help            this
+
+Exit status: 0 done; 2 the folder or what was asked cannot be read, or
+a choice names a place that makes no such call.
+";
+
+/// How many ways of a family are listed without `--all`.
+const MOST_WAYS: usize = 10;
+
+/// What was asked.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// The folder, as given.
+    pub path: Option<PathBuf>,
+    /// `--choose`: a family, and the places its calls may be made.
+    pub choose: Vec<(String, Vec<String>)>,
+    /// `--dry-run`.
+    pub dry_run: bool,
+    /// `--all`.
+    pub all: bool,
+    /// `--json`.
+    pub json: bool,
+    /// `--packs` and `--grammars`.
+    pub resources: Asked,
+    /// `--help`.
+    pub help: bool,
+}
+
+impl Options {
+    /// Reads `args`, with `gate init` left out.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with them, for a person.
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        let mut options = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            let mut value = |name: &str| {
+                args.next()
+                    .cloned()
+                    .ok_or_else(|| format!("{name} needs a value"))
+            };
+            match arg.as_str() {
+                "-h" | "--help" => options.help = true,
+                "--dry-run" | "-n" => options.dry_run = true,
+                "--all" => options.all = true,
+                "--json" => options.json = true,
+                "--packs" => options.resources.packs = Some(value("--packs")?.into()),
+                "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
+                "--choose" => options.chosen(&value("--choose")?)?,
+                other if other.starts_with("--choose=") => {
+                    options.chosen(&other["--choose=".len()..])?;
+                }
+                other if other.starts_with('-') && other != "-" => {
+                    return Err(format!("{other} is not an option of drift gate init"));
+                }
+                path => {
+                    if options.path.is_some() {
+                        return Err("drift gate init takes one folder".into());
+                    }
+                    options.path = Some(path.into());
+                }
+            }
+        }
+        Ok(options)
+    }
+
+    /// Takes one `--choose`: `KIND=PLACE[,PLACE]`.
+    fn chosen(&mut self, said: &str) -> Result<(), String> {
+        let wrong = || {
+            format!("--choose is KIND=PLACE, as cipher=app/security/crypto.py::seal, not {said:?}")
+        };
+        let (kind, places) = said.split_once('=').ok_or_else(wrong)?;
+        let kind = kind.trim();
+        let places: Vec<String> = places
+            .split(',')
+            .map(|place| place.trim().to_string())
+            .filter(|place| !place.is_empty())
+            .collect();
+        if kind.is_empty() || places.is_empty() {
+            return Err(wrong());
+        }
+        self.choose_places(kind, places);
+        Ok(())
+    }
+
+    fn choose_places(&mut self, kind: &str, places: Vec<String>) {
+        match self.choose.iter_mut().find(|(had, _)| had == kind) {
+            Some((_, had)) => had.extend(places),
+            None => self.choose.push((kind.to_string(), places)),
+        }
+    }
+}
+
+fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
+    engine
+        .run(name, args)
+        .map_err(|error| format!("{name}: {}", error.message))
+}
+
+fn word(value: &Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+fn each(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// `count` of a thing, said: "1 way", "4 ways".
+fn counted(count: u64, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// The ways of `family` that are listed.
+fn listed(family: &Value, all: bool) -> &[Value] {
+    let ways = each(&family["ways"]);
+    if all {
+        ways
+    } else {
+        &ways[..ways.len().min(MOST_WAYS)]
+    }
+}
+
+/// What a way calls, on its line: for a wrapper each thing once, for a
+/// direct use each call with its line.
+fn calls_said(way: &Value) -> String {
+    let direct = each(&way["direct"]);
+    let wrapper = way["kind"] == "wrapper";
+    let mut said: Vec<String> = Vec::new();
+    for call in direct {
+        let one = if wrapper {
+            word(&call["callee"]).to_string()
+        } else {
+            format!(
+                "{} (line {})",
+                word(&call["callee"]),
+                call["at"]["line"].as_u64().unwrap_or(0) + 1
+            )
+        };
+        if !said.contains(&one) {
+            said.push(one);
+        }
+    }
+    let more = said.len().saturating_sub(3);
+    said.truncate(3);
+    let mut said = said.join(", ");
+    if more > 0 {
+        let _ = write!(said, ", and {more} more");
+    }
+    said
+}
+
+/// How a way is named on its line.
+fn way_said(way: &Value) -> String {
+    if way["function"].is_null() {
+        format!("{} (top level)", word(&way["file"]))
+    } else {
+        word(&way["place"]).to_string()
+    }
+}
+
+/// The census as a person reads it at a glance.
+#[must_use]
+pub fn census_text(folder: &str, census: &Value, all: bool) -> String {
+    let mut out = String::new();
+    let left_out = census["tests_left_out"].as_u64().unwrap_or(0);
+    let _ = write!(
+        out,
+        "drift gate init: how {folder} does each thing today ({} read",
+        counted(census["files"].as_u64().unwrap_or(0), "file", "files")
+    );
+    if left_out > 0 {
+        let _ = write!(
+            out,
+            ", {} left out",
+            counted(left_out, "test file", "test files")
+        );
+    }
+    out.push_str(").\n");
+    let families = each(&census["families"]);
+    if families.is_empty() {
+        out.push_str(
+            "\nNothing here calls a family drift knows (cipher, password-hash, token, random, \
+             sql-connect, http-client, subprocess, deserialize) or a mark of the folder's own.\n",
+        );
+        return out;
+    }
+    for family in families {
+        let ways = each(&family["ways"]);
+        let _ = writeln!(
+            out,
+            "\n{} ({}): {}, {}",
+            word(&family["title"]),
+            word(&family["kind"]),
+            counted(ways.len() as u64, "way", "ways"),
+            counted(family["uses"].as_u64().unwrap_or(0), "use", "uses"),
+        );
+        let shown = listed(family, all);
+        let rows: Vec<(String, String, String)> = shown
+            .iter()
+            .map(|way| {
+                let callers = way["callers"].as_u64().unwrap_or(0);
+                let unsure = way["unsure"].as_u64().unwrap_or(0);
+                let called = if way["kind"] == "wrapper" {
+                    let mut said = counted(callers, "caller", "callers");
+                    if unsure > 0 {
+                        let _ = write!(said, " ({unsure} not sure)");
+                    }
+                    said
+                } else {
+                    "direct".to_string()
+                };
+                (way_said(way), called, calls_said(way))
+            })
+            .collect();
+        let wide = |of: fn(&(String, String, String)) -> &String| {
+            rows.iter()
+                .map(|row| of(row).chars().count())
+                .max()
+                .unwrap_or(0)
+        };
+        let (place, called) = (wide(|row| &row.0), wide(|row| &row.1));
+        for (index, (where_, how, what)) in rows.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "  {:>2}. {where_:<place$}   {how:<called$}   {what}",
+                index + 1
+            );
+        }
+        if shown.len() < ways.len() {
+            let _ = writeln!(
+                out,
+                "      and {} more (--all lists them)",
+                ways.len() - shown.len()
+            );
+        }
+    }
+    out
+}
+
+/// Asks, for each family done more than one way, which is the
+/// sanctioned one: a number of the list, a number and `f` for that
+/// way's whole file, or nothing to skip.
+///
+/// # Errors
+///
+/// When what is asked cannot be written or the answer read.
+pub fn ask(
+    census: &Value,
+    all: bool,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> std::io::Result<Vec<(String, Vec<String>)>> {
+    let mut chosen = Vec::new();
+    for family in each(&census["families"]) {
+        let ways = listed(family, all);
+        if each(&family["ways"]).len() < 2 {
+            continue;
+        }
+        loop {
+            write!(
+                out,
+                "\n{} ({}) is done {}. Which is the sanctioned one? \
+                 [1-{}, a number and f for its whole file, Enter to skip] ",
+                word(&family["title"]),
+                word(&family["kind"]),
+                counted(each(&family["ways"]).len() as u64, "way", "ways"),
+                ways.len()
+            )?;
+            out.flush()?;
+            let mut line = String::new();
+            if input.read_line(&mut line)? == 0 {
+                return Ok(chosen);
+            }
+            let answer = line.trim().to_lowercase();
+            if answer.is_empty() || answer == "s" || answer == "skip" {
+                break;
+            }
+            let (number, file) = match answer.strip_suffix('f') {
+                Some(number) => (number.trim(), true),
+                None => (answer.as_str(), false),
+            };
+            let way = number
+                .parse::<usize>()
+                .ok()
+                .and_then(|number| number.checked_sub(1))
+                .and_then(|index| ways.get(index));
+            let Some(way) = way else {
+                writeln!(out, "That is not one of them.")?;
+                continue;
+            };
+            let place = if file { &way["file"] } else { &way["place"] };
+            chosen.push((
+                word(&family["kind"]).to_string(),
+                vec![word(place).to_string()],
+            ));
+            break;
+        }
+    }
+    Ok(chosen)
+}
+
+/// Days since 1970-01-01 as a date of the calendar.
+fn date(days: u64) -> (u64, u64, u64) {
+    // Howard Hinnant's civil_from_days, for days that are not before 1970.
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    (year, month, day)
+}
+
+/// `seconds` since 1970 as RFC 3339, in UTC.
+fn rfc3339(seconds: u64) -> String {
+    let (year, month, day) = date(seconds / 86_400);
+    let of_day = seconds % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
+}
+
+/// Who accepts: git's `user.name` in the folder, else who git is told
+/// the author is, else who is logged in.
+fn who(folder: &Path) -> String {
+    let named = drift_git::Git::find(&[])
+        .and_then(|git| git.run(folder, &["config", "user.name"]).ok())
+        .map(|printed| String::from_utf8_lossy(&printed).trim().to_string())
+        .filter(|name| !name.is_empty());
+    named
+        .or_else(|| {
+            ["GIT_AUTHOR_NAME", "USER", "LOGNAME"]
+                .iter()
+                .filter_map(|name| std::env::var(name).ok())
+                .map(|name| name.trim().to_string())
+                .find(|name| !name.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// What choosing wrote, or would write, as a person reads it.
+fn proposal_text(proposal: &Value, dry_run: bool) -> String {
+    let mut out = String::new();
+    let requirement = &proposal["requirement"];
+    let places: Vec<&str> = each(&requirement["only_in"]).iter().map(word).collect();
+    let _ = writeln!(
+        out,
+        "\n{}: {} is called only in {}",
+        word(&requirement["name"]),
+        word(&proposal["kind"]),
+        places.join(" and ")
+    );
+    let _ = writeln!(out, "  Its message: {}", word(&requirement["message"]));
+    for name in each(&proposal["already"]) {
+        let _ = writeln!(
+            out,
+            "  Note: the requirement \"{}\" is already about these calls, and stays.",
+            word(name)
+        );
+    }
+    let _ = writeln!(
+        out,
+        "  {} {ASSERTIONS}:",
+        if dry_run {
+            "Would be written to"
+        } else {
+            "Written to"
+        }
+    );
+    for line in word(&proposal["written"]).trim().lines() {
+        let _ = writeln!(out, "    {line}");
+    }
+    let breaks = each(&proposal["breaks"]);
+    if breaks.is_empty() {
+        out.push_str("  Nothing breaks it today.\n");
+        return out;
+    }
+    let _ = writeln!(
+        out,
+        "  {} it today, {} in {ACCEPTED} as debt to pay down:",
+        if breaks.len() == 1 {
+            "1 call breaks".to_string()
+        } else {
+            format!("{} calls break", breaks.len())
+        },
+        if dry_run {
+            "to be accepted"
+        } else {
+            "accepted"
+        },
+    );
+    for broken in breaks {
+        let within = match broken["function"].as_str() {
+            Some(name) if !name.is_empty() => format!(" in {name}"),
+            _ => String::new(),
+        };
+        let _ = writeln!(
+            out,
+            "    {}:{}  {}{within}  {}",
+            word(&broken["file"]),
+            broken["at"]["line"].as_u64().unwrap_or(0) + 1,
+            word(&broken["callee"]),
+            word(&broken["fingerprint"]),
+        );
+    }
+    out
+}
+
+/// `drift gate init` as `options` ask: what it prints, and its exit
+/// status. At a terminal (`interactive`) a family done several ways is
+/// asked about on `input`, and what was chosen is confirmed before it
+/// is written.
+///
+/// # Errors
+///
+/// When the folder, the packs, or a choice cannot be read: exit 2.
+pub fn run_init(
+    options: &Options,
+    interactive: bool,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> Result<i32, String> {
+    let said = |why: std::io::Error| format!("standard output: {why}");
+    let folder = check::folder_of(&check::Options {
+        path: options.path.clone(),
+        ..check::Options::default()
+    })
+    .map_err(|why| why.0)?;
+    let resources = resources::find(
+        &options.resources,
+        |name| std::env::var(name).ok(),
+        std::env::current_exe().ok().as_deref(),
+    );
+    if let Some(missing) = resources.missing() {
+        return Err(missing);
+    }
+    // What is accepted is read before anything is written: a file that
+    // cannot be read is not written beside.
+    let accepted_path = folder.join(ACCEPTED);
+    let accepted_before = match fs::read_to_string(&accepted_path) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(why) => return Err(format!("{ACCEPTED}: {why}")),
+    };
+    accepted::append(&accepted_before, &[]).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+
+    let mut engine = Engine::new();
+    run(
+        &mut engine,
+        "syntax.configure",
+        json!({"packs": resources.packs, "grammars": resources.grammars}),
+    )
+    .map_err(|why| format!("the language packs could not be read: {why}"))?;
+    let workspace = run(&mut engine, "workspace.open", json!({"path": folder}))?["id"]
+        .as_u64()
+        .ok_or("workspace.open gave no folder")?;
+    run(
+        &mut engine,
+        "workspace.wait",
+        json!({"workspace": workspace}),
+    )?;
+    let id = run(
+        &mut engine,
+        "flow.census_start",
+        json!({"workspace": workspace}),
+    )?["census"]
+        .as_u64()
+        .ok_or("flow.census_start gave no census")?;
+    run(&mut engine, "flow.census_wait", json!({"census": id}))?;
+    let census = run(&mut engine, "flow.census_poll", json!({"census": id}))?;
+    for problem in each(&census["problems"]) {
+        let problem = word(problem);
+        if problem.starts_with(ASSERTIONS) {
+            return Err(problem.to_string());
+        }
+        eprintln!("drift gate init: warning: {problem}");
+    }
+    let folder_said = folder.to_string_lossy().into_owned();
+    if !options.json {
+        write!(out, "{}", census_text(&folder_said, &census, options.all)).map_err(said)?;
+    }
+
+    let mut choose = options.choose.clone();
+    let asking = interactive && !options.json && choose.is_empty();
+    if asking {
+        choose = ask(&census, options.all, input, out).map_err(said)?;
+    }
+    let mut proposals = Vec::new();
+    for (kind, places) in &choose {
+        let proposal = run(
+            &mut engine,
+            "flow.census_propose",
+            json!({"census": id, "kind": kind, "places": places}),
+        )
+        .map_err(|why| format!("--choose {kind}: {why}"))?;
+        if let Some(problem) = proposal["problem"].as_str() {
+            return Err(problem.to_string());
+        }
+        proposals.push(proposal);
+    }
+    let mut write_it = !options.dry_run && !proposals.is_empty();
+    if !options.json {
+        for proposal in &proposals {
+            write!(out, "{}", proposal_text(proposal, !write_it || asking)).map_err(said)?;
+        }
+        if asking && write_it {
+            write!(out, "\nWrite this? [y/N] ").map_err(said)?;
+            out.flush().map_err(said)?;
+            let mut line = String::new();
+            let _ = input.read_line(&mut line);
+            write_it = matches!(line.trim().to_lowercase().as_str(), "y" | "yes");
+        }
+    }
+
+    // What is accepted: each break of each new assertion, once.
+    let by = who(&folder);
+    let at = rfc3339(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()),
+    );
+    let debt: Vec<Accepted> = proposals
+        .iter()
+        .flat_map(|proposal| each(&proposal["breaks"]))
+        .map(|broken| Accepted {
+            fingerprint: word(&broken["fingerprint"]).to_string(),
+            requirement: Some(word(&broken["requirement"]).to_string()),
+            by: Some(by.clone()),
+            at: Some(at.clone()),
+            why: Some(WHY.to_string()),
+            place: Some(format!(
+                "{}:{}",
+                word(&broken["file"]),
+                broken["at"]["line"].as_u64().unwrap_or(0) + 1
+            )),
+        })
+        .collect();
+    let accepted_after =
+        accepted::append(&accepted_before, &debt).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+    if write_it {
+        let edits: Vec<Value> = proposals
+            .iter()
+            .flat_map(|proposal| each(&proposal["edits"]).iter().cloned())
+            .collect();
+        run(
+            &mut engine,
+            "flow.config_edit",
+            json!({"workspace": workspace, "edits": edits}),
+        )?;
+        if accepted_after != accepted_before {
+            if let Some(parent) = accepted_path.parent() {
+                fs::create_dir_all(parent).map_err(|why| format!("{ACCEPTED}: {why}"))?;
+            }
+            fs::write(&accepted_path, &accepted_after)
+                .map_err(|why| format!("{ACCEPTED}: {why}"))?;
+        }
+    }
+
+    // Whether the folder's assertions are sealed: what was written
+    // then waits for an owner's seal.
+    let sealing = folder.join(crate::owners::OWNERS).is_file();
+    if options.json {
+        let report = json!({
+            "schema": 1,
+            "drift": drift_kernel::version(),
+            "folder": folder_said,
+            "files": census["files"],
+            "tests_left_out": census["tests_left_out"],
+            "families": census["families"],
+            "proposals": proposals,
+            "accepted": debt,
+            "dry_run": options.dry_run,
+            "written": write_it,
+            "waits_for_seal": write_it && !proposals.is_empty() && sealing,
+        });
+        let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+        writeln!(out, "{text}").map_err(said)?;
+        return Ok(EXIT_CLEAN);
+    }
+    let last = if proposals.is_empty() {
+        let example = each(&census["families"])
+            .iter()
+            .find(|family| each(&family["ways"]).len() > 1)
+            .or_else(|| each(&census["families"]).first())
+            .map(|family| {
+                format!(
+                    "{}={}",
+                    word(&family["kind"]),
+                    word(&family["ways"][0]["place"])
+                )
+            });
+        match example {
+            None => "Nothing was written.".to_string(),
+            Some(example) => format!(
+                "Nothing was written. To make one the sanctioned way: drift-check gate init \
+                 --choose {example}"
+            ),
+        }
+    } else if write_it {
+        format!(
+            "drift gate init: wrote {} to {ASSERTIONS} and accepted {} in {ACCEPTED}. Only a \
+             new call blocks now; commit both files.",
+            counted(proposals.len() as u64, "assertion", "assertions"),
+            counted(debt.len() as u64, "break", "breaks"),
+        )
+    } else if options.dry_run {
+        "Nothing was written (--dry-run).".to_string()
+    } else {
+        "Nothing was written.".to_string()
+    };
+    writeln!(out, "\n{last}").map_err(said)?;
+    if write_it && !proposals.is_empty() {
+        // What is next: the change counts once sealed, where the
+        // folder's assertions are; and it is held where the gate is in.
+        if sealing {
+            writeln!(
+                out,
+                "This waits for a seal: it counts once an owner has read it and run: {}",
+                crate::seal::HOW
+            )
+            .map_err(said)?;
+        } else {
+            writeln!(
+                out,
+                "The assertions here are not sealed: whoever can change {ASSERTIONS} or \
+                 {ACCEPTED} can open the gate. To start: drift-check gate seal --init"
+            )
+            .map_err(said)?;
+        }
+        writeln!(
+            out,
+            "To hold every commit to them: drift-check gate install"
+        )
+        .map_err(said)?;
+    }
+    Ok(EXIT_CLEAN)
+}
+
+/// `drift gate init` with `args`: what it prints, and its exit status.
+#[must_use]
+pub fn main(args: &[String]) -> i32 {
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(why) => {
+            eprintln!("drift gate init: {why}\n\n{USAGE}");
+            return EXIT_BAD;
+        }
+    };
+    if options.help {
+        print!("{USAGE}");
+        return EXIT_CLEAN;
+    }
+    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+    let interactive = stdin.is_terminal() && stdout.is_terminal();
+    match run_init(&options, interactive, &mut stdin.lock(), &mut stdout.lock()) {
+        Ok(exit) => exit,
+        Err(why) => {
+            eprintln!("drift gate init: {why}");
+            EXIT_BAD
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn census() -> Value {
+        let way = |kind: &str, file: &str, function: Option<&str>, callers: u64| {
+            json!({
+                "kind": kind,
+                "function": function,
+                "file": file,
+                "place": function.map_or(file.to_string(), |name| format!("{file}::{name}")),
+                "calls": 1,
+                "direct": [{"callee": "Fernet", "at": {"line": 87}}],
+                "callers": callers,
+                "unsure": u64::from(callers == 31),
+            })
+        };
+        json!({
+            "files": 12,
+            "tests_left_out": 1,
+            "families": [
+                {"kind": "cipher", "title": "Encryption", "calls": 3, "uses": 33, "ways": [
+                    way("wrapper", "app/crypto.py", Some("seal"), 31),
+                    way("direct", "billing/export.py", Some("export_rows"), 0),
+                    way("direct", "legacy/sync.py", None, 0),
+                ]},
+                {"kind": "token", "title": "Tokens", "calls": 1, "uses": 4, "ways": [
+                    way("wrapper", "app/auth.py", Some("sign"), 4),
+                ]},
+            ],
+        })
+    }
+
+    #[test]
+    fn the_census_reads_at_a_glance() {
+        let text = census_text("/shop", &census(), false);
+        assert_eq!(
+            text,
+            "drift gate init: how /shop does each thing today (12 files read, 1 test file left out).\n\
+             \n\
+             Encryption (cipher): 3 ways, 33 uses\n   \
+             1. app/crypto.py::seal              31 callers (1 not sure)   Fernet\n   \
+             2. billing/export.py::export_rows   direct                    Fernet (line 88)\n   \
+             3. legacy/sync.py (top level)       direct                    Fernet (line 88)\n\
+             \n\
+             Tokens (token): 1 way, 4 uses\n   \
+             1. app/auth.py::sign   4 callers   Fernet\n"
+        );
+    }
+
+    #[test]
+    fn asking_takes_a_number_a_file_or_nothing_and_only_of_what_is_done_several_ways() {
+        let asked = |answers: &str| {
+            let mut out = Vec::new();
+            let chosen = ask(&census(), false, &mut answers.as_bytes(), &mut out).unwrap();
+            (chosen, String::from_utf8(out).unwrap())
+        };
+        let (chosen, said) = asked("1\n");
+        assert_eq!(
+            chosen,
+            [(
+                "cipher".to_string(),
+                vec!["app/crypto.py::seal".to_string()]
+            )]
+        );
+        // One way is not asked about.
+        assert!(!said.contains("Tokens"), "{said}");
+        assert_eq!(
+            asked("9\n1f\n").0,
+            [("cipher".to_string(), vec!["app/crypto.py".to_string()])]
+        );
+        assert!(asked("9\n1f\n").1.contains("not one of them"));
+        assert!(asked("\n").0.is_empty());
+        assert!(asked("").0.is_empty());
+    }
+
+    #[test]
+    fn choices_are_read_and_times_are_written() {
+        let args =
+            |args: &[&str]| -> Vec<String> { args.iter().map(|arg| (*arg).into()).collect() };
+        let options = Options::parse(&args(&[
+            "--choose",
+            "cipher=a.py::seal, b.py",
+            "--choose=token=auth.py",
+            "--choose",
+            "cipher=c.py",
+            "--dry-run",
+            "shop",
+        ]))
+        .unwrap();
+        assert_eq!(
+            options.choose,
+            [
+                (
+                    "cipher".to_string(),
+                    vec![
+                        "a.py::seal".to_string(),
+                        "b.py".to_string(),
+                        "c.py".to_string()
+                    ]
+                ),
+                ("token".to_string(), vec!["auth.py".to_string()]),
+            ]
+        );
+        assert!(options.dry_run);
+        assert_eq!(options.path, Some("shop".into()));
+        assert!(Options::parse(&args(&["--choose", "cipher"])).is_err());
+        assert!(Options::parse(&args(&["--choose", "=a.py"])).is_err());
+        assert!(Options::parse(&args(&["--nope"])).is_err());
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(1_796_810_400), "2026-12-09T10:00:00Z");
+        assert_eq!(rfc3339(951_782_399), "2000-02-28T23:59:59Z");
+        assert_eq!(rfc3339(951_868_800), "2000-03-01T00:00:00Z");
+    }
+}

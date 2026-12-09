@@ -73,7 +73,7 @@ docs/gate.md says how to run it, its exit status, its JSON, and
 - `drift check` checks the working tree; `--staged` checks what is
   staged, exactly as it will be committed (the index written out to a
   scratch folder), not the files on disk; `--commit <rev>` checks a
-  commit as it is.
+  commit as it is, against the commit before it.
 - `--base <rev>` reports only what breaks now and did not at the
   commit (by fingerprint, so moved lines are not new). What the base
   found is kept under `.git/drift/` by tree, so a second check is
@@ -104,15 +104,19 @@ set, and `drift gate uninstall` takes them out:
   skip it. drift checks the commit the branch would move to against
   the one it is at, and a break stops the move: the branch stays
   where it was. Commits drift has already checked (below) cost
-  nothing, so a fast-forward to a checked commit is not checked again.
-- `pre-push` checks every commit about to leave that drift has not
-  checked, and refuses the push if one breaks an assertion or carries
-  assertions that are not sealed.
+  nothing, so a fast-forward to a checked commit is not checked again;
+  nor is a branch going back, or a new name for a commit a branch
+  already holds. A rebase is checked once, where the branch lands.
+- `pre-push` checks what is about to leave that drift has not
+  checked, at its tip against what the remote has, and refuses the
+  push if it breaks an assertion or carries assertions that are not
+  sealed.
 
 **What has been checked is written down.** Each commit the gate lets
 through is entered in a ledger under `.git/drift/` with the assertions
-it was held to. A commit on a branch that is not in the ledger got
-there round the gate. `drift gate status` says whether the hooks are
+it was held to and the commit it was compared with; an entry speaks
+for the commits that came with it since. A commit on a branch that no
+entry speaks for got there round the gate. `drift gate status` says whether the hooks are
 in place and are drift's, whether `core.hooksPath` points away from
 them, and which commits were never checked; a drift window on the
 folder says the same as it happens, and offers to check them.
@@ -124,21 +128,40 @@ sealed it: `.drift/seal` holds a signature over the two files, made
 with an SSH key of an owner (`ssh-keygen -Y sign`, namespace
 `drift-seal`: no key of drift's own, and a key in an agent, a
 security key, or the Secure Enclave asks the person each time).
-`.drift/owners` lists whose keys count, in git's allowed-signers form,
-and a change to it must be sealed by a key the commit before listed.
+`.drift/owners` lists whose keys count, in git's allowed-signers form.
+The seal is over that file too, and is verified by the owners the
+commit before listed, not by the tree's own: so a change to the
+owners must be sealed by a key that was already one. Where no commit
+before lists any (first adoption) the tree's own are trusted, and the
+report says so; CI pins the owners from outside the repository
+(`--owners`), which closes that. A seal carries a number, so an
+earlier one put back with its files is refused.
 The gate refuses any commit whose assertions are not sealed by an
 owner, whatever else it changes. `drift gate seal` shows what changed
 in words (a requirement taken out, an `only_in` widened, a break
 accepted) and signs; the Flow Console does the same with Approve.
 `drift gate accept` writes an accepted break, which then waits for a
-seal like any change.
+seal like any change; the editors write one through the engine
+(`flow.accept`), by the same writer, and a break accepted is no longer
+underlined: `arch.poll` says it as accepted, as the gate does. A
+check of the working tree says what is not
+sealed and does not block on it (a person may be mid-edit) unless
+`--strict`; what is staged, and a commit, block, and so every hook
+of the gate refuses a commit whose assertions are not sealed, before
+it checks anything else. It is built (A4b):
+docs/gate.md, The seal, has the files, the commands, and what it does
+not keep out, first of all a key that does not ask its person.
 
 **What this does not keep out, and what does.** A program running as
 the person on their machine can delete a hook or point git elsewhere;
 nothing in a working copy can stop that, and drift does not pretend
 to. What the gate does is make going round it a deliberate act, that
-is said (status, the window), that cannot be pushed (pre-push), and
-that cannot forge a seal without the person's key. The place nothing
+is said (status, the window), that a push refuses (pre-push, unless
+the push itself is told `--no-verify`), and that cannot forge a seal
+without the person's key. The hold compares a commit with where its
+branch is, so a break committed round the gate does not block the
+commits made on top of it: it stays said, and is checked again at the
+push and in CI. The place nothing
 gets round is the repository everyone pushes to: each release attaches
 `drift-check` for Linux x86-64 and arm64 and macOS with the packs, and
 a CI step (docs/gate.md) runs `drift check` on every commit of a
@@ -157,6 +180,20 @@ the sanctioned one writes its mark and an Only Here assertion, and
 accepts the places that break it today (so the gate blocks only what
 is new), listed as debt to pay down. Nothing is written without the
 person choosing.
+
+It is built (A5). The engine takes the census (`flow.census_start`,
+`flow.census_poll`) and says what a choice would write and break
+without writing (`flow.census_propose`): docs/flow.md, The census.
+`drift-check gate init` prints it, asks at a terminal or takes
+`--choose cipher=app/security/crypto.py::seal`, and writes the
+requirement and the accepted breaks: docs/gate.md, Adopting it. It
+then says what is next: where the assertions are sealed, that what it
+wrote waits for `drift gate seal` (the hooks refuse it until then),
+and where they are not, `drift gate seal --init`; and `drift gate
+install`.
+Callers are counted as a look works out calls, by imports and then by
+name; one matched by name alone is counted and said as not sure. The
+mark is of kind `sanctioned`, tied to the definition.
 
 ## In the editor
 

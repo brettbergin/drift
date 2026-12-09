@@ -585,3 +585,181 @@ fn every_write_and_by_value_are_checked_and_what_cannot_be_told_is_uncertain() {
     );
     assert_eq!(config["requirements"][0]["unknown"], json!([]));
 }
+
+#[test]
+fn an_accepted_break_is_said_as_accepted_and_is_not_marked_nor_counted() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let (doc, view) = open(&mut engine, &tree.path("store/db.py"));
+    let found = checked(&mut engine, workspace);
+    let fingerprint = found["broken"][0]["fingerprint"]
+        .as_str()
+        .expect("a fingerprint")
+        .to_string();
+    assert!(found["broken"][0].get("accepted").is_none(), "{found}");
+    assert!(found["requirements"][0].get("accepted").is_none());
+    // As the gate reads the file: by the fingerprint alone.
+    tree.write(
+        ".drift/accepted.toml",
+        &format!("# Debt.\n[[accepted]]\nfingerprint = \"{fingerprint}\"\nwhy = \"public\"\n"),
+    );
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(broken(&found).len(), 1, "it is still said");
+    assert_eq!(found["broken"][0]["accepted"], json!(true));
+    assert_eq!(found["broken"][0]["fingerprint"], json!(fingerprint));
+    assert_eq!(
+        found["requirements"],
+        json!([{"name": "Logins are checked", "from": "request", "to": "sql", "through": "auth",
+                "calls": null, "only_in": [], "broken": 0, "accepted": 1}])
+    );
+    assert_eq!(problems_marked(&engine, view, 2), [vec![], vec![]]);
+    assert_eq!(
+        run(&mut engine, "lsp.diagnostics", json!({"doc": doc}))["diagnostics"],
+        json!([])
+    );
+    // Another break's fingerprint accepts nothing here; a file that
+    // cannot be read accepts nothing, and says so.
+    tree.write(
+        ".drift/accepted.toml",
+        "[[accepted]]\nfingerprint = \"0000000000000000\"\n",
+    );
+    let found = checked(&mut engine, workspace);
+    assert!(found["broken"][0].get("accepted").is_none());
+    assert_eq!(found["requirements"][0]["broken"], json!(1));
+    tree.write(".drift/accepted.toml", "[[accepted]\n");
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["requirements"][0]["broken"], json!(1));
+    assert!(
+        found["problems"][0]
+            .as_str()
+            .is_some_and(|problem| problem.starts_with(".drift/accepted.toml: ")),
+        "{found}"
+    );
+    assert_eq!(
+        problems_marked(&engine, view, 2),
+        [vec![], vec![(4, 18, MARK_WARNING)]]
+    );
+}
+
+#[test]
+fn accepting_a_break_writes_it_as_the_gate_does_and_takes_its_mark_away() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let (doc, view) = open(&mut engine, &tree.path("store/db.py"));
+    let check = run(&mut engine, "arch.start", json!({"workspace": workspace}))["check"]
+        .as_u64()
+        .expect("a number");
+    run(&mut engine, "arch.wait", json!({"check": check}));
+    let found = run(&mut engine, "arch.poll", json!({"check": check}));
+    let fingerprint = found["broken"][0]["fingerprint"]
+        .as_str()
+        .expect("a fingerprint")
+        .to_string();
+    assert_eq!(
+        problems_marked(&engine, view, 2),
+        [vec![], vec![(4, 18, MARK_WARNING)]]
+    );
+    // What a person keeps in the file stays as it is written.
+    let before =
+        "# What we let through, and why.\n\n[[accepted]]\nfingerprint = \"abc\"  # the search\n";
+    tree.write(".drift/accepted.toml", before);
+    let accepted = run(
+        &mut engine,
+        "flow.accept",
+        json!({
+            "workspace": workspace,
+            "breaks": [{"fingerprint": fingerprint}, {"fingerprint": "abc"},
+                       {"fingerprint": "feed", "requirement": "Another", "where": "x.py:3"}],
+            "why": "the search is \"public\"",
+            "by": "Ada",
+        }),
+    );
+    assert_eq!(accepted["path"], json!(".drift/accepted.toml"));
+    assert_eq!(accepted["written"], json!(2));
+    assert_eq!(accepted["already"], json!(["abc"]));
+    assert_eq!(accepted["waits_for_seal"], json!(false));
+    // What was not said of the break is what the last check says.
+    assert_eq!(
+        accepted["accepted"][0]["requirement"],
+        json!("Logins are checked")
+    );
+    assert_eq!(accepted["accepted"][0]["where"], json!("store/db.py:2"));
+    let at = accepted["accepted"][0]["at"].as_str().expect("a time");
+    let written = tree.read(".drift/accepted.toml");
+    assert_eq!(
+        written,
+        format!(
+            "{before}\n[[accepted]]\nfingerprint = \"{fingerprint}\"\n\
+             requirement = \"Logins are checked\"\nby = \"Ada\"\nat = {at}\n\
+             why = 'the search is \"public\"'\nwhere = \"store/db.py:2\"\n\n\
+             [[accepted]]\nfingerprint = \"feed\"\nrequirement = \"Another\"\nby = \"Ada\"\n\
+             at = {at}\nwhy = 'the search is \"public\"'\nwhere = \"x.py:3\"\n"
+        )
+    );
+    // The mark is gone at once, and the check already made says it is
+    // accepted.
+    assert_eq!(problems_marked(&engine, view, 2), [vec![], vec![]]);
+    assert_eq!(
+        run(&mut engine, "lsp.diagnostics", json!({"doc": doc}))["diagnostics"],
+        json!([])
+    );
+    let found = run(&mut engine, "arch.poll", json!({"check": check}));
+    assert_eq!(found["broken"][0]["accepted"], json!(true));
+    assert_eq!(found["requirements"][0]["broken"], json!(0));
+    assert_eq!(found["requirements"][0]["accepted"], json!(1));
+    // Again writes nothing.
+    let again = run(
+        &mut engine,
+        "flow.accept",
+        json!({"workspace": workspace, "breaks": [{"fingerprint": fingerprint}],
+               "why": "again", "by": "Ada"}),
+    );
+    assert_eq!(again["written"], json!(0));
+    assert_eq!(tree.read(".drift/accepted.toml"), written);
+    // Where the folder's assertions are sealed, what is written waits.
+    tree.write(".drift/owners", "ada@example.com ssh-ed25519 AAAA\n");
+    let waits = run(
+        &mut engine,
+        "flow.accept",
+        json!({"workspace": workspace, "breaks": [{"fingerprint": "beef"}],
+               "why": "later", "by": "Ada"}),
+    );
+    assert_eq!(waits["waits_for_seal"], json!(true));
+}
+
+#[test]
+fn accepting_needs_a_reason_and_a_file_that_can_be_read() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let ask = |why: &str, by: &str, breaks: Value| json!({"workspace": workspace, "breaks": breaks, "why": why, "by": by});
+    let one = json!([{"fingerprint": "abc"}]);
+    assert_eq!(
+        refused(&mut engine, "flow.accept", ask(" ", "Ada", one.clone())),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused(&mut engine, "flow.accept", ask("why", "", one.clone())),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused(&mut engine, "flow.accept", ask("why", "Ada", json!([]))),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.accept",
+            json!({"workspace": 99, "breaks": one, "why": "why", "by": "Ada"})
+        ),
+        "no_such_workspace"
+    );
+    assert_eq!(tree.read(".drift/accepted.toml"), "");
+    // A file that cannot be read is not written over.
+    tree.write(".drift/accepted.toml", "[[accepted]\n");
+    assert_eq!(
+        refused(&mut engine, "flow.accept", ask("why", "Ada", one)),
+        "not_written"
+    );
+    assert_eq!(tree.read(".drift/accepted.toml"), "[[accepted]\n");
+}

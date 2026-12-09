@@ -122,6 +122,9 @@ pub(crate) struct Progress {
     /// each requirement with how many paths do.
     pub(crate) checked: drift_flow::Checked,
     pub(crate) requirements: Vec<Value>,
+    /// For a census: what it found, and the files it read, which what
+    /// choosing a way would break is worked out from.
+    pub(crate) census: Option<(drift_flow::Census, Arc<Vec<File>>)>,
 }
 
 /// What a look and whoever asks about it share.

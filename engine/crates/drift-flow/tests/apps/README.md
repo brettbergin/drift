@@ -19,3 +19,6 @@ Flow is reachability, not proof: it follows calls, not values. So a
 fix here takes the call away, or makes it before the request is read.
 A fix that checks the value and then makes the same call would still
 be reported.
+
+`census` holds apps of another kind, that do one thing several ways:
+see its own README.

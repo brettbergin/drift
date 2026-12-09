@@ -780,6 +780,50 @@ can ask what its edit broke before it goes on. What is asked reads
 the files as they are and the open text as it is; nothing is refused
 yet on the answer.
 
+## The census
+
+`flow.census_start` says how a folder does each thing today, before
+anything is required of it: for each family (the marks of one kind,
+`cipher`, a pack's or the folder's own) with a call in the folder,
+every way it is done, the most called first. It is what adopting the
+gate starts from (docs/gate.md, `drift gate init`): "encryption is done
+four ways" is four entries to read, and one to choose.
+
+- **A way** is a function of the folder's that calls the family
+  itself, with the calls it makes (`direct`) and how many calls there
+  are of it from elsewhere in the folder (`callers`). One that others
+  call is a `wrapper`; the top of a file, and a function nothing
+  calls (a handler that calls `Fernet` where it stands), is `direct`.
+  A call written in a closure is its function's: the outermost
+  function with a name.
+- **Callers are worked out as a look works out calls**: by what the
+  file imports, then by name. A function of the same name that another
+  file imports from somewhere else is not a caller. A call matched by
+  name alone from another file (`vault.seal(x)`), or to a name several
+  functions have, is counted and said as not sure (`unsure`): the
+  number is to read, and nothing blocks on it.
+- **`place`** is the way as `only_in` writes it
+  (`app/security/crypto.py::Vault.seal`; the file, for its top).
+- **`libraries`** are the rules found, and **`callees`** what is
+  called as it is written with how often (`Fernet` 2, `AES.new` 2):
+  four ways are often four of those.
+- Tests are left out unless the folder says `tests = true`, and text
+  open and not saved is read as it is, as a look reads.
+
+`flow.census_propose` says what choosing would write, and writes
+nothing: for a family and the places chosen (a way's `place`, or
+files), a requirement `One way to encrypt` with `calls` and `only_in`
+and a message that names the function (`use
+app.security.crypto.seal`); a mark of kind `sanctioned` tied to the
+definition, when one function was chosen; both as the `edits`
+`flow.config_edit` takes; and each call that breaks it today, with the
+fingerprint `arch.poll` will give it, so that what is there already
+can be accepted (`.drift/accepted.toml`, by `flow.accept`) and only
+what is new blocks.
+A place that makes no call of the family is refused: every call would
+break it. A mark of kind `sanctioned` is the answer, not a family, and
+the census leaves it out.
+
 ## The configuration as one thing
 
 What sets what flow looks for in a folder is in several places: each
@@ -848,6 +892,12 @@ many they have answered while it asks.
 | `flow.config`  | `workspace`                                       | Everything that sets what is looked for, as one thing (above) |
 | `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
+| `flow.census_start` | `workspace`, `kinds?`                        | `{census, listing}`: a number for the census. A folder has one at a time |
+| `flow.census_poll` | `census`                                      | `{done, cancelled, files, read, tests_left_out, families, problems}`: each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
+| `flow.census_propose` | `census`, `kind`, `places`                 | `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: what choosing would write and would break, nothing written |
+| `flow.census_cancel` | `census`                                    | Calls it off and forgets it |
+| `flow.census_wait` | `census`                                      | For tests: does not answer until the census is over |
+| `flow.accept` | `workspace`, `breaks` (each `{fingerprint, requirement?, where?}`), `why`, `by` | `{path, written, accepted, already, waits_for_seal}`: writes each into `.drift/accepted.toml` as `drift gate accept` does (docs/gate.md); what is accepted is no longer marked, and `arch.poll` says it with `accepted: true` and counts it as `accepted`, not `broken` |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 | `flow.origin`  | `flow`, `fingerprint`                             | `{origin}`: a number for the look for where that path came in |
 | `flow.origin_poll` | `origin`                                      | `{done, cancelled, searched, checked, commit, before, uncommitted, first, problems}`: `commit` is null until it is done |

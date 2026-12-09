@@ -22,6 +22,12 @@
 //!   requirement with no sources is about every call of its sinks. A
 //!   requirement can say instead where the calls of a mark may be made
 //!   (Only Here): each call made anywhere else is broken.
+//! - [`accepted`] is the breaks a person has accepted
+//!   (`.drift/accepted.toml`): its reader, and the one writer of it.
+//! - [`census`] says how a folder does each thing today: for each
+//!   family of marks (`cipher`), every function that calls it, with
+//!   how many calls there are of that function. [`propose`] says what
+//!   choosing one as the sanctioned way would write and would break.
 //!
 //! This is reachability, not proof. A source's data is followed by
 //! name, roughly: in one function, so that a sink there is reached
@@ -33,9 +39,11 @@
 //! that reads a stranger's data to one that does something dangerous with what it is handed,
 //! and how each step of it was worked out.
 
+pub mod accepted;
 mod ask;
 mod catalog;
 mod catalogs;
+mod census;
 mod check;
 mod config;
 mod every;
@@ -51,6 +59,10 @@ mod value;
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
 pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
+pub use census::{
+    Callee, Caller, Census, Direct, Family, Proposal, SANCTIONED, Way, WayKind, census,
+    family_title, propose,
+};
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use export::{markdown, sarif};

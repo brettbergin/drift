@@ -35,11 +35,11 @@ Stop Checking Architecture Rules: Calls a check of a folder's requirements off a
 
 ### `arch.poll`
 
-Architecture Rules Broken So Far: How a check of a folder's requirements is getting on; and, once it is done, what breaks each. The first time it is answered done, what breaks them is marked at each path's sink in every document open on that file, and in any opened later, and said as a problem (`lsp.diagnostics`, `lsp.problems`) by `drift`, with the requirement's name as its `code`, in place of what the check before marked.
+Architecture Rules Broken So Far: How a check of a folder's requirements is getting on; and, once it is done, what breaks each. The first time it is answered done, what breaks them is marked at each path's sink in every document open on that file, and in any opened later, and said as a problem (`lsp.diagnostics`, `lsp.problems`) by `drift`, with the requirement's name as its `code`, in place of what the check before marked. A break the folder has accepted (`.drift/accepted.toml`, `flow.accept`) is not marked: the editor and the gate agree on what is let through.
 
 - Access: `read`
 - Changes: everything
-- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, each of the folder's `requirements` (`{name, from, to, through, calls, only_in, broken}`, `broken` being how many paths or calls break it for sure; `from` empty for every call of the sink; one about where calls are has `calls` and `only_in` and empty ends; `by: "value"` if it is by value; `uncertain`, if any, how many drift could not tell of), what is `broken` (each `{requirement, through, by, uncertain, said, file, at, fingerprint, path}`: `said` is what is said at the place, `file` and `at` where the path's sink is, or the call; `fingerprint` what the break is known by from one check to the next, which lines moving do not change; `path` the path as `flow.poll` gives one (with no `from`, its source is where what the sink is handed is from, with no rule), which for a call made outside where it may be is the call alone, at both ends, and comes with `calls`, `callee`, and `only_in`; and `uncertain` whether drift could not tell, which is marked as information, not a warning), whether looking was `truncated`, and `problems`, among them a requirement whose source, sink, or mark no catalog has.
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, each of the folder's `requirements` (`{name, from, to, through, calls, only_in, broken}`, `broken` being how many paths or calls break it for sure and are not accepted; `accepted`, if any, how many the folder's `.drift/accepted.toml` accepts, which are counted neither as `broken` nor as `uncertain`; `from` empty for every call of the sink; one about where calls are has `calls` and `only_in` and empty ends; `by: "value"` if it is by value; `uncertain`, if any, how many drift could not tell of), what is `broken` (each `{requirement, through, by, uncertain, said, file, at, fingerprint, path}`: `said` is what is said at the place, `file` and `at` where the path's sink is, or the call; `fingerprint` what the break is known by from one check to the next, which lines moving do not change; `path` the path as `flow.poll` gives one (with no `from`, its source is where what the sink is handed is from, with no rule), which for a call made outside where it may be is the call alone, at both ends, and comes with `calls`, `callee`, and `only_in`; `uncertain` whether drift could not tell, which is marked as information, not a warning; and `accepted: true` on one the folder's `.drift/accepted.toml` accepts by its fingerprint, which is said here and is not marked nor said as a problem), whether looking was `truncated`, and `problems`, among them a requirement whose source, sink, or mark no catalog has.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -677,6 +677,21 @@ Find in Selection: Keeps the finds in a document to what is selected through one
 
 ## flow
 
+### `flow.accept`
+
+Accept a Break of a Requirement: Accepts breaks of a folder's requirements: writes an `[[accepted]]` entry for each into its `.drift/accepted.toml`, under what the file holds, which stays as it is written, comments too. It is what `drift gate accept` writes, by the same writer: the fingerprint, the requirement, who, when (now, RFC 3339), why, and where. A break accepted already is not written twice. What is accepted is no longer marked in what is open nor said as a problem, and `arch.poll` says it as accepted, as the gate lets it through. Where the folder's assertions are sealed (it has `.drift/owners`), an entry counts for the gate only once an owner has sealed it (`drift gate seal`).
+
+- Access: `files`
+- Changes: everything
+- Gives: `{path, written, accepted, already, waits_for_seal}`: the file (`.drift/accepted.toml`); how many entries were `written`, and each as it was (`{fingerprint, requirement, by, at, why, where}`); the fingerprints that were accepted `already`; and whether the folder's assertions are sealed, so that what was written waits for an owner's seal. Refused as `bad_arguments` with no break, no `why`, or no `by`; as `not_written`, and nothing is written, when the file cannot be read as it is or cannot be written.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `breaks` | array of object | yes | The breaks to accept, each `{fingerprint, requirement?, where?}`: the `fingerprint` `arch.poll` gave it; the name of the `requirement` it breaks and `where` it is (`app/db.py:12`), for a person reading the file. Either left out is filled in from the folder's last check, if the break is in it. |
+| `why` | string | yes | Why they are accepted. Not empty. |
+| `by` | string | yes | Who accepts them. Not empty. |
+
 ### `flow.cancel`
 
 Stop Looking for Flows: Calls a look off and forgets it.
@@ -700,6 +715,69 @@ What Flow Looks For: What is looked for in a folder: for each language that has 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+
+### `flow.census_cancel`
+
+Stop Taking the Census: Calls a census off and forgets it.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | The census, by the number `flow.census_start` gave it. |
+
+### `flow.census_poll`
+
+The Census So Far: How a census is getting on, and once it is done how the folder does each thing today: for each family (the marks of one kind) with a call in the folder, every way it is done. A way is a function that calls the family itself, with how many calls there are of it elsewhere in the folder, worked out as a look works out calls (imports, names); or a use at the top of a file or in a function nothing calls.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, how many `tests_left_out`, `problems`, and `families`, empty until it is done: each `{kind, title, calls, uses, ways, libraries, callees}`. `kind` is the marks' kind (`cipher`) and `title` what a person calls it (`Encryption`); `calls` how many calls of the family itself there are and `uses` how many places the folder does it (the calls of each wrapper, and the calls made outside any); `libraries` the names of the rules found; `callees` what is called as it is written, each `{callee, calls}`, the most called first. A way is `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}`: `kind` is `wrapper` (a function others call) or `direct`; `function` its name with what it is written in (`Vault.seal`), null at the top of a file, and `at` where its name is; `place` is the way as a requirement's `only_in` writes it (`file::function`, or the file); `calls` how many calls of the family it makes and `direct` the first 20, each `{callee, rule, at, text}`; `callers` how many calls there are of it from outside it, `unsure` how many of those drift is not sure are to it (matched by name alone from another file, or to a name several functions have), and `caller_sites` the first 5, each `{file, function, at, unsure}`. Ways are the most called first. Lines count from 0.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | The census, by the number `flow.census_start` gave it. |
+
+### `flow.census_propose`
+
+What Choosing a Sanctioned Way Would Write: What choosing where a family is called would write, and what would break it today: a requirement that the family's calls are made only in the places chosen (Only Here), a mark tied to the definition if one function was chosen, and each call elsewhere, by the fingerprint a check gives it, so that what is there already can be accepted and only what is new blocks. It reads what the census read. Nothing is written: hand `edits` to `flow.config_edit` when the person says.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: the `requirement` and the `mark` (null when a file was chosen, several places were, or the function is not found alone) as `flow.config_edit` takes them, and both as its `edits`; `written`, what the edits alone write, as TOML; `allowed`, how many calls of the family are inside the places; `breaks`, each call outside them as `{fingerprint, requirement, file, function, at, callee, text, said}`; `already`, the names of requirements the folder has about the same calls; `path`, the rules file; and `problem`, why that file would not take the edits, or null. Refused as `bad_choice` when nothing calls the family, or no call of it is in the places; as `not_done` while the census is not done.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | A census that is done, by the number `flow.census_start` gave it. |
+| `kind` | string | yes | The family: `cipher`. |
+| `places` | array of string | yes | Where its calls may be made: a way's `place` (`app/security/crypto.py::seal`), or files by glob. At most 100. |
+
+### `flow.census_start`
+
+Take a Census of How the Folder Does Each Thing: Sets a census of a folder going: how it does each thing today, before anything is required of it. Whatever census the folder had is called off. Text that is open and not saved is read as it is; tests are left out unless the folder's own rules say `tests = true`.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{census, listing}`: the census's number, and whether the folder was still being listed.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `kinds` | array of string |  | Only these families (`cipher`, `password-hash`); left out, every kind of mark with a call in the folder. |
+
+### `flow.census_wait`
+
+Wait for the Census: Does not answer until a census is over. For tests: it holds every window up while it waits.
+
+- Access: `read`
+- Changes: nothing
+- Gives: Nothing: `null`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `census` | number | yes | The census, by the number `flow.census_start` gave it. |
 
 ### `flow.config`
 
@@ -2191,7 +2269,7 @@ Forget Marks: Forgets places kept with `mark.set`. One that is not this document
 
 - Access: `edit`
 - Changes: nothing
-- Gives: Nothing.
+- Gives: Nothing: `null`.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|

@@ -211,6 +211,7 @@ Rules that hold the design together:
 | Updater, extension API, Ghostty config reader    |                                        | An async runtime              |
 | Flow's rules as a window changes them (`flow.config_edit`) | `toml_edit`, the TOML family's own reader that writes a file back as it was written: a folder's `.drift/flow.toml` is a person's too, and its comments, order, and spacing must survive an edit from the Flow Console |  |
 | The Linux updater's checks                       | On Linux only: an HTTPS client (`ureq`, blocking, rustls with the system's certificates), SHA-256 (`sha2`), and the system's `gpgv` for signatures: what URLSession and CryptoKit are on the Mac, which Linux has no one platform library for |  |
+| The seal over a folder's assertions (`drift gate seal`, docs/gate.md) | The installed `ssh-keygen` (`-Y sign`, `-Y verify`), run as a program as git is: no key and no crypto of drift's own. `toml_edit`, already here, reads `.drift/accepted.toml` before `drift gate accept` adds to it. SHA-256, which only says which file changed, is a few lines in drift-gate held to the standard's examples: no crate |  |
 | Which picture a name gets in the folder tree     | The pictures themselves and their table of names (Material Icon Theme, MIT; `docs/icons.md`): a mark is recognized because it is the one everybody uses, so drawing our own would defeat it | Another editor's own icons    |
 
 AppKit, CoreText, and Metal are the platform, not a framework choice.

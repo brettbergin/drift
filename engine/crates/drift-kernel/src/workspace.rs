@@ -141,6 +141,9 @@ fn workspace_close(engine: &mut Engine, args: Value) -> Result<Value, CommandErr
     // And what broke its requirements, marked in what is open.
     engine.forget_arch(workspace, &root);
     engine.flow_origins.retain(|_, (of, _)| *of != workspace);
+    engine
+        .censuses
+        .retain(|_, census| census.workspace != workspace);
     Ok(Value::Null)
 }
 

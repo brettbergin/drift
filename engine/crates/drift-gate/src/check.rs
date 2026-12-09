@@ -31,21 +31,30 @@ PATH is the folder to check: by default the top of the git repository
 the current folder is in, or the current folder.
 
   --staged            check what is staged, exactly as it will be committed
+  --commit REV        check the commit REV as it is, against the commit
+                      before it (or --base REV; --no-base: all is new)
   --base REV          block only on what is new since REV (HEAD; or a
                       branch, from where HEAD left it)
   --files FILE...     report only breaks whose path touches these files
   --format FORMAT     text (the default), json, or sarif (--json, --sarif)
-  --strict            exit 3 when the check stopped at a bound
+  --strict            exit 3 when the check stopped at a bound, and block
+                      on an unsealed working tree
+  --owners FILE       the owners whose seal counts, pinned from outside
+                      the repository (or DRIFT_OWNERS)
   --packs DIR         the language packs (or DRIFT_PACKS)
   --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
   --verbose           say how long each part took, on standard error
   -h, --help          this
   --version           drift's version
 
-Exit status: 0 nothing new is broken; 1 something is; 2 the assertions,
+Exit status: 0 nothing new is broken; 1 something is, or the assertions
+are not sealed by an owner (drift gate seal); 2 the assertions,
 the folder, or what was asked cannot be read; 3 with --strict, the
 check stopped at a bound before it could say. What drift could not
 tell of is said as not sure, and never changes the exit status.
+
+Sealing the assertions: drift-check gate seal --help; accepting a
+break: drift-check gate accept --help.
 ";
 
 /// What was asked.
@@ -55,8 +64,12 @@ pub struct Options {
     pub path: Option<PathBuf>,
     /// `--staged`.
     pub staged: bool,
+    /// `--commit`: a commit checked as it is.
+    pub commit: Option<String>,
     /// `--base`.
     pub base: Option<String>,
+    /// `--no-base`, with `--commit`: nothing before it, all is new.
+    pub no_base: bool,
     /// `--files`.
     pub files: Option<Vec<String>>,
     /// `--format`, if given.
@@ -67,6 +80,8 @@ pub struct Options {
     pub verbose: bool,
     /// `--packs` and `--grammars`.
     pub resources: Asked,
+    /// `--owners`: the owners whose seal counts, pinned from outside.
+    pub owners: Option<PathBuf>,
     /// `--help`.
     pub help: bool,
     /// `--version`.
@@ -102,6 +117,9 @@ impl Options {
                 "--strict" => options.strict = true,
                 "-v" | "--verbose" => options.verbose = true,
                 "--base" => options.base = Some(value("--base")?),
+                "--commit" => options.commit = Some(value("--commit")?),
+                "--no-base" => options.no_base = true,
+                "--owners" => options.owners = Some(value("--owners")?.into()),
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
                 "--format" => {
@@ -128,6 +146,12 @@ impl Options {
                     options.path = Some(path.into());
                 }
             }
+        }
+        if options.commit.is_some() && options.staged {
+            return Err("--commit and --staged are two things to check: ask for one".into());
+        }
+        if options.no_base && (options.base.is_some() || options.commit.is_none()) {
+            return Err("--no-base goes with --commit, and without --base".into());
         }
         Ok(options)
     }
@@ -159,7 +183,7 @@ impl Timings {
 
 /// The folder asked for, whole; else the top of the repository the
 /// current folder is in; else the current folder.
-fn folder_of(options: &Options) -> Result<PathBuf, Unreadable> {
+pub(crate) fn folder_of(options: &Options) -> Result<PathBuf, Unreadable> {
     let here = std::env::current_dir()
         .map_err(|why| format!("the current folder cannot be read: {why}"))?;
     if let Some(path) = &options.path {
@@ -247,6 +271,23 @@ fn sanctioned(config: &Value, through: &str) -> Option<Sanctioned> {
     })
 }
 
+/// What `found` comes to when a later check is compared with it.
+fn as_base(found: &Found) -> Base {
+    let of = |unsure: bool| {
+        found
+            .broken
+            .iter()
+            .filter(|broken| broken["uncertain"].as_bool().unwrap_or(false) == unsure)
+            .map(crate::breaks::fingerprint)
+            .collect()
+    };
+    Base {
+        fingerprints: of(false),
+        unsure: of(true),
+        truncated: found.truncated,
+    }
+}
+
 /// What a commit was found to break, by the assertions as they are now:
 /// kept from an earlier check if one was made, or found.
 fn base_found(
@@ -283,19 +324,7 @@ fn base_found(
     let started = Instant::now();
     let found = checked(resources, &root)?;
     timings.say("base: checked", started.elapsed());
-    let of = |unsure: bool| {
-        found
-            .broken
-            .iter()
-            .filter(|broken| broken["uncertain"].as_bool().unwrap_or(false) == unsure)
-            .map(crate::breaks::fingerprint)
-            .collect()
-    };
-    let base = Base {
-        fingerprints: of(false),
-        unsure: of(true),
-        truncated: found.truncated,
-    };
+    let base = as_base(&found);
     if let Some(entry) = &entry {
         cache::write(entry, &base);
     }
@@ -318,9 +347,9 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     let format = options.format.unwrap_or(Format::Text);
     let folder = folder_of(options)?;
     let repo = Repo::discover(&folder);
-    if (options.staged || options.base.is_some()) && repo.is_none() {
+    if (options.staged || options.base.is_some() || options.commit.is_some()) && repo.is_none() {
         return Err(format!(
-            "{} is in no git repository (or git is not installed): --staged and --base need one",
+            "{} is in no git repository (or git is not installed): --staged, --commit, and --base need one",
             folder.display()
         )
         .into());
@@ -344,7 +373,25 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
 
     // What is checked: the folder, or what is staged written out.
     let mut scratch = None;
+    // Whether what is staged was held to assertions that are not
+    // staged: then it is not the tree a commit of it will hold.
+    let mut borrowed = false;
+    // The commit checked, when one is (`--commit`), by its hash.
+    let commit = match (&repo, &options.commit) {
+        (Some(repo), Some(rev)) => Some(repo.commit_of(rev)?),
+        _ => None,
+    };
     let root = match (&repo, options.staged) {
+        (Some(repo), _) if commit.is_some() => {
+            let started = Instant::now();
+            let made = Scratch::new()?;
+            repo.write_commit(commit.as_deref().unwrap_or_default(), &made)?;
+            let root = made.tree().join(&sub);
+            fs::create_dir_all(&root).map_err(|why| format!("the commit: {why}"))?;
+            timings.say("commit: written out", started.elapsed());
+            scratch = Some(made);
+            root
+        }
         (Some(repo), true) => {
             let started = Instant::now();
             let made = Scratch::new()?;
@@ -361,6 +408,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                     }
                     fs::copy(&ours, root.join(name)).map_err(|why| format!("{name}: {why}"))?;
                     notes.push(format!("{name} is not staged; it is held as it is on disk"));
+                    borrowed = true;
                 }
             }
             timings.say("staged: written out", started.elapsed());
@@ -376,12 +424,58 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         None => AcceptedFile::default(),
         Some(text) => AcceptedFile::parse(&text).map_err(|why| format!("{ACCEPTED}: {why}"))?,
     };
-    let mode = if options.staged { "staged" } else { "worktree" };
+    let mode = match (&commit, options.staged) {
+        (Some(_), _) => "commit",
+        (None, true) => "staged",
+        (None, false) => "worktree",
+    };
+    // The seal: whether an owner sealed the assertions as they are in
+    // the tree checked. What is staged, and a commit, are held to it; a
+    // working tree a person is editing is told, and held only when
+    // strict.
+    let seal = match &commit {
+        // A commit's seal is judged by the owners the commit before it
+        // listed; one compared with another commit (it came by several
+        // commits at once), by the owners there, and each change of
+        // owners on the way that those owners sealed.
+        Some(commit) => {
+            let anchor = crate::seal::anchor_of(
+                &folder,
+                &sub,
+                options.base.as_deref().filter(|_| !options.no_base),
+                options.base.is_none() && !options.no_base,
+                commit,
+                options.owners.as_deref(),
+            );
+            crate::seal::held(&crate::seal::Ask {
+                folder: &folder,
+                sub: &sub,
+                tree: crate::seal::Tree::Commit(commit),
+                anchor: Some(&anchor),
+                tip: Some(commit),
+                pin: options.owners.as_deref(),
+                hold: true,
+            })?
+        }
+        None => crate::seal::held(&crate::seal::Ask {
+            folder: &folder,
+            sub: &sub,
+            tree: crate::seal::Tree::Folder(&root),
+            anchor: options.base.as_deref(),
+            tip: None,
+            pin: options.owners.as_deref(),
+            hold: options.staged || options.strict,
+        })?,
+    };
+    if !seal.adopted() && (root.join(ASSERTIONS).is_file() || root.join(ACCEPTED).is_file()) {
+        notes.push(crate::seal::Said::NOT_ADOPTED.to_string());
+    }
     let folder_said = folder.to_string_lossy().into_owned();
     if project.requirements().is_empty() {
         let report = Report {
             folder: folder_said,
             mode,
+            commit,
             base: None,
             requirements: Vec::new(),
             broken: 0,
@@ -391,7 +485,12 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             truncated: false,
             problems: Vec::new(),
             notes,
-            exit: EXIT_CLEAN,
+            exit: if seal.blocks {
+                EXIT_BLOCKED
+            } else {
+                EXIT_CLEAN
+            },
+            seal,
         };
         return Ok((report, format));
     }
@@ -400,12 +499,38 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
     let found = checked(&resources, &root)?;
     timings.say(&format!("listed {} files", found.files), found.listing);
     timings.say("checked", found.checking);
+    // What a commit breaks is kept, as a base's is: the commit after it
+    // is compared with it.
+    if let (Some(repo), Some(commit)) = (&repo, &commit)
+        && let (Ok(tree), Ok(git_dir)) = (repo.tree_of(commit), repo.common_dir())
+    {
+        let entry = cache::entry(&git_dir, &tree, &assertions, &sub.to_string_lossy());
+        cache::write(&entry, &as_base(&found));
+    }
 
     // What was broken at the base.
     let mut base_said = None;
     let mut before: Option<Base> = None;
-    if let (Some(repo), Some(rev)) = (&repo, &options.base) {
-        let commit = repo.base_of(rev)?;
+    // A commit is compared with the one before it unless told what
+    // with; the first commit of all has none before it.
+    let against = match (&commit, &options.base) {
+        _ if options.no_base => None,
+        (Some(commit), None) => repo
+            .as_ref()
+            .and_then(|repo| repo.first_parent(commit))
+            .map(|_| format!("{commit}^")),
+        (_, base) => base.clone(),
+    };
+    if let (Some(repo), Some(rev)) = (&repo, &against) {
+        let commit = match &commit {
+            None => repo.base_of(rev)?,
+            Some(commit) => {
+                let named = repo.commit_of(rev)?;
+                Some(repo.merge_base(&named, commit).ok_or_else(|| {
+                    format!("{rev} and the commit checked have no commit in common")
+                })?)
+            }
+        };
         let kept = match &commit {
             None => {
                 before = Some(Base::default());
@@ -493,13 +618,26 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 .iter()
                 .find(|(name, _, _)| requirement["name"].as_str() == Some(name))
                 .and_then(|(_, message, _)| message.clone());
+            // How many break it, whether accepted or not: the engine
+            // counts what is accepted apart (`arch.poll`), and here it
+            // is each break that says whether it is.
+            let count = |unsure: bool| {
+                found
+                    .broken
+                    .iter()
+                    .filter(|broken| {
+                        broken["requirement"] == requirement["name"]
+                            && broken["uncertain"].as_bool().unwrap_or(false) == unsure
+                    })
+                    .count()
+            };
             let mut said = json!({
                 "name": requirement["name"],
                 "from": requirement["from"],
                 "to": requirement["to"],
                 "through": requirement["through"],
                 "message": message,
-                "broken": requirement["broken"],
+                "broken": count(false),
             });
             // Said only where they are not the usual, as the engine
             // says them: one about where calls are made, one by value,
@@ -508,10 +646,11 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 said["calls"] = requirement["calls"].clone();
                 said["only_in"] = requirement["only_in"].clone();
             }
-            for key in ["by", "uncertain"] {
-                if !requirement[key].is_null() {
-                    said[key] = requirement[key].clone();
-                }
+            if !requirement["by"].is_null() {
+                said["by"] = requirement["by"].clone();
+            }
+            if count(true) > 0 {
+                said["uncertain"] = json!(count(true));
             }
             said
         })
@@ -521,7 +660,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         .iter()
         .filter(|broken| broken.status == Status::Blocking)
         .count();
-    let exit = if blocking > 0 {
+    let exit = if blocking > 0 || seal.blocks {
         EXIT_BLOCKED
     } else if truncated && options.strict {
         EXIT_TRUNCATED
@@ -534,10 +673,33 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 .to_string(),
         );
     }
+    // What is staged and passed is the tree of the commit about to be
+    // made: kept, so that the hook asked about that commit a moment
+    // later does not check the same tree again (gate::gate_check).
+    if options.staged
+        && commit.is_none()
+        && exit == EXIT_CLEAN
+        && !borrowed
+        && options.files.is_none()
+        && options.owners.is_none()
+        && let Some(repo) = &repo
+        && let Ok(scratch) = Scratch::new()
+        && let (Ok(tree), Ok(git_dir)) = (repo.staged_tree(&scratch), repo.common_dir())
+    {
+        let sub = sub.to_string_lossy();
+        cache::keep_passed(&cache::passed_entry(
+            &git_dir,
+            &tree,
+            base_said.as_ref().and_then(|base| base.commit.as_deref()),
+            &cache::assertions_of(repo, "", &sub),
+            &sub,
+        ));
+    }
     timings.say("in all", timings.started.elapsed());
     let report = Report {
         folder: folder_said,
         mode,
+        commit,
         base: base_said,
         requirements,
         broken,
@@ -551,6 +713,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         problems: found.problems,
         notes,
         exit,
+        seal,
     };
     Ok((report, format))
 }
@@ -586,6 +749,10 @@ pub fn main(args: &[String]) -> i32 {
                 eprintln!("drift check: {note}");
             }
             print!("{}", report.said(format));
+            // A commit that passed, whole, is one the gate has checked.
+            if options.files.is_none() {
+                crate::ledger::enter_checked(&report);
+            }
             report.exit
         }
     }
