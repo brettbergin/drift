@@ -218,6 +218,7 @@ const EDITOR_GROUPS: &[&[(&str, Needs)]] = &[
         ("flow.mark_source", Needs::Name),
         ("flow.mark_sink", Needs::Name),
         ("flow.mark_check", Needs::Name),
+        ("flow.sanction", Needs::Nothing),
     ],
     &[
         ("git.blame_line", Needs::Nothing),

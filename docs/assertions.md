@@ -201,14 +201,18 @@ mark is of kind `sanctioned`, tied to the definition.
 
 ## In the editor
 
-On the Mac and Linux both:
+On the Mac and Linux both (Linux has it; the Mac follows; what each
+part does is in docs/flow.md, "Assertions"):
 
 - The Flow Console's Requirements section becomes **Assertions**: each
   kind written in a sentence, the census, accepted breaks with who and
-  why, and whether this repository's gate is installed, with Install.
+  why, and whether this repository's gate is installed, with Install,
+  and how the seal stands, with Approve.
 - **Make This the Sanctioned Way...** on a function's definition marks
-  it and asks what it is the one way to do (a family, or words), then
-  writes the assertion, by value, after showing what it would break.
+  it and asks what it is the one way to do. For a family it writes
+  the assertion after showing what it would break; for words it marks
+  the function and opens the assertion to finish, by value, and
+  guesses none.
 - Breaks are underlined as typed, as now, for every kind.
 
 ## What it will not do

@@ -11,6 +11,11 @@ path = "src/main.rs"
 
 [dependencies]
 drift-kernel = { path = "../../../engine/crates/drift-kernel" }
+# The gate and the seal, asked as `drift gate` asks them (docs/gate.md),
+# and the one reader and writer of `.drift/accepted.toml`: this repository's
+# own crates, with no GTK in them.
+drift-gate = { path = "../../../engine/crates/drift-gate" }
+drift-flow = { path = "../../../engine/crates/drift-flow" }
 drift-shell = { path = "../drift-shell" }
 serde_json = "1"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }

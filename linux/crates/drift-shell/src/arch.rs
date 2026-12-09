@@ -15,6 +15,7 @@
 
 use serde::Deserialize;
 
+use crate::assertions;
 use crate::flow::{Path, Place};
 
 /// When a folder's rules are checked again as it is typed in: a moment
@@ -24,8 +25,8 @@ pub const QUIET_MS: u64 = 500;
 /// The longest a change waits to be checked.
 pub const LONGEST_MS: u64 = 4000;
 
-/// A requirement, and how many paths break it.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// A requirement, and how many paths or calls break it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Requirement {
     pub name: String,
     #[serde(default)]
@@ -34,47 +35,108 @@ pub struct Requirement {
     pub to: String,
     #[serde(default)]
     pub through: Option<String>,
+    /// How the mark is to be passed, said when it is by value.
+    #[serde(default)]
+    pub by: Option<String>,
+    /// The marks whose calls it is about (Only Here), and where they may
+    /// be made.
+    #[serde(default)]
+    pub calls: Option<String>,
+    #[serde(default)]
+    pub only_in: Vec<String>,
+    /// How many break it for sure and are not accepted.
     #[serde(default)]
     pub broken: u64,
+    /// How many drift could not tell of. They never block.
+    #[serde(default)]
+    pub uncertain: u64,
+    /// How many the folder's `.drift/accepted.toml` accepts.
+    #[serde(default)]
+    pub accepted: u64,
 }
 
 impl Requirement {
-    /// What it requires, in a few words.
+    /// What it requires, as a sentence, whatever kind it is
+    /// ([`assertions::sentence`]).
     pub fn said(&self) -> String {
-        let from = if self.from == "*" {
-            "any source"
-        } else {
-            &self.from
-        };
-        let to = if self.to == "*" { "any sink" } else { &self.to };
-        match &self.through {
-            Some(through) => format!("every path from {from} to {to} passes {through}"),
-            None => format!("no path from {from} to {to}"),
+        assertions::sentence(
+            &self.from,
+            &self.to,
+            self.through.as_deref(),
+            self.by.as_deref() == Some("value"),
+            self.calls.as_deref(),
+            &self.only_in,
+        )
+    }
+
+    /// What breaks one of its kind, in a word: a path, a write, a call.
+    fn breaks(&self, many: bool) -> &'static str {
+        match (
+            assertions::Kind::of(&self.from, self.through.as_deref(), self.calls.as_deref()),
+            many,
+        ) {
+            (assertions::Kind::OnlyHere, false) => "call",
+            (assertions::Kind::OnlyHere, true) => "calls",
+            (assertions::Kind::EveryWrite, false) => "write",
+            (assertions::Kind::EveryWrite, true) => "writes",
+            (_, false) => "path",
+            (_, true) => "paths",
         }
     }
 }
 
-/// A path that breaks a requirement, at its sink.
+/// What breaks a requirement: a path at its sink, a write, or a call made
+/// where it may not be.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Broken {
     pub requirement: String,
     #[serde(default)]
     pub through: Option<String>,
     #[serde(default)]
+    pub by: Option<String>,
+    /// Whether drift could not tell: said, never counted as broken.
+    #[serde(default)]
+    pub uncertain: bool,
+    /// Whether the folder's `.drift/accepted.toml` accepts it.
+    #[serde(default)]
+    pub accepted: bool,
+    #[serde(default)]
     pub said: String,
     pub file: String,
     pub at: Place,
+    /// What it is known by from one check to the next.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    /// For a call made where it may not be: the marks the requirement is
+    /// about, what is called as written, and where it may be.
+    #[serde(default)]
+    pub calls: Option<String>,
+    #[serde(default)]
+    pub callee: Option<String>,
+    #[serde(default)]
+    pub only_in: Vec<String>,
     pub path: Path,
 }
 
 impl Broken {
+    /// What it is known by: its own fingerprint, or its path's.
+    pub fn fingerprint(&self) -> Option<String> {
+        self.fingerprint
+            .clone()
+            .or_else(|| self.path.fingerprint.clone())
+    }
+
+    /// Whether it is one the gate would block on: drift is sure of it and
+    /// nobody accepted it.
+    pub fn blocks(&self) -> bool {
+        !self.uncertain && !self.accepted
+    }
+
     fn identity(&self) -> String {
         format!(
             "{}\n{}",
             self.requirement,
-            self.path
-                .fingerprint
-                .clone()
+            self.fingerprint()
                 .unwrap_or_else(|| format!("{}:{}", self.file, self.at.line))
         )
     }
@@ -131,23 +193,23 @@ pub fn standing(progress: &Progress) -> String {
         .iter()
         .filter(|r| r.broken > 0)
         .collect();
-    let paths: u64 = broken.iter().map(|r| r.broken).sum();
+    let places: u64 = broken.iter().map(|r| r.broken).sum();
     let all = progress.requirements.len();
     if all == 0 {
         return "This folder requires nothing yet.".to_owned();
     }
     if broken.is_empty() {
         return if all == 1 {
-            "The 1 rule holds: no path breaks it.".to_owned()
+            "The 1 rule holds: nothing breaks it.".to_owned()
         } else {
-            format!("All {all} rules hold: no path breaks one.")
+            format!("All {all} rules hold: nothing breaks one.")
         };
     }
     format!(
-        "{} of {all} {} broken, by {paths} {}.",
+        "{} of {all} {} broken, in {places} {}.",
         broken.len(),
         if all == 1 { "rule is" } else { "rules are" },
-        if paths == 1 { "path" } else { "paths" }
+        if places == 1 { "place" } else { "places" }
     )
 }
 
@@ -155,25 +217,35 @@ pub fn standing(progress: &Progress) -> String {
 pub fn standing_of(requirement: &Requirement) -> String {
     match requirement.broken {
         0 => "holds".to_owned(),
-        1 => "1 path breaks it".to_owned(),
-        many => format!("{many} paths break it"),
+        1 => format!("1 {} breaks it", requirement.breaks(false)),
+        many => format!("{many} {} break it", requirement.breaks(true)),
     }
 }
 
-/// What breaks a rule in `progress` that did not in `before`.
+/// What breaks a rule in `progress` that did not in `before`: only what
+/// drift is sure of and nobody accepted.
 pub fn newly_broken<'a>(progress: &'a Progress, before: Option<&Progress>) -> Vec<&'a Broken> {
     let had: Vec<String> = before
-        .map(|before| before.broken.iter().map(Broken::identity).collect())
+        .map(|before| {
+            before
+                .broken
+                .iter()
+                .filter(|broken| broken.blocks())
+                .map(Broken::identity)
+                .collect()
+        })
         .unwrap_or_default();
     progress
         .broken
         .iter()
-        .filter(|broken| !had.contains(&broken.identity()))
+        .filter(|broken| broken.blocks() && !had.contains(&broken.identity()))
         .collect()
 }
 
 /// What is said in the status line once a check is done, given the check
-/// before: a break that is new as it appears, and the last one going.
+/// before: a break that is new as it appears, with what is said at the
+/// place, and the last one going. What is accepted, and what drift is not
+/// sure of, is not news.
 pub fn news(progress: &Progress, before: Option<&Progress>) -> Option<String> {
     let new = newly_broken(progress, before);
     if let Some(first) = new.first() {
@@ -188,8 +260,9 @@ pub fn news(progress: &Progress, before: Option<&Progress>) -> Option<String> {
             first.at.line + 1
         ));
     }
-    let had = before.is_some_and(|before| !before.broken.is_empty());
-    (had && progress.broken.is_empty()).then(|| "No architecture rule is broken now".to_owned())
+    let blocks = |progress: &Progress| progress.broken.iter().any(Broken::blocks);
+    let had = before.is_some_and(blocks);
+    (had && !blocks(progress)).then(|| "No architecture rule is broken now".to_owned())
 }
 
 /// A row of the list of what is broken.
@@ -207,12 +280,22 @@ pub fn rows(progress: &Progress) -> Vec<Row> {
     progress
         .broken
         .iter()
+        .filter(|broken| !broken.accepted)
         .map(|broken| {
             let prefix = format!("{}: ", broken.requirement);
             let said = broken.said.strip_prefix(&prefix).unwrap_or(&broken.said);
             Row {
                 title: broken.requirement.clone(),
-                detail: format!("{}:{}   {said}", broken.file, broken.at.line + 1),
+                detail: format!(
+                    "{}:{}   {said}{}",
+                    broken.file,
+                    broken.at.line + 1,
+                    if broken.uncertain {
+                        "   (not sure)"
+                    } else {
+                        ""
+                    }
+                ),
                 file: broken.file.clone(),
                 at: broken.at,
             }
@@ -231,6 +314,13 @@ mod tests {
         Broken {
             requirement: requirement.into(),
             through: Some("auth".into()),
+            by: None,
+            uncertain: false,
+            accepted: false,
+            fingerprint: Some(fingerprint.into()),
+            calls: None,
+            callee: None,
+            only_in: Vec::new(),
             said: format!(
                 "{requirement}: Flask request data at app.py:7 reaches here by calls, passing no auth"
             ),
@@ -254,6 +344,7 @@ mod tests {
                     to: "sql".into(),
                     through: Some("auth".into()),
                     broken: broken.len() as u64,
+                    ..Requirement::default()
                 },
                 Requirement {
                     name: "No eval".into(),
@@ -261,6 +352,7 @@ mod tests {
                     to: "eval".into(),
                     through: None,
                     broken: 0,
+                    ..Requirement::default()
                 },
             ],
             broken,
@@ -281,22 +373,22 @@ mod tests {
         let checked = progress(vec![broken("Logins are checked", "a")]);
         assert_eq!(
             checked.requirements[0].said(),
-            "every path from request to sql passes auth"
+            "Paths from request to sql pass auth"
         );
         assert_eq!(
             checked.requirements[1].said(),
-            "no path from any source to eval"
+            "No path from any source to eval"
         );
         assert_eq!(
             summary(&checked).as_deref(),
             Some("1 architecture rule broken: Logins are checked")
         );
-        assert_eq!(standing(&checked), "1 of 2 rules are broken, by 1 path.");
+        assert_eq!(standing(&checked), "1 of 2 rules are broken, in 1 place.");
         assert_eq!(standing_of(&checked.requirements[1]), "holds");
         assert_eq!(summary(&progress(vec![])), None);
         assert_eq!(
             standing(&progress(vec![])),
-            "All 2 rules hold: no path breaks one."
+            "All 2 rules hold: nothing breaks one."
         );
     }
 

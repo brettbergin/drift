@@ -411,6 +411,9 @@ The file has one writer, the engine's (`drift_flow::accepted::append`):
 (docs/commands.md) all write through it, so an entry is the same
 whoever made it: `fingerprint`, then what it has of `requirement`,
 `by`, `at`, `why`, `where`, in that order, after what the file holds.
+`drift_flow::accepted::remove` takes an entry out the same way, with
+the comment lines straight over it and nothing else: the Flow
+Console's Remove (docs/flow.md, "Assertions").
 The engine reads the file as the gate does: `arch.poll` says an
 accepted break with `accepted: true`, counts it as `accepted` and not
 as `broken`, and does not underline it.
@@ -918,8 +921,9 @@ The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
 `commit`, `hooks`) or null, `hooks_dir`, `hooks_path` (`set`, `away`),
 `hooks` (each `name`, `state`, `program`, `program_present`,
 `if_missing`, `chained`), `branch`, `unchecked` (each `commit`,
-`subject`, and `checked`: null, or the exit status of checking it
-now), `checked_now`, `ledger` (how many lines), `exit`.
+`subject`, `checked`: null, or the exit status of checking it now,
+and `said`, what that check reported, only where it did not pass),
+`checked_now`, `ledger` (how many lines), `exit`.
 
 ### What gets round it
 

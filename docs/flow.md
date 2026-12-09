@@ -87,8 +87,9 @@ The Flow menu (docs/keys.md has every command):
   language with a switch, how many paths of the last look it starts
   or ends, a pack's rule copied into the folder to be changed, and the
   folder's own changed, taken out, added, and tried on the folder
-  before it is written; Requirements, each as a sentence with how it
-  stands and the paths that break it; Reviews; and Look, the folder's
+  before it is written; Assertions (Requirements on the Mac until it
+  follows), each as a sentence with how it stands and what breaks it,
+  under how the gate and the seal stand; Reviews; and Look, the folder's
   bounds and whether test files are read. Every change is written to
   `.drift/flow.toml` as text (see "The configuration as one thing"),
   and a look is made again if one has been.
@@ -881,8 +882,9 @@ wrong) says why.
 ### The Flow Console
 
 Flow > Flow Console (Cmd+Opt+Shift+F) opens this as a tab of the
-folder's, one per folder: Overview, Sources & Sinks, Requirements,
-Reviews, and Look, each with a count at the side. What it shows comes
+folder's, one per folder: Overview, Sources & Sinks, Assertions
+(Requirements on the Mac until it follows), Reviews, and Look, each
+with a count at the side. What it shows comes
 only from `flow.config`, read again when the folder's files change and
 when a look or a check ends; every change goes through
 `flow.config_edit` with the version it last read, and a refusal for a
@@ -895,6 +897,76 @@ A sink's form also sets which argument it judges and whether it
 builds a command (`argument`, `builds`); Look switches `servers`, a
 look's calls put to the language servers, and the Flow panel says how
 many they have answered while it asks.
+
+#### Assertions
+
+Assertions is where a folder is told what must stay true, and where
+it says whether anything holds it to that (docs/assertions.md,
+docs/gate.md). Gate Status (`flow.gate_status`) opens the console
+here. From the top:
+
+- **The gate.** Whether the folder is in a git repository; whether
+  drift's three hooks (pre-commit, reference-transaction, pre-push)
+  are there, are drift's, and name a program that exists; and each
+  commit that went round them, with **Check Them Now**, which checks
+  each and says what it found. **Install** sets the hooks, and
+  **Uninstall** takes them out after asking. It is what `drift gate
+  status`, `install` and `uninstall` do, called as a library and not
+  read from their text.
+- **The seal.** Not sealed, with **Start Sealing** (`drift gate seal
+  --init`, your `user.email` the first owner); sealed, by whom and
+  when; or CHANGED SINCE SEAL, with each change in words, those that
+  make the gate hold less first and marked `(weaker)`, and
+  **Approve** (`drift gate seal`). Signing runs off the window's
+  thread and has no terminal: a key that must ask for a passphrase
+  asks through `SSH_ASKPASS` if one is set, and if it cannot, what
+  ssh-keygen said is shown as it said it with the command to run in a
+  terminal, `drift gate seal`. After any change made here to an
+  assertion or to what is accepted, the strip says the change waits
+  for a seal.
+- **Each assertion** as a sentence, whichever kind it is: "Paths from
+  request to sql pass auth" (with ", by value: what reaches sql came
+  out of it"), "Every call of datastore is handed what encrypt made",
+  "No path from request to eval", "Calls of cipher are made only in
+  app/security/crypto.py::seal". Beside it, how it stands: Holds, or
+  how many breaks are broken, not sure, and accepted. Opened, it has
+  its breaks, the broken first; choosing one goes to it, and
+  **Accept...** on a broken one asks why and writes it to
+  `.drift/accepted.toml` (`flow.accept`) under your git `user.name`.
+  A break drift is not sure of says so and that it does not block.
+- **The form** of an assertion, new or opened: its kind (Paths pass a
+  mark, Every write goes through, Only here, No path) and the fields
+  of that kind, chosen from what the folder's rules name, a family by
+  its plain title ("Encryption (cipher)"). By value is on for a new
+  one. Only here has its list of places, with **Add This File** for
+  a file open in the window (asked which, if several are). What cannot be written is said under the form as
+  the engine would say it (no name, a name taken, Only here with no
+  place, a place that is neither a file, a glob, nor
+  `file::function`). **What Would This Break?** on Only here runs a
+  census if none is done and lists the calls it would break today
+  (`flow.census_propose`), nothing written.
+- **Find the Ways** runs the census ("The census" above): each family
+  with "N ways, M uses", each way a row to choose and go to, with its
+  callers and what it calls. **Make This the One Way** shows what
+  would be written to `.drift/flow.toml`, as text, and each call that
+  breaks it today; **Write and Accept N** makes the edits
+  (`flow.config_edit` with the proposal's `edits`) and then accepts
+  those calls (`flow.accept`, why "there before the assertion"), so
+  that only a new one is refused.
+- **Accepted Breaks**: every entry of `.drift/accepted.toml` with
+  where, who, when and why. One the last check no longer finds says
+  "no longer broken": debt paid, to take out. **Remove** takes an
+  entry out through the file's one writer
+  (`drift_flow::accepted::remove`), leaving the rest as written.
+
+**Make This the Sanctioned Way...** (`flow.sanction`, in Flow and in
+the editor's menu) starts from a function: with the caret on or in
+its definition, it asks what the function is the one way to do. A
+family the function calls itself, found by a census, is offered
+first and leads to the same confirmation as Make This the One Way.
+Words of your own ("check the login") write only a mark tied to the
+definition, of a kind made from the words, and open Assertions on a
+new assertion through that mark for you to finish: none is guessed.
 
 ## Commands
 

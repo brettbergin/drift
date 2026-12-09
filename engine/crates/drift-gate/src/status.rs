@@ -43,16 +43,22 @@ installed is unchecked; 1 otherwise; 2 there is no checkout here.
 ";
 
 /// One hook, as it is found.
-struct Hook {
-    name: &'static str,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hook {
+    /// Which hook: `pre-commit`.
+    pub name: &'static str,
     /// `drift` (the script this version writes), `stale` (drift's, of
     /// another version or changed by hand), `other` (not drift's),
     /// `not_executable`, or `missing`.
-    state: &'static str,
-    program: Option<String>,
-    program_present: bool,
-    if_missing: Option<&'static str>,
-    chained: bool,
+    pub state: &'static str,
+    /// The program it runs, if it is drift's.
+    pub program: Option<String>,
+    /// Whether that program is there to run.
+    pub program_present: bool,
+    /// What it does with its program gone: `block` or `allow`.
+    pub if_missing: Option<&'static str>,
+    /// Whether a hook that was there before runs first.
+    pub chained: bool,
 }
 
 /// Whether `program`, as a hook names it, can be run.
@@ -112,27 +118,43 @@ fn hook(dir: &Path, name: &'static str) -> Hook {
 }
 
 /// A commit the ledger does not speak for.
-struct Unchecked {
-    commit: String,
-    subject: String,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unchecked {
+    /// The commit, by its whole hash.
+    pub commit: String,
+    /// Its message's first line.
+    pub subject: String,
     /// What checking it now came to, when asked to: the exit status.
-    checked: Option<i32>,
+    pub checked: Option<i32>,
+    /// What that check said, when it did not pass: the report, as
+    /// `drift check` prints it.
+    pub said: Option<String>,
 }
 
-/// All that status says.
-struct Status {
-    root: PathBuf,
-    hooks_dir: PathBuf,
+/// All that status says: a window shows it as `drift gate status`
+/// prints it ([`of`], [`Status::json`]).
+#[derive(Clone, Debug)]
+pub struct Status {
+    /// The top of the checkout.
+    pub root: PathBuf,
+    /// Where git looks for hooks.
+    pub hooks_dir: PathBuf,
     /// `core.hooksPath`, if it is set.
-    hooks_path: Option<String>,
+    pub hooks_path: Option<String>,
     /// Whether git runs hooks from another folder than the gate was
     /// installed in.
-    away: bool,
-    installed: Option<Installed>,
-    hooks: Vec<Hook>,
-    branch: Option<String>,
-    unchecked: Vec<Unchecked>,
-    entries: usize,
+    pub away: bool,
+    /// When and where the gate was installed, if it is.
+    pub installed: Option<Installed>,
+    /// The three hooks, as found.
+    pub hooks: Vec<Hook>,
+    /// The branch checked out.
+    pub branch: Option<String>,
+    /// The commits of it made since the gate was installed that the
+    /// ledger does not speak for, oldest first.
+    pub unchecked: Vec<Unchecked>,
+    /// How many entries the ledger has.
+    pub entries: usize,
 }
 
 fn same(one: &Path, other: &Path) -> bool {
@@ -165,6 +187,7 @@ fn unchecked(repo: &Repo, git_dir: &Path, installed: &Installed) -> Vec<Unchecke
                 .unwrap_or_default(),
             commit,
             checked: None,
+            said: None,
         })
         .collect();
     unchecked.reverse();
@@ -198,8 +221,49 @@ fn look(repo: &Repo) -> Result<Status, String> {
     })
 }
 
+/// How the gate stands in the checkout `folder` is in: what `drift gate
+/// status` says, for a window to show.
+///
+/// # Errors
+///
+/// When `folder` is in no checkout, or git cannot be asked.
+pub fn of(folder: &Path) -> Result<Status, String> {
+    look(&install::repo_at(Some(folder))?)
+}
+
+/// The same, with each commit never checked checked now against the
+/// one before it, and what passes entered in the ledger: `drift gate
+/// status --check`. Each commit says what its check came to
+/// (`checked`, and `said` when it did not pass). It runs the engine,
+/// and takes as long as a check does.
+///
+/// # Errors
+///
+/// As [`of`].
+pub fn check_unchecked(folder: &Path) -> Result<Status, String> {
+    let repo = install::repo_at(Some(folder))?;
+    let mut status = look(&repo)?;
+    check_now(&repo, &mut status)?;
+    Ok(status)
+}
+
+fn check_now(repo: &Repo, status: &mut Status) -> Result<(), String> {
+    for commit in &mut status.unchecked {
+        let base = repo.first_parent(&commit.commit);
+        let held = gate_check(repo, &commit.commit, base.as_deref());
+        commit.checked = Some(held.exit);
+        if !held.passed() {
+            commit.said = Some(held.said);
+        }
+    }
+    status.entries = ledger::read(&repo.common_dir()?).len();
+    Ok(())
+}
+
 impl Status {
-    fn left(&self) -> usize {
+    /// How many commits are still not checked, or did not pass.
+    #[must_use]
+    pub fn left(&self) -> usize {
         self.unchecked
             .iter()
             .filter(|commit| commit.checked != Some(EXIT_CLEAN))
@@ -207,7 +271,8 @@ impl Status {
     }
 
     /// Whether git runs the three hooks, and they are drift's.
-    fn in_place(&self) -> bool {
+    #[must_use]
+    pub fn in_place(&self) -> bool {
         self.installed.is_some()
             && !self.away
             && self
@@ -216,11 +281,15 @@ impl Status {
                 .all(|hook| hook.state == "drift" && hook.program_present)
     }
 
-    fn ok(&self) -> bool {
+    /// Whether all is in place and nothing is unchecked.
+    #[must_use]
+    pub fn ok(&self) -> bool {
         self.in_place() && self.left() == 0
     }
 
-    fn json(&self) -> Value {
+    /// It as `drift gate status --json` writes it.
+    #[must_use]
+    pub fn json(&self) -> Value {
         json!({
             "schema": SCHEMA,
             "drift": drift_kernel::version(),
@@ -246,11 +315,18 @@ impl Status {
             "branch": self.branch,
             "unchecked": self.unchecked.iter()
                 .filter(|commit| commit.checked != Some(EXIT_CLEAN))
-                .map(|commit| json!({
-                    "commit": commit.commit,
-                    "subject": commit.subject,
-                    "checked": commit.checked,
-                })).collect::<Vec<_>>(),
+                .map(|commit| {
+                    let mut said = json!({
+                        "commit": commit.commit,
+                        "subject": commit.subject,
+                        "checked": commit.checked,
+                    });
+                    // What its check said, only where one did not pass.
+                    if let Some(report) = &commit.said {
+                        said["said"] = json!(report);
+                    }
+                    said
+                }).collect::<Vec<_>>(),
             "checked_now": self.unchecked.iter()
                 .filter(|commit| commit.checked == Some(EXIT_CLEAN))
                 .map(|commit| commit.commit.clone())
@@ -260,7 +336,9 @@ impl Status {
         })
     }
 
-    fn text(&self) -> String {
+    /// It as `drift gate status` prints it.
+    #[must_use]
+    pub fn text(&self) -> String {
         let mut text = String::new();
         let Some(installed) = &self.installed else {
             let _ = writeln!(
@@ -415,16 +493,13 @@ pub fn main(args: &[String], check: bool) -> i32 {
     let found = install::repo_at(path.as_deref()).and_then(|repo| {
         let mut status = look(&repo)?;
         if check {
-            for commit in &mut status.unchecked {
-                let base = repo.first_parent(&commit.commit);
-                let held = gate_check(&repo, &commit.commit, base.as_deref());
-                if !held.passed() {
+            check_now(&repo, &mut status)?;
+            for commit in &status.unchecked {
+                if let Some(said) = &commit.said {
                     eprintln!("drift gate: commit {}:", &commit.commit[..12]);
-                    eprint!("{}", held.said);
+                    eprint!("{said}");
                 }
-                commit.checked = Some(held.exit);
             }
-            status.entries = ledger::read(&repo.common_dir()?).len();
         }
         Ok(status)
     });

@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::arch;
+use crate::assertions;
 use crate::flow::Path;
 
 /// The console's tab: one to a window, as a window has one folder. A
@@ -180,47 +181,83 @@ impl Rule {
     }
 }
 
-/// A requirement of the folder's.
+/// A requirement of the folder's: an assertion, of any kind
+/// ([`crate::assertions::Kind`]).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Requirement {
     pub name: String,
+    /// The sources its paths are from. Empty: every call of its sinks,
+    /// or it is about where calls are made.
+    #[serde(default)]
     pub from: String,
+    #[serde(default)]
     pub to: String,
     #[serde(default)]
     pub through: Option<String>,
     #[serde(default)]
     pub message: Option<String>,
+    /// How the mark is to be passed: `call` or `value`.
+    #[serde(default)]
+    pub by: Option<String>,
+    /// The marks whose calls it is about (Only Here).
+    #[serde(default)]
+    pub calls: Option<String>,
+    /// Where those calls may be made.
+    #[serde(default)]
+    pub only_in: Vec<String>,
     /// What it names that nothing is: it could never be broken.
     #[serde(default)]
     pub unknown: Vec<String>,
 }
 
 impl Requirement {
-    /// It, as a sentence: "Paths from request to sql must pass auth".
+    /// Which kind of assertion it is.
     #[must_use]
-    pub fn sentence(&self) -> String {
-        let word = |word: &str| if word == "*" { "anything" } else { word }.to_owned();
-        match &self.through {
-            Some(through) => format!(
-                "Paths from {} to {} must pass {}",
-                word(&self.from),
-                word(&self.to),
-                word(through)
-            ),
-            None => format!(
-                "No path from {} to {} may exist",
-                word(&self.from),
-                word(&self.to)
-            ),
-        }
+    pub fn kind(&self) -> assertions::Kind {
+        assertions::Kind::of(&self.from, self.through.as_deref(), self.calls.as_deref())
     }
 
-    /// The edit that writes it, called `was` before if it was another.
+    /// Whether its mark is passed only by what it made.
+    #[must_use]
+    pub fn by_value(&self) -> bool {
+        self.by.as_deref() == Some("value")
+    }
+
+    /// It, as a sentence: "Paths from request to sql pass auth"
+    /// ([`assertions::sentence`]).
+    #[must_use]
+    pub fn sentence(&self) -> String {
+        assertions::sentence(
+            &self.from,
+            &self.to,
+            self.through.as_deref(),
+            self.by_value(),
+            self.calls.as_deref(),
+            &self.only_in,
+        )
+    }
+
+    /// The edit that writes it, called `was` before if it was another:
+    /// one about where calls are made says `calls` and `only_in` alone;
+    /// one with no `from` is every call of its sinks; `by` is said only
+    /// when this says it, so that what the file has stays.
     #[must_use]
     pub fn edit(&self, was: Option<&str>) -> Value {
-        let mut requirement = json!({"name": self.name, "from": self.from, "to": self.to});
-        if let Some(through) = self.through.as_ref().filter(|word| !word.is_empty()) {
-            requirement["through"] = json!(through);
+        let mut requirement = json!({"name": self.name});
+        if let Some(calls) = &self.calls {
+            requirement["calls"] = json!(calls);
+            requirement["only_in"] = json!(self.only_in);
+        } else {
+            if !self.from.trim().is_empty() {
+                requirement["from"] = json!(self.from);
+            }
+            requirement["to"] = json!(self.to);
+            if let Some(through) = self.through.as_ref().filter(|word| !word.is_empty()) {
+                requirement["through"] = json!(through);
+            }
+            if let Some(by) = &self.by {
+                requirement["by"] = json!(by);
+            }
         }
         if let Some(message) = self.message.as_ref().filter(|text| !text.trim().is_empty()) {
             requirement["message"] = json!(message.trim());
@@ -315,7 +352,7 @@ impl Section {
         match self {
             Section::Overview => "Overview",
             Section::Rules => "Sources & Sinks",
-            Section::Requirements => "Requirements",
+            Section::Requirements => "Assertions",
             Section::Reviews => "Reviews",
             Section::Look => "Look",
         }
@@ -600,14 +637,7 @@ pub fn count(config: &Config, section: Section, checked: Option<&arch::Progress>
                 format!("{on} on, {off} off")
             }
         }
-        Section::Requirements => {
-            let broken = checked.map_or(0, |progress| progress.broken.len());
-            if broken > 0 {
-                format!("{} \u{b7} {broken} broken", config.requirements.len())
-            } else {
-                config.requirements.len().to_string()
-            }
-        }
+        Section::Requirements => assertions::side_count(config, checked),
         Section::Reviews => config.reviews.paths.len().to_string(),
         Section::Look => {
             if config.look_set.is_empty() && !config.tests {
@@ -722,11 +752,11 @@ mod tests {
         let config = config();
         assert_eq!(
             config.requirements[0].sentence(),
-            "Paths from request to sql must pass auth"
+            "Paths from request to sql pass auth"
         );
         assert_eq!(
             config.requirements[1].sentence(),
-            "No path from anything to eval may exist"
+            "No path from any source to eval"
         );
         let mut changed = config.requirements[0].clone();
         changed.name = "Logins checked".to_owned();

@@ -511,6 +511,40 @@ fn uninstall_in(asked: &Asked) -> Result<String, String> {
     ))
 }
 
+/// Installs the gate in the checkout `folder` is in, as `drift gate
+/// install` does, with hooks that run `program` (a `drift-check`, by
+/// its whole path): for a window, which is not itself the program the
+/// hooks are to run. What it did, as the command prints it.
+///
+/// # Errors
+///
+/// When `folder` is in no checkout, or a hook cannot be written: then
+/// none is.
+pub fn install_at(folder: &Path, program: &Path, missing: Missing) -> Result<String, String> {
+    install_in(&Asked {
+        path: Some(folder.to_path_buf()),
+        missing,
+        program: Some(program.to_string_lossy().into_owned()),
+        help: false,
+    })
+}
+
+/// Takes the gate out of the checkout `folder` is in, as `drift gate
+/// uninstall` does, putting back the hooks that were there. What it
+/// did, as the command prints it.
+///
+/// # Errors
+///
+/// When `folder` is in no checkout, or a hook cannot be taken out.
+pub fn uninstall_at(folder: &Path) -> Result<String, String> {
+    uninstall_in(&Asked {
+        path: Some(folder.to_path_buf()),
+        missing: Missing::Block,
+        program: None,
+        help: false,
+    })
+}
+
 fn run(args: &[String], what: fn(&Asked) -> Result<String, String>) -> i32 {
     let asked = match parse(args) {
         Ok(asked) => asked,

@@ -359,8 +359,22 @@ impl Drop for Private {
 ///
 /// When there is none to run.
 pub fn ssh_keygen(args: &[&str], input: &[u8]) -> Result<Output, String> {
+    ssh_keygen_with(args, input, &[])
+}
+
+/// The same, with `env` added to its environment.
+///
+/// # Errors
+///
+/// When there is none to run.
+pub fn ssh_keygen_with(
+    args: &[&str],
+    input: &[u8],
+    env: &[(&str, &str)],
+) -> Result<Output, String> {
     let mut child = Command::new("ssh-keygen")
         .args(args)
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
