@@ -193,6 +193,13 @@ pub(crate) struct Before {
     fingerprints: HashSet<String>,
 }
 
+impl Before {
+    /// Where what is found in files is kept beyond this run from now on.
+    pub(crate) fn set_lasting(&mut self, lasting: Option<Arc<dyn drift_flow::Lasting>>) {
+        self.kept.set_lasting(lasting);
+    }
+}
+
 pub(crate) type BeforeKept = Arc<Mutex<Before>>;
 
 /// What a look is compared with, and what with.
@@ -849,11 +856,23 @@ pub(crate) fn begin(engine: &mut Engine, args: Value) -> Result<(u64, Look, bool
             to: call.to.map(|to| to.spot(&root)),
         })
         .collect();
-    let kept = engine.flow_kept.entry(workspace).or_default().clone();
+    let kept = engine.kept_for(workspace);
     let since = since.map(|name| Since {
         name,
         git: engine.git.git(),
-        before: engine.flow_before.entry(workspace).or_default().clone(),
+        before: {
+            let lasting = engine.lasting();
+            engine
+                .flow_before
+                .entry(workspace)
+                .or_insert_with(|| {
+                    Arc::new(Mutex::new(Before {
+                        kept: Kept::lasting(lasting),
+                        ..Before::default()
+                    }))
+                })
+                .clone()
+        },
     });
     let shared = Arc::new(Shared {
         cancelled: AtomicBool::new(false),

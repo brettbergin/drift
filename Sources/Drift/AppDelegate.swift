@@ -674,6 +674,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         } catch {
             DriftLog.problem("the language packs could not be read: \(error)", category: "syntax")
         }
+        // What Flow finds in files is kept beyond this run, so that
+        // no look, census, or check reads a file through again that
+        // drift has read before.
+        do {
+            try session.keepFlowFindings()
+        } catch {
+            DriftLog.problem("Flow's findings will not be kept: \(error)", category: "flow")
+        }
     }
 
     /// Reports what has gone wrong loading a language since last asked:

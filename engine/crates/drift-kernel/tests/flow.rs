@@ -753,7 +753,7 @@ fn a_file_that_has_not_changed_is_not_read_through_again() {
 }
 
 #[test]
-fn what_was_read_before_is_not_kept_when_the_rules_change() {
+fn what_was_read_before_is_judged_again_when_the_rules_change() {
     let tree = app();
     tree.write("app.py", "def handle(message):\n    audit(read_queue())\n");
     let (mut engine, workspace) = tree.open();
@@ -767,9 +767,10 @@ fn what_was_read_before_is_not_kept_when_the_rules_change() {
         );
     }
     // The files are as they were, and what is looked for in them is
-    // not: each is read through again.
+    // not: what their trees said is judged by the rules as they are
+    // now, and no file is read through again for rules by name.
     let marked = looked(&mut engine, workspace, json!({}));
-    assert_eq!(marked["parsed"], 2);
+    assert_eq!(marked["parsed"], 0);
     assert_eq!(
         told(&marked),
         [["app.py:1 read_queue (marked)", "app.py:1 audit (marked)"]]
