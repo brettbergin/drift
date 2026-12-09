@@ -943,3 +943,30 @@ fn what_pre_commit_checked_is_not_checked_again_for_the_commit_made_of_it() {
     assert_eq!(ran.code, 0, "{ran:?}");
     assert_eq!(passes(), 2);
 }
+
+/// The hooks are shell scripts git runs on every commit; shellcheck
+/// finds nothing in them. Skipped where shellcheck is not installed
+/// (`make lint` needs it, so a Mac that runs `make check` has it).
+#[test]
+fn the_hooks_written_pass_shellcheck() {
+    if Command::new("shellcheck")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("shellcheck is not installed: skipped");
+        return;
+    }
+    let repo = gated(APP);
+    let names = ["pre-commit", "reference-transaction", "pre-push"];
+    let paths: Vec<PathBuf> = names.iter().map(|n| hooks(&repo).join(n)).collect();
+    let out = Command::new("shellcheck")
+        .args(&paths)
+        .output()
+        .expect("shellcheck runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

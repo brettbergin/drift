@@ -83,7 +83,7 @@ fn head(hook: &str, program: &str, missing: Missing) -> String {
 const FIND: &str = "\
 if [ ! -x \"$drift\" ]; then
     if command -v drift-check >/dev/null 2>&1; then
-        drift=drift-check
+        drift=\"$(command -v drift-check)\"
     else
         echo \"drift gate ($hook): drift-check is not at $drift, and not on the search path, so nothing here can be checked.\" >&2
         if [ \"$missing\" = allow ]; then
