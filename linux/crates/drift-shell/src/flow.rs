@@ -240,6 +240,20 @@ pub struct Progress {
     pub since: Option<Since>,
     #[serde(default)]
     pub asked: Option<Asked>,
+    /// What was put to the language servers (`[look] servers`).
+    #[serde(default)]
+    pub servers: Option<Servers>,
+}
+
+/// The calls a look put to the language servers, and how many answered.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Servers {
+    /// Whether it is still asking: the look is not done till it is not.
+    pub asking: bool,
+    /// How many calls were asked about.
+    pub asked: u64,
+    /// How many the servers answered.
+    pub answered: u64,
 }
 
 impl Progress {
@@ -247,6 +261,16 @@ impl Progress {
     /// it found. "2 paths, in 40 files, 3 test files left out".
     pub fn said(&self) -> String {
         if !self.done {
+            if let Some(servers) = self.servers.as_ref().filter(|servers| servers.asking) {
+                return if servers.asked == 0 {
+                    "Asking the language servers where calls go".to_owned()
+                } else {
+                    format!(
+                        "Asking the language servers: {} of {} calls answered",
+                        servers.answered, servers.asked
+                    )
+                };
+            }
             return if self.files == 0 {
                 "Looking through the folder".to_owned()
             } else {

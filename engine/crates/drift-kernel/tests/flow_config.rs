@@ -164,6 +164,7 @@ fn the_config_says_every_rule_and_where_it_comes_from() {
         json!({"depth": 8, "returns": 1, "each": 3, "limit": 500})
     );
     assert_eq!(config["look_set"], json!({}));
+    assert_eq!(config["servers"], json!(false));
     assert_eq!(config["most"]["depth"], json!(32));
     let rules = config["rules"].as_array().expect("rules");
     let ours = rules
@@ -175,6 +176,8 @@ fn the_config_says_every_rule_and_where_it_comes_from() {
     assert_eq!(ours["language"], Value::Null);
     assert_eq!(ours["symbols"], json!(["run_shell"]));
     assert_eq!(ours["on"], json!(true));
+    assert_eq!(ours["argument"], Value::Null);
+    assert_eq!(ours["builds"], json!(false));
     let eval = rules
         .iter()
         .find(|rule| {
@@ -438,4 +441,46 @@ fn the_config_lists_what_was_said_of_paths() {
             {"fingerprint": "3f0c2a9b81d4e677", "title": "A to B", "verdict": "fine", "note": "checked"}
         ]})
     );
+}
+
+#[test]
+fn a_sinks_argument_and_the_servers_switch_are_said_and_written() {
+    let tree = app();
+    tree.write(".drift/flow.toml", OURS);
+    let (mut engine, workspace) = tree.open();
+    let version =
+        run(&mut engine, "flow.config", json!({"workspace": workspace}))["version"].clone();
+    run(
+        &mut engine,
+        "flow.config_edit",
+        json!({"workspace": workspace, "version": version, "edits": [
+            {"op": "put", "as": "sink", "rule": {
+                "name": "Our shell", "kind": "command", "symbols": ["run_shell"],
+                "argument": 0, "builds": true,
+            }},
+            {"op": "servers", "on": true},
+        ]}),
+    );
+    let config = run(&mut engine, "flow.config", json!({"workspace": workspace}));
+    assert_eq!(config["servers"], json!(true));
+    let ours = config["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .find(|rule| rule["name"] == json!("Our shell"))
+        .expect("the folder's rule")
+        .clone();
+    assert_eq!(ours["argument"], json!(0));
+    assert_eq!(ours["builds"], json!(true));
+    // A pack's sink says its own.
+    let sql = config["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .find(|rule| {
+            rule["as"] == json!("sink")
+                && rule["argument"] == json!(0)
+                && rule["from"] == json!("pack")
+        });
+    assert!(sql.is_some(), "a pack's SQL sink judges its first argument");
 }

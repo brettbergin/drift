@@ -72,10 +72,10 @@ The Flow menu (docs/keys.md has every command):
   folder's index says is meant, and say whether that is what was
   made (see below). **Remove a Mark** lists what is marked and takes
   one back.
-- **What Flow Looks For** lists the rules in force, and over them
-  the rules that are switched off. Choosing a rule switches it off,
-  or on, by its name: in every language that has a rule of that
-  name.
+- **What Flow Looks For** opens the folder's Flow Console at
+  Sources & Sinks (below): every rule in force, each switched off or
+  on there by its name, in every language that has a rule of that
+  name; and a name switched off that no rule has, to be taken out.
 - **Mark Path Reviewed, Fine...**, **Mark Path Needs Fixing...**
   say what the path the list is on is, with a note if one is typed,
   and **Clear Path Review** takes that back (see "Reviewed paths"
@@ -420,6 +420,21 @@ limit = 900
 
 A bound out of its range (depth and returns 0 to 32, each 1 to 20,
 limit 1 to 5000) is refused, as a word the file does not know is.
+
+`servers = true` in `[look]` (or `flow.start`'s `servers`) puts a
+look's calls to the language servers. Once the look is done by names,
+each call on its paths that was followed by name or by import is put
+to the server of its file (`textDocument/definition`), and the look is
+made again with what they said, as `calls` (above): a call then goes
+where its server says and nowhere else, and one the server says goes
+out of the folder (a library's) is not followed. A call its server
+could not answer, or did not answer within 30 seconds, is followed by
+name as before. Until then `flow.poll` says the look is not done, and
+`servers` says how many calls were asked about and how many answered.
+A file that is not open is opened for the asking and closed after; it
+starts the language's server if one is installed and none runs, even
+with a window's language servers switched off. It takes longer, and
+finds fewer paths that are not there.
 
 A look that stops at a bound says so (`truncated`). A file over 2 MB
 is not read. A script with no ending to its name is read by what its
@@ -785,7 +800,7 @@ every other entry, so that the file can be kept by hand and from a
 window both. A rule or a requirement is known by its name, and a new
 one goes under the last of its kind; `disable` is made above the first
 table if there is none, and goes with the last name taken out of it;
-`[look]` is made over the rules, and goes with its last bound. The
+`[look]` is made over the rules, and goes with its last line. The
 edits are made together: if one cannot be (a rule to change that is
 not there, a `disable` that is not a list of names) or what they make
 is a file a look would refuse (a rule with nothing to find, a query
@@ -814,6 +829,10 @@ A pack's rule is changed by Override in This Folder, which copies it
 into the folder's file, where it takes the pack's place. A rule being
 written is tried before it is saved (`flow.config_try`). Your own
 `flow.auto_look` and `flow.group_by` (docs/config.md) are in Look too.
+A sink's form also sets which argument it judges and whether it
+builds a command (`argument`, `builds`); Look switches `servers`, a
+look's calls put to the language servers, and the Flow panel says how
+many they have answered while it asks.
 
 ## Commands
 

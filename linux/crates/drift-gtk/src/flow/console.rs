@@ -32,6 +32,9 @@ struct Draft {
     kind: String,
     symbols: String,
     query: String,
+    /// A sink's argument judged, as typed: blank for all of them.
+    argument: String,
+    builds: bool,
 }
 
 impl Draft {
@@ -46,6 +49,14 @@ impl Draft {
         }
         if !self.query.trim().is_empty() {
             entry["query"] = json!(self.query.trim());
+        }
+        if self.what == "sink" {
+            if let Ok(argument) = self.argument.trim().parse::<u64>() {
+                entry["argument"] = json!(argument);
+            }
+            if self.builds {
+                entry["builds"] = json!(true);
+            }
         }
         entry
     }
@@ -122,6 +133,8 @@ fn draft_of(rule: &Rule) -> Draft {
         kind: rule.kind.clone(),
         symbols: rule.symbols.join(", "),
         query: rule.query.clone().unwrap_or_default(),
+        argument: rule.argument.map(|at| at.to_string()).unwrap_or_default(),
+        builds: rule.builds,
     }
 }
 
@@ -672,6 +685,32 @@ impl Console {
         let adding = self.adding.borrow().clone();
         top.add(&self.rule_form("new", &adding, config, None));
         page.add(&top);
+        let stray = config.stray_disabled();
+        if !stray.is_empty() {
+            let left = adw::PreferencesGroup::new();
+            left.set_title("Switched Off, but No Rule Has the Name");
+            left.set_description(Some(
+                "Names in disable that no rule has now: left from a rule taken out, or misspelled.",
+            ));
+            for name in stray {
+                let row = adw::ActionRow::new();
+                row.set_title(&esc(&name));
+                let take = button("Take Out", false);
+                let weak = Rc::downgrade(self);
+                let named = name.clone();
+                take.connect_clicked(move |_| {
+                    if let Some(console) = weak.upgrade() {
+                        console.apply(
+                            vec![flow_console::switch(&named, true)],
+                            &format!("{named} is out of disable"),
+                        );
+                    }
+                });
+                row.add_suffix(&take);
+                left.add(&row);
+            }
+            page.add(&left);
+        }
         for group in config.groups(&self.filter.borrow()) {
             let shown = adw::PreferencesGroup::new();
             shown.set_title(&esc(&group.title));
@@ -806,6 +845,18 @@ impl Console {
             }
             if let Some(query) = &rule.query {
                 row.add_row(&shows("Query", query));
+            }
+            if let Some(argument) = rule.argument {
+                row.add_row(&shows(
+                    "Argument judged",
+                    &format!("{argument}, from 0: the others are not looked at"),
+                ));
+            }
+            if rule.builds {
+                row.add_row(&shows(
+                    "Builds what it hands on",
+                    "A sink even when handed only what is written out",
+                ));
             }
             let over = adw::ActionRow::new();
             over.set_title("Override in This Folder");
@@ -960,6 +1011,25 @@ impl Console {
             |d, t| d.query = t,
         )
         .upcast_ref());
+        // What a sink judges of what its calls are handed.
+        add(entry(
+            "A sink's argument judged, from 0 (blank: all of them)",
+            &draft.argument,
+            |d, t| d.argument = t,
+        )
+        .upcast_ref());
+        let builds = adw::SwitchRow::new();
+        builds.set_title("A sink that builds what it hands on");
+        builds.set_subtitle(
+            "Its calls are a sink even when handed only what is written out: Command::new(\"ping\").arg(host)",
+        );
+        builds.set_active(draft.builds);
+        let s = store.clone();
+        builds.connect_active_notify(move |row| {
+            let on = row.is_active();
+            s(&|draft: &mut Draft| draft.builds = on);
+        });
+        add(builds.upcast_ref());
         // Its buttons: try it, write it, take it out.
         let actions = adw::ActionRow::new();
         actions.set_title(if rule.is_some() { "This rule" } else { "" });
@@ -1519,6 +1589,29 @@ impl Console {
             }
         });
         reading.add(&tests);
+        let servers = adw::SwitchRow::new();
+        servers.set_title("Ask language servers where calls go");
+        servers.set_subtitle(
+            "A look's calls followed by name are put to the language's server, and the look made again by what it says: fewer paths that are not there. It takes longer, and needs the server installed",
+        );
+        servers.set_active(config.servers);
+        let weak = Rc::downgrade(self);
+        servers.connect_active_notify(move |row| {
+            if let Some(console) = weak.upgrade()
+                && !console.drawing.get()
+            {
+                let on = row.is_active();
+                console.apply(
+                    vec![flow_console::servers(on)],
+                    if on {
+                        "Calls are put to the language servers"
+                    } else {
+                        "Calls are followed by name"
+                    },
+                );
+            }
+        });
+        reading.add(&servers);
         page.add(&reading);
     }
 }

@@ -259,7 +259,7 @@ struct OpenArgs {
 /// `doc.loading` says how far that has got and takes the whole text in
 /// once it is there. Size is the only thing that decides: a caller
 /// does not say which way it wants.
-fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+pub(crate) fn doc_open(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let OpenArgs { path, behind_from } = parse(args)?;
     let path = fs::canonicalize(&path).map_err(|error| io_error(&error))?;
     if let Some(open) = engine

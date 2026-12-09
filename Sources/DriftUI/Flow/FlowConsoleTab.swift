@@ -44,6 +44,11 @@ public final class FlowConsoleTab: PaneTab {
         var language: String?
         var symbols: String
         var query: String
+        /// Of a sink: the argument judged, as typed; blank for every
+        /// one.
+        var argument: String = ""
+        /// Of a sink: whether it builds a command.
+        var builds: Bool = false
     }
 
     /// A requirement being written.
@@ -270,6 +275,20 @@ public final class FlowConsoleTab: PaneTab {
             button("Add Mark", "rules.add.mark") { [weak self] in self?.startRule(.mark) },
         ]))
         if let form = ruleForm { views += ruleFormViews(form, config: config) }
+        let strays = FlowConsole.strays(config)
+        if !strays.isEmpty {
+            views.append(heading("Switched off, but no rule has the name", size: 14))
+            for (index, name) in strays.enumerated() {
+                let named = label(name)
+                register(named, "stray.\(index).name")
+                views.append(row([
+                    named,
+                    button("Take Out", "stray.\(index).remove") { [weak self] in
+                        _ = self?.apply([.enable(name)], said: "\(name) is taken out")
+                    },
+                ]))
+            }
+        }
         let counts = found().map { FlowConsole.pathCounts($0.paths) }
         let groups = FlowConsole.groups(config.rules, filter: filter)
         if groups.isEmpty {
@@ -340,7 +359,8 @@ public final class FlowConsoleTab: PaneTab {
     private func edit(_ rule: FlowConfig.Rule) {
         ruleForm = RuleForm(
             role: rule.as, was: rule.name, name: rule.name, kind: rule.kind, framework: rule.framework ?? "",
-            language: rule.language, symbols: rule.symbols.joined(separator: ", "), query: rule.query ?? ""
+            language: rule.language, symbols: rule.symbols.joined(separator: ", "), query: rule.query ?? "",
+            argument: rule.argument.map(String.init) ?? "", builds: rule.builds
         )
         tried = nil
         rebuild(keepScroll: false)
@@ -404,6 +424,23 @@ public final class FlowConsoleTab: PaneTab {
             row([label("Calls of"), field(form.symbols, "symbols", width: 420, hint: "run_query, *.execute") { $0.symbols = $1 }]),
             label("Query (tree-sitter), in place of or as well as the names:"),
             queryScroll,
+        ]
+        if form.role == .sink {
+            let built = keep { [weak self] sender in
+                guard let self, let box = sender as? NSButton, var form = ruleForm else { return }
+                form.builds = box.state == .on
+                ruleForm = form
+            }
+            let builds = NSButton(checkboxWithTitle: "Builds a command (never judged fixed)", target: built, action: #selector(SettingsAction.fire(_:)))
+            builds.state = form.builds ? .on : .off
+            register(builds, "form.builds")
+            views += [
+                row([label("Argument judged"), field(form.argument, "argument", width: 60, hint: "all") { $0.argument = $1 },
+                     small("counted from 0; blank judges every argument")]),
+                builds,
+            ]
+        }
+        views += [
             row([
                 button("Try It", "form.try") { [weak self] in self?.tryRule() },
                 button(form.was == nil ? "Add" : "Save", "form.save") { [weak self] in self?.saveRule() },
@@ -443,10 +480,12 @@ public final class FlowConsoleTab: PaneTab {
     private func entry(_ form: RuleForm) -> FlowConfig.RuleEntry {
         let query = form.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let framework = form.framework.trimmingCharacters(in: .whitespaces)
+        let sink = form.role == .sink
         return FlowConfig.RuleEntry(
             name: form.name.trimmingCharacters(in: .whitespaces), kind: form.kind.trimmingCharacters(in: .whitespaces),
             framework: framework.isEmpty ? nil : framework, language: form.language,
-            query: query.isEmpty ? nil : form.query, symbols: FlowConsole.symbols(from: form.symbols)
+            query: query.isEmpty ? nil : form.query, symbols: FlowConsole.symbols(from: form.symbols),
+            argument: sink ? Int(form.argument.trimmingCharacters(in: .whitespaces)) : nil, builds: sink && form.builds
         )
     }
 
@@ -469,6 +508,12 @@ public final class FlowConsoleTab: PaneTab {
     func saveRule() {
         captureForms()
         guard let form = ruleForm else { return }
+        let argument = form.argument.trimmingCharacters(in: .whitespaces)
+        if form.role == .sink, !argument.isEmpty, (Int(argument) ?? -1) < 0 {
+            message = "The argument judged is a number from 0, or blank for every one"
+            rebuild(keepScroll: true)
+            return
+        }
         let rule = entry(form)
         let said = form.was == nil ? "\(rule.name) is added" : "\(rule.name) is saved"
         let made = apply([.put(form.role, rule, was: form.was)], said: said)
@@ -727,6 +772,21 @@ public final class FlowConsoleTab: PaneTab {
         testsBox.state = config.tests ? .on : .off
         register(testsBox, "look.tests")
         views.append(testsBox)
+        let servers = keep { [weak self] sender in
+            guard let box = sender as? NSButton else { return }
+            let on = box.state == .on
+            self?.apply([.servers(on)], said: on ? "A look asks the language servers where calls go" : "A look follows calls by name")
+        }
+        let serversBox = NSButton(checkboxWithTitle: "Ask language servers where calls go", target: servers, action: #selector(SettingsAction.fire(_:)))
+        serversBox.state = config.servers ? .on : .off
+        register(serversBox, "look.servers")
+        views.append(serversBox)
+        let serversNote = note(
+            "Each call on the paths found is put to its language's server, which must be installed, and the look is made "
+                + "again with what it says. It takes longer, and finds fewer paths that are not there."
+        )
+        register(serversNote, "look.servers.note")
+        views.append(serversNote)
 
         views.append(heading("Yours, in every folder", size: 14))
         views.append(note("Kept in your config.toml, under [flow]."))

@@ -188,6 +188,8 @@ pub(crate) struct Look {
     /// with.
     pub(crate) tests: Option<bool>,
     pub(crate) bounds: Bounds,
+    /// Its calls put to the language servers, if they are to be.
+    pub(crate) servers: Option<crate::flow_servers::Pass>,
 }
 
 impl Look {
@@ -651,6 +653,9 @@ struct StartArgs {
     limit: Option<usize>,
     /// What a language server said calls reach.
     calls: Option<Vec<CallArgs>>,
+    /// Whether the look's calls are put to the language servers once
+    /// it is done, and it is made again by what they say.
+    servers: Option<bool>,
     /// Whether test files are looked through: if not given, as the
     /// folder's own rules say, and if they say nothing, not.
     tests: Option<bool>,
@@ -735,6 +740,20 @@ impl Engine {
 /// Sets a look through a folder going. Whatever look that folder had
 /// is called off.
 fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
+    let (workspace, look, listing) = begin(engine, args)?;
+    engine.flows.retain(|_, (of, _)| *of != workspace);
+    let id = engine.next_id();
+    engine.flows.insert(id, (workspace, look));
+    // A folder still being listed is looked through as far as it is
+    // listed.
+    Ok(json!({"flow": id, "listing": listing}))
+}
+
+/// A look through a folder set going, as `flow.start` is asked for it:
+/// the folder's number, the look, and whether the folder was still
+/// being listed.
+pub(crate) fn begin(engine: &mut Engine, args: Value) -> Result<(u64, Look, bool), CommandError> {
+    let again = args.clone();
     let StartArgs {
         workspace,
         depth,
@@ -742,6 +761,7 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         each,
         limit,
         calls,
+        servers,
         tests,
         since,
         ask,
@@ -793,6 +813,9 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         limit: limit.unwrap_or(usual.limit).clamp(1, MOST_PATHS),
         ..usual
     };
+    let servers = (calls.is_empty()
+        && servers.unwrap_or_else(|| look_wanted(&root).servers.unwrap_or(false)))
+    .then(|| crate::flow_servers::Pass::Wanted { args: again });
     let packs = engine.languages.borrow().packs().clone();
     let known: Vec<Known> = calls
         .into_iter()
@@ -838,29 +861,53 @@ fn flow_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 .push("no thread could be started to look".to_string())
         });
     }
-    engine.flows.retain(|_, (of, _)| *of != workspace);
-    let id = engine.next_id();
-    engine.flows.insert(
-        id,
-        (
-            workspace,
-            Look {
-                root,
-                shared,
-                tests,
-                bounds,
-            },
-        ),
-    );
-    // A folder still being listed is looked through as far as it is
-    // listed.
-    Ok(json!({"flow": id, "listing": listing}))
+    Ok((
+        workspace,
+        Look {
+            root,
+            shared,
+            tests,
+            bounds,
+            servers,
+        },
+        listing,
+    ))
 }
 
 /// How a look is getting on; and, once it is done, what it found.
 fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let FlowArgs { flow } = parse(args)?;
+    engine.flow(flow)?;
+    crate::flow_servers::advance(engine, flow)?;
     let look = engine.flow(flow)?;
+    let asking = look.servers.as_ref().filter(|pass| pass.pending());
+    let servers = look
+        .servers
+        .as_ref()
+        .map(crate::flow_servers::Pass::described);
+    if asking.is_some() {
+        // The look by name is done; the one by what the servers say is
+        // not yet begun.
+        let progress = look
+            .shared
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        return Ok(json!({
+            "done": false,
+            "cancelled": false,
+            "files": progress.files,
+            "read": progress.read,
+            "parsed": progress.parsed,
+            "tests_left_out": progress.tests_left_out,
+            "paths": [],
+            "since": null,
+            "asked": null,
+            "truncated": false,
+            "servers": servers,
+            "problems": [],
+        }));
+    }
     let progress = look
         .shared
         .progress
@@ -885,6 +932,7 @@ fn flow_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         "since": progress.since.as_ref().map(|(name, commit)| json!({"name": name, "commit": commit})),
         "asked": progress.asked,
         "truncated": progress.found.truncated,
+        "servers": servers,
         "problems": problems,
     }))
 }
