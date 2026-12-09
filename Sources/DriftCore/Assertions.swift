@@ -898,7 +898,7 @@ public enum Assertions {
             } else if tables.isEmpty {
                 before += line + "\n"
             } else {
-                tables[tables.count - 1].text += line + "\n"
+                tables[tables.count - 1].text += quotingDate(String(line)) + "\n"
             }
         }
         if let stray = TOMLDocument.parse(before).entries.first {
@@ -924,6 +924,18 @@ public enum Assertions {
                 at: try string("at"), why: try string("why"), place: try string("where")
             )
         }
+    }
+
+    /// The line, with a TOML date and time after its `=` (`at =
+    /// 2026-12-09T10:00:00Z`, as the engine writes one) in quotes, for
+    /// the reader of settings, which reads no dates, to take as text.
+    static func quotingDate(_ line: String) -> String {
+        guard let equals = line.firstIndex(of: "=") else { return line }
+        let value = line[line.index(after: equals)...].drop { $0 == " " || $0 == "\t" }
+        let date = value.prefix { !$0.isWhitespace && $0 != "#" }
+        let digits = Array(date)
+        guard digits.count >= 10, digits[4] == "-", digits[7] == "-", digits[0...3].allSatisfy(\.isNumber) else { return line }
+        return line[...equals] + " \"" + date + "\"" + value.dropFirst(date.count)
     }
 
     /// An accepted break, as its row lists it.
@@ -1020,9 +1032,11 @@ public enum Assertions {
         /// What checking it now came to, if it was checked: 1, it breaks
         /// an assertion; anything else, its assertions could not be read.
         public var checked: Int?
+        /// What checking it said, where it did not pass.
+        public var said: String?
 
         private enum CodingKeys: String, CodingKey {
-            case commit, subject, checked
+            case commit, subject, checked, said
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1030,6 +1044,7 @@ public enum Assertions {
             commit = try container.decode(String.self, forKey: .commit)
             subject = try container.decodeIfPresent(String.self, forKey: .subject) ?? ""
             checked = try container.decodeIfPresent(Int.self, forKey: .checked)
+            said = try container.decodeIfPresent(String.self, forKey: .said)
         }
 
         /// "3f0c2a9b81d4  skip the login", and what checking it came to.

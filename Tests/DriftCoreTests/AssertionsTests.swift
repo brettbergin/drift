@@ -609,7 +609,7 @@ struct AssertionsTests {
         fingerprint = "fd1c"   # the old sync
         requirement = "One way to encrypt"
         by = "Ada"
-        at = "2026-12-09T10:00:00Z"
+        at = 2026-12-09T10:00:00Z   # a TOML date, as the engine writes it
         why = "there before the assertion"
         where = "legacy/sync.py:9"
 
@@ -817,5 +817,82 @@ struct AssertionsTests {
         let none = Assertions.gateProgram(app: app, home: "/Users/ada", searchPath: nil, resolve: { _ in nil })
         #expect(none.path == nil)
         #expect(none.said == Assertions.noGateProgram)
+    }
+
+    // MARK: Through drift-check, and the engine
+
+    @Test("The gate's program is read by its exit and its JSON: no repository, failed, or as it stands")
+    func gateAndSealAreReadFromTheProgram() throws {
+        let none = Assertions.Ran(
+            exit: 2, out: #"{"schema": 1, "drift": "0.1.51", "repository": null, "problem": "no checkout", "ok": false, "in_place": false, "installed": null, "hooks": [], "unchecked": [], "exit": 2}"#,
+            err: ""
+        )
+        #expect(Assertions.gate(none) == .noRepository)
+        #expect(Assertions.gate(Assertions.Ran(exit: 2, out: "", err: "git is not installed\n")) == .failed("git is not installed"))
+        let placed = Assertions.gate(Assertions.Ran(exit: 1, out: #"{"ok": false, "in_place": false, "installed": null, "repository": "/r"}"#, err: ""))
+        #expect(placed.strip().title == "The gate is not installed")
+        #expect(Assertions.seal(Assertions.Ran(exit: 2, out: "", err: "ssh-keygen could not be run")) == .failed("ssh-keygen could not be run"))
+        #expect(Assertions.seal(Assertions.Ran(exit: 1, out: #"{"state": "stale"}"#, err: "")).waits)
+    }
+
+    @Test("Sealing from the window says who sealed, what to commit, a plain key, or what to run instead")
+    func sealingSays() throws {
+        let after = try Self.seal(#"{"state": "sealed", "signer": "ada@example.com", "at": "2026-12-09T10:00:00Z", "serial": 4}"#)
+        #expect(Assertions.sealed(Assertions.Ran(exit: 0, out: "drift gate seal: sealed\n", err: ""), starting: false, after: after, owners: false)
+            == .done(said: "Sealed by ada@example.com (number 4). Commit .drift/seal with the change it seals", warning: nil))
+        #expect(Assertions.sealed(
+            Assertions.Ran(exit: 0, out: "", err: "drift gate seal: warning: the key has no passphrase\n"), starting: true, after: after, owners: true
+        ) == .done(
+            said: "Sealed by ada@example.com (number 4). Commit .drift/seal and .drift/owners with the change it seals",
+            warning: "the key has no passphrase"
+        ))
+        #expect(Assertions.sealed(
+            Assertions.Ran(exit: 0, out: "drift gate seal: already sealed by ada@example.com (2026-12-09T10:00:00Z); nothing changed since.\n", err: ""),
+            starting: false, after: after, owners: false
+        ) == .done(said: "Already sealed by ada@example.com (2026-12-09T10:00:00Z): nothing changed since", warning: nil))
+        #expect(Assertions.sealed(Assertions.Ran(exit: 2, out: "", err: "incorrect passphrase"), starting: true, after: after, owners: false)
+            == .failed(heading: "Sealing was not started", body: Assertions.sealFailed("incorrect passphrase", starting: true)))
+        let round = Assertions.checkedRound(Assertions.Ran(exit: 1, out: """
+        {"ok": false, "in_place": true, "installed": {}, "unchecked": [
+          {"commit": "3f0c2a9b81d4e6770000", "subject": "skip the login", "checked": 1, "said": "Logins are checked: broken at db.py:2"},
+          {"commit": "aaaabbbbccccdddd0000", "subject": "fine", "checked": 0}]}
+        """, err: ""))
+        #expect(round?.said == "1 of the commits that went round the gate do not pass")
+        #expect(round?.failing == ["Commit 3f0c2a9b81d4  skip the login\nLogins are checked: broken at db.py:2"])
+        #expect(Assertions.checkedRound(Assertions.Ran(exit: 0, out: #"{"unchecked": []}"#, err: ""))?.said
+            == "Every commit that went round the gate passes, and is entered")
+    }
+
+    @Test("A census, a way made the one way, its debt accepted and taken back, through the engine")
+    func adoptingThroughTheEngine() throws {
+        let crypto = "from cryptography.fernet import Fernet\n\nKEY = b'k'\n\n\ndef seal(data):\n    return Fernet(KEY).encrypt(data)\n"
+        let export = "from cryptography.fernet import Fernet\n\n\ndef export_rows(key, rows):\n    return Fernet(key).encrypt(rows)\n"
+        let folder = try ScratchFolder(["app/crypto.py": crypto, "billing/export.py": export])
+        let workspace = try Workspace.open(path: folder.path, in: Packs.session())
+        try workspace.finishIndexing()
+        let census = try workspace.startCensus()
+        try workspace.waitForCensus(census)
+        let found = try workspace.pollCensus(census)
+        #expect(found.done)
+        let cipher = try #require(found.families.first { $0.kind == "cipher" })
+        #expect(cipher.heading == "Encryption (cipher)")
+        let seal = try #require(cipher.ways.first { $0.function == "seal" })
+        let proposal = try workspace.propose(census: census, kind: "cipher", places: [seal.place])
+        #expect(proposal.breaks.map(\.file) == ["billing/export.py"])
+        #expect(proposal.confirm().button == "Write and Accept 1")
+        try workspace.editFlowConfig(proposal.edits.map(FlowConfig.Edit.raw))
+        #expect(try workspace.flowConfig().requirements.first?.kind == .onlyHere)
+        let accepted = try workspace.accept(proposal.accepts(), why: Assertions.whyBefore, by: "Ada")
+        #expect(accepted.written == 1 && !accepted.waitsForSeal)
+        let text = try String(contentsOf: folder.url.appendingPathComponent(".drift/accepted.toml"), encoding: .utf8)
+        let entries = try Assertions.readAccepted(text)
+        #expect(entries.map(\.fingerprint) == proposal.breaks.map(\.fingerprint))
+        #expect(entries.first?.by == "Ada")
+        #expect(entries.first?.at.map { Assertions.day($0).count } == 10)
+        let removed = try workspace.unaccept(entries.map(\.fingerprint))
+        #expect(removed.removed == entries.map(\.fingerprint))
+        #expect(Assertions.unacceptedSaid(removed: removed.removed ?? [], waitsForSeal: removed.waitsForSeal)
+            == "The break is no longer accepted: the gate holds it again")
+        withExtendedLifetime(folder) {}
     }
 }
