@@ -59,8 +59,10 @@ pub struct BaseSaid {
 pub struct Report {
     /// The folder, whole.
     pub folder: String,
-    /// `worktree` or `staged`.
+    /// `worktree`, `staged`, or `commit`.
     pub mode: &'static str,
+    /// The commit checked, when the mode is `commit`.
+    pub commit: Option<String>,
     /// What it was compared with.
     pub base: Option<BaseSaid>,
     /// Each requirement: name, from, to, through, message, broken.
@@ -317,6 +319,7 @@ impl Report {
             "drift": drift_kernel::version(),
             "folder": self.folder,
             "mode": self.mode,
+            "commit": self.commit,
             "base": self.base.as_ref().map(|base| json!({
                 "rev": base.rev,
                 "commit": base.commit,

@@ -102,12 +102,51 @@ impl Repo {
         environment(&self.top.join("home"))
     }
 
+    /// The folder above the repository, the test's own: for a remote,
+    /// a second checkout, a copy of the program.
+    pub fn top(&self) -> PathBuf {
+        self.top.clone()
+    }
+
+    /// git, as a person would run it in `dir`, with `env` over an
+    /// environment of the test's own. A hook it runs finds this
+    /// checkout's packs as `drift-check` run by the test does, and no
+    /// agent's variables.
+    fn git_command(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut command = Command::new("git");
+        command
+            .current_dir(dir)
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("TMPDIR", std::env::temp_dir())
+            .envs(self.env())
+            .env("DRIFT_PACKS", checkout().join("packs"))
+            .env("DRIFT_GRAMMARS", checkout().join("build/grammars"))
+            .envs(env.iter().copied());
+        command
+    }
+
+    /// Runs git in `dir`, which may refuse: its exit status and what it
+    /// printed.
+    pub fn try_git_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
+        let output = self.git_command(dir, args, env).output().expect("git runs");
+        Ran {
+            code: output.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&output.stdout).into_owned(),
+            err: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// Runs git in the repository, which may refuse.
+    pub fn try_git(&self, args: &[&str]) -> Ran {
+        self.try_git_in(&self.root(), args, &[])
+    }
+
     /// Runs git in the repository, as a person would.
     pub fn git(&self, args: &[&str]) -> String {
-        let output = Command::new("git")
-            .current_dir(self.root())
-            .args(args)
-            .envs(self.env())
+        let output = self
+            .git_command(&self.root(), args, &[])
             .output()
             .expect("git runs");
         assert!(

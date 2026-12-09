@@ -108,6 +108,58 @@ impl Repo {
             .map_err(|why| format!("{rev} is not a commit git knows here: {why}"))
     }
 
+    /// Runs git here with `args` and gives what it printed, trimmed:
+    /// for the gate's hooks, ledger, and status, which ask git more
+    /// than a check does.
+    ///
+    /// # Errors
+    ///
+    /// What git said, when it would not.
+    pub fn git(&self, args: &[&str]) -> Result<String, String> {
+        self.run(args).map_err(|why| why.to_string())
+    }
+
+    /// The same, handing git `input` to read.
+    ///
+    /// # Errors
+    ///
+    /// What git said, when it would not.
+    pub fn git_fed(&self, args: &[&str], input: &str) -> Result<String, String> {
+        self.git
+            .feed(self.root(), args, input.as_bytes())
+            .map(|printed| text(&printed))
+            .map_err(|why| why.to_string())
+    }
+
+    /// The commit `rev` names, by its hash.
+    ///
+    /// # Errors
+    ///
+    /// When git knows no such commit.
+    pub fn commit_of(&self, rev: &str) -> Result<String, String> {
+        if rev.starts_with('-') || rev.trim().is_empty() {
+            return Err(format!("{rev:?} is not the name of a commit"));
+        }
+        self.run(&["rev-parse", "-q", "--verify", &format!("{rev}^{{commit}}")])
+            .map_err(|_| format!("{rev} is not a commit git knows here"))
+    }
+
+    /// The commit before `commit`, its first parent; None for the first
+    /// commit of all.
+    #[must_use]
+    pub fn first_parent(&self, commit: &str) -> Option<String> {
+        self.commit_of(&format!("{commit}^1")).ok()
+    }
+
+    /// Where `one` and `other` last had a commit in common, if they
+    /// ever did.
+    #[must_use]
+    pub fn merge_base(&self, one: &str, other: &str) -> Option<String> {
+        self.run(&["merge-base", one, other])
+            .ok()
+            .filter(|commit| !commit.is_empty())
+    }
+
     /// The tree `commit` holds, by its hash.
     ///
     /// # Errors

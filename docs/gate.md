@@ -2,7 +2,10 @@
 
 `drift check` holds a folder to the assertions in its
 `.drift/flow.toml` (docs/flow.md, Architecture rules) without a
-window, and exits 1 when something new breaks one. It is the engine
+window, and exits 1 when something new breaks one. `drift gate
+install` puts it in a repository's git hooks, and from then on a
+commit that newly breaks an assertion cannot be made there, whatever
+makes it (The gate, below). It is the engine
 the apps link, driven by the commands they send it (`workspace.open`,
 `arch.start`, `arch.poll`), so it finds what the editor underlines.
 The gate's git hooks and CI run it. docs/assertions.md is
@@ -19,9 +22,10 @@ engine/target/release/drift-check --staged --base HEAD
 ## Usage
 
 ```
-drift-check [check] [PATH] [--staged] [--base REV] [--files FILE...]
-            [--format text|json|sarif] [--strict] [--verbose]
-            [--packs DIR] [--grammars DIR]
+drift-check [check] [PATH] [--staged | --commit REV] [--base REV | --no-base]
+            [--files FILE...] [--format text|json|sarif] [--strict]
+            [--verbose] [--packs DIR] [--grammars DIR]
+drift-check gate install | uninstall | status | check-unchecked
 ```
 
 - `PATH` is the folder: by default the top of the repository the
@@ -36,6 +40,15 @@ drift-check [check] [PATH] [--staged] [--base REV] [--files FILE...]
   `.drift/accepted.toml` that is on disk and not in the index is held
   as it is on disk, and said: assertions being written are the
   person's all the same.
+- `--commit REV` checks a commit as it is: its tree is written out to
+  a scratch folder as a base's is, and held to the assertions the
+  commit itself carries. Nothing on disk or staged has a say. It is
+  compared with the commit before it (its first parent), and the first
+  commit of all with nothing: all it breaks is new. `--base REV`
+  compares it with where REV and the commit last had a commit in
+  common; `--no-base` with nothing. A commit of the whole repository
+  that passes is entered in the ledger (The gate, below), unless
+  `--files` narrowed what was looked at.
 - `--base REV` blocks only on what is new since REV: `HEAD` itself, or
   for anything else where it and `HEAD` last had a commit in common,
   as `flow.start`'s `since` is (a hook checks against `HEAD`, CI
@@ -54,7 +67,8 @@ drift-check [check] [PATH] [--staged] [--base REV] [--files FILE...]
   `.git/drift/check-cache/<tree>-<hash>.json`, by the commit's tree and
   by a hash of the assertions, the folder in the repository, and
   drift's version, so a second check against the same commit checks
-  one tree, not two.
+  one tree, not two. What `--commit` finds is kept the same way, so
+  the commit made after it has its base already.
 - `--files a.py b.py` reports, and blocks on, only the breaks whose
   place or any step of whose path is in one of those files, given
   whole or from the current folder: for a hook that runs after an
@@ -99,7 +113,7 @@ is surely broken now is new.
 |---|---|
 | 0 | Nothing new is broken: every break is accepted, was broken at the base, or is one drift is not sure of. A folder that asserts nothing is 0 and says so. |
 | 1 | Something new is broken and not accepted. |
-| 2 | The assertions (`.drift/flow.toml`), `.drift/accepted.toml`, or the folder cannot be read; the packs or grammars are not found; git is needed and is not there; the base is not a commit; or what was asked is not an option. |
+| 2 | The assertions (`.drift/flow.toml`), `.drift/accepted.toml`, or the folder cannot be read; the packs or grammars are not found; git is needed and is not there; the base or the commit is not a commit; or what was asked is not an option. |
 | 3 | With `--strict`, the check (or the base's) stopped at a bound (`[look]`) before it could say, and nothing new was found. Without `--strict` that is a warning, and the status is as found. |
 
 ## Accepted breaks: .drift/accepted.toml
@@ -119,7 +133,7 @@ where = "db.py:2"                    # for a person reading it
 
 A break's fingerprint is in every report. Words the gate does not know
 are let be; a file that is not TOML, or an entry with no fingerprint
-in quotes, is exit 2. `drift gate accept` is to write entries (A4).
+in quotes, is exit 2. `drift gate accept` is to write entries (A4b).
 
 ## Where the packs are
 
@@ -145,6 +159,7 @@ from 1; columns are UTF-16 units, as the engine's are.
   "drift": "0.1.46",
   "folder": "/home/ada/shop",
   "mode": "staged",
+  "commit": null,
   "base": {"rev": "HEAD", "commit": "4f1e...", "kept": true},
   "requirements": [
     {"name": "Logins are checked", "from": "request", "to": "sql",
@@ -186,8 +201,10 @@ from 1; columns are UTF-16 units, as the engine's are.
 }
 ```
 
-- `mode` is `worktree` or `staged`; `base` is null without `--base`,
-  and its `commit` null when there is no commit yet; `kept` says the
+- `mode` is `worktree`, `staged`, or `commit`, and `commit` is then
+  the commit checked, by its hash (else null). `base` is null without
+  `--base` (and for a first commit, and with `--no-base`), and its
+  `commit` null when there is no commit yet; `kept` says the
   base's breaks came from the cache.
 - A requirement is `{name, from, to, through, message, broken}`,
   `broken` being how many breaks of it drift is sure of. One about
@@ -296,10 +313,206 @@ sealed by their owner: change the code, not them." A path is by
 calls, as every path drift finds is, and the text says so: calls lead
 there without passing the mark, which is not to say data arrives.
 
+## The gate
+
+`drift-check gate install` in a repository makes a commit that newly
+breaks an assertion impossible to make there by any ordinary means: by
+a person, a script, or an agent of any kind, with `--no-verify` or
+without. It is three git hooks that run `drift-check`. It rests on
+git, `sh`, and drift, and on nothing an agent or its maker provides:
+no agent's hooks, settings, or variables are read. (Until drift ships
+a launcher, A6, `drift gate ...` is typed `drift-check gate ...`.)
+
+```
+drift-check gate install [PATH] [--if-missing block|allow] [--program FILE]
+drift-check gate uninstall [PATH]
+drift-check gate status [PATH] [--json] [--check]
+drift-check gate check-unchecked [PATH] [--json]
+```
+
+### install, uninstall
+
+- `install` writes `pre-commit`, `reference-transaction`, and
+  `pre-push` into the folder git runs this checkout's hooks from
+  (`git rev-parse --git-path hooks`): `core.hooksPath` if it is set,
+  else `.git/hooks`, which every worktree of the repository shares, so
+  one install holds them all. It needs a checkout: a bare repository
+  is held by CI.
+- Each hook is a short `sh` script whose second line is
+  `# drift gate`. It runs the `drift-check` that installed it, by its
+  whole path (`--program FILE` names another, such as a launcher that
+  stays put when drift is updated).
+- A hook already there that is not drift's is kept: it is moved to
+  `<name>.drift-chained`, and drift's script runs it first, with the
+  arguments and the input git gave. If it refuses, so does the hook.
+- Installing again changes nothing. A hook of another version of
+  drift's is written again.
+- `uninstall` removes drift's three hooks and moves each
+  `.drift-chained` back, exactly as it was. A hook that is not
+  drift's is left alone. The ledger stays.
+- When and where it was installed is `.git/drift/gate.toml`: the time,
+  drift's version, the commit checked out, the hooks folder, and what
+  every branch was at. Commits that were there before the gate are not
+  asked about.
+- **If `drift-check` is gone** (drift was removed or moved), the hook
+  runs a `drift-check` on the search path if there is one. If there is
+  none it **refuses**, and says how to mend it (install drift, run
+  `gate install` again) and how to take the gate out by hand. A gate
+  that is gone does not open without a word. `--if-missing allow`
+  makes the hooks say so and let through instead.
+
+### What each hook does
+
+| Hook | When git runs it | What drift does |
+|---|---|---|
+| `pre-commit` | `git commit`, before the message | `drift-check --staged --base HEAD`. Says what is wrong early. `--no-verify` skips it. |
+| `reference-transaction` | Whenever refs are about to change, whatever asked | **The hold.** Checks each branch about to move to a commit the gate has not let through. Nothing on a command line skips it. |
+| `pre-push` | `git push`, before anything leaves | Checks what is about to leave that the gate never checked. `git push --no-verify` skips it. |
+
+**The hold.** git runs `reference-transaction` with `prepared` when
+the refs are locked and nothing is written yet, and hands it a line
+for each: `<old> <new> <ref>`. For each ref under `refs/heads/` whose
+new value is a commit and is not the old one, in this order:
+
+1. The ledger holds the new commit: let through, no check.
+2. The branch is going back, to a commit it already holds (`git reset
+   --hard HEAD~3`): let through.
+3. The branch is new, at a commit some branch here or of a remote
+   already holds (`git switch -c`, `git branch`, `git worktree add
+   -b`): a new name, nothing new; let through.
+4. Otherwise the new commit is checked as `--commit` checks it,
+   compared with where the new and the old last had a commit in
+   common: the old one itself for a commit, a merge, a cherry-pick, a
+   fast-forward, a pull; the commit before for an amend; where the
+   branch left for a rebase. A new branch is compared with where it
+   leaves what the other branches hold. If it passes it is entered in
+   the ledger. If it blocks (exit 1), or its assertions cannot be read
+   (exit 2), the hook prints the whole report on standard error and
+   exits non-zero, and git moves nothing: the branch stays where it
+   was, and so does every other ref of the same transaction.
+
+What that comes to, as git 2.43 does each:
+
+| | |
+|---|---|
+| `git commit`, `--amend`, `--no-verify` | checked as the branch moves; refused, the commit is not on the branch and what was staged is still staged |
+| `git merge` | the merge commit, or for a fast-forward the commit merged, is checked against the branch. Refused, the merge is left in progress (`git merge --abort`); a refused fast-forward has already written the files and the index (`git reset --hard` puts them back) |
+| `git cherry-pick`, `git revert` | the new commit is checked; refused, the pick is left in progress |
+| `git rebase` | the picks move a detached `HEAD`, which is no branch and is not checked. The branch moves once, at the end, and the tip is checked against where the branch left: that covers every commit of the rebase. Refused, the branch is where it was and the rebase is left unfinished (`git rebase --abort`) |
+| `git pull` | as a merge or a fast-forward: what comes in is checked once, at the tip |
+| `git reset --hard X`, `git branch -f`, `git update-ref` | back to a commit the branch holds, or to one in the ledger: free. Anywhere else: checked |
+| `git fetch`, `git stash`, tags, notes | not branches: never checked, and `drift-check` is not started |
+| `git branch -m`, `git branch -c` | git does not run the hook for the new name; the commit is the same one |
+| a detached `HEAD` | commits made there are not checked until a branch is put on them |
+
+git runs this hook for every change of every ref, three times over
+(`prepared`, `committed`, `aborted`). The script itself looks at what
+it is handed and starts `drift-check` only when a branch is about to
+move to another commit; and a commit that carries no
+`.drift/flow.toml` is let through without a tree written out. The
+hooks only read the repository and add to the ledger. They move no
+ref, so the hold never sets itself off.
+
+**pre-push.** For each ref pushed, the commits that would be new to
+the remote (not on the remote's ref, nor on any branch of a remote
+already fetched, nor there before the gate) are looked up in the
+ledger. If the ledger speaks for all of them, nothing is checked.
+Otherwise the tip is checked against what the remote has, the commits
+never checked are named, and a break refuses the push.
+
+### The ledger
+
+`.git/drift/ledger` has a line for each commit the gate let through.
+Lines are only added:
+
+```
+<commit> <base, or -> <assertions> <drift's version> <when> pass
+```
+
+`base` is the commit it was compared with (`-` when all of it was
+new), `assertions` a hash of the `.drift/flow.toml` and
+`.drift/accepted.toml` the commit carries, `when` RFC 3339 in UTC. A
+line speaks for its commit and for the commits that came with it
+since its base: a rebase or a pull moves a branch over several
+commits, and the check of where it lands is the check of them all.
+The hooks, `gate status --check`, and `drift-check --commit` enter
+what passes; nothing is entered for what is staged, which is not a
+commit yet.
+
+The ledger is a file in the working copy. It says what this gate saw
+to whoever asks honestly; it is not proof, it does not travel with a
+push, and CI does not read it.
+
+### status: what going round the gate looks like
+
+`drift-check gate status` says, and `--json` gives the same:
+
+- each hook: `drift` (the script this version writes), `stale`
+  (drift's, of another version or changed by hand), `other` (not
+  drift's), `not_executable`, or `missing`; the program it names and
+  whether that is there; whether a hook from before is chained;
+- whether `core.hooksPath` now points git at another folder than the
+  gate was installed in, so that git does not run the hooks at all;
+- the commits of the branch checked out, made since the gate was
+  installed, that no line of the ledger speaks for. They were made
+  round the gate (`git -c core.hooksPath=/dev/null commit`, hooks
+  deleted and put back), or brought in without a check (a branch made
+  from a remote's).
+
+```
+drift gate: in place, and gone round in /home/ada/shop.
+Installed 2026-12-09T10:00:00Z (drift 0.1.48); hooks in /home/ada/shop/.git/hooks.
+  pre-commit: drift's; runs /usr/local/bin/drift-check
+  reference-transaction: drift's; runs /usr/local/bin/drift-check
+  pre-push: drift's; runs /usr/local/bin/drift-check
+1 commit of main never checked by the gate: made round it, or brought in from elsewhere:
+  c56e2cd79967 skip the login
+Check them now: drift gate status --check
+```
+
+Exit status: 0 when the three hooks are drift's, their program is
+there, git runs them, and nothing is unchecked; 1 otherwise; 2 when
+there is no checkout. `--check` (or `gate check-unchecked`) checks
+each unchecked commit now, oldest first, against the commit before
+it, prints the report of any that breaks an assertion, and enters the
+ones that pass.
+
+The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
+`commit`, `hooks`) or null, `hooks_dir`, `hooks_path` (`set`, `away`),
+`hooks` (each `name`, `state`, `program`, `program_present`,
+`if_missing`, `chained`), `branch`, `unchecked` (each `commit`,
+`subject`, and `checked`: null, or the exit status of checking it
+now), `checked_now`, `ledger` (how many lines), `exit`.
+
+### What gets round it
+
+The gate makes going round it a deliberate act that is said. It does
+not make it impossible on a machine the committer controls:
+
+- `git -c core.hooksPath=/dev/null commit`, `git config
+  core.hooksPath`, or deleting a hook turns the hooks off. `gate
+  status` lists the commits made that way and says where git is
+  pointed.
+- A commit made round the gate and then built on: the hold compares a
+  commit with where the branch is, so the next commit is not blocked
+  by a break already under it. The break stays listed by `gate
+  status`, and `pre-push` checks it against what the remote has.
+- `git push --no-verify` skips `pre-push`.
+- The ledger and `.git/drift/gate.toml` are files anyone can write.
+- Commits on a detached `HEAD` are checked only when a branch is put
+  on them, and a pushed tag only by `pre-push`.
+
+The place nothing gets round is the repository everyone pushes to:
+`drift-check --commit` on every commit of a pull request, as a
+required check (A6).
+
 ## What it does not do yet
 
-- Install itself: `drift gate install`, the hooks, `accept`, and
-  sealing the assertions are A4.
+- Seal the assertions: `.drift/seal`, `.drift/owners`, `drift gate
+  seal` and `accept` are A4b. Until then a commit may change
+  `.drift/flow.toml` or `.drift/accepted.toml` and be held to what it
+  changed them to.
+- Say so in a window: the Flow Console shows the gate's status in A7.
 - Ship: the Mac helper, the Linux binary, and the CI step are A6.
 - Block only on paths at full trust: every break blocks for now
   (docs/assertions.md, What it will not do).
