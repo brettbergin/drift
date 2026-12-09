@@ -118,6 +118,18 @@ struct FlowConsoleWindowTests {
         #expect(folder.read(".drift/flow.toml") == Self.rules)
     }
 
+    @Test("A name switched off that no rule has is listed under Sources & Sinks, and Take Out takes it out of disable")
+    func stray() throws {
+        let (controller, folder) = try window(["app.py": Self.app, ".drift/flow.toml": "disable = [\"No such rule\"]\n"])
+        let console = try #require(controller.openFlowConsole(at: .rules))
+        #expect((console.control("stray.0.name") as? NSTextField)?.stringValue == "No such rule")
+        try click(console, "stray.0.remove")
+        #expect(!folder.read(".drift/flow.toml").contains("No such rule"))
+        #expect(console.config?.disable == [])
+        #expect(console.control("stray.0.name") == nil)
+        #expect(console.message == "No such rule is taken out")
+    }
+
     @Test("The rules are grouped by language and table, and filtered by what is typed")
     func filtered() throws {
         let (controller, _) = try window()

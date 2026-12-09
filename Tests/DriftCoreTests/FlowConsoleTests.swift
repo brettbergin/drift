@@ -235,6 +235,15 @@ struct FlowConsoleTests {
         #expect(FlowConsole.detail(of: Self.rule("Mine", .mark, kind: "auth", from: "folder")) == "auth · this folder's")
     }
 
+    @Test("A name switched off that no rule has is listed, to be taken out, once")
+    func strays() throws {
+        let (workspace, folder) = try open([
+            "app.py": "x = 1\n", ".drift/flow.toml": "disable = [\"No such rule\", \"SQL execution\", \"No such rule\"]\n",
+        ])
+        defer { withExtendedLifetime(folder) {} }
+        #expect(FlowConsole.strays(try workspace.flowConfig()) == ["No such rule"])
+    }
+
     @Test("A requirement is said as a sentence")
     func sentence() {
         #expect(FlowConsole.sentence(FlowConfig.Requirement(name: "n", from: "request", to: "sql", through: "auth"))

@@ -72,10 +72,10 @@ The Flow menu (docs/keys.md has every command):
   folder's index says is meant, and say whether that is what was
   made (see below). **Remove a Mark** lists what is marked and takes
   one back.
-- **What Flow Looks For** lists the rules in force, and over them
-  the rules that are switched off. Choosing a rule switches it off,
-  or on, by its name: in every language that has a rule of that
-  name.
+- **What Flow Looks For** opens the folder's Flow Console at
+  Sources & Sinks (below): every rule in force, each switched off or
+  on there by its name, in every language that has a rule of that
+  name; and a name switched off that no rule has, to be taken out.
 - **Mark Path Reviewed, Fine...**, **Mark Path Needs Fixing...**
   say what the path the list is on is, with a note if one is typed,
   and **Clear Path Review** takes that back (see "Reviewed paths"

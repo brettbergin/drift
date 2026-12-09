@@ -270,6 +270,20 @@ public final class FlowConsoleTab: PaneTab {
             button("Add Mark", "rules.add.mark") { [weak self] in self?.startRule(.mark) },
         ]))
         if let form = ruleForm { views += ruleFormViews(form, config: config) }
+        let strays = FlowConsole.strays(config)
+        if !strays.isEmpty {
+            views.append(heading("Switched off, but no rule has the name", size: 14))
+            for (index, name) in strays.enumerated() {
+                let named = label(name)
+                register(named, "stray.\(index).name")
+                views.append(row([
+                    named,
+                    button("Take Out", "stray.\(index).remove") { [weak self] in
+                        _ = self?.apply([.enable(name)], said: "\(name) is taken out")
+                    },
+                ]))
+            }
+        }
         let counts = found().map { FlowConsole.pathCounts($0.paths) }
         let groups = FlowConsole.groups(config.rules, filter: filter)
         if groups.isEmpty {

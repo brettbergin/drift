@@ -83,45 +83,6 @@ extension EditorWindowController {
         showList(flowMarkItems(), placeholder: "Remove the mark of", emptyMessage: "Nothing is marked in this folder")
     }
 
-    // MARK: Switching a rule off and on
-
-    /// What What Flow Looks For lists over the rules in force: each
-    /// rule the folder's own rules switch off, with its language and
-    /// its kind as the engine says them. Choosing one switches it on.
-    /// A rule is switched off by its name, so every language's rule of
-    /// that name is listed. A name in `disable` that no rule has, or
-    /// that the engine says nothing of, is listed by itself: it is
-    /// still there to be taken out.
-    func flowRulesOffItems(_ catalog: Flow.Catalog) -> [PaletteItem] {
-        guard let workspace else { return [] }
-        func item(_ name: String, _ detail: String) -> PaletteItem {
-            PaletteItem(title: name, detail: detail) { [weak self] in self?.switchFlowRule(name, off: false) }
-        }
-        let said = catalog.disabled ?? []
-        let known = said.map { rule in
-            let detail = [rule.language, rule.as.rawValue, rule.kind, rule.framework, "switched off"].compactMap(\.self)
-            return item(rule.name, detail.joined(separator: "   "))
-        }
-        let names = Set(said.map(\.name))
-        return known + workspace.flowRulesOff().filter { !names.contains($0) }.map { item($0, "switched off") }
-    }
-
-    /// Switches the rule called `name` off, or on, in the folder's own
-    /// rules; looks again if a look has been made; and puts the list
-    /// of rules up again, as it now is.
-    func switchFlowRule(_ name: String, off: Bool) {
-        guard let workspace else { return }
-        let how = off ? "off" : "on"
-        do {
-            if try workspace.setFlowRule(name, off: off) { lookAgainForFlows() }
-            say("\(name) is switched \(how)")
-        } catch {
-            say("\(name) could not be switched \(how): \(error)")
-            return
-        }
-        showFlowCatalog(nil)
-    }
-
     // MARK: Marking the one definition
 
     /// Asks for a mark of the one thing the name at the caret is: what
