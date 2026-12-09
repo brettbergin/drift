@@ -808,25 +808,26 @@ pub(crate) fn project_page(ui: &Rc<Ui>) -> adw::PreferencesPage {
     flow.add(&opens);
     page.add(&flow);
 
-    let architecture = adw::PreferencesGroup::new();
-    architecture.set_title("Architecture rules in this folder");
-    architecture.set_description(Some(
-        "What the folder requires of its paths, its marks and its requirements, is kept in the same flow.toml and has a category of its own.",
+    let console = adw::PreferencesGroup::new();
+    console.set_title("What Flow looks for in this folder");
+    console.set_description(Some(
+        "Its sources, sinks and marks, what it requires of its paths, and how far a look goes are kept in the same flow.toml, and set in its Flow Console.",
     ));
-    let show = gtk::Button::with_label("Show Architecture Rules");
+    let show = gtk::Button::with_label("Open Flow Console");
     show.set_halign(gtk::Align::Start);
     {
         let this = Rc::downgrade(ui);
         show.connect_clicked(move |_| {
             if let Some(ui) = this.upgrade()
-                && let Some(select) = ui.select_page.borrow().as_ref()
+                && let Some(front) = ui.front.borrow().clone()
             {
-                select("architecture");
+                front.open_console();
+                front.window.present();
             }
         });
     }
-    architecture.add(&show);
-    page.add(&architecture);
+    console.add(&show);
+    page.add(&console);
 
     {
         let this = Rc::downgrade(ui);
@@ -860,7 +861,7 @@ pub(crate) fn project_page(ui: &Rc<Ui>) -> adw::PreferencesPage {
         let list = ui.front_folders();
         let project = ui.project.borrow().clone();
         none.set_visible(project.is_none());
-        for shown in [&chooser_group, &servers, &flow, &architecture] {
+        for shown in [&chooser_group, &servers, &flow, &console] {
             shown.set_visible(project.is_some());
         }
         if *folders.borrow() != list {

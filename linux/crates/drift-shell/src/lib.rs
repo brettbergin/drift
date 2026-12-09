@@ -3,7 +3,6 @@
 //! shell for another platform could share it.
 
 pub mod arch;
-pub mod arch_edit;
 pub mod bench;
 pub mod bench_fixtures;
 pub mod breadcrumbs;
