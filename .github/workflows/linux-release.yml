@@ -2,8 +2,10 @@
 #
 # When a release is published (make publish, on the Mac), this builds the
 # Linux files at its tag on GitHub's x86-64 and arm64 runners
-# (Scripts/linux-dist.sh: a tarball and a .deb each), adds them to the
-# release, and then writes the apt repository and the update feed from
+# (Scripts/linux-dist.sh: a tarball and a .deb each, and the gate alone,
+# drift-check-<version>-linux-<arch>.tar.gz with its .sha256 and a
+# signature, .sig, which a CI step downloads: docs/gate.md, In CI), adds
+# them to the release, and then writes the apt repository and the update feed from
 # the newest releases (Scripts/linux-apt-repo.sh) and puts them on GitHub
 # Pages: https://brettbergin.github.io/drift. That last part is
 # linux-pages.yml, which this run starts when it succeeds: the
@@ -93,8 +95,24 @@ jobs:
           DRIFT_UPDATE_KEY="$RUNNER_TEMP/release-key.gpg" DRIFT_UPDATE_FEED="$FEED" \
             Scripts/linux-dist.sh linux/target/release/drift dist
           ls -l dist
+      - name: Sign the gate's tarball
+        env:
+          SIGNING_KEY: ${{ secrets.DRIFT_LINUX_SIGNING_KEY }}
+        run: |
+          # As the update feed is signed (Scripts/linux-apt-repo.sh): a
+          # detached signature, checked with the key at
+          # https://brettbergin.github.io/drift/drift.gpg.
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<<"$SIGNING_KEY"
+          for gate in dist/drift-check-*.tar.gz; do
+            gpg --batch --yes --digest-algo SHA512 --detach-sign -o "$gate.sig" "$gate"
+          done
+          rm -rf "$GNUPGHOME"
       - name: Add to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/*.tar.gz dist/*.deb --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release upload "$TAG" dist/*.tar.gz dist/*.tar.gz.sha256 dist/*.tar.gz.sig dist/*.deb \
+            --clobber --repo "$GITHUB_REPOSITORY"
 

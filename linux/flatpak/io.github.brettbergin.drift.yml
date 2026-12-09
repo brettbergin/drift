@@ -82,6 +82,8 @@ modules:
         CARGO_INCREMENTAL: '0'
     build-commands:
       - cargo build --release --manifest-path linux/Cargo.toml
+      # The gate, installed beside drift (docs/gate.md).
+      - cargo build --release --manifest-path engine/Cargo.toml -p drift-gate
       - cargo run --release --manifest-path engine/Cargo.toml -p drift-syntax --bin drift-grammars -- packs build/grammars
       - Scripts/linux-install.sh linux/target/release/drift /app
       - install -Dm755 linux/flatpak/git-host.sh /app/bin/git

@@ -164,10 +164,14 @@ commits made on top of it: it stays said, and is checked again at the
 push and in CI. The place nothing
 gets round is the repository everyone pushes to: each release attaches
 `drift-check` for Linux x86-64 and arm64 and macOS with the packs, and
-a CI step (docs/gate.md) runs `drift check` on every commit of a
-pull request, verifies the seal against the owners the target branch
-lists, and fails on a new break or an unsealed change. Made a
-required check, it is the same gate where it cannot be skipped.
+a CI step (docs/gate.md, In CI) runs `drift check` on a pull
+request's head against the branch it merges into, verifies the seal
+across its commits against the owners where it left that branch (or
+pinned ones), and fails on a new break or an unsealed change; asked,
+it holds every commit on the way too. Made a required check, it is
+the same gate where it cannot be skipped. The Linux tarballs and the
+step (a GitHub action, and two commands for any other CI) are built
+(A6); the macOS one is the Mac half's.
 
 ## Adopting it on a codebase that exists
 

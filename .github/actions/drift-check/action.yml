@@ -1,0 +1,227 @@
+# drift's gate as a step of a workflow (docs/gate.md, In CI): the place
+# nothing gets round. It downloads the release's drift-check for this
+# runner, checks it against the release's SHA-256, and holds a pull
+# request's head to the assertions in its .drift/flow.toml:
+#
+#   - the seal, across the pull request's commits, against the owners
+#     where it left the target branch (or the pinned owners), and
+#   - what the head breaks that the target branch does not.
+#
+# It fails on a new break or an unsealed change. Make the job a required
+# check of the branch.
+#
+#   - uses: actions/checkout@v5
+#     with:
+#       fetch-depth: 0
+#   - uses: brettbergin/drift/.github/actions/drift-check@v0.1.50
+#     with:
+#       version: 0.1.50
+#
+# Linux runners, x86-64 and arm64, with glibc 2.39 or later
+# (ubuntu-24.04), git, curl, jq and tar; ssh-keygen where assertions are
+# sealed.
+
+name: drift check
+description: Hold a pull request to its assertions (.drift/flow.toml) with drift's gate, where it cannot be skipped.
+
+inputs:
+  version:
+    description: "The drift release whose drift-check runs, as 0.1.50 or v0.1.50; latest is the newest release that has one. Pin it."
+    default: latest
+  base:
+    description: "What the head is compared with: a commit or a ref. By default the pull request's base, and for a push the commit the branch was at."
+    default: ""
+  owners:
+    description: "A file of the owners whose seal counts, from outside the checkout (a secret written to the runner's temp folder). Without it, the owners where the head left the base count."
+    default: ""
+  strict:
+    description: "true makes a check that stopped at a bound fail (exit 3) and passes --strict."
+    default: "false"
+  sarif-upload:
+    description: "true uploads what was found to code scanning (needs the permission security-events: write)."
+    default: "false"
+  every-commit:
+    description: "true also checks each commit between the base and the head by itself: a break or an unsealed change that a later commit of the pull request takes out again fails too. For branches merged by rebase."
+    default: "false"
+  path:
+    description: "The folder held, from the repository's top: the one whose .drift/flow.toml counts."
+    default: "."
+  sha256:
+    description: "The SHA-256 the downloaded tarball must have, for a pinned version. Without it, the release's own .sha256 is what it is checked against."
+    default: ""
+  token:
+    description: "What asks GitHub which release is the latest."
+    default: ${{ github.token }}
+
+outputs:
+  exit:
+    description: "drift-check's exit status for the head (docs/gate.md, Exit status)."
+    value: ${{ steps.check.outputs.exit }}
+  sarif:
+    description: "The SARIF file written for the head."
+    value: ${{ steps.check.outputs.sarif }}
+  program:
+    description: "The drift-check that ran, by its whole path."
+    value: ${{ steps.get.outputs.program }}
+
+runs:
+  using: composite
+  steps:
+    - name: Get drift-check
+      id: get
+      shell: bash
+      env:
+        ASKED: ${{ inputs.version }}
+        SHA256: ${{ inputs.sha256 }}
+        GH_TOKEN: ${{ inputs.token }}
+        DRIFT_REPO: brettbergin/drift
+      run: |
+        set -euo pipefail
+        if [[ $(uname -s) != Linux ]]; then
+          echo "::error::drift check: this action runs on Linux runners; this one is $(uname -s)"
+          exit 2
+        fi
+        arch=$(uname -m)
+        case "$arch" in
+          x86_64 | aarch64) ;;
+          arm64) arch=aarch64 ;;
+          *)
+            echo "::error::drift check: there is no drift-check for $arch"
+            exit 2
+            ;;
+        esac
+        version=${ASKED#v}
+        if [[ $version == latest ]]; then
+          # The newest release that has this runner's drift-check: a
+          # release gets its Linux files some minutes after it is published.
+          version=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$DRIFT_REPO/releases?per_page=30" |
+            jq -r --arg arch "$arch" '
+              [.[] | select(.draft or .prerelease | not)
+                   | select(any(.assets[]; .name == "drift-check-\(.tag_name | ltrimstr("v"))-linux-\($arch).tar.gz"))
+                   | .tag_name | ltrimstr("v")] | first // ""')
+          if [[ -z $version ]]; then
+            echo "::error::drift check: no release of $DRIFT_REPO has a drift-check for linux-$arch"
+            exit 2
+          fi
+        fi
+        if [[ ! $version =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+          echo "::error::drift check: version is latest or a number such as 0.1.50, not $ASKED"
+          exit 2
+        fi
+        name="drift-check-$version-linux-$arch.tar.gz"
+        url="https://github.com/$DRIFT_REPO/releases/download/v$version"
+        into="$RUNNER_TEMP/drift-check-$version"
+        rm -rf "$into"
+        mkdir -p "$into"
+        cd "$into"
+        curl -fsSL --retry 3 -o "$name" "$url/$name"
+        curl -fsSL --retry 3 -o "$name.sha256" "$url/$name.sha256"
+        sha256sum -c "$name.sha256"
+        if [[ -n $SHA256 ]]; then
+          echo "$SHA256  $name" | sha256sum -c -
+        fi
+        tar -xzf "$name"
+        program="$into/drift-check/drift-check"
+        "$program" --version
+        echo "program=$program" >>"$GITHUB_OUTPUT"
+
+    - name: Check
+      id: check
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PROGRAM: ${{ steps.get.outputs.program }}
+        FOLDER: ${{ inputs.path }}
+        BASE: ${{ inputs.base }}
+        OWNERS: ${{ inputs.owners }}
+        STRICT: ${{ inputs.strict }}
+        EVERY: ${{ inputs.every-commit }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        set -uo pipefail
+        # The pin is this step's alone: nothing a workflow's environment
+        # names gets a say.
+        unset DRIFT_OWNERS DRIFT_PACKS DRIFT_GRAMMARS DRIFT_RESOURCES
+        head=${PR_HEAD:-$(git rev-parse HEAD)}
+        base=$BASE
+        if [[ -z $base ]]; then
+          base=$PR_BASE
+        fi
+        if [[ -z $base && -n $BEFORE && ! $BEFORE =~ ^0+$ ]]; then
+          base=$BEFORE
+        fi
+        if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+          echo "::error::drift check: the checkout is shallow, so where the head left the base cannot be found. Give actions/checkout fetch-depth: 0."
+          exit 2
+        fi
+        for commit in "$head" $base; do
+          if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
+            echo "::error::drift check: $commit is not a commit in this checkout. Give actions/checkout fetch-depth: 0; for a pull request from a fork, run on pull_request."
+            exit 2
+          fi
+        done
+        if [[ -n $OWNERS && ! -r $OWNERS ]]; then
+          echo "::error::drift check: the pinned owners file $OWNERS cannot be read"
+          exit 2
+        fi
+
+        options=()
+        if [[ -n $base ]]; then
+          options+=(--base "$base")
+        fi
+        if [[ -n $OWNERS ]]; then
+          options+=(--owners "$OWNERS")
+        fi
+        if [[ $STRICT == true ]]; then
+          options+=(--strict)
+        fi
+
+        # The head: its seal across the commits since the base, and what
+        # it breaks that the base does not.
+        echo "drift-check check $FOLDER --commit $head ${options[*]}"
+        "$PROGRAM" check "$FOLDER" --commit "$head" "${options[@]}" 2>&1 | tee "$RUNNER_TEMP/drift-check.txt"
+        status=${PIPESTATUS[0]}
+        sarif="$RUNNER_TEMP/drift-check.sarif"
+        if "$PROGRAM" check "$FOLDER" --commit "$head" "${options[@]}" --format sarif >"$sarif" 2>/dev/null || [[ -s $sarif ]]; then
+          echo "sarif=$sarif" >>"$GITHUB_OUTPUT"
+        fi
+        {
+          echo "### drift check"
+          echo
+          echo '```'
+          cat "$RUNNER_TEMP/drift-check.txt"
+          echo '```'
+        } >>"$GITHUB_STEP_SUMMARY"
+
+        # Each commit on the way, if asked: held as the head is.
+        if [[ $EVERY == true && -n $base ]]; then
+          for commit in $(git rev-list --reverse "$base..$head"); do
+            [[ $commit == "$head" ]] && continue
+            echo "drift-check check $FOLDER --commit $commit ${options[*]}"
+            "$PROGRAM" check "$FOLDER" --commit "$commit" "${options[@]}"
+            one=$?
+            if [[ $one != 0 ]]; then
+              echo "::error::drift check: commit $commit does not pass (exit $one)"
+              [[ $status == 0 ]] && status=$one
+            fi
+          done
+        fi
+
+        echo "exit=$status" >>"$GITHUB_OUTPUT"
+        case $status in
+          0) ;;
+          1) echo "::error::drift check: something new breaks an assertion, or the assertions are not sealed by an owner" ;;
+          3) echo "::error::drift check: the check stopped at a bound before it could say (--strict)" ;;
+          *) echo "::error::drift check: the check could not be made (exit $status)" ;;
+        esac
+        exit "$status"
+
+    - name: Upload SARIF
+      if: ${{ !cancelled() && inputs.sarif-upload == 'true' && steps.check.outputs.sarif != '' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.check.outputs.sarif }}
+        category: drift-check

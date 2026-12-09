@@ -491,8 +491,9 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// `drift ctl ...` and `drift --wait FILE...`, which talk to the drift
-/// that is running over its socket and never start GTK here: what to exit
-/// with, if the command line is one of them.
+/// that is running over its socket, and `drift check ...` and `drift gate
+/// ...`, which are the gate's. None starts GTK here: what to exit with, if
+/// the command line is one of them.
 fn command_line() -> Option<i32> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let env = |name: &str| std::env::var(name).ok();
@@ -503,6 +504,27 @@ fn command_line() -> Option<i32> {
         }
         Some("--update-now") => return Some(update_now()),
         _ => {}
+    }
+    // `drift check` and `drift gate`: the drift-check beside this
+    // program, in its place, with what was typed (docs/gate.md).
+    match drift_shell::gate_cli::launch(
+        &arguments,
+        std::env::current_exe().ok().as_deref(),
+        is_program,
+        std::path::Path::new("/.flatpak-info").exists(),
+    ) {
+        Some(drift_shell::gate_cli::Launch::Run { program, arguments }) => {
+            use std::os::unix::process::CommandExt;
+            // Only comes back when it could not be started.
+            let why = std::process::Command::new(&program).args(arguments).exec();
+            eprintln!("drift: {} could not be started: {why}", program.display());
+            return Some(69);
+        }
+        Some(drift_shell::gate_cli::Launch::Refused { complaint, status }) => {
+            eprint!("{complaint}");
+            return Some(status);
+        }
+        None => {}
     }
     let outcome = if arguments.first().map(String::as_str) == Some("ctl") {
         drift_shell::ctl::run(&arguments[1..], env)
@@ -537,6 +559,13 @@ fn command_line() -> Option<i32> {
     print!("{}", outcome.output);
     eprint!("{}", outcome.complaint);
     Some(outcome.status)
+}
+
+/// Whether `path` is a file this user may run.
+fn is_program(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
 }
 
 /// `drift --update-now`: asks the feed and, for a tarball install,

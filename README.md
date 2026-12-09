@@ -87,7 +87,13 @@ languages out of the box.
 **macOS 14+ (Apple silicon).** Download `drift-<version>.dmg` from the
 [latest release](https://github.com/brettbergin/drift/releases/latest)
 and drag drift into Applications. Releases are signed and notarized,
-and drift updates itself (drift > Check for Updates).
+and drift updates itself (drift > Check for Updates). Or with
+Homebrew:
+
+```bash
+brew tap brettbergin/drift https://github.com/brettbergin/drift
+brew install --cask brettbergin/drift/drift
+```
 
 **Linux (Ubuntu 24.04+, Debian 13+, x86-64 and arm64).** Install from
 the apt repository at <https://brettbergin.github.io/drift/>:

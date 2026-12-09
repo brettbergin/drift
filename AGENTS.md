@@ -24,7 +24,8 @@ milestone you are in.
 | `make release` | Build and sign a release into `dist/`; publishes nothing (see `docs/releasing.md`) |
 | `make register` / `make unregister` | Add or remove drift as this Mac's Quick Look previewer |
 | `make feature NAME=x` | Start a feature in `features/x`, or under `DIR=`: a program outside drift that adds commands and panels to a drift that is running (`docs/extending.md`) |
-| `make linux-check` | drift for Linux (`linux/`, docs/linux.md): fmt, clippy, tests, and a smoke run that types into the GTK app under a virtual display and saves. Not part of `make check`; `make linux-run FILE=x` runs it |
+| `make linux-check` | drift for Linux (`linux/`, docs/linux.md): fmt, clippy, tests, the gate as it is installed (`make linux-gate-check`: `drift check` and `drift gate` from a scratch prefix, a breaking commit refused in a scratch repository), and a smoke run that types into the GTK app under a virtual display and saves. Not part of `make check`; `make linux-run FILE=x` runs it |
+| `make cask-check` | Holds the Homebrew cask (`Casks/drift.rb`) and the script that writes each release into it (`Scripts/cask.sh`) to what they say; runs anywhere, without `brew` (docs/releasing.md, Homebrew) |
 | `make linux-update-check` | Real self-updates of a Linux tarball install against a local feed signed with a throwaway key: installs and each refusal |
 | `make linux-bench` | drift for Linux measured against its limits under a virtual display: a release build's editor scrolls, jumps and types, unwrapped then wrapped, then the Markdown preview of a megabyte, the file finder, the search of a folder, the index of names and a look for flows (the first run writes about 1.4 GB under `build/bench`; needs `make grammars`); `NO_LIMITS=1` to only see the numbers |
 

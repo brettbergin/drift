@@ -510,6 +510,17 @@ Each is usable on its own; screenshots go in the PR that lands it.
   signed feed and that the new drift starts, then restarts.
   `updates.check` and `updates.interval_minutes` are read; the time of
   the last check is kept in the state folder (`update-checked`).
+- The gate (docs/gate.md, On Linux; docs/assertions.md, A6): an
+  installed drift has `drift-check` beside it (`PREFIX/bin`), in the
+  tarball, the .deb and the Flatpak, and `drift check ...` and `drift
+  gate ...` run it in drift's place before a window starts, every word
+  as typed (`drift_shell::gate_cli`). Hooks written by `drift gate
+  install` name `PREFIX/bin/drift-check`, which an apt upgrade and a
+  tarball's own update leave at the same path. In a Flatpak `gate
+  install` is refused without `--program`. `make linux-gate-check`
+  (in `make linux-check` and CI) installs into a scratch prefix and
+  sees a breaking commit refused, with `--no-verify` too. Each
+  release also has the gate alone for CI, `drift-check-<version>-linux-<arch>.tar.gz`.
   `drift --version`, and `drift --update-now` for scripts
   (`make linux-update-check`).
 - L5: search in files, one folder. Find in Files (Ctrl+Shift+F) shows

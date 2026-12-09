@@ -415,17 +415,17 @@ The engine reads the file as the gate does: `arch.poll` says an
 accepted break with `accepted: true`, counts it as `accepted` and not
 as `broken`, and does not underline it.
 
-### In CI
+### The seal in CI
 
 ```sh
-drift-check --base origin/main --strict --owners "$RUNNER_TEMP/owners"
+drift-check --commit "$HEAD" --base "$BASE" --owners "$RUNNER_TEMP/owners"
 ```
 
-On the pull request's head, this holds the seal to the pinned owners
-(without `--owners`, to those `origin/main` lists), and `--strict`
-makes an unsealed tree block though it is a working tree that is
-checked. The pinned file is a secret or a file of the runner's, not
-one from the checkout.
+On a pull request's head, this holds the seal across its commits to
+the pinned owners (without `--owners`, to those where the head left
+the base, moved on as Whose keys count says). The pinned file is a
+secret or a file of the runner's, not one from the checkout. In CI,
+below, has the whole step.
 
 ### What it does not keep out
 
@@ -940,8 +940,191 @@ not make it impossible on a machine the committer controls:
   on them, and a pushed tag only by `pre-push`.
 
 The place nothing gets round is the repository everyone pushes to:
-`drift-check --commit` on every commit of a pull request, as a
-required check (A6).
+`drift-check --commit` on a pull request's head, as a required check
+(In CI, below).
+
+## On Linux
+
+An installed drift has the gate: `drift check` and `drift gate` are
+typed as drift's own.
+
+```sh
+drift check --staged --base HEAD
+drift gate install
+```
+
+- **Where it is.** `drift-check` is installed beside `drift`:
+  `/usr/bin/drift-check` from the apt repository, `drift/bin/drift-check`
+  in the tarball, `PREFIX/bin/drift-check` from `make linux-install`.
+  It reads the packs and grammars the app does
+  (`PREFIX/share/drift`).
+- **What `drift check` does.** `drift` runs that `drift-check` in its
+  own place before any window starts, with every word as typed:
+  `drift check X` is `drift-check check X`, `drift gate Y` is
+  `drift-check gate Y`. What it reads, prints, and exits with are
+  `drift-check`'s. A file called `check` or `gate` is opened as
+  `./check`. A drift run from a checkout takes the engine's build
+  (`engine/target/debug/drift-check`); `make linux` builds both.
+- **What the hooks name.** `drift gate install` writes hooks that run
+  `PREFIX/bin/drift-check` by its whole path. An apt upgrade writes
+  the new one at the same path, and a tarball install that updates
+  itself swaps its whole folder at the same path, so the hooks hold
+  after an update with nothing done. A tarball folder that is moved
+  takes its `drift-check` with it: run `drift gate install` again, or
+  the hooks refuse (install, uninstall, above).
+- **The Flatpak** carries `drift-check`, and `drift check` runs in
+  it. It does not install the gate: the hooks would name a path only
+  the sandbox has, and git outside would refuse every commit. `drift
+  gate install` says so there and writes nothing, unless `--program
+  FILE` names a `drift-check` outside the sandbox.
+
+`make linux-gate-check` (part of `make linux-check`) holds this: from
+an install in a scratch prefix it types `drift check --version`,
+installs the gate in a scratch repository, and sees a commit that
+breaks an assertion refused with `--no-verify` and without, one that
+does not made, and the hooks still running after the files are
+written again.
+
+## In CI
+
+A pull request is held where nothing local can skip it: a step that
+runs `drift-check` on the pull request's head against the branch it
+merges into, made a required check. It fails on a new break or an
+unsealed change. Each release has the gate alone for this,
+`drift-check-<version>-linux-x86_64.tar.gz` and `-linux-aarch64.tar.gz`:
+one folder, `drift-check/`, with the program and its `packs` and
+`grammars` beside it. It needs glibc 2.39 or later (Ubuntu 24.04,
+Debian 13), git, and `ssh-keygen` where assertions are sealed; it
+links no GTK.
+
+### GitHub Actions
+
+```yaml
+name: drift check
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  drift-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.50
+        with:
+          version: 0.1.50
+```
+
+Put the release you use where `0.1.50` is, in both places. Then make
+it required: Settings > Rules > Rulesets, a ruleset for the default
+branch, Require status checks to pass, and add `drift-check`.
+
+The action (`.github/actions/drift-check/action.yml`) downloads that
+release's `drift-check` for the runner, checks it against the
+release's `.sha256`, and runs
+
+```sh
+drift-check check . --commit <head> --base <base>
+```
+
+with the pull request's head and base. `fetch-depth: 0` is needed: it
+looks for where the head left the base. What that one command holds:
+
+- **Breaks**: what the head breaks that the commit where it left the
+  base does not. A break put in by one commit of the pull request and
+  taken out by a later one is not there at the head, and does not
+  fail.
+- **The seal**: the head's assertions must be sealed, by the owners
+  where it left the base. A commit on the way that changes
+  `.drift/owners` moves them on only if it is itself sealed by the
+  owners before it (Whose keys count), so a commit that swaps in a key
+  and a later one that seals with it fail. With `owners`, the pinned
+  file counts instead, whatever any commit lists.
+
+| Input | Default | |
+|---|---|---|
+| `version` | `latest` | The release whose `drift-check` runs. `latest` is the newest release that has one. Pin it. |
+| `base` | the pull request's base; for a push, where the branch was | What the head is compared with. |
+| `owners` | none | A file of the owners whose seal counts, outside the checkout. |
+| `strict` | `false` | `--strict`: a check that stopped at a bound fails (exit 3). |
+| `sarif-upload` | `false` | Uploads the SARIF to code scanning. The job needs `security-events: write`, which a pull request from a fork does not get. |
+| `every-commit` | `false` | Also holds each commit between the base and the head by itself, for branches merged by rebase, where each lands as it is. |
+| `path` | `.` | The folder whose `.drift/flow.toml` is held. |
+| `sha256` | none | The SHA-256 the tarball must have, for a pinned version. |
+
+Its outputs are `exit` (Exit status, above), `sarif` (the file, written
+whether or not it is uploaded), and `program`. What the check said is
+in the job's summary.
+
+Pinned owners, and SARIF in code scanning:
+
+```yaml
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: The owners whose seal counts
+        env:
+          OWNERS: ${{ secrets.DRIFT_OWNERS }}
+        run: printf '%s\n' "$OWNERS" >"$RUNNER_TEMP/owners"
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.50
+        with:
+          version: 0.1.50
+          owners: ${{ runner.temp }}/owners
+          sarif-upload: true
+```
+
+A pull request from a fork gets no secrets: its `owners` file would be
+empty, and no seal would count. Leave the pin out for those, or keep
+the owners in a file the runner has.
+
+**What still gets round it.** The workflow is a file in the
+repository, and a pull request runs its own copy: one that takes the
+step out still reports a check of the same name. Have changes under
+`.github/` need an owner's review (CODEOWNERS and a ruleset), or
+require the workflow from an organization's ruleset, which runs it
+from a ref the pull request cannot change. And the owners that count
+without a pin are those where the head left the base, not those the
+base lists now: where an owner has been taken out, pin the owners.
+
+### Any other CI
+
+Two commands after the download. `HEAD` is the commit to hold and
+`BASE` the branch it merges into, in a clone with its history:
+
+```sh
+version=0.1.50
+name=drift-check-$version-linux-$(uname -m).tar.gz
+url=https://github.com/brettbergin/drift/releases/download/v$version
+curl -fsSLO "$url/$name"
+curl -fsSLO "$url/$name.sha256"
+sha256sum -c "$name.sha256"
+tar -xzf "$name"
+
+drift-check/drift-check --commit "$HEAD" --base "$BASE"
+drift-check/drift-check --commit "$HEAD" --base "$BASE" --format sarif >drift-check.sarif || true
+```
+
+The first is the check: fail the job on any exit but 0, and make the
+job required for a merge. The second writes the same findings as
+SARIF, for a system that shows them. Add `--owners FILE` to both to
+pin the owners.
+
+The `.sha256` is from the same release as the tarball: it shows the
+download is whole, not who made it. Each tarball also has a detached
+signature by drift's Linux release key (docs/releasing.md), the key
+the apt repository is signed with:
+
+```sh
+curl -fsSLO "$url/$name.sig"
+curl -fsSL -o drift.gpg https://brettbergin.github.io/drift/drift.gpg
+gpgv --keyring ./drift.gpg "$name.sig" "$name"
+```
 
 ## What it does not do yet
 

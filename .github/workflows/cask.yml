@@ -1,0 +1,73 @@
+# drift's Homebrew cask, kept in step with each release (docs/releasing.md,
+# Homebrew).
+#
+# When a release is published (make publish, on the Mac), this takes its
+# disk image, writes its version and SHA-256 into Casks/drift.rb on main
+# (Scripts/cask.sh), and commits that as github-actions. Nobody has to do
+# anything; `brew upgrade --cask --greedy drift` then finds the release.
+#
+# Run it by hand (Actions > Homebrew cask > Run workflow) with a tag to
+# write a release again. It writes the release it is given, older or not.
+#
+# It pushes to main with the workflow's own token: a rule that keeps
+# main to pull requests has to let github-actions past, or this fails
+# and says so, and `Scripts/cask.sh VERSION DMG` in a pull request does
+# the same by hand.
+
+name: Homebrew cask
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to write into the cask, as its tag (v0.1.50)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cask
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  cask:
+    name: Write the cask
+    # A pre-release is not what brew installs.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: The release's disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! $TAG =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "$TAG is not a release's tag" >&2
+            exit 1
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP" --pattern "drift-${TAG#v}.dmg"
+      - name: Write it
+        run: |
+          Scripts/cask.sh "$TAG" "$RUNNER_TEMP/drift-${TAG#v}.dmg"
+          ruby -c Casks/drift.rb
+      - name: Commit
+        run: |
+          if git diff --quiet -- Casks/drift.rb; then
+            echo "The cask already says $TAG"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Homebrew cask: drift ${TAG#v}" -- Casks/drift.rb
+          git push origin HEAD:main

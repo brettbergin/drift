@@ -30,8 +30,8 @@ TESTING_PLUGINS := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugin
 TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/null)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: engine build test gate-e2e app debug run smoke bench logs install uninstall register unregister fmt lint check clean \
-	release release-key publish check-update grammars pack-types feature notices icons \
-	linux linux-run linux-test linux-lint linux-smoke linux-check linux-bench linux-install linux-dist linux-flatpak \
+	release release-key publish check-update grammars pack-types feature notices icons cask-check \
+	linux linux-run linux-test linux-lint linux-smoke linux-gate-check linux-check linux-bench linux-install linux-dist linux-flatpak \
 	linux-update-check
 
 # Builds libdrift.a and stages it where Package.swift links it. SwiftPM does
@@ -181,6 +181,13 @@ release-key:
 publish:
 	Scripts/publish.sh
 
+# Holds drift's Homebrew cask (Casks/drift.rb) and the script that writes
+# each release into it (Scripts/cask.sh) to what they say. The workflow
+# .github/workflows/cask.yml keeps the cask in step; `Scripts/cask.sh
+# VERSION DMG` writes one by hand (docs/releasing.md, Homebrew).
+cask-check:
+	Scripts/cask-check.sh
+
 # Real self-updates against a local feed: installs, refusals, and a
 # rollback. Builds four release apps under build/; windows open and close.
 check-update:
@@ -210,8 +217,11 @@ check: lint test app smoke bench
 # dbus-x11 and imagemagick.
 LINUX_FLAGS := --manifest-path linux/Cargo.toml
 
+# The app, and the gate it is installed with: `drift check` and `drift
+# gate` are the drift-check beside it (docs/gate.md).
 linux: grammars
 	$(CARGO) build $(LINUX_FLAGS) $(if $(filter release,$(CONFIG)),--release)
+	$(CARGO) build $(CARGO_FLAGS) -p drift-gate $(if $(filter release,$(CONFIG)),--release)
 
 linux-run: linux
 	linux/target/$(CONFIG)/drift $(FILE)
@@ -226,7 +236,14 @@ linux-lint:
 linux-smoke: linux
 	Scripts/linux-smoke.sh linux/target/$(CONFIG)/drift build/linux
 
-linux-check: linux-lint linux-test linux-smoke
+# The gate as it is installed: the built app laid out under a scratch
+# prefix, `drift check` and `drift gate` typed there, and in a scratch
+# repository a commit that breaks an assertion refused, with --no-verify
+# and without, and one that does not made. No display.
+linux-gate-check: linux
+	Scripts/linux-gate-check.sh linux/target/$(CONFIG)/drift
+
+linux-check: linux-lint linux-test linux-gate-check linux-smoke
 
 # drift for Linux measured against its limits under a virtual display, as
 # make bench on the Mac: a release build scrolls, jumps and types,
