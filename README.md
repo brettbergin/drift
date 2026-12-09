@@ -237,9 +237,9 @@ Once a folder has been looked through, drift looks again by itself when
 a file under it changes. Test files are left out unless you ask for
 them.
 
-Flow is reachability, not proof. It follows calls, never values, so a
-path says "what this function reads can be handed, by these calls, to
-that query". It does not say the data arrives, or arrives unchecked,
+Flow is reachability, not proof. It follows calls, and what is handed
+on at each only by name, roughly, so a path says "what this function
+reads can be handed, by these calls, to that query". It does not say the data arrives, or arrives unchecked,
 and it knows nothing of sanitizers. [docs/flow.md](docs/flow.md) has
 the rules it follows, its bounds, and what it does not do.
 
@@ -463,7 +463,7 @@ protocol.
 drift is young: version 0.1, and moving quickly. Expect rough edges.
 
 - macOS only, Apple silicon only.
-- Flow follows calls, not values.
+- Flow follows calls, and values only by name, roughly: it proves nothing.
 - No debugger, no built-in terminal, no remote editing, no notebooks,
   and no right-to-left text.
 - Language servers are yours to install.

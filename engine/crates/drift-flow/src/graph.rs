@@ -7,16 +7,21 @@
 //! inside it, which sees what the outer one holds. A path is a source,
 //! some of those moves, and a sink in the place they end at.
 //!
-//! Inside a function nothing is followed, but order is kept to: what
-//! is written wholly before the data is there cannot be reached by it.
-//! And a path goes back up before it goes down, never after: what a
+//! At each move something that holds the data must be handed on, by
+//! name (`crate::link`): a call names it, a function hands it back,
+//! the sink is handed it. And order is kept to: what is written
+//! wholly before the data is there cannot be reached by it. A path goes back up before it goes down, never after: what a
 //! function is handed, it is not taken to hand back to its other
 //! callers.
 
-use std::collections::{HashMap, VecDeque};
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Range;
+use std::rc::Rc;
 
 use serde::Serialize;
 
+use crate::link::{self, Statements};
 use crate::review::fingerprint;
 use crate::{Call, Facts, Function, Place, Review, Site, indent, shown};
 
@@ -442,7 +447,23 @@ struct Map<'a> {
     /// For the calls a language server answered for, by their file and
     /// bytes, the functions it said they reach.
     known: HashMap<(usize, usize, usize), Vec<Node>>,
+    /// Each file's statements, once they are wanted.
+    statements: Vec<OnceCell<Statements>>,
+    /// What each function holds what it is called with in, and what
+    /// each call's answer is put in, once worked out.
+    called: RefCell<HashMap<Node, Names>>,
+    returned: RefCell<HashMap<(usize, usize), Names>>,
+    /// The names written in each call, once wanted.
+    written: RefCell<HashMap<(usize, usize), Names>>,
 }
+
+/// Names that hold a source's data.
+type Names = Rc<HashSet<String>>;
+
+/// What holds a source's data at a step of a path. None where that
+/// cannot be told (a file whose text was not kept): everything there
+/// is then taken to.
+type Held = Option<Names>;
 
 /// Whether `spot` is in `place`: on or after its start, before its end.
 fn holds(place: &Place, spot: &Spot) -> bool {
@@ -489,6 +510,10 @@ impl<'a> Map<'a> {
             inner: HashMap::new(),
             callers: HashMap::new(),
             known: HashMap::new(),
+            statements: files.iter().map(|_| OnceCell::new()).collect(),
+            called: RefCell::default(),
+            returned: RefCell::default(),
+            written: RefCell::default(),
         };
         for (file, read) in files.iter().enumerate() {
             let functions = &read.facts.functions;
@@ -797,6 +822,191 @@ impl<'a> Map<'a> {
         )
     }
 
+    /// The text of `file`, if it was kept.
+    fn text(&self, file: usize) -> Option<&'a str> {
+        let text: &str = &self.files[file].facts.text;
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn statements(&self, file: usize, text: &str) -> &Statements {
+        self.statements[file].get_or_init(|| Statements::of(text))
+    }
+
+    /// All of `node`, as bytes of its file: its function, or the file.
+    fn extent(&self, node: Node, text: &str) -> Range<usize> {
+        self.function(node)
+            .map_or(0..text.len(), |function| function.bytes.clone())
+    }
+
+    /// Whether the sink at `site` is handed what `held` names,
+    /// or what is written at `origin`.
+    fn reached(site: &Site, held: &Held, origin: Option<&Range<usize>>) -> bool {
+        let (Some(held), Some((bytes, names))) = (held, &site.handed) else {
+            return true;
+        };
+        origin.is_some_and(|origin| bytes.start <= origin.start && origin.end <= bytes.end)
+            || names.iter().any(|name| held.contains(name))
+    }
+
+    /// Whether call `index` of `file` is handed what `held` names, or
+    /// what is written at `origin`: it names one, in what it is called
+    /// on or what it is handed, or is around it.
+    fn handed_on(
+        &self,
+        file: usize,
+        index: usize,
+        held: &Held,
+        origin: Option<&Range<usize>>,
+    ) -> bool {
+        let (Some(held), Some(text)) = (held, self.text(file)) else {
+            return true;
+        };
+        let call = &self.files[file].facts.calls[index];
+        if origin
+            .is_some_and(|origin| call.bytes.start <= origin.start && origin.end <= call.bytes.end)
+        {
+            return true;
+        }
+        let written = Rc::clone(
+            self.written
+                .borrow_mut()
+                .entry((file, index))
+                .or_insert_with(|| {
+                    Rc::new(link::named(&text[call.bytes.clone()]).into_iter().collect())
+                }),
+        );
+        written.iter().any(|name| held.contains(name))
+    }
+
+    /// The names a function starts with what it is called with in:
+    /// those written where it starts, and what a shell's or
+    /// JavaScript's function is handed without a name.
+    fn handed_as(&self, node: Node, text: &str) -> HashSet<String> {
+        let mut seed: HashSet<String> = self
+            .function(node)
+            .map(|function| link::header(text, &function.bytes))
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        match self.files[node.file].family.as_str() {
+            "javascript" => {
+                seed.insert("arguments".to_string());
+            }
+            "python" => {}
+            _ => {
+                seed.insert(link::POSITIONAL.to_string());
+            }
+        }
+        seed
+    }
+
+    /// What holds what the function `node` is called with: the names
+    /// it is handed it as, and what those are put in.
+    fn called(&self, node: Node) -> Held {
+        let text = self.text(node.file)?;
+        if let Some(had) = self.called.borrow().get(&node) {
+            return Some(Rc::clone(had));
+        }
+        let held = Rc::new(link::held_within(
+            text,
+            self.statements(node.file, text),
+            &self.extent(node, text),
+            &self.handed_as(node, text),
+        ));
+        self.called.borrow_mut().insert(node, Rc::clone(&held));
+        Some(held)
+    }
+
+    /// What holds data in the function `node` that the top of its
+    /// file holds in `held`, if the function names any of it: what is
+    /// put in a name outside every function is within reach of all of
+    /// them. With what it is called with too, if `handed`.
+    fn sees(&self, node: Node, held: &Names, handed: bool) -> Option<Names> {
+        let text = self.text(node.file)?;
+        let within = self.extent(node, text);
+        let named: HashSet<String> = link::named(&text[within.clone()]).into_iter().collect();
+        let mut seed: HashSet<String> = held
+            .iter()
+            .filter(|name| name.as_str() != link::POSITIONAL && named.contains(*name))
+            .cloned()
+            .collect();
+        if seed.is_empty() {
+            return None;
+        }
+        if handed {
+            seed.extend(self.handed_as(node, text));
+        }
+        Some(Rc::new(link::held_within(
+            text,
+            self.statements(node.file, text),
+            &within,
+            &seed,
+        )))
+    }
+
+    /// What holds data in function `inner` of `file`, written inside a
+    /// function that holds it in `held`: the same names, which it
+    /// sees; the names it is handed things as, if it is written in a
+    /// statement that names one (`rows.forEach(row => ...)`); and what
+    /// those are put in.
+    fn enclosed(&self, file: usize, inner: usize, held: &Held) -> Held {
+        let (Some(held), Some(text)) = (held, self.text(file)) else {
+            return None;
+        };
+        let node = Node {
+            file,
+            function: Some(inner),
+        };
+        let within = self.extent(node, text);
+        let statements = self.statements(file, text);
+        let mut seed: HashSet<String> = held.iter().cloned().collect();
+        let before = link::before(text, statements, within.start);
+        if link::named(before).iter().any(|name| held.contains(name)) {
+            seed.extend(self.handed_as(node, text));
+        }
+        Some(Rc::new(link::held_within(text, statements, &within, &seed)))
+    }
+
+    /// What the answer of call `index`, written in `caller`, is put
+    /// in.
+    fn returned(&self, caller: Node, index: usize) -> Held {
+        let text = self.text(caller.file)?;
+        if let Some(had) = self.returned.borrow().get(&(caller.file, index)) {
+            return Some(Rc::clone(had));
+        }
+        let call = &self.files[caller.file].facts.calls[index];
+        let held: Names = Rc::new(
+            link::carried(
+                text,
+                self.statements(caller.file, text),
+                &self.extent(caller, text),
+                &call.bytes,
+                false,
+            )
+            .into_iter()
+            .collect(),
+        );
+        self.returned
+            .borrow_mut()
+            .insert((caller.file, index), Rc::clone(&held));
+        Some(held)
+    }
+
+    /// Whether the function `node` hands back something of what
+    /// `held` names, or of what is written at `origin`.
+    fn hands_back(&self, node: Node, held: &Held, origin: Option<&Range<usize>>) -> bool {
+        let (Some(held), Some(text)) = (held, self.text(node.file)) else {
+            return true;
+        };
+        link::hands_back(
+            text,
+            self.statements(node.file, text),
+            &self.extent(node, text),
+            held,
+            origin,
+        )
+    }
+
     fn function(&self, node: Node) -> Option<&'a Function> {
         node.function
             .map(|index| &self.files[node.file].facts.functions[index])
@@ -844,6 +1054,11 @@ struct Step {
     since: usize,
     /// The move that came here. None for where the source is.
     hop: Option<Hop>,
+    /// What holds the data here.
+    held: Held,
+    /// Where in the node's file the data is first written, if it is
+    /// written there: the source, or the call that handed it back.
+    origin: Option<Range<usize>>,
 }
 
 /// The paths from sources to sinks through `files`, within `bounds`.
@@ -920,18 +1135,6 @@ pub(crate) fn paths_guarded(
     search(&kept, bounds, known, guarded)
 }
 
-/// Whether what `source` brings in can be what `sink`, in the same
-/// function, is handed: the sink holds the source, or names what its
-/// data was put in (`crate::link`). Where either was not worked out,
-/// it can.
-fn reaches(source: &Site, sink: &Site) -> bool {
-    let (Some(carried), Some((bytes, names))) = (&source.carried, &sink.handed) else {
-        return true;
-    };
-    (bytes.start <= source.bytes.start && source.bytes.end <= bytes.end)
-        || names.iter().any(|name| carried.contains(name))
-}
-
 /// The paths through `files`, as [`paths_with`] finds them, every
 /// place in them a source or a sink.
 fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Found {
@@ -965,6 +1168,11 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                 depth: 0,
                 since: source.bytes.start,
                 hop: None,
+                held: source
+                    .carried
+                    .as_ref()
+                    .map(|carried| Rc::new(carried.iter().cloned().collect())),
+                origin: Some(source.bytes.clone()),
             }];
             let mut waiting: VecDeque<usize> = VecDeque::from([0]);
             // How many times each place has been come to, each way,
@@ -977,9 +1185,17 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                     truncated = true;
                     break 'sources;
                 }
-                let (node, rising, risen, depth, since) = {
+                let (node, rising, risen, depth, since, held, origin) = {
                     let step = &steps[at];
-                    (step.node, step.rising, step.risen, step.depth, step.since)
+                    (
+                        step.node,
+                        step.rising,
+                        step.risen,
+                        step.depth,
+                        step.since,
+                        step.held.clone(),
+                        step.origin.clone(),
+                    )
                 };
                 let here = &files[node.file].facts;
                 for sink in map.sinks.get(&node).into_iter().flatten() {
@@ -993,7 +1209,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                     if site.fixed
                         || site.bytes.end <= since
                         || inside_the_source
-                        || (at == 0 && !reaches(source, site))
+                        || !Map::reached(site, &held, origin.as_ref())
                         || *count >= bounds.each
                         || passes(node, site.bytes.end)
                     {
@@ -1043,7 +1259,9 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                               rising: bool,
                               risen: usize,
                               since: usize,
-                              hop: Hop| {
+                              hop: Hop,
+                              held: Held,
+                              origin: Option<Range<usize>>| {
                     let count = come.entry((to, rising)).or_default();
                     if *count >= bounds.each || on_the_way(steps, to) {
                         return;
@@ -1057,6 +1275,8 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                         depth: depth + 1,
                         since,
                         hop: Some(hop),
+                        held,
+                        origin,
                     });
                     waiting.push_back(steps.len() - 1);
                 };
@@ -1085,7 +1305,23 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                     if call.bytes.end <= since || passes(node, call.bytes.end) {
                         continue;
                     }
+                    let handed = map.handed_on(node.file, *index, &held, origin.as_ref());
                     for target in map.targets(node.file, call, bounds) {
+                        // What the top of a file holds, a function of
+                        // the file sees without being handed it.
+                        let seen = match &held {
+                            Some(held)
+                                if node.function.is_none() && target.node.file == node.file =>
+                            {
+                                map.sees(target.node, held, handed)
+                            }
+                            _ => None,
+                        };
+                        let there = match seen {
+                            Some(seen) => Some(seen),
+                            None if handed => map.called(target.node),
+                            None => continue,
+                        };
                         let hop = hop(
                             HopKind::Calls,
                             node.file,
@@ -1094,7 +1330,7 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                             target.node,
                             &target,
                         );
-                        go(&mut steps, target.node, false, risen, 0, hop);
+                        go(&mut steps, target.node, false, risen, 0, hop, there, None);
                     }
                 }
                 // Down: to the functions written inside this one.
@@ -1120,12 +1356,17 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                         to,
                         &written,
                     );
-                    go(&mut steps, to, false, risen, 0, hop);
+                    let there = map.enclosed(node.file, *inner, &held);
+                    go(&mut steps, to, false, risen, 0, hop, there, None);
                 }
                 // Back up: to whoever calls this, as what it hands
                 // back, from where they call it on.
                 // What is handed back leaves by the end of the function.
-                if rising && risen < bounds.returns && !passes(node, usize::MAX) {
+                if rising
+                    && risen < bounds.returns
+                    && !passes(node, usize::MAX)
+                    && map.hands_back(node, &held, origin.as_ref())
+                {
                     for (caller, index, target) in map.callers.get(&node).into_iter().flatten() {
                         let call = &files[caller.file].facts.calls[*index];
                         let handed = Target {
@@ -1140,7 +1381,17 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                             *caller,
                             &handed,
                         );
-                        go(&mut steps, *caller, true, risen + 1, call.bytes.start, hop);
+                        let there = map.returned(*caller, *index);
+                        go(
+                            &mut steps,
+                            *caller,
+                            true,
+                            risen + 1,
+                            call.bytes.start,
+                            hop,
+                            there,
+                            Some(call.bytes.clone()),
+                        );
                     }
                 }
             }

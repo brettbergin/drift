@@ -78,8 +78,9 @@ staged last and does not notice Rust changes. Rust comes from rustup
   capital. Each of these makes a line look as if it never arrived, which
   is what M0 saw (`docs/spikes/quick-look.md`, finding 11).
 - **A source or a sink is a line in a pack's `flow.toml`**, or in a
-  folder's own `.drift/flow.toml` (`docs/flow.md`). Flow follows calls
-  and not values, and says so wherever it reports: do not word a path
+  folder's own `.drift/flow.toml` (`docs/flow.md`). Flow follows calls,
+  and what is handed on at each only by name, roughly; it proves
+  nothing, and says so wherever it reports: do not word a path
   as a finding that data arrives. The apps under
   `engine/crates/drift-flow/tests/apps` are written to be wrong and
   are read, never run: do not install, start, or import them, and do

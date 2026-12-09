@@ -20,10 +20,11 @@
 //!   sanitizer), or that there is none. A path that does not is
 //!   [`Broken`].
 //!
-//! This is reachability, not proof. Between functions nothing here
-//! follows a value; in one function a source's data is followed by
-//! name, roughly, so that a sink there is reached only if it is
-//! handed something of it. A sink handed only what is written out in
+//! This is reachability, not proof. A source's data is followed by
+//! name, roughly: in one function, so that a sink there is reached
+//! only if it is handed something of it, and from one function to
+//! another, so that a call is a step only if it is handed something
+//! of it too. A sink handed only what is written out in
 //! full (`execute("PRAGMA user_version = 1;")`) is no sink at all,
 //! and one that is a query is judged by its query alone. A path says that calls lead from a function
 //! that reads a stranger's data to one that does something dangerous with what it is handed,
