@@ -41,6 +41,22 @@ fn run(engine: &mut Engine, name: &str, args: Value) -> Result<Value, String> {
         .map_err(|error| format!("{name}: {}", error.message))
 }
 
+/// Tells `engine` to keep what Flow finds in files beyond this run, in
+/// the store the apps keep it in (`flow.store`), so that a check reads
+/// through only the files no drift has read before: or where
+/// `DRIFT_FLOW_STORE` says, or nowhere if it says `off`. A store that
+/// cannot be opened is said and done without.
+pub fn keep_findings(engine: &mut Engine) {
+    let args = match std::env::var("DRIFT_FLOW_STORE") {
+        Ok(off) if off == "off" => return,
+        Ok(path) if !path.is_empty() => json!({"path": path}),
+        _ => json!({}),
+    };
+    if let Err(why) = run(engine, "flow.store", args) {
+        eprintln!("drift: warning: every file is read through: {why}");
+    }
+}
+
 /// Checks the requirements of the folder at `root`.
 ///
 /// # Errors
@@ -55,6 +71,7 @@ pub fn check(resources: &Resources, root: &Path) -> Result<Found, String> {
         json!({"packs": resources.packs, "grammars": resources.grammars}),
     )
     .map_err(|why| format!("the language packs could not be read: {why}"))?;
+    keep_findings(&mut engine);
     let started = Instant::now();
     let opened = run(&mut engine, "workspace.open", json!({"path": root}))?;
     let workspace = opened["id"]

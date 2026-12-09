@@ -1,13 +1,14 @@
 //! What a catalog finds in one file: its functions, its calls, and the
 //! places that are sources and sinks.
 
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::ops::Range;
 use std::sync::Arc;
 
 use drift_rope::Rope;
 use drift_syntax::{Language, Pattern, Syntax};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::link::{self, Statements};
 use crate::own;
@@ -15,7 +16,7 @@ use crate::{Catalog, Defined, Rule, names};
 
 /// Where something is in a file. Lines count from 0, and columns are in
 /// UTF-16 units, as an editor counts them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     /// The line it starts on.
     pub line: u32,
@@ -28,7 +29,7 @@ pub struct Place {
 }
 
 /// A function.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {
     /// Its name. Empty if it has none.
     pub name: String,
@@ -45,7 +46,7 @@ pub struct Function {
 }
 
 /// A call.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     /// What is called, as it is written: `db.execute`. Of something
     /// very long, its end.
@@ -66,7 +67,7 @@ pub struct Call {
 }
 
 /// A name a file takes from another, or from a library.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
     /// What the file calls it: `run`, `db`, `pkg.db`.
     pub local: String,
@@ -77,7 +78,7 @@ pub struct Import {
 }
 
 /// A place that is a source or a sink.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
     /// The name of the rule that makes it one.
     pub rule: String,
@@ -116,7 +117,7 @@ pub struct Site {
 
 /// What a catalog finds in one file. Everything is in the order of the
 /// file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
     /// Its functions.
     pub functions: Vec<Function>,
@@ -135,7 +136,10 @@ pub struct Facts {
     /// handed on at each step of a path is read from it
     /// (`crate::link`). Empty where there is none, or it was not kept:
     /// every step through the file is then taken to hand on what it
-    /// has.
+    /// has. Not written out where the rest is kept
+    /// ([`crate::Lasting`]): it is the file's own text, put back as
+    /// the file is read.
+    #[serde(skip)]
     pub text: Arc<str>,
 }
 
@@ -175,6 +179,45 @@ struct Imports {
 struct Finder {
     rule: Rule,
     query: Option<(Pattern, usize)>,
+    /// What its query's places are kept by in [`Scanned::matched`]:
+    /// what it captures and the query itself. None if it has none.
+    key: Option<String>,
+}
+
+/// What a file's tree says, before any rule's names are judged: its
+/// functions, calls and imports, and the places each rule's query
+/// found. A catalog's rules are judged over it ([`Reader::judge`])
+/// without the file being parsed again, so that a rule changed or
+/// added by its names reads no file through.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scanned {
+    /// Its functions.
+    pub functions: Vec<Function>,
+    /// Its calls.
+    pub calls: Vec<Call>,
+    /// What it imports.
+    pub imports: Vec<Import>,
+    /// For each rule's query, by what it captures and the query
+    /// (`source\0(...)`), the bytes of each place it captured, in the
+    /// order they were found.
+    pub matched: std::collections::BTreeMap<String, Vec<Range<usize>>>,
+}
+
+/// A file's text as it is judged: all of it, and as a rope, made only
+/// if a place has to be found in it.
+struct Text<'a> {
+    whole: &'a str,
+    given: Option<&'a Rope>,
+    made: OnceCell<Rope>,
+}
+
+impl Text<'_> {
+    fn rope(&self) -> &Rope {
+        match self.given {
+            Some(rope) => rope,
+            None => self.made.get_or_init(|| Rope::from(self.whole)),
+        }
+    }
 }
 
 /// A catalog made ready to read files of one language.
@@ -259,6 +302,10 @@ fn finders(
         };
         finders.push(Finder {
             rule: rule.clone(),
+            key: rule
+                .query
+                .as_ref()
+                .map(|source| format!("{what}\0{source}")),
             query,
         });
     }
@@ -389,12 +436,92 @@ impl Reader {
     /// What the catalog finds in `text`, which `syntax` has parsed.
     #[must_use]
     pub fn read(&self, syntax: &Syntax, text: &Rope) -> Facts {
-        let functions = self.functions(syntax, text);
-        let calls = self.calls(syntax, text);
-        let imports = self.imports(syntax, text);
+        let whole = text.slice_to_string(0..text.len_bytes());
+        self.judge_parsed(&self.scan(syntax, text), &whole, text)
+    }
+
+    /// The keys of the queries of this catalog's rules, as
+    /// [`Scanned::matched`] has them.
+    pub fn queries(&self) -> impl Iterator<Item = &str> {
+        self.sources
+            .iter()
+            .chain(&self.sinks)
+            .chain(&self.marks)
+            .filter_map(|finder| finder.key.as_deref())
+    }
+
+    /// Whether `scanned` has what every one of this catalog's queries
+    /// found, so that it can be judged without the file's tree.
+    #[must_use]
+    pub fn covers(&self, scanned: &Scanned) -> bool {
+        self.queries().all(|key| scanned.matched.contains_key(key))
+    }
+
+    /// What `text`'s tree, which `syntax` has parsed, says: before the
+    /// rules' names are judged.
+    #[must_use]
+    pub fn scan(&self, syntax: &Syntax, text: &Rope) -> Scanned {
+        let mut matched = std::collections::BTreeMap::new();
+        for finder in self.sources.iter().chain(&self.sinks).chain(&self.marks) {
+            let (Some((pattern, capture)), Some(key)) = (&finder.query, &finder.key) else {
+                continue;
+            };
+            if matched.contains_key(key) {
+                continue;
+            }
+            let places: Vec<Range<usize>> = syntax
+                .find(pattern, text)
+                .into_iter()
+                .filter_map(|found| found.get(*capture))
+                .collect();
+            matched.insert(key.clone(), places);
+        }
+        Scanned {
+            functions: self.functions(syntax, text),
+            calls: self.calls(syntax, text),
+            imports: self.imports(syntax, text),
+            matched,
+        }
+    }
+
+    /// What the catalog finds in `text`, of which `scanned` is what its
+    /// tree says ([`Reader::scan`]): as [`Reader::read`] would find.
+    #[must_use]
+    pub fn judge(&self, scanned: &Scanned, text: &str) -> Facts {
+        self.judge_text(
+            scanned,
+            &Text {
+                whole: text,
+                given: None,
+                made: OnceCell::new(),
+            },
+        )
+    }
+
+    /// [`Reader::judge`], with `text` a rope already as `rope`.
+    #[must_use]
+    pub fn judge_parsed(&self, scanned: &Scanned, text: &str, rope: &Rope) -> Facts {
+        self.judge_text(
+            scanned,
+            &Text {
+                whole: text,
+                given: Some(rope),
+                made: OnceCell::new(),
+            },
+        )
+    }
+
+    fn judge_text(&self, scanned: &Scanned, text: &Text<'_>) -> Facts {
+        let Scanned {
+            functions,
+            calls,
+            imports,
+            matched,
+        } = scanned;
+        let (functions, calls, imports) = (functions.clone(), calls.clone(), imports.clone());
         let kept = !functions.is_empty() || !calls.is_empty();
         let mut written = if kept {
-            text.slice_to_string(0..text.len_bytes())
+            text.whole.to_string()
         } else {
             String::new()
         };
@@ -408,20 +535,18 @@ impl Reader {
                     kind: finder.rule.kind.clone(),
                     bytes,
                     at,
-                    text: line_shown(text, at.line),
-                    indent: line_indent(text, at.line),
+                    text: line_shown(text.rope(), at.line),
+                    indent: line_indent(text.rope(), at.line),
                     defined: finder.rule.defined.clone(),
                     carried: None,
                     handed: None,
                     fixed: false,
                 };
                 let mut places: Vec<Site> = Vec::new();
-                if let Some((pattern, capture)) = &finder.query {
-                    for matched in syntax.find(pattern, text) {
-                        if let Some(bytes) = matched.get(*capture) {
-                            let at = place(text, &bytes);
-                            places.push(site(bytes, at));
-                        }
+                if let Some(found) = finder.key.as_ref().and_then(|key| matched.get(key)) {
+                    for bytes in found {
+                        let at = place(text.rope(), bytes);
+                        places.push(site(bytes.clone(), at));
                     }
                 }
                 for call in &calls {
@@ -458,7 +583,7 @@ impl Reader {
                         continue;
                     }
                     if sinks && !finder.rule.builds {
-                        Self::handed(&mut place, finder.rule.argument, &calls, text);
+                        Self::handed(&mut place, finder.rule.argument, &calls, text.whole);
                     }
                     once.push(place);
                 }
@@ -473,7 +598,7 @@ impl Reader {
         );
         let marks = sites(&self.marks, false, true);
         if !kept && (!sources.is_empty() || !sinks.is_empty()) {
-            written = text.slice_to_string(0..text.len_bytes());
+            written = text.whole.to_string();
         }
         if !sources.is_empty() || !sinks.is_empty() {
             let statements = Statements::of(&written);
@@ -516,7 +641,7 @@ impl Reader {
     /// one thing it is handed is the dangerous one (`argument`, from
     /// 0), that that is all it is handed. A call handed nothing says
     /// nothing: what it is called on may be what was put together.
-    fn handed(sink: &mut Site, argument: Option<usize>, calls: &[Call], text: &Rope) {
+    fn handed(sink: &mut Site, argument: Option<usize>, calls: &[Call], text: &str) {
         let first = calls.partition_point(|call| call.bytes.start < sink.bytes.start);
         let Some(call) = calls[first..]
             .iter()
@@ -525,7 +650,7 @@ impl Reader {
         else {
             return;
         };
-        let written = text.slice_to_string(call.arguments.clone());
+        let written = text[call.arguments.clone()].to_string();
         let (pieces, apart) = link::pieces(&written);
         if pieces.is_empty() {
             return;

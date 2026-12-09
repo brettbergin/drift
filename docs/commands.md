@@ -1086,6 +1086,28 @@ Look for Flows in a Folder: Sets a look through a folder going. Whatever look th
 | `ask.column` | number | yes | A column of that line, as an editor counts, from 0. The function is the innermost one the place is in. |
 | `ask.name` | string |  | Its name, if it is known: then it is the function of that name nearest the line, wherever the place now is. For asking again after the file was written in. |
 
+### `flow.store`
+
+Keep Flow's Findings: Says where what Flow finds in files is kept beyond this run: a SQLite database, one for every folder and every drift this person runs, so that a look, a census, a check, or a look at a commit does not read through a file whose text drift has read before, even after it is started again. What is kept is what each file's tree says, known by the file's text, its language's grammar, the queries that find functions, calls and imports, and this drift: never by where the file is. The rules are judged over it as files are read, so that a rule changed by its names, or switched off or on, reads no file through. Until this is said nothing is kept beyond the run. Entries not asked for in thirty days are let go of as the store is opened, and the oldest past a gigabyte.
+
+- Access: `files`
+- Changes: nothing
+- Gives: `{path, files, bytes}`: where the store is (null when off), how many files it holds, and how large it is. Refused as `no_store` when it cannot be made or opened, or there is no place for it.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `path` | string |  | Where the store is. Left out, the usual place: on macOS `~/Library/Caches/drift/flow.sqlite`, elsewhere `$XDG_CACHE_HOME/drift/flow.sqlite` or `~/.cache/drift/flow.sqlite`. |
+| `off` | boolean |  | Keep nothing beyond this run, from now on. The store is left as it is. |
+
+### `flow.store_clear`
+
+Clear Flow's Kept Findings: Empties the store `flow.store` said: every file is read through again the next time it is read. What is kept for this run is kept.
+
+- Access: `files`
+- Changes: nothing
+- Gives: `{path, files, bytes}`, as `flow.store` gives them.
+- Takes: nothing
+
 ### `flow.unaccept`
 
 Take Back an Accepted Break: Takes accepted breaks back: removes the `[[accepted]]` entry of each fingerprint from the folder's `.drift/accepted.toml`, by the writer `flow.accept` and `drift gate accept` write through. Every other entry stays as it is written, its comments too; a comment straight over an entry taken out goes with it. A break taken back is marked again in what is open and said as a problem, `arch.poll` no longer says it as accepted, and the gate holds it again. Where the folder's assertions are sealed (it has `.drift/owners`), the file as it now is counts for the gate only once an owner has sealed it (`drift gate seal`).

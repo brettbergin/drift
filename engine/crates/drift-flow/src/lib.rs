@@ -50,6 +50,7 @@ mod every;
 mod export;
 mod facts;
 mod graph;
+pub mod lasting;
 mod link;
 mod only;
 mod own;
@@ -67,9 +68,10 @@ pub use census::{
 pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use export::{markdown, sarif};
-pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, indent, shown};
+pub use facts::{Call, Facts, Function, Import, Place, Reader, Scanned, Site, indent, shown};
 pub use graph::{
     Bounds, Changed, End, File, Found, Hop, HopKind, Known, Path, Resolved, Spot, paths, paths_with,
 };
+pub use lasting::Lasting;
 pub use readers::{Kept, Read, Readers};
 pub use review::{Review, Reviews, Verdict, shape};

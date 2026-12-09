@@ -51,6 +51,12 @@ impl Shared {
         ) {
             crate::log::problem("the language packs could not be read", &failure.message);
         }
+        // What Flow finds in files is kept beyond this run, so that no
+        // look, census, or check reads a file through again that drift
+        // has read before (~/.cache/drift/flow.sqlite).
+        if let Err(failure) = shared.run("flow.store", serde_json::json!({})) {
+            crate::log::problem("Flow's findings will not be kept", &failure.message);
+        }
         shared
     }
 

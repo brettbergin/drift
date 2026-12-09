@@ -522,6 +522,7 @@ pub fn run_init(
         json!({"packs": resources.packs, "grammars": resources.grammars}),
     )
     .map_err(|why| format!("the language packs could not be read: {why}"))?;
+    crate::drive::keep_findings(&mut engine);
     let workspace = run(&mut engine, "workspace.open", json!({"path": folder}))?["id"]
         .as_u64()
         .ok_or("workspace.open gave no folder")?;

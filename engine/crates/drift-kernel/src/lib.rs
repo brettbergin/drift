@@ -29,6 +29,7 @@ mod flow_census;
 mod flow_config;
 mod flow_origin;
 mod flow_servers;
+mod flow_store;
 mod fold;
 mod git;
 mod jump_marks;
@@ -42,6 +43,7 @@ mod workspace;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -197,6 +199,9 @@ pub struct Engine {
     /// The censuses of how folders do each thing that are under way or
     /// over and not let go of: one a folder.
     censuses: BTreeMap<u64, flow_census::Census>,
+    /// Where what Flow finds in files is kept beyond this run, if it
+    /// is (`flow.store`).
+    flow_store: Option<Arc<flow_store::Store>>,
     /// The database of what the person has set, once a shell has said
     /// where it is (`config.open`).
     config: Option<config_store::Store>,
@@ -235,6 +240,7 @@ impl Engine {
             arch_found: BTreeMap::new(),
             flow_origins: BTreeMap::new(),
             censuses: BTreeMap::new(),
+            flow_store: None,
             config: None,
         };
         for command in commands::BUILT_IN
@@ -245,6 +251,7 @@ impl Engine {
             .chain(flow_config::COMMANDS)
             .chain(flow_accept::COMMANDS)
             .chain(flow_census::COMMANDS)
+            .chain(flow_store::COMMANDS)
             .chain(config_store::COMMANDS)
             .chain(arch::COMMANDS)
             .chain(flow_origin::COMMANDS)

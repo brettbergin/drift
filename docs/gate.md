@@ -548,6 +548,18 @@ layout (`PREFIX/share/drift/packs` and `grammars`, from
 (`packs`, `build/grammars`). No built grammar there is exit 2, saying
 where it looked.
 
+## What is kept between checks
+
+`drift check` and `drift gate init` keep what Flow finds in each file
+in the store the apps keep it in (`~/Library/Caches/drift/flow.sqlite`
+on macOS, `~/.cache/drift/flow.sqlite` on Linux; docs/flow.md), known
+by the file's text and never by where it is: a commit written out to
+check it, or a hook's check right after the app looked, parses only
+the files no drift has read before. What is found is the same with it
+or without it. `DRIFT_FLOW_STORE=off` keeps nothing; a path there keeps
+it there. A store that cannot be opened is a warning, and every file is
+read through.
+
 ## JSON
 
 `--format json` writes one object. Its shape is `schema` 1: a later
