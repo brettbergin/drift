@@ -17,8 +17,8 @@ drift's answer is deterministic. A person marks the touch points (the
 one `encrypt`, the one login check, the data layer) and says what must
 hold over them. drift checks those assertions as code is typed, as an
 agent edits, and at every commit, and refuses a commit that breaks one.
-The assertions are the person's: an agent cannot change them, and
-cannot commit past them.
+The assertions are the person's: nothing changes them without the
+person's seal, and nothing is committed past them.
 
 Finding vulnerabilities is what Flow did first. It is now the second
 use of the same machinery: the first is holding a codebase's
@@ -58,63 +58,93 @@ Ruby first). A folder can add its own families as marks.
 
 ## The gate
 
-`drift check` is drift without a window: one binary, the same engine
-and packs, that a git hook, an agent's hooks, and CI run.
+The gate is drift's own. It rests on git and on drift, and on nothing
+any one agent or its maker provides: whatever wrote a change, a person,
+a script, or an agent of any kind, the commit meets the same gate.
+Telling agents the assertions before they write, through each
+provider's own means, is a later step built on this one and is not
+part of it.
 
-`drift check` is built (A3): docs/gate.md says how to run it, its exit
-status, its JSON, and `.drift/accepted.toml`.
+`drift check` is drift without a window: one binary, the same engine
+and packs, that the gate's hooks and CI run. It is built (A3):
+docs/gate.md says how to run it, its exit status, its JSON, and
+`.drift/accepted.toml`.
 
 - `drift check` checks the working tree; `--staged` checks what is
   staged, exactly as it will be committed (the index written out to a
-  scratch folder), not the files on disk.
+  scratch folder), not the files on disk; `--commit <rev>` checks a
+  commit as it is.
 - `--base <rev>` reports only what breaks now and did not at the
-  commit (by fingerprint, so moved lines are not new). A hook checks
-  against `HEAD`, CI against the branch it merges into. What the base
+  commit (by fingerprint, so moved lines are not new). What the base
   found is kept under `.git/drift/` by tree, so a second check is
   quick.
 - Breaks a person has accepted are in `.drift/accepted.toml`, each by
   fingerprint with who accepted it, when, and why. An accepted break
-  never blocks. `drift gate accept` writes one; it refuses to when an
-  agent runs it.
-- What it prints says what an agent needs to fix it: the assertion and
-  its message, the path step by step with each line of code, and the
-  sanctioned way ("encrypt with `app.security.crypto.encrypt`, defined
-  at app/security/crypto.py:14"). `--json` and `--sarif` give the same
-  for programs.
+  never blocks.
+- What it prints says what whoever made the change needs to fix it:
+  the assertion and its message, the path step by step with each line
+  of code, and the sanctioned way ("encrypt with
+  `app.security.crypto.encrypt`, defined at
+  app/security/crypto.py:14"). It prints the same whoever runs it.
+  `--json` and `--sarif` give the same for programs.
 - Exit status: 0 nothing new is broken, 1 something is, 2 the
   assertions or the folder cannot be read, 3 the check ran out of
-  bounds before it could say (a gate set to strict blocks on 3).
+  bounds before it could say (a gate set to strict blocks on 3). A
+  break drift is not sure of is said and never blocks.
 
-**Installing it.** `drift gate install` in a repository:
+**Where it holds.** `drift gate install` in a repository sets three
+hooks, beside any already there and under `core.hooksPath` if that is
+set, and `drift gate uninstall` takes them out:
 
-- adds a git `pre-commit` hook (beside any hook already there, under
-  `core.hooksPath` if that is set, and as a `pre-commit` framework
-  entry if the repository uses one) that runs
-  `drift check --staged --base HEAD`;
-- adds Claude Code hooks to `.claude/settings.json`: after an edit, the
-  edited files are checked and a break goes back to the agent as the
-  reason to fix it then, not at the commit; before an edit, a write to
-  `.drift/flow.toml` or `.drift/accepted.toml` is refused; before a
-  shell command, `git commit --no-verify` and changes to
-  `core.hooksPath` are refused; when a session starts, the assertions
-  are given to the agent as instructions (`drift gate brief`);
-- writes a block drift keeps in `AGENTS.md` (made if there is none)
-  saying the assertions in words, for agents with no hooks;
-- says what it did, and `drift gate uninstall` undoes each part.
+- `pre-commit` checks what is staged against `HEAD`, so that what is
+  wrong is said early, before a message is written.
+- `reference-transaction` is the hold. git runs it whenever a branch
+  is about to move, by a commit, an amend, a merge, a rebase, a
+  cherry-pick, a pull, or `update-ref`, and `--no-verify` does not
+  skip it. drift checks the commit the branch would move to against
+  the one it is at, and a break stops the move: the branch stays
+  where it was. Commits drift has already checked (below) cost
+  nothing, so a fast-forward to a checked commit is not checked again.
+- `pre-push` checks every commit about to leave that drift has not
+  checked, and refuses the push if one breaks an assertion or carries
+  assertions that are not sealed.
 
-**The assertions are the person's.** A commit that weakens them
-(takes a requirement or a mark out, widens `only_in`, adds to
-`disable` or to `accepted.toml`) is refused when an agent makes it.
-An agent is known by its environment (`CLAUDECODE`, and the variables
-other agents set, listed in docs/assertions.md as they are added) or
-by `DRIFT_AGENT=1`. A person's commit that weakens them goes through
-and is said.
+**What has been checked is written down.** Each commit the gate lets
+through is entered in a ledger under `.git/drift/` with the assertions
+it was held to. A commit on a branch that is not in the ledger got
+there round the gate. `drift gate status` says whether the hooks are
+in place and are drift's, whether `core.hooksPath` points away from
+them, and which commits were never checked; a drift window on the
+folder says the same as it happens, and offers to check them.
 
-**CI is the backstop.** A hook can be skipped on a machine; CI cannot.
-Each release attaches `drift-check` for Linux x86-64 and arm64 and
-macOS with the packs, and docs/assertions.md gives a GitHub Actions
-step that runs `drift check --base origin/<target> --sarif` and fails
-the job on a new break.
+**The assertions are sealed.** `.drift/flow.toml` and
+`.drift/accepted.toml` say what the gate holds, so whoever can change
+them can open it. A change to either counts only once a person has
+sealed it: `.drift/seal` holds a signature over the two files, made
+with an SSH key of an owner (`ssh-keygen -Y sign`, namespace
+`drift-seal`: no key of drift's own, and a key in an agent, a
+security key, or the Secure Enclave asks the person each time).
+`.drift/owners` lists whose keys count, in git's allowed-signers form,
+and a change to it must be sealed by a key the commit before listed.
+The gate refuses any commit whose assertions are not sealed by an
+owner, whatever else it changes. `drift gate seal` shows what changed
+in words (a requirement taken out, an `only_in` widened, a break
+accepted) and signs; the Flow Console does the same with Approve.
+`drift gate accept` writes an accepted break, which then waits for a
+seal like any change.
+
+**What this does not keep out, and what does.** A program running as
+the person on their machine can delete a hook or point git elsewhere;
+nothing in a working copy can stop that, and drift does not pretend
+to. What the gate does is make going round it a deliberate act, that
+is said (status, the window), that cannot be pushed (pre-push), and
+that cannot forge a seal without the person's key. The place nothing
+gets round is the repository everyone pushes to: each release attaches
+`drift-check` for Linux x86-64 and arm64 and macOS with the packs, and
+a CI step (docs/gate.md) runs `drift check` on every commit of a
+pull request, verifies the seal against the owners the target branch
+lists, and fails on a new break or an unsealed change. Made a
+required check, it is the same gate where it cannot be skipped.
 
 ## Adopting it on a codebase that exists
 
@@ -162,8 +192,9 @@ released after it merges.
 | A1 | Only Here, families in the packs | engine, packs |
 | A2 | Every write, by value | engine |
 | A3 | `drift check`: staged, base, accepted, output, exit status | new crate `engine/crates/drift-gate` |
-| A4 | `drift gate install/uninstall/brief/accept`, agent hooks, guarding the assertions | drift-gate |
+| A4 | The gate: `drift gate install/uninstall/status`, the three hooks, the ledger, `--commit` | drift-gate |
+| A4b | The seal: `.drift/seal`, `.drift/owners`, `drift gate seal/accept`, refusing what is not sealed | drift-gate |
 | A5 | Census and `drift gate init`; engine `flow.census` | engine, drift-gate |
-| A6 | `drift check` shipped: Mac app helper and launcher, Linux binary, release assets, CI step | Makefile, Scripts, linux, release workflow |
+| A6 | `drift check` shipped: Mac app helper and launcher, Linux binary, release assets, CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow |
 | A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac |
 | A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs |

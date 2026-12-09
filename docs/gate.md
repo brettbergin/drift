@@ -5,7 +5,7 @@
 window, and exits 1 when something new breaks one. It is the engine
 the apps link, driven by the commands they send it (`workspace.open`,
 `arch.start`, `arch.poll`), so it finds what the editor underlines.
-A git hook, an agent's hooks, and CI run it. docs/assertions.md is
+The gate's git hooks and CI run it. docs/assertions.md is
 the plan it is part of.
 
 It is the binary `drift-check` (crate `engine/crates/drift-gate`).
