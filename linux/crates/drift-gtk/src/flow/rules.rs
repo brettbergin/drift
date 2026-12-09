@@ -19,7 +19,7 @@ use super::{book_check, enable, find, folder, look_again, name_at_caret, panel, 
 use crate::git;
 use crate::gitui::{self, item};
 use crate::window::Window;
-use drift_shell::flow::{Catalog, Definition, DefinitionChoice, Marked, catalog_rows};
+use drift_shell::flow::{Definition, DefinitionChoice, Marked};
 use drift_shell::{arch, flow_rules};
 
 /// The most folders watched for changes: a folder with more is looked
@@ -226,77 +226,6 @@ pub(super) fn remove_mark(window: &Window) {
             )),
         }
     });
-}
-
-/// What Flow Looks For...: the sources and sinks in force in this folder,
-/// and over them the rules switched off. Choosing one switches it off, or
-/// on, and the list comes back as it now is.
-pub(super) fn catalog(window: &Window) {
-    let Some((workspace, root)) = folder(window) else {
-        return;
-    };
-    let catalog: Catalog = match window
-        .engine()
-        .run("flow.catalog", json!({ "workspace": workspace }))
-        .map(serde_json::from_value)
-    {
-        Ok(Ok(catalog)) => catalog,
-        Ok(Err(error)) => {
-            crate::log::problem(
-                "flow.catalog answered what was not understood",
-                &error.to_string(),
-            );
-            return;
-        }
-        Err(failure) => {
-            window.say(&format!("What flow looks for could not be read: {failure}"));
-            return;
-        }
-    };
-    let rows = catalog_rows(&catalog, &flow_rules::disabled(&rules_text(&root)));
-    if rows.is_empty() {
-        window.say("No language here has a catalog");
-        return;
-    }
-    let items = rows
-        .iter()
-        .map(|row| item(&row.name, &row.detail))
-        .collect();
-    let this = window.clone();
-    gitui::pick(
-        &window.window,
-        "What flow looks for: Return switches a rule off, or on",
-        items,
-        move |at| {
-            let row = &rows[at];
-            switch_rule(&this, &root, &row.name, row.switch_off);
-        },
-    );
-}
-
-/// Switches the rule called `name` off, or on, in the folder's own rules;
-/// looks again if a look has been made; and lists the rules again.
-fn switch_rule(window: &Window, root: &Path, name: &str, off: bool) {
-    let how = if off { "off" } else { "on" };
-    let before = rules_text(root);
-    let after = match flow_rules::setting(name, off, &before) {
-        Ok(after) => after,
-        Err(error) => {
-            window.say(&format!("{name} could not be switched {how}: {error}"));
-            return;
-        }
-    };
-    if after != before {
-        if let Err(error) = write_rules(root, &after) {
-            window.say(&format!("{name} could not be switched {how}: {error}"));
-            return;
-        }
-        rules_changed(window);
-    }
-    window.say(&format!("{name} is switched {how}"));
-    // In an idle: the list that was chosen from is still going.
-    let this = window.clone();
-    glib::idle_add_local_once(move || catalog(&this));
 }
 
 /// The file in front, from the folder's root, if it is one of its files.

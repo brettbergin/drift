@@ -752,9 +752,8 @@ Each is usable on its own; screenshots go in the PR that lands it.
     rules are checked again too.
   - A function's history is colored as the editor colors the language of
     the file each version was in.
-  - **Settings > Architecture Rules** shows the window's folder's marks
-    and requirements, with how each stands, and writes them on Apply
-    (`drift_shell::arch_edit`, a port of `ArchRuleEdit`).
+  - A folder's marks and requirements are set in its Flow Console
+    (below); Settings > Architecture Rules is gone, as on the Mac.
 
 - The command line and features (docs/extending.md), done. drift
   listens on a Unix socket, `$XDG_RUNTIME_DIR/drift/ctl.sock` (beside
@@ -917,6 +916,10 @@ Each is usable on its own; screenshots go in the PR that lands it.
   not kept in the session.
   Settings > Flow has `flow.auto_look` and `flow.group_by`, as on the
   Mac, and opens the console of the window it was opened over.
+  What Flow Looks For opens the console at Sources & Sinks, which also
+  lists names `disable` switches off that no rule has, each to take
+  out. A sink's form has the argument it judges and whether it builds;
+  Look has "Ask language servers where calls go" (`[look] servers`).
 
 ## Parity gaps (audit of 2026-12-08)
 

@@ -99,6 +99,12 @@ pub struct Rule {
     pub query: Option<String>,
     #[serde(default)]
     pub defined: Option<Value>,
+    /// For a sink: which argument of its calls is judged, from 0.
+    #[serde(default)]
+    pub argument: Option<u64>,
+    /// For a sink: whether its calls build what they hand on.
+    #[serde(default)]
+    pub builds: bool,
     /// `pack` or `folder`.
     pub from: String,
     pub on: bool,
@@ -126,6 +132,12 @@ impl Rule {
         });
         if self.overridden {
             parts.push("this folder's takes its place".to_owned());
+        }
+        if let Some(argument) = self.argument {
+            parts.push(format!("judges argument {argument}"));
+        }
+        if self.builds {
+            parts.push("builds".to_owned());
         }
         if !self.symbols.is_empty() {
             parts.push(self.symbols.join(", "));
@@ -155,6 +167,14 @@ impl Rule {
         }
         if let Some(defined) = &self.defined {
             entry["defined"] = defined.clone();
+        }
+        if self.what == "sink" {
+            if let Some(argument) = self.argument {
+                entry["argument"] = json!(argument);
+            }
+            if self.builds {
+                entry["builds"] = json!(true);
+            }
         }
         entry
     }
@@ -251,6 +271,9 @@ pub struct Config {
     pub disable: Vec<String>,
     #[serde(default)]
     pub tests: bool,
+    /// Whether a look's calls are put to the language servers.
+    #[serde(default)]
+    pub servers: bool,
     pub look: Bounds,
     #[serde(default)]
     pub look_set: BTreeMap<String, u64>,
@@ -333,6 +356,17 @@ fn plural(what: &str) -> &'static str {
 }
 
 impl Config {
+    /// The names `disable` switches off that no rule has: left from a
+    /// rule taken out, or misspelled.
+    #[must_use]
+    pub fn stray_disabled(&self) -> Vec<String> {
+        self.disable
+            .iter()
+            .filter(|name| !self.rules.iter().any(|rule| &rule.name == *name))
+            .cloned()
+            .collect()
+    }
+
     /// The packs that have rules, in order.
     #[must_use]
     pub fn languages(&self) -> Vec<String> {
@@ -500,6 +534,13 @@ pub fn unrequire(name: &str) -> Value {
 #[must_use]
 pub fn look(bound: &str, value: Option<u64>) -> Value {
     json!({"op": "look", "bound": bound, "value": value})
+}
+
+/// The edit that says whether a look's calls are put to the language
+/// servers.
+#[must_use]
+pub fn servers(on: bool) -> Value {
+    json!({"op": "servers", "on": on})
 }
 
 /// The edit that says whether tests are looked through.
@@ -768,5 +809,38 @@ mod tests {
         assert_eq!(hits.get("B"), Some(&1));
         assert!(found(&paths, "AB"));
         assert!(!found(&paths, "ZZ"));
+    }
+
+    #[test]
+    fn a_sinks_argument_and_builds_are_said_and_written_back() {
+        let rule: Rule = serde_json::from_value(json!({
+            "as": "sink", "name": "SQL", "kind": "sql", "symbols": ["*.execute"],
+            "argument": 0, "builds": true, "from": "pack", "on": true,
+        }))
+        .expect("a rule");
+        assert!(rule.detail().contains("judges argument 0"));
+        assert!(rule.detail().contains("builds"));
+        assert_eq!(rule.entry()["argument"], json!(0));
+        assert_eq!(rule.entry()["builds"], json!(true));
+        let source = Rule {
+            what: "source".to_owned(),
+            argument: Some(1),
+            ..rule
+        };
+        assert_eq!(source.entry().get("argument"), None);
+        assert_eq!(servers(true), json!({"op": "servers", "on": true}));
+    }
+
+    #[test]
+    fn names_switched_off_that_no_rule_has_are_found() {
+        let config = Config {
+            disable: vec!["SQL".to_owned(), "Gone".to_owned()],
+            rules: vec![Rule {
+                name: "SQL".to_owned(),
+                ..Rule::default()
+            }],
+            ..Config::default()
+        };
+        assert_eq!(config.stray_disabled(), ["Gone"]);
     }
 }

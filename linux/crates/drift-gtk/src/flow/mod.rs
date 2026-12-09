@@ -164,7 +164,13 @@ pub fn install(window: &Window) {
         rules::mark_definition(window, "sink")
     });
     add("flow.remove_mark", rules::remove_mark);
-    add("flow.catalog", rules::catalog);
+    // What Flow Looks For is the console's Sources & Sinks.
+    add("flow.catalog", |window| {
+        window.open_console();
+        if let Some(console) = window.console() {
+            console.show(drift_shell::flow_console::Section::Rules);
+        }
+    });
     add("flow.console", Window::open_console);
     add("flow.reaches_here", |window| {
         ask_here(window, What::Reaches)
