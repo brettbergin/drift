@@ -246,3 +246,80 @@ fn a_call_a_server_says_reaches_nothing_here_is_not_followed() {
     );
     assert_eq!(sinks(&elsewhere), ["b.py", "c.py"]);
 }
+
+/// Looks with `more` and asks how it is getting on until it is done:
+/// a look whose calls are put to the servers is not done at once.
+fn looked_until_done(engine: &mut Engine, workspace: u64, more: Value) -> Value {
+    let mut args = json!({"workspace": workspace});
+    for (key, value) in more.as_object().into_iter().flatten() {
+        args[key] = value.clone();
+    }
+    let flow = run(engine, "flow.start", args)["flow"]
+        .as_u64()
+        .expect("a number");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let polled = run(engine, "flow.poll", json!({"flow": flow}));
+        if polled["done"] == true {
+            return polled;
+        }
+        assert!(std::time::Instant::now() < until, "not done: {polled}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A server whose answer to where a name is defined is `to`.
+fn defining(to: &Value) -> Project {
+    Project::new(&json!({
+        "capabilities": {"definitionProvider": true},
+        "replies": {"textDocument/definition": {"result": to}},
+    }))
+}
+
+#[test]
+fn a_look_puts_its_calls_to_the_servers_and_goes_by_what_they_say() {
+    let project = defining(&json!([{"uri": "$root/c.py", "range": range(0, 4, 0, 7)}]));
+    let (mut engine, workspace) = project.engine();
+    let found = looked_until_done(&mut engine, workspace, json!({"servers": true}));
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(sinks(&found), ["c.py"]);
+    assert_eq!(
+        found["servers"],
+        json!({"asking": false, "asked": 1, "answered": 1})
+    );
+    let hop = &found["paths"][0]["hops"][0];
+    assert_eq!(hop["resolved"], json!({"how": "server", "candidates": 1}));
+}
+
+#[test]
+fn a_folder_that_says_so_has_its_calls_put_to_the_servers() {
+    let project =
+        defining(&json!({"uri": "file:///usr/lib/python3/run.py", "range": range(0, 4, 0, 7)}));
+    fs::create_dir_all(project.top.join("proj/.drift")).unwrap();
+    fs::write(
+        project.top.join("proj/.drift/flow.toml"),
+        "[look]\nservers = true\n",
+    )
+    .unwrap();
+    let (mut engine, workspace) = project.engine();
+    // The call is a library's, by what the server says: not followed.
+    let found = looked_until_done(&mut engine, workspace, json!({}));
+    assert_eq!(sinks(&found), Vec::<String>::new());
+    assert_eq!(found["servers"]["answered"], 1);
+    // Told not to, a look goes by names.
+    let by_name = looked_until_done(&mut engine, workspace, json!({"servers": false}));
+    assert_eq!(sinks(&by_name), ["b.py", "c.py"]);
+    assert_eq!(by_name["servers"], Value::Null);
+}
+
+#[test]
+fn a_server_with_no_answer_leaves_the_look_by_names() {
+    let project = defining(&json!(null));
+    let (mut engine, workspace) = project.engine();
+    let found = looked_until_done(&mut engine, workspace, json!({"servers": true}));
+    assert_eq!(sinks(&found), ["b.py", "c.py"]);
+    assert_eq!(
+        found["servers"],
+        json!({"asking": false, "asked": 1, "answered": 0})
+    );
+}

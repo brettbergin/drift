@@ -29,6 +29,9 @@ pub struct Look {
     pub each: Option<usize>,
     /// Paths kept in all.
     pub limit: Option<usize>,
+    /// Whether the calls on a look's paths are put to the language
+    /// servers, and the look made again by what they say.
+    pub servers: Option<bool>,
 }
 
 impl Look {
@@ -115,6 +118,15 @@ pub struct RuleEntry {
     /// The one function its calls are to be calls of, if one.
     #[serde(default)]
     pub defined: Option<Defined>,
+    /// For a sink: which of what its calls are handed is judged, from 0.
+    /// None: all of it.
+    #[serde(default)]
+    pub argument: Option<usize>,
+    /// For a sink: whether what its calls make is handed more by the
+    /// calls after, so that one handed only what is written out is a
+    /// sink all the same.
+    #[serde(default)]
+    pub builds: bool,
 }
 
 /// A requirement of a folder's, as an edit puts it.
@@ -201,6 +213,12 @@ pub enum Edit {
     Tests {
         /// `true` looks through them; `false` takes the line out.
         value: bool,
+    },
+    /// Whether the calls on a look's paths are put to the language
+    /// servers: `servers = true` in `[look]`, or the line taken out.
+    Servers {
+        /// Whether they are.
+        on: bool,
     },
     /// Sets a bound of `[look]`, or with no value takes it out.
     Look {
@@ -294,6 +312,7 @@ fn apply(document: &mut DocumentMut, change: &Edit) -> Result<(), String> {
         Edit::Tests { value: true } => set(document.as_table_mut(), "tests", Value::from(true)),
         Edit::Tests { value: false } => remove_key(document, "tests"),
         Edit::Look { bound, value } => look(document, bound.name(), *value)?,
+        Edit::Servers { on } => look_value(document, "servers", on.then(|| Value::from(true)))?,
         Edit::Put { what, rule, was } => put(document, *what, rule, was.as_deref())?,
         Edit::Remove { what, name } => {
             if let Some(tables) = tables(document, what.table())? {
@@ -525,6 +544,13 @@ fn put(
             Value::InlineTable(inline)
         }),
     );
+    set_or_remove(
+        table,
+        "argument",
+        rule.argument
+            .map(|at| Value::from(i64::try_from(at).unwrap_or(i64::MAX))),
+    );
+    set_or_remove(table, "builds", rule.builds.then(|| Value::from(true)));
     Ok(())
 }
 
@@ -565,6 +591,16 @@ fn look(document: &mut DocumentMut, bound: &str, value: Option<usize>) -> Result
             "[look] {bound} is from {least} to {most}, not {value}"
         ));
     }
+    look_value(
+        document,
+        bound,
+        value.map(|value| Value::from(i64::try_from(value).unwrap_or(i64::MAX))),
+    )
+}
+
+/// Sets `key` of `[look]` to `value`, or takes it out, and the table
+/// with its last key.
+fn look_value(document: &mut DocumentMut, key: &str, value: Option<Value>) -> Result<(), String> {
     if document.get("look").is_none() {
         if value.is_none() {
             return Ok(());
@@ -578,11 +614,7 @@ fn look(document: &mut DocumentMut, bound: &str, value: Option<usize>) -> Result
         .get_mut("look")
         .and_then(Item::as_table_mut)
         .ok_or_else(|| "look is not a [look] table: it is left as it is written".to_string())?;
-    set_or_remove(
-        table,
-        bound,
-        value.map(|value| Value::from(i64::try_from(value).unwrap_or(i64::MAX))),
-    );
+    set_or_remove(table, key, value);
     if table.is_empty() {
         document.remove("look");
     }

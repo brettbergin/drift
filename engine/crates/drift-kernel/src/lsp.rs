@@ -625,6 +625,10 @@ pub(crate) struct Lsp {
     /// What has been said to be wrong with a settings file, so that it
     /// is said once.
     said_wrong: BTreeSet<String>,
+    /// Requests the engine asked for itself (a look's calls), whose
+    /// answers are kept here and not told to the shell.
+    kept: BTreeSet<u64>,
+    kept_answers: BTreeMap<u64, Value>,
 }
 
 /// A list of completions, kept as its server gave it so that one of
@@ -652,6 +656,8 @@ impl Default for Lsp {
             listed: None,
             mine: BTreeMap::new(),
             said_wrong: BTreeSet::new(),
+            kept: BTreeSet::new(),
+            kept_answers: BTreeMap::new(),
         }
     }
 }
@@ -1248,7 +1254,7 @@ impl Engine {
     /// Shows document `id` to the server for its language, starting
     /// one if need be, and says which server that is, or which is
     /// missing.
-    fn lsp_attach(&mut self, id: u64) -> Result<Value, CommandError> {
+    pub(crate) fn lsp_attach(&mut self, id: u64) -> Result<Value, CommandError> {
         let document = self.documents.get(&id).ok_or_else(|| {
             CommandError::new(
                 "no_such_document",
@@ -1884,13 +1890,16 @@ impl Engine {
                 // not be answered.
                 for waiting in std::mem::take(&mut self.lsp.servers[index].waiting) {
                     if let Some(asked) = self.lsp.requests.remove(&waiting.request) {
-                        self.lsp.events.push_back(json!({
-                            "type": "answer",
-                            "request": waiting.request,
-                            "what": asked.what.name(),
-                            "doc": asked.doc,
-                            "error": message,
-                        }));
+                        self.lsp_answered(
+                            waiting.request,
+                            json!({
+                                "type": "answer",
+                                "request": waiting.request,
+                                "what": asked.what.name(),
+                                "doc": asked.doc,
+                                "error": message,
+                            }),
+                        );
                     }
                 }
                 let server = &mut self.lsp.servers[index];
@@ -1950,7 +1959,7 @@ impl Engine {
                     }
                     Err(error) => answer["error"] = json!(error.message),
                 }
-                self.lsp.events.push_back(answer);
+                self.lsp_answered(request, answer);
             }
             Event::Notification { method, params } => self.lsp_told(index, &method, &params),
             Event::Request { id, method, params } => {
@@ -1958,6 +1967,78 @@ impl Engine {
                 self.lsp.servers[index].client.respond(&id, answer);
             }
         }
+    }
+
+    /// The answer to `request`: kept, if the engine asked it for itself,
+    /// and told to the shell if not.
+    fn lsp_answered(&mut self, request: u64, answer: Value) {
+        if self.lsp.kept.remove(&request) {
+            self.lsp.kept_answers.insert(request, answer);
+        } else {
+            self.lsp.events.push_back(answer);
+        }
+    }
+
+    /// Asks the server of document `id` where the name at `line` and
+    /// `column` (UTF-16, from 0) is defined, for the engine itself: the
+    /// answer is kept for [`Engine::lsp_kept_answer`].
+    pub(crate) fn lsp_ask_definition(
+        &mut self,
+        id: u64,
+        line: u64,
+        column: u64,
+    ) -> Result<u64, CommandError> {
+        let asked = ask(
+            self,
+            json!({"doc": id, "line": line, "column": column}),
+            What::Definition,
+        )?;
+        let request = asked["request"].as_u64().unwrap_or_default();
+        self.lsp.kept.insert(request);
+        Ok(request)
+    }
+
+    /// The answer to a request [`Engine::lsp_ask_definition`] made, once
+    /// there is one: the places it names, by their whole paths, or None
+    /// for an error.
+    pub(crate) fn lsp_kept_answer(
+        &mut self,
+        request: u64,
+    ) -> Option<Option<Vec<(String, u64, u64)>>> {
+        let answer = self.lsp.kept_answers.remove(&request)?;
+        if answer.get("error").is_some_and(|error| !error.is_null()) {
+            return Some(None);
+        }
+        let places = answer["result"]["locations"]
+            .as_array()
+            .map(|places| {
+                places
+                    .iter()
+                    .filter_map(|place| {
+                        Some((
+                            place["path"].as_str()?.to_owned(),
+                            place["line"].as_u64()?,
+                            place["column"].as_u64()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Some(places))
+    }
+
+    /// Forgets the engine's own requests that were not answered.
+    pub(crate) fn lsp_forget_kept(&mut self, requests: &[u64]) {
+        for request in requests {
+            self.lsp.kept.remove(request);
+            self.lsp.kept_answers.remove(request);
+            self.lsp.requests.remove(request);
+        }
+    }
+
+    /// Lets every server see what it should and say what it has.
+    pub(crate) fn lsp_pump_now(&mut self) {
+        self.lsp_pump();
     }
 
     /// Server number `index` has said what the names in a document

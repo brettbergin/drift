@@ -67,6 +67,8 @@ fn rule_json(rule: &Rule, what: &str, language: Option<&str>, from: &str) -> Map
             .as_ref()
             .map_or(Value::Null, |at| json!({"file": at.file, "line": at.line})),
     );
+    entry.insert("argument".into(), json!(rule.argument));
+    entry.insert("builds".into(), json!(rule.builds));
     entry.insert("from".into(), json!(from));
     entry
 }
@@ -175,6 +177,7 @@ fn flow_config(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
         "tests": project.tests(),
         "look": bounds_json(&look.over(Bounds::default())),
         "look_set": look_set,
+        "servers": look.servers.unwrap_or(false),
         "usual": bounds_json(&Bounds::default()),
         "most": {
             "depth": Look::MOST_DEPTH,

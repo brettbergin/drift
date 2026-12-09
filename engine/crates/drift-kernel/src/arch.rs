@@ -214,6 +214,7 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 shared,
                 tests: None,
                 bounds,
+                servers: None,
             },
             taken: false,
         },

@@ -25,6 +25,7 @@ mod estimate;
 mod flow;
 mod flow_config;
 mod flow_origin;
+mod flow_servers;
 mod fold;
 mod git;
 mod jump_marks;
@@ -515,7 +516,7 @@ impl Engine {
     }
 
     /// Forgets a document and its views.
-    fn remove(&mut self, id: u64) {
+    pub(crate) fn remove(&mut self, id: u64) {
         // Whoever was shown it is told it is gone.
         self.lsp_closing(id);
         if let Some(document) = self.documents.remove(&id) {
