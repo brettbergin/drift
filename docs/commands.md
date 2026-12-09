@@ -959,6 +959,19 @@ Look for Flows in a Folder: Sets a look through a folder going. Whatever look th
 | `ask.column` | number | yes | A column of that line, as an editor counts, from 0. The function is the innermost one the place is in. |
 | `ask.name` | string |  | Its name, if it is known: then it is the function of that name nearest the line, wherever the place now is. For asking again after the file was written in. |
 
+### `flow.unaccept`
+
+Take Back an Accepted Break: Takes accepted breaks back: removes the `[[accepted]]` entry of each fingerprint from the folder's `.drift/accepted.toml`, by the writer `flow.accept` and `drift gate accept` write through. Every other entry stays as it is written, its comments too; a comment straight over an entry taken out goes with it. A break taken back is marked again in what is open and said as a problem, `arch.poll` no longer says it as accepted, and the gate holds it again. Where the folder's assertions are sealed (it has `.drift/owners`), the file as it now is counts for the gate only once an owner has sealed it (`drift gate seal`).
+
+- Access: `files`
+- Changes: everything
+- Gives: `{path, removed, waits_for_seal}`: the file (`.drift/accepted.toml`); the fingerprints whose entries were `removed`, in the order asked (one that was not accepted is left out, and is no error); and whether the folder's assertions are sealed, so that the change waits for an owner's seal. Refused as `bad_arguments` with no fingerprint or an empty one; as `not_written`, and nothing is written, when the file cannot be read as it is or cannot be written.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
+| `fingerprints` | array of string | yes | The fingerprints of the accepted breaks to take back, as `arch.poll` and the file give them. |
+
 ### `flow.wait`
 
 Wait for Flows: Does not answer until a look is over. For tests: it holds every window up while it waits.

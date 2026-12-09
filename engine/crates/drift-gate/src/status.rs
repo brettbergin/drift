@@ -468,6 +468,24 @@ impl Status {
     }
 }
 
+/// What `drift gate status --json` writes where there is no checkout
+/// to have a gate: `repository` is null, and `problem` says why.
+#[must_use]
+pub fn no_repository(why: &str) -> Value {
+    json!({
+        "schema": SCHEMA,
+        "drift": drift_kernel::version(),
+        "repository": null,
+        "problem": why,
+        "ok": false,
+        "in_place": false,
+        "installed": null,
+        "hooks": [],
+        "unchecked": [],
+        "exit": EXIT_BAD,
+    })
+}
+
 /// `drift gate status` with `args`; `check` when what was never checked
 /// is to be checked now (`gate check-unchecked`).
 #[must_use]
@@ -490,8 +508,22 @@ pub fn main(args: &[String], check: bool) -> i32 {
             folder => path = Some(folder.into()),
         }
     }
-    let found = install::repo_at(path.as_deref()).and_then(|repo| {
-        let mut status = look(&repo)?;
+    let repo = match install::repo_at(path.as_deref()) {
+        Ok(repo) => repo,
+        Err(why) => {
+            eprintln!("drift gate: {why}");
+            if as_json {
+                // For a program: there is no checkout here, which is
+                // not the gate failing.
+                let mut text =
+                    serde_json::to_string_pretty(&no_repository(&why)).unwrap_or_default();
+                text.push('\n');
+                print!("{text}");
+            }
+            return EXIT_BAD;
+        }
+    };
+    let found = look(&repo).and_then(|mut status| {
         if check {
             check_now(&repo, &mut status)?;
             for commit in &status.unchecked {

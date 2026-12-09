@@ -533,8 +533,9 @@ symbols = ["*.execute", "sqlalchemy.text"]
 The kinds the packs use: sources `request`, `environment`, `argv`,
 `input`, `file`, `browser`; sinks `sql`, `command`, `eval`,
 `deserialize`, `path`, `outbound`, `template`; marks, the families
-(Architecture rules, Only here) `cipher`, `password-hash`, `token`,
-`random`, `sql-connect`, `http-client`, `subprocess`, `deserialize`.
+(Architecture rules, Only here) `cipher`, `password-hash`, `hash`,
+`token`, `random`, `sql-connect`, `http-client`, `subprocess`,
+`deserialize`.
 Ruby's catalog has only families yet: a look finds no path in Ruby.
 
 ## A folder's own rules: .drift/flow.toml
@@ -764,8 +765,8 @@ functions the call is in, and what is called (a second such call in one
 function is known by its turn).
 
 **Families** are marks the packs ship, of kinds a person need not
-write: `cipher`, `password-hash`, `token`, `random`, `sql-connect`,
-`http-client`, `subprocess`, and `deserialize`, for Python,
+write: `cipher`, `password-hash`, `hash`, `token`, `random`,
+`sql-connect`, `http-client`, `subprocess`, and `deserialize`, for Python,
 JavaScript (and TypeScript and TSX), Go, Rust, and Ruby. Each names a
 library's own calls as they are written (`Fernet`, `AES.new`,
 `crypto.createCipheriv`, `aes.NewCipher`, `OpenSSL::Cipher.new`), so
@@ -781,7 +782,12 @@ props`), or one imported from a file beside it. That errs toward not
 finding: a call missed blocks nothing, and one wrongly found stops a
 commit. A folder's own mark means what the folder says, its own
 functions too. In Go and Rust a library imported under another name is
-not found. `random` is randomness for
+not found. `hash` is a digest or a keyed digest of anything
+(`hashlib.sha256`, `hmac.new`, `crypto.createHash`, `sha256.Sum256`,
+`Sha256::digest`, `Digest::SHA256.hexdigest`): hashing a password
+with a library made for that is `password-hash`, and no call is both.
+JavaScript's `createHash` and `createHmac` alone are found only where
+the file takes them out of `node:crypto`. `random` is randomness for
 secrets and randomness that is not, each its own rule so the name says
 which (`Python random module (not for secrets)`); Go's `rand` is both
 packages, as the file imports. Go and Rust have no `deserialize`: what
@@ -956,8 +962,9 @@ here. From the top:
 - **Accepted Breaks**: every entry of `.drift/accepted.toml` with
   where, who, when and why. One the last check no longer finds says
   "no longer broken": debt paid, to take out. **Remove** takes an
-  entry out through the file's one writer
-  (`drift_flow::accepted::remove`), leaving the rest as written.
+  entry out through the engine (`flow.unaccept`, over the file's one
+  writer), leaving the rest as written; the break is underlined
+  again, and the gate holds it again.
 
 **Make This the Sanctioned Way...** (`flow.sanction`, in Flow and in
 the editor's menu) starts from a function: with the caret on or in
@@ -988,6 +995,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.census_cancel` | `census`                                    | Calls it off and forgets it |
 | `flow.census_wait` | `census`                                      | For tests: does not answer until the census is over |
 | `flow.accept` | `workspace`, `breaks` (each `{fingerprint, requirement?, where?}`), `why`, `by` | `{path, written, accepted, already, waits_for_seal}`: writes each into `.drift/accepted.toml` as `drift gate accept` does (docs/gate.md); what is accepted is no longer marked, and `arch.poll` says it with `accepted: true` and counts it as `accepted`, not `broken` |
+| `flow.unaccept` | `workspace`, `fingerprints`              | `{path, removed, waits_for_seal}`: takes each fingerprint's entry out of `.drift/accepted.toml`, the rest left as written; the break is marked again, and `arch.poll` counts it as `broken` |
 | `flow.wait`    | `flow`                                            | For tests: does not answer until the look is over |
 | `flow.origin`  | `flow`, `fingerprint`                             | `{origin}`: a number for the look for where that path came in |
 | `flow.origin_poll` | `origin`                                      | `{done, cancelled, searched, checked, commit, before, uncommitted, first, problems}`: `commit` is null until it is done |

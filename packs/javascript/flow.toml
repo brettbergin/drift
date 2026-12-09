@@ -257,6 +257,20 @@ symbols = [
   "scryptSync", "pbkdf2Sync",
 ]
 
+# A digest or a keyed digest of anything. `createHash` and `createHmac`
+# alone are found where the file takes them out of node:crypto
+# (`import { createHash } from "node:crypto"`), and nowhere else.
+[[mark]]
+name = "JavaScript hashing (node:crypto, Web Crypto, crypto-js)"
+kind = "hash"
+symbols = [
+  "crypto.createHash", "crypto.createHmac", "crypto.hash",
+  "crypto.subtle.digest", "*.crypto.subtle.digest", "subtle.digest",
+  "CryptoJS.MD5", "CryptoJS.SHA1", "CryptoJS.SHA256", "CryptoJS.SHA512",
+  "CryptoJS.SHA3", "CryptoJS.HmacMD5", "CryptoJS.HmacSHA1",
+  "CryptoJS.HmacSHA256", "CryptoJS.HmacSHA512",
+]
+
 [[mark]]
 name = "JavaScript tokens (jsonwebtoken, jose)"
 kind = "token"

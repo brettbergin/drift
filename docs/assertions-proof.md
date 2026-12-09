@@ -33,7 +33,7 @@ Tests are left out, as a census leaves them.
 
 ## Precision: is a call the census found what it says
 
-For each repository `drift-check gate init --json` was run, and for
+For each repository `drift gate init --json` was run, and for
 each family up to 30 of the calls it found were taken, spread across
 files, and judged by reading the code: is this a real cipher, password
 hash, token, randomness, database connection, HTTP client, subprocess,
@@ -136,12 +136,23 @@ Fixed, each only where the pattern is exact:
 
 Left:
 
-- **Hashing and HMAC have no family.** `hashlib.md5`, `hmac.new`,
-  `crypto.createHash`, `createHmac`. juice-shop hashes its passwords
-  with `crypto.createHash('md5')`, and `password-hash` does not see
-  it: the family is the libraries made for passwords.
-- **`session` has no rule in any pack**, though docs/assertions.md
-  names it.
+- **Hashing and HMAC had no family** when this was read:
+  `hashlib.md5`, `hmac.new`, `crypto.createHash`, `createHmac`.
+  juice-shop hashes its passwords with `crypto.createHash('md5')`, and
+  `password-hash` does not see it: the family is the libraries made
+  for passwords. drift 0.1.51 adds the family `hash` for these, in
+  the five languages, with a lookalike test for each
+  (`drift-flow/tests/only_here.rs`). It is not in the table above. It
+  was read afterwards on four of the eight, at the same commits, every
+  call it found: sqlmap 86 of 86 right, juice-shop 6 of 6, gogs 11 of
+  11, atuin 1 of 1; 104 of 104. Against a search of the text for the
+  same names it missed nothing outside tests in sqlmap, juice-shop,
+  and gogs, and in atuin two `Sha256::digest(..)` written inside
+  `format!`: what a Rust macro is handed is not read as calls. The
+  other four, and Ruby with them, were not read for it.
+- **`session` has no rule in any pack**, and docs/assertions.md no
+  longer names it: how a session is kept differs too much from one
+  framework to the next. A folder marks its own.
 - Rust: a `Command::new(..)` put in a name and run lines later (about
   ten in atuin). A bare `Command::new` is clap's as often as std's,
   and Rust's `use` is not read.
@@ -219,7 +230,7 @@ say the write is fine.
 
 ## Timings
 
-Release build, four cores, `drift-check --staged --base HEAD` with
+Release build, four cores, `drift check --staged --base HEAD` with
 one new file staged, and `git commit` through the hooks. Seconds.
 
 | Repository | First check ever (base not kept) | Base kept, every file read (`--whole`) | Base kept, as it runs | `git commit` that passes (pre-commit and the hold) | The hold alone, refusing (`--no-verify`) |

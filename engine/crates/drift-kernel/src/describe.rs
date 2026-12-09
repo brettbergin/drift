@@ -1725,6 +1725,26 @@ const ALL: &[Described] = &[
         result: "`{flow, listing}`: the look's number, and whether the folder was still being listed.",
     },
     Described {
+        name: "flow.unaccept",
+        about: "Takes accepted breaks back: removes the `[[accepted]]` entry of each fingerprint from the folder's `.drift/accepted.toml`, by the writer `flow.accept` and `drift gate accept` write through. Every other entry stays as it is written, its comments too; a comment straight over an entry taken out goes with it. A break taken back is marked again in what is open and said as a problem, `arch.poll` no longer says it as accepted, and the gate holds it again. Where the folder's assertions are sealed (it has `.drift/owners`), the file as it now is counts for the gate only once an owner has sealed it (`drift gate seal`).",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "workspace",
+                NUMBER,
+                "The open folder, by the number `workspace.open` gave it.",
+            ),
+            req(
+                "fingerprints",
+                ARRAY,
+                "The fingerprints of the accepted breaks to take back, as `arch.poll` and the file give them.",
+            )
+            .items(STRING),
+        ],
+        result: "`{path, removed, waits_for_seal}`: the file (`.drift/accepted.toml`); the fingerprints whose entries were `removed`, in the order asked (one that was not accepted is left out, and is no error); and whether the folder's assertions are sealed, so that the change waits for an owner's seal. Refused as `bad_arguments` with no fingerprint or an empty one; as `not_written`, and nothing is written, when the file cannot be read as it is or cannot be written.",
+    },
+    Described {
         name: "flow.wait",
         about: "Does not answer until a look is over. For tests: it holds every window up while it waits.",
         access: "read",

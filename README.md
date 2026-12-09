@@ -27,9 +27,9 @@ stay true over them:
 > Data-layer input passes through our one `encrypt` method.
 
 drift checks those assertions as you type and as an agent edits, and
-underlines the exact line where one breaks. Commit gating, which refuses
-a commit that breaks an assertion no matter who or what made it, is
-being built now (see [Coming](#coming)).
+underlines the exact line where one breaks. Its commit gate refuses a
+commit that breaks an assertion, no matter who or what made it, on
+your machine and again in CI (see [Install](#install)).
 
 ![Find Flows on a small Flask app, then F9 walking one path from request.args through two calls to cursor.execute](docs/images/demo.gif)
 
@@ -108,23 +108,36 @@ sudo apt update && sudo apt install drift
 `git config --global core.editor "drift --wait"`. On the Mac,
 `make install` puts the launcher in `~/.local/bin`.
 
-**The commit gate (Mac).** `drift gate install` in a repository sets
-git hooks so that a commit breaking an assertion in
+**The commit gate (Mac and Linux).** `drift gate install` in a
+repository sets git hooks so that a commit breaking an assertion in
 `.drift/flow.toml` cannot be made, by a person or any agent, with
 `--no-verify` or without. `drift check` runs the same check by hand;
 `drift gate seal` signs the assertions so agents cannot weaken them;
 `drift gate init` adopts an existing codebase
-([docs/gate.md](docs/gate.md)).
+([docs/gate.md](docs/gate.md)). On Linux the Flow Console shows all of
+it, under Assertions.
+
+**In CI.** A GitHub action holds every pull request to the same
+assertions, as a required check that nothing local can skip
+([docs/gate.md](docs/gate.md), In CI):
+
+```yaml
+- uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
+  with:
+    version: 0.1.51
+```
 
 ## Coming
 
 Tracked in [docs/assertions.md](docs/assertions.md):
 
-- **The gate on Linux and in CI**, as a required check on every pull
-  request.
-- **Assertions in the Flow Console**, and "Make This the Sanctioned
-  Way" on a function.
-- **Homebrew** install.
+- **Assertions in the Flow Console on the Mac**, and "Make This the
+  Sanctioned Way" on a function. Linux has both.
+- **The `drift` command from the DMG and Homebrew.** Today the Mac's
+  launcher, which `drift check` and `drift gate` are typed through,
+  comes from `make install`.
+- **`drift-check` alone for macOS CI runners.** Each release has it
+  for Linux.
 
 ## Build from source
 

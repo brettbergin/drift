@@ -946,12 +946,16 @@ Each is usable on its own; screenshots go in the PR that lands it.
   - The gate is linked, not run: `drift-gtk` depends on `drift-gate`
     and `drift-flow` and calls `status::of`, `status::check_unchecked`,
     `install::install_at` and `uninstall_at`, `sealing::status_of` and
-    `seal_folder`, and `drift_flow::accepted::{read, remove}`, each off
-    the main thread. Nothing of the gate's text is parsed.
+    `seal_folder`, and reads `.drift/accepted.toml` with
+    `drift_flow::accepted`, each off the main thread. Nothing of the
+    gate's text is parsed. Accepting a break and taking one back go
+    through the engine (`flow.accept`, `flow.unaccept`).
   - Install needs the program the hooks run, `drift-check`: the one
     beside `drift`, then one on `PATH`, then a checkout's
     `engine/target/release` or `debug`. With none, Install says so
-    and how to build it.
+    and how to build it. In a Flatpak Install is refused in the words
+    `drift gate install` uses there (docs/gate.md, On Linux): the
+    hooks would name a path only the sandbox has.
   - Signing has no terminal. `seal_folder` runs ssh-keygen with
     `SSH_ASKPASS_REQUIRE=force`, so a passphrase is asked for by the
     desktop's askpass or an agent, or the signing fails at once with

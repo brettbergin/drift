@@ -50,11 +50,13 @@ That stays, and three more kinds come:
    not any path reaches it.
 
 **Families** come with the packs, as marks of kinds a person need not
-write: `cipher`, `password-hash`, `token` (JWT and the like),
-`session`, `random` (randomness for secrets), `sql-connect`,
-`http-client`, `subprocess`, `deserialize`, each for the libraries
-each language uses most (Python, JavaScript and TypeScript, Go, Rust,
-Ruby first). A folder can add its own families as marks.
+write: `cipher`, `password-hash`, `hash` (digests and HMACs of
+anything else), `token` (JWT and the like), `random` (randomness for
+secrets), `sql-connect`, `http-client`, `subprocess`, `deserialize`,
+each for the libraries each language uses most (Python, JavaScript
+and TypeScript, Go, Rust, Ruby first). A folder can add its own
+families as marks: how a session is kept, for one, differs too much
+from one framework to the next for a pack to name it.
 
 ## The gate
 
@@ -227,26 +229,59 @@ part does is in docs/flow.md, "Assertions"):
   passed through a field of an object, or a callback, is not followed,
   and the path is said, not blocked.
 
+## Decisions
+
+Taken while it was built and proved (docs/assertions-proof.md), each
+toward not blocking on a guess:
+
+- **The pairing of a renamed function's debt is kept.** A call made
+  where it may not be is known by its file, the functions it is in,
+  and what is called, so renaming the function made accepted debt
+  new, and the commit was refused. Compared with a base, a call of
+  the base's that is gone now speaks for one call broken of the same
+  requirement, file, and callee: it is said as there before, with a
+  note to accept it again. That also lets one call be taken out of a
+  file and another of the same thing be put in elsewhere in that file
+  without a block. It is kept all the same: the debt does not grow.
+- **A file renamed with debt in it still asks to be accepted again.**
+  The path is part of what a break is known by, and nothing pairs
+  across files: rename a file that holds an accepted break, or the
+  file an `only_in` names, and the commit is refused until the break
+  is accepted again or the assertion is changed, both of which wait
+  for a seal where the folder seals.
+- **A bare `exec` in JavaScript is a subprocess only when the file
+  imports it from `child_process`.** A file's own `exec`, or one from
+  another library, is not one. The same goes for every bare name a
+  family lists: one the file makes itself, is handed, or imports from
+  a file beside it is the file's own.
+- **`session` is not a family.** No pack names one.
+
 ## Milestones
 
 Each lands on the engine, Linux and the Mac, a PR each, and is
 released after it merges.
 
-| | What | Where |
-|---|---|---|
-| A1 | Only Here, families in the packs | engine, packs |
-| A2 | Every write, by value | engine |
-| A3 | `drift check`: staged, base, accepted, output, exit status | new crate `engine/crates/drift-gate` |
-| A4 | The gate: `drift gate install/uninstall/status`, the three hooks, the ledger, `--commit` | drift-gate |
-| A4b | The seal: `.drift/seal`, `.drift/owners`, `drift gate seal/accept`, refusing what is not sealed | drift-gate |
-| A5 | Census and `drift gate init`; engine `flow.census` | engine, drift-gate |
-| A6 | `drift check` shipped: Mac app helper and launcher (built: `Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary, release assets, CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow |
-| A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac |
-| A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs |
+| | What | Where | Stands |
+|---|---|---|---|
+| A1 | Only Here, families in the packs | engine, packs | done |
+| A2 | Every write, by value | engine | done |
+| A3 | `drift check`: staged, base, accepted, output, exit status | new crate `engine/crates/drift-gate` | done |
+| A4 | The gate: `drift gate install/uninstall/status`, the three hooks, the ledger, `--commit` | drift-gate | done |
+| A4b | The seal: `.drift/seal`, `.drift/owners`, `drift gate seal/accept`, refusing what is not sealed | drift-gate | done |
+| A5 | Census and `drift gate init`; engine `flow.census` | engine, drift-gate | done |
+| A6 | `drift check` shipped: Mac app helper and launcher (`Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary beside `drift`, release assets for Linux, the CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow | done; left for the Mac: the launcher in the bundle (and the cask's `drift` command), `drift-check` alone for macOS |
+| A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac | Linux done; the Mac is next |
+| A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs | done: docs/assertions-proof.md |
 
-Status. A8 is done: docs/assertions-proof.md has the eight
-repositories read, what was judged and what was wrong, the false
-blocks found and fixed, the timings, and the limits that remain.
-`make gate-e2e` (Scripts/gate-e2e.sh, and `cargo test -p drift-gate
---test e2e`) plays the agent. The `session` family named above has no
-rule in any pack yet.
+Status, as of 0.1.51. A1 to A6 are done, on Linux as on the Mac: the
+engine, `drift check`, the gate, the seal, the census, and both
+shipped, with the CI step. A7 is done on Linux; the Mac's console is
+next, over the same engine commands (`flow.accept`, `flow.unaccept`,
+`flow.census_*`) and the app's own `drift-check` for the gate and the
+seal. A8 is done: docs/assertions-proof.md has the eight repositories
+read, what was judged and what was wrong, the false blocks found and
+fixed, the timings, and the limits that remain. `make gate-e2e`
+(Scripts/gate-e2e.sh, and `cargo test -p drift-gate --test e2e`) plays
+the agent. The `hash` family came after that reading: it is held by
+the same lookalike tests as the others, and was read on four of the
+eight (docs/assertions-proof.md, Left).

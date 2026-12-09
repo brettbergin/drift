@@ -763,3 +763,101 @@ fn accepting_needs_a_reason_and_a_file_that_can_be_read() {
     );
     assert_eq!(tree.read(".drift/accepted.toml"), "[[accepted]\n");
 }
+
+#[test]
+fn taking_an_accepted_break_back_removes_its_entry_and_marks_it_again() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let (_, view) = open(&mut engine, &tree.path("store/db.py"));
+    let check = run(&mut engine, "arch.start", json!({"workspace": workspace}))["check"]
+        .as_u64()
+        .expect("a number");
+    run(&mut engine, "arch.wait", json!({"check": check}));
+    let found = run(&mut engine, "arch.poll", json!({"check": check}));
+    let fingerprint = found["broken"][0]["fingerprint"]
+        .as_str()
+        .expect("a fingerprint")
+        .to_string();
+    let kept =
+        "# What we let through, and why.\n\n[[accepted]]\nfingerprint = \"abc\"  # the search\n";
+    tree.write(".drift/accepted.toml", kept);
+    run(
+        &mut engine,
+        "flow.accept",
+        json!({"workspace": workspace, "breaks": [{"fingerprint": &fingerprint}],
+               "why": "for now", "by": "Ada"}),
+    );
+    assert_eq!(problems_marked(&engine, view, 2), [vec![], vec![]]);
+    // Taken back: the entry goes, the rest stays as written, and the
+    // break is marked and counted as broken again.
+    let back = run(
+        &mut engine,
+        "flow.unaccept",
+        json!({"workspace": workspace,
+               "fingerprints": [&fingerprint, "never-accepted", format!(" {fingerprint} ")]}),
+    );
+    assert_eq!(back["path"], json!(".drift/accepted.toml"));
+    assert_eq!(back["removed"], json!([&fingerprint]));
+    assert_eq!(back["waits_for_seal"], json!(false));
+    assert_eq!(tree.read(".drift/accepted.toml"), kept);
+    assert_eq!(
+        problems_marked(&engine, view, 2),
+        [vec![], vec![(4, 18, MARK_WARNING)]]
+    );
+    let found = run(&mut engine, "arch.poll", json!({"check": check}));
+    assert_ne!(found["broken"][0]["accepted"], json!(true));
+    assert_eq!(found["requirements"][0]["broken"], json!(1));
+    assert_eq!(found["requirements"][0]["accepted"], json!(null));
+    // Again removes nothing and writes nothing.
+    let again = run(
+        &mut engine,
+        "flow.unaccept",
+        json!({"workspace": workspace, "fingerprints": [&fingerprint]}),
+    );
+    assert_eq!(again["removed"], json!([]));
+    assert_eq!(tree.read(".drift/accepted.toml"), kept);
+    // Where the folder's assertions are sealed, the change waits.
+    tree.write(".drift/owners", "ada@example.com ssh-ed25519 AAAA\n");
+    let waits = run(
+        &mut engine,
+        "flow.unaccept",
+        json!({"workspace": workspace, "fingerprints": ["abc"]}),
+    );
+    assert_eq!(waits["removed"], json!(["abc"]));
+    assert_eq!(waits["waits_for_seal"], json!(true));
+    assert!(!tree.read(".drift/accepted.toml").contains("abc"));
+}
+
+#[test]
+fn taking_back_needs_a_fingerprint_and_a_file_that_can_be_read() {
+    let tree = app();
+    let (mut engine, workspace) = tree.open();
+    let ask = |fingerprints: Value| json!({"workspace": workspace, "fingerprints": fingerprints});
+    assert_eq!(
+        refused(&mut engine, "flow.unaccept", ask(json!([]))),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused(&mut engine, "flow.unaccept", ask(json!(["abc", " "]))),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused(
+            &mut engine,
+            "flow.unaccept",
+            json!({"workspace": 99, "fingerprints": ["abc"]})
+        ),
+        "no_such_workspace"
+    );
+    // With no file there is nothing to take out, and none is made.
+    let none = run(&mut engine, "flow.unaccept", ask(json!(["abc"])));
+    assert_eq!(none["removed"], json!([]));
+    assert!(!std::path::Path::new(&tree.path(".drift/accepted.toml")).exists());
+    // A file that cannot be read is not written over.
+    tree.write(".drift/accepted.toml", "[[accepted]\n");
+    assert_eq!(
+        refused(&mut engine, "flow.unaccept", ask(json!(["abc"]))),
+        "not_written"
+    );
+    assert_eq!(tree.read(".drift/accepted.toml"), "[[accepted]\n");
+}

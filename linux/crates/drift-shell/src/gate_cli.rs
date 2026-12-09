@@ -22,6 +22,14 @@ use std::path::{Path, PathBuf};
 /// The gate's program, as it is installed beside `drift`.
 pub const PROGRAM: &str = "drift-check";
 
+/// Why a drift inside a Flatpak does not install the gate's hooks with
+/// its own `drift-check`: said at the command line, and by the Flow
+/// Console's Install.
+pub const SANDBOXED: &str = "this drift is a Flatpak, and the hooks would name a drift-check that \
+     only its sandbox has: git, outside it, could not run them, and would refuse every commit. \
+     Install drift from the apt repository or the tarball for the gate, or give --program FILE \
+     naming a drift-check outside the sandbox.";
+
 /// What to do with a command line that is the gate's.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Launch {
@@ -89,12 +97,7 @@ pub fn launch(
     }
     if sandboxed && command == "gate" && installs_with_its_own_path(&arguments[1..]) {
         return Some(Launch::Refused {
-            complaint: "drift gate install: this drift is a Flatpak, and the hooks would name a \
-                        drift-check that only its sandbox has: git, outside it, could not run \
-                        them, and would refuse every commit. Install drift from the apt \
-                        repository or the tarball for the gate, or give --program FILE naming a \
-                        drift-check outside the sandbox.\n"
-                .to_string(),
+            complaint: format!("drift gate install: {SANDBOXED}\n"),
             status: 69,
         });
     }

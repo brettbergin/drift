@@ -29,9 +29,11 @@ cask "drift" do
   depends_on arch: :arm64
 
   app "drift.app"
-  # TODO(A6, Mac half): the `drift` command. The app does not carry the
-  # launcher yet (Scripts/drift is installed by `make install` alone).
-  # Once Scripts/bundle.sh puts it in the bundle, name it here, e.g.:
+  # TODO(A6, Mac half): the `drift` command. The app carries drift-check
+  # (Contents/Helpers) but not the launcher that runs it: Scripts/drift
+  # is installed by `make install` alone, so a drift from Homebrew has
+  # no `drift check` or `drift gate` to type. Once Scripts/bundle.sh
+  # puts the launcher in the bundle, name it here, e.g.:
   # binary "#{appdir}/drift.app/Contents/Resources/drift"
 
   zap trash: [

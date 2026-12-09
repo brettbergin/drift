@@ -175,6 +175,22 @@ symbols = [
   "argon2.IDKey", "argon2.Key", "scrypt.Key", "pbkdf2.Key",
 ]
 
+# A digest or a keyed digest of anything, as the packages are named
+# where they are imported whole (`crypto/sha256` is `sha256`).
+[[mark]]
+name = "Go hashing (crypto/md5, sha1, sha256, sha512, hmac, x/crypto)"
+kind = "hash"
+symbols = [
+  "md5.Sum", "md5.New", "sha1.Sum", "sha1.New", "sha256.Sum256",
+  "sha256.Sum224", "sha256.New", "sha256.New224", "sha512.Sum512",
+  "sha512.Sum384", "sha512.Sum512_224", "sha512.Sum512_256", "sha512.New",
+  "sha512.New384", "sha512.New512_224", "sha512.New512_256", "hmac.New",
+  "sha3.Sum224", "sha3.Sum256", "sha3.Sum384", "sha3.Sum512", "sha3.New224",
+  "sha3.New256", "sha3.New384", "sha3.New512", "blake2b.Sum256",
+  "blake2b.Sum512", "blake2b.New256", "blake2b.New512", "blake2s.Sum256",
+  "blake2s.New256",
+]
+
 [[mark]]
 name = "Go tokens (golang-jwt, jwt-go)"
 kind = "token"

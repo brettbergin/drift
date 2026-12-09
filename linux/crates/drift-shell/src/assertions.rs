@@ -113,8 +113,8 @@ impl Kind {
 pub const FAMILIES: [(&str, &str); 9] = [
     ("cipher", "Encryption"),
     ("password-hash", "Password hashing"),
+    ("hash", "Hashing"),
     ("token", "Tokens"),
-    ("session", "Sessions"),
     ("random", "Randomness"),
     ("sql-connect", "Database connections"),
     ("http-client", "HTTP clients"),
@@ -1121,6 +1121,21 @@ pub fn accepted_said(answer: &Value) -> String {
     said
 }
 
+/// What is said once `flow.unaccept` has answered.
+#[must_use]
+pub fn unaccepted_said(answer: &Value) -> &'static str {
+    let removed = answer
+        .get("removed")
+        .and_then(Value::as_array)
+        .is_some_and(|removed| !removed.is_empty());
+    let waits = answer.get("waits_for_seal").and_then(Value::as_bool) == Some(true);
+    match (removed, waits) {
+        (false, _) => "It was not accepted: nothing was removed",
+        (true, true) => "The break is no longer accepted. This waits for a seal",
+        (true, false) => "The break is no longer accepted: the gate holds it again",
+    }
+}
+
 // MARK: Make This the Sanctioned Way
 
 /// The function the caret is on or in.
@@ -1874,6 +1889,26 @@ pub fn gate_program(
         }
     }
     tried.into_iter().find(|path| is_file(path))
+}
+
+/// The `drift-check` the Flow Console's Install writes into the gate's
+/// hooks, or why it installs none: inside a Flatpak (`sandboxed`) the
+/// one found is a path only the sandbox has, which the git outside
+/// could not run, so there it is refused as `drift gate install` is
+/// (`gate_cli::SANDBOXED`); and with none found there is nothing to
+/// name.
+///
+/// # Errors
+///
+/// What to say in place of installing.
+pub fn gate_install_program(
+    found: Option<std::path::PathBuf>,
+    sandboxed: bool,
+) -> Result<std::path::PathBuf, &'static str> {
+    if sandboxed {
+        return Err(crate::gate_cli::SANDBOXED);
+    }
+    found.ok_or(NO_GATE_PROGRAM)
 }
 
 /// What is said when there is no `drift-check` to install the gate with.

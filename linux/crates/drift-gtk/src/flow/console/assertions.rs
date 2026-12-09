@@ -193,9 +193,13 @@ impl Console {
     }
 
     fn install_gate(self: &Rc<Self>) {
-        let Some(program) = gate_program() else {
-            self.tell("The gate cannot be installed", assertions::NO_GATE_PROGRAM);
-            return;
+        let sandboxed = Path::new("/.flatpak-info").exists();
+        let program = match assertions::gate_install_program(gate_program(), sandboxed) {
+            Ok(program) => program,
+            Err(why) => {
+                self.tell("The gate cannot be installed", why);
+                return;
+            }
         };
         self.work(
             "Installing the gate",
@@ -355,29 +359,25 @@ impl Console {
         );
     }
 
-    /// Takes an accepted break out of `.drift/accepted.toml`, by the
-    /// engine's own writer: the gate holds the break again.
+    /// Takes an accepted break out of `.drift/accepted.toml`, through
+    /// the engine (`flow.unaccept`): the break is marked again, and the
+    /// gate holds it again.
     fn remove_accepted(self: &Rc<Self>, fingerprint: &str) {
-        let Some(root) = self.root() else {
+        let Some(window) = self.window.upgrade() else {
             return;
         };
-        let path = accepted_path(&root);
-        let done = std::fs::read_to_string(&path)
-            .map_err(|why| why.to_string())
-            .and_then(|text| drift_flow::accepted::remove(&text, fingerprint))
-            .and_then(|text| std::fs::write(&path, text).map_err(|why| why.to_string()));
-        match done {
-            Ok(()) => {
-                self.say(if self.stands.borrow().seal.waits() || self.seals() {
-                    "The break is no longer accepted. This waits for a seal"
-                } else {
-                    "The break is no longer accepted: the gate holds it again"
-                });
-                if let Some(window) = self.window.upgrade() {
-                    adopt::changed(&window);
-                }
+        let Some((workspace, _)) = window.workspace() else {
+            return;
+        };
+        match window.engine().run(
+            "flow.unaccept",
+            serde_json::json!({ "workspace": workspace, "fingerprints": [fingerprint] }),
+        ) {
+            Ok(answer) => {
+                self.say(assertions::unaccepted_said(&answer));
+                adopt::changed(&window);
             }
-            Err(why) => self.tell("Not removed", &format!(".drift/accepted.toml: {why}")),
+            Err(failure) => self.tell("Not removed", &failure.message),
         }
     }
 

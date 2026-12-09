@@ -49,8 +49,8 @@ const MOST_CALLERS: usize = 5;
 const FAMILIES: [(&str, &str, &str); 9] = [
     ("cipher", "Encryption", "encrypt"),
     ("password-hash", "Password hashing", "hash a password"),
+    ("hash", "Hashing", "hash"),
     ("token", "Tokens", "make and check a token"),
-    ("session", "Sessions", "keep a session"),
     ("random", "Randomness", "get randomness"),
     (
         "sql-connect",

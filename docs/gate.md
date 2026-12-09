@@ -11,12 +11,19 @@ the apps link, driven by the commands they send it (`workspace.open`,
 The gate's git hooks and CI run it. docs/assertions.md is
 the plan it is part of.
 
-On a Mac it comes with the app: the binary `drift-check`, in the
-bundle at `Contents/Helpers/drift-check`, which finds the packs and
-grammars the app carries. The launcher `make install` puts in
-`~/.local/bin` runs it: `drift check ...` is `drift-check check ...`
-and `drift gate ...` is `drift gate ...`. Elsewhere (Linux, CI)
-build it from a checkout until those ship (milestone A6):
+It comes with drift, as the binary `drift-check`, and is typed as
+drift's own: `drift check ...` is `drift-check check ...` and `drift
+gate ...` is `drift-check gate ...`.
+
+- **On a Mac** it is in the app's bundle at
+  `Contents/Helpers/drift-check`, where it finds the packs and
+  grammars the app carries. The launcher `make install` puts in
+  `~/.local/bin` runs it.
+- **On Linux** it is installed beside `drift` (On Linux, below).
+- **In CI** each release has it alone for Linux, and a GitHub action
+  runs it on a pull request (In CI, below).
+
+From a checkout:
 
 ```sh
 cd engine && cargo build --release -p drift-gate
@@ -923,7 +930,10 @@ The JSON is `schema` 1: `ok`, `in_place`, `installed` (`at`, `drift`,
 `if_missing`, `chained`), `branch`, `unchecked` (each `commit`,
 `subject`, `checked`: null, or the exit status of checking it now,
 and `said`, what that check reported, only where it did not pass),
-`checked_now`, `ledger` (how many lines), `exit`.
+`checked_now`, `ledger` (how many lines), `exit`. Where there is no
+checkout, `--json` still writes an object, with `repository` null and
+`problem` saying why, and exits 2: a program can tell a folder that
+is in no repository from a gate that could not be read.
 
 ### What gets round it
 
@@ -980,7 +990,8 @@ drift gate install
   it. It does not install the gate: the hooks would name a path only
   the sandbox has, and git outside would refuse every commit. `drift
   gate install` says so there and writes nothing, unless `--program
-  FILE` names a `drift-check` outside the sandbox.
+  FILE` names a `drift-check` outside the sandbox; the Flow Console's
+  Install says the same and writes nothing.
 
 `make linux-gate-check` (part of `make linux-check`) holds this: from
 an install in a scratch prefix it types `drift check --version`,
@@ -1016,12 +1027,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.50
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
         with:
-          version: 0.1.50
+          version: 0.1.51
 ```
 
-Put the release you use where `0.1.50` is, in both places. Then make
+Put the release you use where `0.1.51` is, in both places. Then make
 it required: Settings > Rules > Rulesets, a ruleset for the default
 branch, Require status checks to pass, and add `drift-check`.
 
@@ -1076,9 +1087,9 @@ Pinned owners, and SARIF in code scanning:
         env:
           OWNERS: ${{ secrets.DRIFT_OWNERS }}
         run: printf '%s\n' "$OWNERS" >"$RUNNER_TEMP/owners"
-      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.50
+      - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
         with:
-          version: 0.1.50
+          version: 0.1.51
           owners: ${{ runner.temp }}/owners
           sarif-upload: true
 ```
@@ -1102,7 +1113,7 @@ Two commands after the download. `HEAD` is the commit to hold and
 `BASE` the branch it merges into, in a clone with its history:
 
 ```sh
-version=0.1.50
+version=0.1.51
 name=drift-check-$version-linux-$(uname -m).tar.gz
 url=https://github.com/brettbergin/drift/releases/download/v$version
 curl -fsSLO "$url/$name"
@@ -1132,9 +1143,11 @@ gpgv --keyring ./drift.gpg "$name.sig" "$name"
 
 ## What it does not do yet
 
-- Say so in a window: the Flow Console shows the gate's status in A7.
-- Ship for Linux and CI: the Linux binary, release assets, and the CI
-  step are the rest of A6. The Mac app carries it.
+- Say so in a window on the Mac: the Flow Console on Linux shows how
+  the gate and the seal stand, with Install, Check Them Now, and
+  Approve (docs/flow.md, Assertions); the Mac's follows.
+- Run alone on a macOS CI runner: each release has `drift-check` by
+  itself for Linux; on a Mac it is in the app.
 - Block only on paths at full trust: every break blocks for now
   (docs/assertions.md, What it will not do).
 - Make fingerprints: each break's is the engine's own, as

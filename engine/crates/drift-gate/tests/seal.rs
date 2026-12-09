@@ -840,6 +840,58 @@ fn sealing_is_not_done_unasked_and_a_key_with_no_passphrase_is_warned_of() {
 }
 
 #[test]
+fn the_json_says_all_a_window_shows_of_the_seal() {
+    // The forms a window runs, with no --key: `gate seal --status
+    // --json`, `gate seal --init --identity X --yes`, `gate seal --yes`.
+    let repo = committed(APP_CHECKED);
+    let none = repo.check(&["gate", "seal", "--status", "--json"]);
+    assert_eq!(none.code, 0, "{none:?}");
+    assert_eq!(none.json()["state"], "none");
+    assert_eq!(none.json()["how"], "drift gate seal --init");
+
+    let ada = key(&repo, "ada");
+    repo.git(&["config", "drift.sealkey", &said(&ada)]);
+    let ran = repo.check(&["gate", "seal", "--init", "--identity", ADA, "--yes"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    repo.commit("sealed");
+    let stands = repo.check(&["gate", "seal", "--status", "--json"]);
+    assert_eq!(stands.code, 0, "{stands:?}");
+    let stands = stands.json();
+    assert_eq!(stands["state"], "sealed");
+    assert_eq!(stands["signer"], ADA);
+    let at = stands["at"].as_str().unwrap_or_default().to_string();
+    assert!(!at.is_empty(), "{stands}");
+    assert_eq!(stands["changes"], json!([]));
+
+    // Changed since: each change with its effect, and who sealed last.
+    repo.write(".drift/flow.toml", &without_requirement());
+    let stale = repo.check(&["gate", "seal", "--status", "--json"]);
+    assert_eq!(stale.code, 1, "{stale:?}");
+    let stale = stale.json();
+    assert_eq!(stale["state"], "stale");
+    assert_eq!(stale["since"], json!({"signer": ADA, "at": at}));
+    assert_eq!(stale["files"], json!([".drift/flow.toml"]));
+    let change = &stale["changes"][0];
+    assert_eq!(change["file"], ".drift/flow.toml");
+    assert_eq!(change["effect"], "weaker");
+    assert!(change["said"].as_str().unwrap().ends_with("taken out"));
+    for change in stale["changes"].as_array().unwrap() {
+        let effect = change["effect"].as_str().unwrap_or_default();
+        assert!(
+            ["weaker", "stronger", "other"].contains(&effect),
+            "{change}"
+        );
+    }
+
+    // Approve.
+    let ran = repo.check(&["gate", "seal", "--yes"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let again = repo.check(&["gate", "seal", "--status", "--json"]).json();
+    assert_eq!(again["state"], "sealed");
+    assert_eq!(again["signer"], ADA);
+}
+
+#[test]
 fn how_the_seal_stands_can_be_asked_without_signing() {
     let (repo, _) = sealed(APP_CHECKED);
     let ran = repo.check(&["gate", "seal", "--status", "--json"]);

@@ -367,6 +367,12 @@ def f(key, data, pw, url, cmd, blob):
     hashlib.pbkdf2_hmac('sha256', pw, salt, 1000) # password-hash
     generate_password_hash(pw) # password-hash
     PasswordHasher() # password-hash
+    hashlib.sha256(data) # hash
+    hashlib.md5(data).hexdigest() # hash
+    hashlib.new('sha1', data) # hash
+    hashlib.blake2b(data) # hash
+    hmac.new(key, data, 'sha256') # hash
+    hmac.digest(key, data, 'sha256') # hash
     jwt.encode(claims, key) # token
     jwt.decode(token, key) # token
     URLSafeTimedSerializer(key) # token
@@ -399,7 +405,13 @@ def f(key, data, pw, url, cmd, blob):
     run(cmd)
     json.loads(blob)
     yaml.safe_load(blob)
-    hashlib.sha256(data)
+    sha256(data)
+    md5(data)
+    digest(key, data)
+    self.hasher.sha256(data)
+    hmac.compare_digest(a, b)
+    hash(data)
+    zlib.crc32(data)
 ",
         "#",
     );
@@ -415,6 +427,10 @@ function f(key, iv, pw, url, cmd, blob) {
   bcrypt.hash(pw, 10); // password-hash
   crypto.scryptSync(pw, salt, 64); // password-hash
   argon2.hash(pw); // password-hash
+  crypto.createHash('sha256').update(blob).digest('hex'); // hash
+  crypto.createHmac('sha256', key); // hash
+  crypto.subtle.digest('SHA-256', blob); // hash
+  CryptoJS.SHA256(blob); // hash
   jwt.sign(claims, key); // token
   jwt.verify(token, key); // token
   crypto.randomBytes(16); // random
@@ -437,6 +453,11 @@ function f(key, iv, pw, url, cmd, blob) {
   regex.exec(text);
   JSON.parse(blob);
   random();
+  createHash('sha256');
+  createHmac('sha256', key);
+  hasher.createHash('sha256');
+  store.hash(key);
+  sum.digest('hex');
 }
 ";
     holds("javascript", source, "//");
@@ -457,6 +478,13 @@ func f(key []byte, pw []byte, url string) {
 	chacha20poly1305.New(key) // cipher
 	bcrypt.GenerateFromPassword(pw, 10) // password-hash
 	argon2.IDKey(pw, salt, 1, 64, 4, 32) // password-hash
+	md5.Sum(data) // hash
+	md5.New() // hash
+	sha1.New() // hash
+	sha256.Sum256(data) // hash
+	sha256.New() // hash
+	sha512.Sum512(data) // hash
+	hmac.New(sha256.New, key) // hash
 	jwt.NewWithClaims(method, claims) // token
 	jwt.Parse(token, keyFunc) // token
 	rand.Read(buf) // random
@@ -473,6 +501,11 @@ func f(key []byte, pw []byte, url string) {
 	client.Get(url)
 	cmd.Run()
 	strings.NewReader(url)
+	h.Sum(nil)
+	hasher.New()
+	fnv.New32a()
+	hmac.Equal(a, b)
+	checksum.Sum256(data)
 }
 ",
         "//",
@@ -490,6 +523,12 @@ fn f() {
     Cipher::aes_256_cbc(); // cipher
     bcrypt::hash(pw, 12); // password-hash
     Argon2::default(); // password-hash
+    Sha256::new(); // hash
+    Sha256::digest(&data); // hash
+    sha2::Sha512::digest(&data); // hash
+    Md5::new(); // hash
+    Hmac::<Sha256>::new_from_slice(&key); // hash
+    ring::digest::digest(&ring::digest::SHA256, &data); // hash
     jsonwebtoken::encode(&header, &claims, &key); // token
     jsonwebtoken::decode::<Claims>(&token, &key, &validation); // token
     rand::thread_rng(); // random
@@ -508,6 +547,12 @@ fn f() {
     client.get(url);
     Client::new();
     rng.gen::<u8>();
+    hasher.update(&data);
+    hasher.finalize();
+    DefaultHasher::new();
+    HmacSha256::new_from_slice(&key);
+    map.hash(&mut state);
+    Digest::new();
 }
 ",
         "//",
@@ -523,6 +568,12 @@ def f(key, pw, url, cmd, blob)
   OpenSSL::Cipher.new('aes-256-gcm') # cipher
   OpenSSL::Cipher::AES.new(256, :GCM) # cipher
   BCrypt::Password.create(pw) # password-hash
+  Digest::MD5.hexdigest(blob) # hash
+  Digest::SHA1.digest(blob) # hash
+  Digest::SHA256.new # hash
+  Digest::SHA256.hexdigest(blob) # hash
+  OpenSSL::HMAC.hexdigest('SHA256', key, blob) # hash
+  OpenSSL::Digest.new('SHA256') # hash
   JWT.encode(payload, key) # token
   JWT.decode(token, key) # token
   SecureRandom.hex(16) # random
@@ -544,6 +595,11 @@ def f(key, pw, url, cmd, blob)
   obj.system(cmd)
   JSON.parse(blob)
   YAML.safe_load(blob)
+  blob.hash
+  sum.hexdigest
+  Digest::MD5.name
+  My::Digest.hexdigest(blob)
+  OpenSSL::HMAC
 end
 ",
         "#",
@@ -563,6 +619,7 @@ fn a_pack_family_is_there_in_any_folder_without_a_mark_written() {
     for family in [
         "cipher",
         "password-hash",
+        "hash",
         "token",
         "random",
         "sql-connect",
@@ -676,11 +733,16 @@ import JWT from 'jsonwebtoken';
 import { exec } from 'node:child_process';
 const { spawn: start } = require('child_process');
 import { exec as step } from './steps';
-function f(token, cmd) {
+import { createHash, createHmac as keyed } from 'node:crypto';
+import { createHash as ours } from './digest';
+function f(token, cmd, key) {
   JWT.decode(token); // token
   exec(cmd); // subprocess
   start(cmd); // subprocess
   step(cmd);
+  createHash('sha256'); // hash
+  keyed('sha256', key); // hash
+  ours('sha256');
 }
 ",
         "//",
@@ -692,6 +754,13 @@ import subprocess as sp
 from subprocess import Popen
 from hashlib import pbkdf2_hmac
 from Crypto.Cipher import AES as A
+from hashlib import sha256, md5 as fast
+import hmac as mac
+
+def g(data, key):
+    sha256(data) # hash
+    fast(data) # hash
+    mac.new(key, data, 'sha256') # hash
 
 def f(cmd, pw, salt, key):
     sp.run(cmd) # subprocess

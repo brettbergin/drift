@@ -325,6 +325,8 @@ fn the_form_offers_the_catalog_with_families_under_plain_titles() {
     assert_eq!(calls[2].value, "cipher");
     assert_eq!(calls.last().unwrap().title, "token (not known)");
     assert_eq!(family_title("password-hash"), Some("Password hashing"));
+    assert_eq!(family_title("hash"), Some("Hashing"));
+    assert_eq!(family_title("session"), None);
     assert_eq!(family_title("auth"), None);
 }
 
@@ -1079,4 +1081,37 @@ fn the_gates_program_is_found_beside_drift_then_on_the_path_then_in_a_checkout()
         Some(PathBuf::from("/src/drift/engine/target/debug/drift-check"))
     );
     assert_eq!(gate_program(Some(exe), Some("/usr/bin"), there(&[])), None);
+}
+
+#[test]
+fn install_in_a_flatpak_is_refused_in_the_words_the_command_line_uses() {
+    use std::path::PathBuf;
+    let found = PathBuf::from("/app/bin/drift-check");
+    let refused = gate_install_program(Some(found.clone()), true).unwrap_err();
+    assert_eq!(refused, crate::gate_cli::SANDBOXED);
+    assert!(refused.contains("Flatpak") && refused.contains("refuse every commit"));
+    // With nothing found it is the sandbox that is said, the first
+    // thing to mend.
+    assert_eq!(
+        gate_install_program(None, true),
+        Err(crate::gate_cli::SANDBOXED)
+    );
+    assert_eq!(gate_install_program(Some(found.clone()), false), Ok(found));
+    assert_eq!(gate_install_program(None, false), Err(NO_GATE_PROGRAM));
+}
+
+#[test]
+fn taking_a_break_back_says_whether_it_waits_for_a_seal() {
+    assert_eq!(
+        unaccepted_said(&json!({"removed": ["abc"], "waits_for_seal": false})),
+        "The break is no longer accepted: the gate holds it again"
+    );
+    assert_eq!(
+        unaccepted_said(&json!({"removed": ["abc"], "waits_for_seal": true})),
+        "The break is no longer accepted. This waits for a seal"
+    );
+    assert_eq!(
+        unaccepted_said(&json!({"removed": [], "waits_for_seal": true})),
+        "It was not accepted: nothing was removed"
+    );
 }

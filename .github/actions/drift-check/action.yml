@@ -13,9 +13,9 @@
 #   - uses: actions/checkout@v5
 #     with:
 #       fetch-depth: 0
-#   - uses: brettbergin/drift/.github/actions/drift-check@v0.1.50
+#   - uses: brettbergin/drift/.github/actions/drift-check@v0.1.51
 #     with:
-#       version: 0.1.50
+#       version: 0.1.51
 #
 # Linux runners, x86-64 and arm64, with glibc 2.39 or later
 # (ubuntu-24.04), git, curl, jq and tar; ssh-keygen where assertions are
@@ -26,7 +26,7 @@ description: Hold a pull request to its assertions (.drift/flow.toml) with drift
 
 inputs:
   version:
-    description: "The drift release whose drift-check runs, as 0.1.50 or v0.1.50; latest is the newest release that has one. Pin it."
+    description: "The drift release whose drift-check runs, as 0.1.51 or v0.1.51; latest is the newest release that has one. Pin it."
     default: latest
   base:
     description: "What the head is compared with: a commit or a ref. By default the pull request's base, and for a push the commit the branch was at."
@@ -106,7 +106,7 @@ runs:
           fi
         fi
         if [[ ! $version =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-          echo "::error::drift check: version is latest or a number such as 0.1.50, not $ASKED"
+          echo "::error::drift check: version is latest or a number such as 0.1.51, not $ASKED"
           exit 2
         fi
         name="drift-check-$version-linux-$arch.tar.gz"
