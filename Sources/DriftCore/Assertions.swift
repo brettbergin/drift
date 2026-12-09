@@ -275,6 +275,11 @@ public enum Assertions {
         public var value: String
         /// What a person reads: "Any source", "Encryption (cipher)".
         public var title: String
+
+        public init(value: String, title: String) {
+            self.value = value
+            self.title = title
+        }
     }
 
     /// `*`, then every kind rules of `role` have, then every name, each
@@ -1349,6 +1354,11 @@ public enum Assertions {
         /// What to say of it, if anything: why it is the app's own, or
         /// why there is none.
         public var said: String?
+
+        public init(path: String?, said: String?) {
+            self.path = path
+            self.said = said
+        }
     }
 
     /// What is said when there is no program to install the gate with.

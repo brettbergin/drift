@@ -109,9 +109,12 @@ extension Assertions {
     public struct GateHelper: Sendable {
         /// The app's `drift-check`.
         public var program: String
+        /// More of the environment it runs in: a test's own git settings.
+        public var environment: [String: String]
 
-        public init(program: String) {
+        public init(program: String, environment: [String: String] = [:]) {
             self.program = program
+            self.environment = environment
         }
 
         /// The helper of the app at `app`, if it has one.
@@ -124,7 +127,7 @@ extension Assertions {
         /// from, and a key's passphrase asked by the askpass program or
         /// the agent, never at a terminal.
         public func run(_ arguments: [String], in folder: String) -> Ran {
-            Assertions.run(program, arguments, in: folder, environment: ["SSH_ASKPASS_REQUIRE": "force"])
+            Assertions.run(program, arguments, in: folder, environment: environment.merging(["SSH_ASKPASS_REQUIRE": "force"]) { $1 })
         }
 
         public func status(of folder: String) -> Gate {
@@ -171,8 +174,8 @@ extension Assertions {
 
     /// What git says `key` is in `folder` (`user.name`), if anything.
     /// Blocks.
-    public static func gitConfig(_ key: String, in folder: String) -> String? {
-        let ran = run("/usr/bin/env", ["git", "config", "--get", key], in: folder)
+    public static func gitConfig(_ key: String, in folder: String, environment: [String: String] = [:]) -> String? {
+        let ran = run("/usr/bin/env", ["git", "config", "--get", key], in: folder, environment: environment)
         let value = ran.out.trimmingCharacters(in: .whitespacesAndNewlines)
         return ran.exit == 0 && !value.isEmpty ? value : nil
     }

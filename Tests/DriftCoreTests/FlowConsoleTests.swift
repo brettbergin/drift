@@ -66,7 +66,7 @@ struct FlowConsoleTests {
         #expect(flask.as == .source)
         #expect(config.rules.contains { $0.name == "Template rendering" && !$0.on })
         #expect(config.requirements == [
-            FlowConfig.Requirement(name: "Logins are checked", from: "request", to: "sql", through: "auth"),
+            FlowConfig.Requirement(name: "Logins are checked", from: "request", to: "sql", through: "auth", by: "call"),
         ])
         #expect(config.look == config.usual)
         #expect(config.most.limit >= config.usual.limit)

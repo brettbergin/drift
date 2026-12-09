@@ -80,6 +80,12 @@ extension EditorWindowController {
                 say("\((path as NSString).lastPathComponent) is not there yet: the console makes it with the first change")
             }
         }
+        console.onSay = { [weak self] text in if !text.isEmpty { self?.say(text) } }
+        console.openFiles = { [weak self, weak console] in
+            guard let self, let console else { return [] }
+            let root = console.workspace.root + "/"
+            return tabs.compactMap(\.path).filter { $0.hasPrefix(root) }.map { String($0.dropFirst(root.count)) }
+        }
         console.onFocus = { [weak self, weak console] in
             guard let self, let console, let pane = grid.pane(of: console.view) else { return }
             keyPane = pane
@@ -105,12 +111,39 @@ extension EditorWindowController {
     /// showing. Nothing to ask: everything it changed is written.
     public func close(_ console: FlowConsoleTab) {
         guard strip.contains(where: { $0 === console }) else { return }
+        console.stop()
         letGo(of: console, heir: currentTab)
         strip.removeAll { $0 === console }
         console.view.removeFromSuperview()
         settleEditor()
         refresh()
         onStateChange?()
+    }
+
+    /// Gate Status: the folder's console at Assertions, whose top says
+    /// how the gate and the seal stand.
+    @objc public func showGateStatus(_: Any?) {
+        openFlowConsole(at: .requirements)
+    }
+
+    /// Make This the Sanctioned Way...: asks what the function at the
+    /// caret is the one way to do, in the folder's console.
+    @objc public func makeSanctionedWay(_: Any?) {
+        guard let workspace else {
+            say("The sanctioned way is a folder's: open one, or a file in one")
+            return
+        }
+        let root = workspace.root + "/"
+        guard let path = currentTab.path, path.hasPrefix(root),
+              let symbols = try? editorDocument.outline(),
+              let caret = try? editorDocument.info().caret,
+              let function = Assertions.function(at: caret, in: symbols)
+        else {
+            say("Put the caret on or in a function's definition, in a file of the folder")
+            return
+        }
+        let console = openFlowConsole(in: workspace, at: .requirements)
+        console?.sanction(file: String(path.dropFirst(root.count)), function: function)
     }
 
     /// Reads every console's folder again: its files or its rules may

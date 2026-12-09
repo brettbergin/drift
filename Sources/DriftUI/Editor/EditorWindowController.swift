@@ -2063,7 +2063,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             return gitStatus?.entries.contains(where: \.conflicted) == true
         case #selector(goToNextChange(_:)), #selector(goToPreviousChange(_:)):
             return hasChangedLines
-        case #selector(checkArchitectureRules(_:)), #selector(markAsArchitectureCheck(_:)):
+        case #selector(checkArchitectureRules(_:)), #selector(markAsArchitectureCheck(_:)), #selector(makeSanctionedWay(_:)),
+             #selector(showGateStatus(_:)):
             return workspace != nil
         case #selector(findFlows(_:)), #selector(showFlows(_:)), #selector(showFlowCatalog(_:)), #selector(showFlowConsole(_:)),
              #selector(markAsFlowSource(_:)), #selector(markAsFlowSink(_:)), #selector(removeFlowMark(_:)),

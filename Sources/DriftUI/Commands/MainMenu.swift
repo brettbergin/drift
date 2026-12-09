@@ -296,6 +296,8 @@ public enum MainMenu {
             nil,
             ShellCommand("flow.check_rules", "Check Architecture Rules", #selector(EditorWindowController.checkArchitectureRules(_:))),
             ShellCommand("flow.mark_check", "Mark as a Check...", #selector(EditorWindowController.markAsArchitectureCheck(_:))),
+            ShellCommand("flow.sanction", "Make This the Sanctioned Way...", #selector(EditorWindowController.makeSanctionedWay(_:))),
+            ShellCommand("flow.gate_status", "Gate Status", #selector(EditorWindowController.showGateStatus(_:))),
             nil,
             ShellCommand("flow.export_report", "Write Out as a Report", #selector(EditorWindowController.exportFlowsAsReport(_:))),
             ShellCommand("flow.export_sarif", "Write Out as SARIF", #selector(EditorWindowController.exportFlowsAsSARIF(_:))),

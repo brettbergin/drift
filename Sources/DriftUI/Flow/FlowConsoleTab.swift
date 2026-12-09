@@ -30,7 +30,7 @@ public final class FlowConsoleTab: PaneTab {
     /// What the rules are filtered by.
     public private(set) var filter = ""
     /// What the top of the section says: what was done, or went wrong.
-    public private(set) var message: String?
+    public internal(set) var message: String?
 
     /// A rule being written: added, or one of the folder's changed.
     struct RuleForm: Equatable {
@@ -51,24 +51,64 @@ public final class FlowConsoleTab: PaneTab {
         var builds: Bool = false
     }
 
-    /// A requirement being written.
-    struct RequirementForm: Equatable {
-        var was: String?
-        var name: String
-        var from: String
-        var to: String
-        /// Nil: no path may go at all.
-        var through: String?
-        var message: String
-    }
-
     var ruleForm: RuleForm?
-    var requirementForm: RequirementForm?
     /// Where the rule being written would find its places, as Try It
     /// last said.
     var tried: FlowConfig.Tried?
-    /// The requirement whose breaking paths are listed.
-    var brokenShown: String?
+    // MARK: Assertions (FlowConsoleTab+Assertions.swift)
+
+    /// The assertion being written, and which: "new", or the name of
+    /// the one it changes. One form is open at a time.
+    var draft: Assertions.Draft?
+    var formKey: String?
+    /// What the open form's What Would This Break? found.
+    var preview: Result<Assertions.Proposal, any Error>?
+    /// The parts of the open form that follow what is typed.
+    weak var readsAs: NSTextField?
+    weak var problemsLabel: NSTextField?
+    weak var saveButton: NSButton?
+    /// How the gate and the seal stand, as last read.
+    var gate: Assertions.Gate = .unknown
+    var seal: Assertions.Seal = .unknown
+    /// Whether an action of the strip is under way.
+    var gateBusy = false
+    /// Which read of the gate is the latest: a later one wins.
+    var gateReads = 0
+    /// The reads and runs under way: done off the main thread, and
+    /// what they came to taken in on it.
+    let gateWork = DispatchGroup()
+    let gateInbox = GateInbox()
+    var gateOutstanding = 0
+    var gateTimer: Timer?
+    var gateThen: [Int: (Assertions.Ran, Assertions.Seal) -> Void] = [:]
+    var gateRuns = 0
+    /// git's `user.name` in the folder, once read.
+    var gitName: String?
+    /// The census under way or last taken, and what waits for it.
+    var censusID: UInt64?
+    var census: Assertions.Census?
+    var censusTimer: Timer?
+    var afterCensus: [(UInt64) -> Void] = []
+    /// The census's families folded away, by kind.
+    var folded: Set<String> = []
+
+    /// The app the gate's program comes from, and what Install names.
+    var gateProgram: () -> Assertions.GateProgram = { FlowConsoleTab.installProgram(app: Bundle.main.bundlePath) }
+    var helper: Assertions.GateHelper? = Assertions.GateHelper.of(app: Bundle.main.bundleURL)
+    /// The files of the folder open in the window, from the folder.
+    var openFiles: () -> [String] = { [] }
+    /// Said in the window's status line too.
+    var onSay: (String) -> Void = { _ in }
+    /// Asks the person: each a sheet or an alert in the app, and a
+    /// stand-in in tests.
+    var tell: (_ heading: String, _ body: String) -> Void = { heading, body in FlowConsoleTab.alert(heading, body) }
+    var confirmProposal: (Assertions.Confirm) -> Bool = { FlowConsoleTab.confirm($0) }
+    var askReason: (_ body: String) -> String? = { FlowConsoleTab.ask("Accept This Break", $0, placeholder: "search is public", button: "Accept") }
+    var confirmUninstall: () -> Bool = { FlowConsoleTab.confirmUninstall() }
+    var chooseFile: ([String]) -> String? = { FlowConsoleTab.choose($0) }
+    var askSanction: (_ heading: String, _ body: String, _ titles: [String]) -> FlowConsoleTab.SanctionAnswer? = {
+        FlowConsoleTab.askSanction($0, $1, $2)
+    }
 
     // MARK: What the window gives it
 
@@ -132,6 +172,9 @@ public final class FlowConsoleTab: PaneTab {
             failure = "\(error)"
         }
         rebuild(keepScroll: true)
+        // The gate and the seal may stand otherwise now: a file of
+        // .drift may have changed.
+        readStands()
     }
 
     /// Shows `section`.
@@ -187,7 +230,7 @@ public final class FlowConsoleTab: PaneTab {
         handlers = []
         controls = [:]
         queryView = nil
-        let broken = checked().map(\.broken.count)
+        let broken = checked().map { $0.requirements.reduce(0) { $0 + $1.broken } }
         let rows = FlowConsole.Section.allCases.map { section in
             FlowConsoleView.Row(section: section, count: config.flatMap { FlowConsole.count(of: section, in: $0, broken: broken) })
         }
@@ -210,7 +253,7 @@ public final class FlowConsoleTab: PaneTab {
         switch section {
         case .overview: views += overview(config)
         case .rules: views += rules(config)
-        case .requirements: views += requirements(config)
+        case .requirements: views += assertions(config)
         case .reviews: views += reviews(config)
         case .look: views += look(config)
         }
@@ -220,7 +263,7 @@ public final class FlowConsoleTab: PaneTab {
     // MARK: Overview
 
     private func overview(_ config: FlowConfig) -> [NSView] {
-        let lines = FlowConsole.overview(config, found: found(), broken: checked().map(\.broken.count))
+        let lines = FlowConsole.overview(config, found: found(), broken: checked().map { $0.requirements.reduce(0) { $0 + $1.broken } })
         var views: [NSView] = lines.enumerated().map { index, line in
             let label = wrapping(line)
             register(label, "overview.\(index)")
@@ -237,7 +280,7 @@ public final class FlowConsoleTab: PaneTab {
         }
         views.append(row([
             button("Sources & Sinks", "overview.rules") { [weak self] in self?.show(.rules) },
-            button("Requirements", "overview.requirements") { [weak self] in self?.show(.requirements) },
+            button("Assertions", "overview.requirements") { [weak self] in self?.show(.requirements) },
             button("Open flow.toml", "overview.open") { [weak self] in self?.onOpenFile(config.path) },
         ]))
         return views
@@ -524,156 +567,6 @@ public final class FlowConsoleTab: PaneTab {
         }
     }
 
-    // MARK: Requirements
-
-    private func requirements(_ config: FlowConfig) -> [NSView] {
-        var views: [NSView] = [note(
-            "What the folder requires of its paths, by calls: from some sources to some sinks, every path must pass "
-                + "a mark, or there must be none. A source, a sink, or a mark is named by its kind, its name, or *. "
-                + "It is by calls and not by values: a mark on the way is passed whether or not it checks what goes by."
-        )]
-        views.append(button("Add Requirement", "requirements.add") { [weak self] in
-            guard let self, let config = self.config else { return }
-            requirementForm = RequirementForm(
-                was: nil, name: FlowConsole.newRequirementName(in: config), from: "*", to: "*", through: nil, message: ""
-            )
-            rebuild(keepScroll: true)
-        })
-        if let form = requirementForm { views += requirementFormViews(form, config: config) }
-        let found = checked()
-        if config.requirements.isEmpty { views.append(note("This folder requires nothing of its paths.")) }
-        for (index, requirement) in config.requirements.enumerated() {
-            let key = "requirement.\(index)"
-            let name = NSTextField(labelWithString: requirement.name)
-            name.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-            register(name, "\(key).name")
-            let sentence = wrapping(FlowConsole.sentence(requirement))
-            register(sentence, "\(key).sentence")
-            var parts: [NSView] = [name]
-            let broken = FlowConsole.broken(requirement.name, in: found)
-            let standing: NSView
-            if let broken, broken > 0 {
-                standing = button(FlowConsole.plural(broken, "path") + " break it", "\(key).broken") { [weak self] in
-                    guard let self else { return }
-                    brokenShown = brokenShown == requirement.name ? nil : requirement.name
-                    rebuild(keepScroll: true)
-                }
-                (standing as? NSButton)?.contentTintColor = .systemRed
-            } else {
-                standing = small(broken == nil ? "not checked yet" : "kept")
-                register(standing, "\(key).standing")
-            }
-            parts.append(standing)
-            parts.append(button("Edit", "\(key).edit") { [weak self] in
-                self?.requirementForm = RequirementForm(
-                    was: requirement.name, name: requirement.name, from: requirement.from, to: requirement.to,
-                    through: requirement.through, message: requirement.message ?? ""
-                )
-                self?.rebuild(keepScroll: true)
-            })
-            parts.append(button("Remove", "\(key).remove") { [weak self] in
-                self?.apply([.unrequire(requirement.name)], said: "\(requirement.name) is taken out")
-            })
-            views.append(row(parts))
-            views.append(sentence)
-            if let message = requirement.message, !message.isEmpty {
-                views.append(small("Says: \(message)"))
-            }
-            if !requirement.unknown.isEmpty {
-                let unknown = small("No rule is " + requirement.unknown.joined(separator: ", ") + ": it can never be broken")
-                unknown.textColor = .systemOrange
-                register(unknown, "\(key).unknown")
-                views.append(unknown)
-            }
-            if brokenShown == requirement.name, let found {
-                for (number, broken) in found.broken.filter({ $0.requirement == requirement.name }).enumerated() {
-                    let go = button("\(broken.file):\(broken.at.start.line + 1)   \(broken.path.title)", "\(key).path.\(number)") { [weak self] in
-                        self?.onGo(broken.file, Int(broken.at.start.line))
-                    }
-                    go.isBordered = false
-                    go.alignment = .left
-                    views.append(go)
-                }
-            }
-        }
-        return views
-    }
-
-    private func requirementFormViews(_ form: RequirementForm, config: FlowConfig) -> [NSView] {
-        func popup(_ words: [String], _ chosen: String, _ name: String, none: String? = nil, _ set: @escaping (inout RequirementForm, String?) -> Void) -> NSPopUpButton {
-            let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-            var titles = (none.map { [$0] } ?? []) + words
-            if !chosen.isEmpty, !titles.contains(chosen) { titles.append(chosen) }
-            popup.addItems(withTitles: titles)
-            popup.selectItem(withTitle: chosen.isEmpty ? (none ?? "*") : chosen)
-            let chose = keep { [weak self] sender in
-                guard let self, let popup = sender as? NSPopUpButton, var form = requirementForm else { return }
-                let title = popup.titleOfSelectedItem
-                set(&form, title == none ? nil : title)
-                requirementForm = form
-            }
-            popup.target = chose
-            popup.action = #selector(SettingsAction.fire(_:))
-            register(popup, "requirement.form.\(name)")
-            return popup
-        }
-        let name = NSTextField(string: form.name)
-        name.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        let named = keep { [weak self] sender in
-            guard let self, let field = sender as? NSTextField, var form = requirementForm else { return }
-            form.name = field.stringValue
-            requirementForm = form
-        }
-        name.target = named
-        name.action = #selector(SettingsAction.fire(_:))
-        name.cell?.sendsActionOnEndEditing = true
-        register(name, "requirement.form.name")
-        let message = NSTextField(string: form.message)
-        message.placeholderString = "What to say where it is broken (optional)"
-        message.widthAnchor.constraint(equalToConstant: 420).isActive = true
-        let said = keep { [weak self] sender in
-            guard let self, let field = sender as? NSTextField, var form = requirementForm else { return }
-            form.message = field.stringValue
-            requirementForm = form
-        }
-        message.target = said
-        message.action = #selector(SettingsAction.fire(_:))
-        message.cell?.sendsActionOnEndEditing = true
-        register(message, "requirement.form.message")
-        let mustNot = "(none: no path may go)"
-        return [
-            heading(form.was == nil ? "New requirement" : "Requirement: \(form.was ?? "")", size: 14),
-            row([label("Name"), name]),
-            row([
-                label("Paths from"), popup(FlowConsole.choices(.source, in: config), form.from, "from") { $0.from = $1 ?? "*" },
-                label("to"), popup(FlowConsole.choices(.sink, in: config), form.to, "to") { $0.to = $1 ?? "*" },
-            ]),
-            row([label("must pass"), popup(Array(FlowConsole.choices(.mark, in: config).dropFirst()), form.through ?? "", "through", none: mustNot) { $0.through = $1 }]),
-            row([label("Message"), message]),
-            row([
-                button(form.was == nil ? "Add" : "Save", "requirement.form.save") { [weak self] in self?.saveRequirement() },
-                button("Cancel", "requirement.form.cancel") { [weak self] in
-                    self?.requirementForm = nil
-                    self?.rebuild(keepScroll: true)
-                },
-            ]),
-        ]
-    }
-
-    func saveRequirement() {
-        guard let form = requirementForm else { return }
-        let message = form.message.trimmingCharacters(in: .whitespaces)
-        let requirement = FlowConfig.RequirementEntry(
-            name: form.name.trimmingCharacters(in: .whitespaces), from: form.from, to: form.to,
-            through: form.through, message: message.isEmpty ? nil : message
-        )
-        let said = form.was == nil ? "\(requirement.name) is added" : "\(requirement.name) is saved"
-        if apply([.require(requirement, was: form.was)], said: said) {
-            requirementForm = nil
-            rebuild(keepScroll: true)
-        }
-    }
-
     // MARK: Reviews
 
     private func reviews(_ config: FlowConfig) -> [NSView] {
@@ -815,18 +708,18 @@ public final class FlowConsoleTab: PaneTab {
 
     // MARK: Making controls
 
-    private func keep(_ run: @escaping (Any?) -> Void) -> SettingsAction {
+    func keep(_ run: @escaping (Any?) -> Void) -> SettingsAction {
         let action = SettingsAction(run)
         handlers.append(action)
         return action
     }
 
-    private func register(_ view: NSView, _ name: String) {
+    func register(_ view: NSView, _ name: String) {
         controls[name] = view
         view.identifier = NSUserInterfaceItemIdentifier("flow.console.\(name)")
     }
 
-    private func button(_ title: String, _ name: String, _ run: @escaping () -> Void) -> NSButton {
+    func button(_ title: String, _ name: String, _ run: @escaping () -> Void) -> NSButton {
         let action = keep { _ in run() }
         let button = NSButton(title: title, target: action, action: #selector(SettingsAction.fire(_:)))
         button.bezelStyle = .rounded
@@ -834,37 +727,37 @@ public final class FlowConsoleTab: PaneTab {
         return button
     }
 
-    private func heading(_ text: String, size: CGFloat) -> NSTextField {
+    func heading(_ text: String, size: CGFloat) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: size, weight: .semibold)
         return label
     }
 
-    private func label(_ text: String) -> NSTextField {
+    func label(_ text: String) -> NSTextField {
         NSTextField(labelWithString: text)
     }
 
-    private func small(_ text: String) -> NSTextField {
+    func small(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         label.textColor = .secondaryLabelColor
         return label
     }
 
-    private func wrapping(_ text: String) -> NSTextField {
+    func wrapping(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
         label.preferredMaxLayoutWidth = 640
         label.isSelectable = true
         return label
     }
 
-    private func note(_ text: String) -> NSTextField {
+    func note(_ text: String) -> NSTextField {
         let label = wrapping(text)
         label.textColor = .secondaryLabelColor
         return label
     }
 
-    private func row(_ views: [NSView]) -> NSStackView {
+    func row(_ views: [NSView]) -> NSStackView {
         let row = NSStackView(views: views)
         row.orientation = .horizontal
         row.alignment = .firstBaseline
