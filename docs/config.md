@@ -37,6 +37,34 @@ soft_wrap = true
 The file is TOML, of which drift reads tables, dotted keys, strings,
 numbers, booleans, and arrays.
 
+## The settings database
+
+drift is moving what you set out of these files and into one database,
+`drift.sqlite`, which it seeds with what it comes with each time it
+starts. drift for Linux keeps its settings there now; the Mac still
+reads the files, and follows.
+
+- Where: `~/.local/share/drift/drift.sqlite` on Linux
+  (`$XDG_DATA_HOME/drift` when that is set),
+  `~/Library/Application Support/drift/drift.sqlite` on the Mac. With
+  `DRIFT_CONFIG_DIR` set it is in that folder.
+- What you set is kept apart from what drift comes with. An update
+  changes only drift's side; Restore Defaults takes yours away.
+- The files you had are taken in the first time, and each is renamed
+  `<name>.imported`: `config.toml`, `keys.toml`, `theme.toml`, and
+  every theme in `themes/`. One put in the folder later is taken in
+  the same way, so a file is still a way to hand drift settings; it is
+  no longer where they live.
+- Every window, and every drift that is running, takes in a change
+  within a second of its being made.
+- `drift ctl config.export` writes out what you have set, as JSON, and
+  `drift ctl config.load` takes it in, on this machine or another.
+  `config.get`, `config.set` and `config.reset` read and change one
+  entry ([commands.md](commands.md)).
+- A folder's own `.drift` files are not in the database. They belong
+  to the repository, and the gate holds them as git has them
+  ([gate.md](gate.md)).
+
 ## Every setting
 
 | Setting | Does | Without it |

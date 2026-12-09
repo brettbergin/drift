@@ -19,6 +19,7 @@
 
 mod arch;
 mod commands;
+mod config_store;
 mod describe;
 mod document;
 mod estimate;
@@ -196,6 +197,9 @@ pub struct Engine {
     /// The censuses of how folders do each thing that are under way or
     /// over and not let go of: one a folder.
     censuses: BTreeMap<u64, flow_census::Census>,
+    /// The database of what the person has set, once a shell has said
+    /// where it is (`config.open`).
+    config: Option<config_store::Store>,
 }
 
 impl Default for Engine {
@@ -231,6 +235,7 @@ impl Engine {
             arch_found: BTreeMap::new(),
             flow_origins: BTreeMap::new(),
             censuses: BTreeMap::new(),
+            config: None,
         };
         for command in commands::BUILT_IN
             .iter()
@@ -240,6 +245,7 @@ impl Engine {
             .chain(flow_config::COMMANDS)
             .chain(flow_accept::COMMANDS)
             .chain(flow_census::COMMANDS)
+            .chain(config_store::COMMANDS)
             .chain(arch::COMMANDS)
             .chain(flow_origin::COMMANDS)
             .chain(fold::COMMANDS)

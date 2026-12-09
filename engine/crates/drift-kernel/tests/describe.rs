@@ -168,7 +168,9 @@ fn misread(message: &str) -> bool {
 
 /// Commands that would go on to do something to this Mac when their
 /// arguments are read: they are put only arguments they refuse.
-const NOT_RUN_WHOLE: &[&str] = &["commands.describe"];
+/// `config.open` would make a database where it is told, or with the
+/// user's data.
+const NOT_RUN_WHOLE: &[&str] = &["commands.describe", "config.open"];
 
 #[test]
 fn a_command_reads_the_parameters_it_is_described_with() {

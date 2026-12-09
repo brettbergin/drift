@@ -28,6 +28,7 @@ pub mod git;
 pub mod git_folders;
 pub mod history;
 pub mod icons;
+pub mod kept;
 pub mod keys;
 pub mod languages;
 pub mod lsp;

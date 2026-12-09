@@ -44,6 +44,18 @@ pub fn shared() -> Option<Rc<Keys>> {
     SHARED.with(|shared| shared.borrow().clone())
 }
 
+/// The settings were read again: the keys are too, when they are kept
+/// with them in the database.
+pub fn settings_changed() {
+    if !crate::config::kept() {
+        return;
+    }
+    let app = gio::Application::default().and_downcast::<adw::Application>();
+    if let (Some(keys), Some(app)) = (shared(), app) {
+        keys.reload(&app);
+    }
+}
+
 /// The commands and their keys, kept up with the keys file.
 pub struct Keys {
     catalog: Vec<Command>,
@@ -69,7 +81,7 @@ impl Keys {
         });
         keys.reload(app);
         SHARED.with(|shared| shared.replace(Some(Rc::clone(&keys))));
-        if let Some(path) = &keys.file {
+        if let Some(path) = keys.file.as_ref().filter(|_| !crate::config::kept()) {
             match gio::File::for_path(path)
                 .monitor_file(gio::FileMonitorFlags::NONE, None::<&gio::Cancellable>)
             {
@@ -99,10 +111,16 @@ impl Keys {
 
     /// Reads the keys file again and gives every command its key.
     fn reload(&self, app: &adw::Application) {
-        let text = self
-            .file
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok());
+        // From the settings database when the settings are kept there,
+        // written as keys.toml would be; otherwise from the file.
+        let text = match crate::config::store().filter(drift_shell::settings::Store::is_kept) {
+            Some(store) => Some(store.read(&drift_shell::settings::SettingsFile::Keys))
+                .filter(|text| !text.is_empty()),
+            None => self
+                .file
+                .as_ref()
+                .and_then(|path| std::fs::read_to_string(path).ok()),
+        };
         if self.read.borrow().as_ref() == Some(&text) {
             return;
         }

@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "drift-buffer"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "drift-rope",
  "memchr",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "drift-flow"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "drift-rope",
  "drift-syntax",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "drift-gate"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "drift-flow",
  "drift-git",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "drift-git"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "serde",
 ]
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "drift-kernel"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "drift-buffer",
  "drift-flow",
@@ -302,6 +302,7 @@ dependencies = [
  "drift-rope",
  "drift-syntax",
  "drift-workspace",
+ "rusqlite",
  "serde",
  "serde_json",
  "toml",
@@ -309,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "drift-lsp"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "drift-rope",
  "serde",
@@ -318,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "drift-rope"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "memchr",
 ]
@@ -336,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "drift-syntax"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "drift-buffer",
  "drift-rope",
@@ -349,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "drift-workspace"
-version = "0.1.53"
+version = "0.1.54"
 dependencies = [
  "ignore",
  "memchr",
@@ -370,6 +371,18 @@ name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+
+[[package]]
+name = "fallible-iterator"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
+
+[[package]]
+name = "fallible-streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "field-offset"
@@ -757,6 +770,18 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
+dependencies = [
+ "hashbrown",
+]
 
 [[package]]
 name = "heck"
@@ -917,6 +942,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libsqlite3-sys"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+dependencies = [
+ "cc",
+ "pkg-config",
+ "vcpkg",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1074,6 +1110,30 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rsqlite-vfs"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "rusqlite"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+dependencies = [
+ "bitflags",
+ "fallible-iterator",
+ "fallible-streaming-iterator",
+ "hashlink",
+ "libsqlite3-sys",
+ "smallvec",
+ "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -1312,6 +1372,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
+name = "sqlite-wasm-rs"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+dependencies = [
+ "cc",
+ "rsqlite-vfs",
+]
+
+[[package]]
 name = "streaming-iterator"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1527,6 +1597,12 @@ name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
+
+[[package]]
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "version-compare"

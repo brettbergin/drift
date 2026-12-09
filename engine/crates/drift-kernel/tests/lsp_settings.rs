@@ -416,3 +416,45 @@ fn a_settings_file_that_cannot_be_read_changes_nothing_and_is_said() {
     assert_eq!(said.len(), 1, "{events:?}");
     assert!(said[0].contains(".drift/servers.toml"), "{}", said[0]);
 }
+
+#[test]
+fn a_server_is_answered_from_the_settings_database_and_told_when_it_changes() {
+    let project = Project::new(
+        &asking(json!([{"section": "demo.lint"}, {}])),
+        &[("a.demo", A)],
+    );
+    let mut engine = project.engine();
+    // Without a database there is nowhere to read them from.
+    let error = engine
+        .run("lsp.configure", json!({"database": true}))
+        .expect_err("no database");
+    assert_eq!(error.code, "no_config");
+
+    run(
+        &mut engine,
+        "config.open",
+        json!({"path": project.top.join("drift.sqlite")}),
+    );
+    // As the file `MINE` is, taken in.
+    fs::write(project.top.join("config.toml"), MINE).unwrap();
+    run(&mut engine, "config.import", json!({"folder": project.top}));
+    run(&mut engine, "lsp.configure", json!({"database": true}));
+    project.open(&mut engine, "a.demo");
+    let answers = project.answers(&mut engine, 1);
+    let whole = json!({"demo": {"strict": true, "lint": lint()}});
+    assert_eq!(answers[0]["result"], json!([lint(), whole]));
+
+    // Changed in the database, and said again: the server is told.
+    run(
+        &mut engine,
+        "config.set",
+        json!({"kind": "server", "name": "fake", "value": {"settings": {"demo": {"strict": false}}}}),
+    );
+    run(&mut engine, "lsp.configure", json!({"database": true}));
+    let told = project.sent_of(&mut engine, "workspace/didChangeConfiguration", 2);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(
+        told.last().map(|told| &told["params"]["settings"]),
+        Some(&json!({"demo": {"strict": false}}))
+    );
+}

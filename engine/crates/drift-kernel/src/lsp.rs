@@ -158,29 +158,37 @@ fn read_settings(path: &Path) -> (BTreeMap<String, ServerSettings>, Vec<String>)
     let Some(named) = file.get("servers").and_then(toml::Value::as_table) else {
         return (servers, wrong);
     };
+    let place = path.display().to_string();
     for (name, said) in named {
-        let mut server = ServerSettings::default();
-        if let Some(command) = said.get("command") {
-            let words: Option<Vec<String>> = command.as_array().and_then(|words| {
-                words
-                    .iter()
-                    .map(|word| word.as_str().map(str::to_owned))
-                    .collect()
-            });
-            match words {
-                Some(words) if !words.is_empty() => server.command = Some(words),
-                _ => wrong.push(format!(
-                    "{}: servers.{name}.command is a list of words, the program first",
-                    path.display()
-                )),
-            }
-        }
-        if let Some(settings) = said.get("settings") {
-            server.settings = serde_json::to_value(settings).unwrap_or(Value::Null);
-        }
-        servers.insert(name.clone(), server);
+        let said = serde_json::to_value(said).unwrap_or(Value::Null);
+        servers.insert(name.clone(), said_of(name, &said, &place, &mut wrong));
     }
     (servers, wrong)
+}
+
+/// What `said` says of the server called `name`: how it is started
+/// (`command`) and its own settings (`settings`). What is wrong with it
+/// is said as being in `place`.
+fn said_of(name: &str, said: &Value, place: &str, wrong: &mut Vec<String>) -> ServerSettings {
+    let mut server = ServerSettings::default();
+    if let Some(command) = said.get("command") {
+        let words: Option<Vec<String>> = command.as_array().and_then(|words| {
+            words
+                .iter()
+                .map(|word| word.as_str().map(str::to_owned))
+                .collect()
+        });
+        match words {
+            Some(words) if !words.is_empty() => server.command = Some(words),
+            _ => wrong.push(format!(
+                "{place}: servers.{name}.command is a list of words, the program first"
+            )),
+        }
+    }
+    if let Some(settings) = said.get("settings") {
+        server.settings = settings.clone();
+    }
+    server
 }
 
 /// `over` laid over `under`, a setting at a time: a table's settings
@@ -1490,6 +1498,25 @@ impl Engine {
     /// with what it had been shown.
     fn lsp_settings_read(&mut self, file: &Path) {
         let (mine, wrong) = read_settings(file);
+        self.lsp_settings_are(mine, wrong);
+    }
+
+    /// Your settings for servers are in the settings database
+    /// (`config.open`), each server an entry of kind `server`, and may
+    /// have changed: they are read again, as a file's are.
+    fn lsp_settings_kept(&mut self) -> Result<(), CommandError> {
+        let mut mine = BTreeMap::new();
+        let mut wrong = Vec::new();
+        for (name, said) in self.config_entries("server")? {
+            let server = said_of(&name, &said, "your settings", &mut wrong);
+            mine.insert(name, server);
+        }
+        self.lsp_settings_are(mine, wrong);
+        Ok(())
+    }
+
+    /// Your settings of each server are now `mine`.
+    fn lsp_settings_are(&mut self, mine: BTreeMap<String, ServerSettings>, wrong: Vec<String>) {
         self.lsp.say_wrong(wrong);
         self.lsp.mine = mine;
         let another_way: Vec<u64> = self
@@ -2893,6 +2920,10 @@ struct ConfigureArgs {
     /// Where your settings file is. Given again whenever the file may
     /// have changed: it is read each time.
     settings: Option<PathBuf>,
+    /// Your settings are in the settings database, not a file. Given
+    /// again whenever they may have changed.
+    #[serde(default)]
+    database: bool,
 }
 
 fn lsp_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
@@ -2900,6 +2931,7 @@ fn lsp_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError
         path,
         timeout_ms,
         settings,
+        database,
     } = parse(args)?;
     if let Some(path) = path {
         engine.lsp.path = Some(path);
@@ -2909,6 +2941,9 @@ fn lsp_configure(engine: &mut Engine, args: Value) -> Result<Value, CommandError
     }
     if let Some(file) = settings {
         engine.lsp_settings_read(&file);
+    }
+    if database {
+        engine.lsp_settings_kept()?;
     }
     Ok(Value::Null)
 }
