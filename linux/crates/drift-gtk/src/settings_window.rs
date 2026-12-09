@@ -99,8 +99,7 @@ impl Ui {
             draft.text_of(file, &disk) != disk
         });
         self.apply.set_sensitive(changes);
-        self.apply
-            .set_tooltip_text(Some("Write the changes to the settings files"));
+        self.apply.set_tooltip_text(Some("Keep the changes"));
         self.revert.set_sensitive(!draft.is_empty());
     }
 
@@ -192,7 +191,7 @@ fn build(store: Store, front: Option<Window>) -> (adw::Window, Rc<Ui>) {
 
     let apply = gtk::Button::with_label("Apply");
     apply.add_css_class("suggested-action");
-    apply.set_tooltip_text(Some("Write the changes to the settings files"));
+    apply.set_tooltip_text(Some("Keep the changes"));
     let revert = gtk::Button::with_label("Revert");
     revert.set_tooltip_text(Some("Drop the changes not yet applied"));
     let restore = gtk::Button::with_label("Restore Defaults");
@@ -349,12 +348,24 @@ fn build(store: Store, front: Option<Window>) -> (adw::Window, Rc<Ui>) {
 fn general_page(ui: &Rc<Ui>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let files = adw::PreferencesGroup::new();
-    files.set_title("Settings files");
-    files.set_description(Some(
-        "drift reads these the moment they are saved, and this window writes them. Edit them by hand as well: your comments stay.",
-    ));
+    let kept = ui.store.is_kept();
+    if kept {
+        files.set_title("Where your settings are kept");
+        files.set_description(Some(
+            "In drift's settings database, with what drift comes with: every window reads a change the moment it is made, and Restore Defaults takes yours away. A config.toml, theme.toml, keys.toml or theme file put in the folder below is taken into the database and renamed .imported. `drift ctl config.export` writes yours out, and `drift ctl config.load` takes them in.",
+        ));
+    } else {
+        files.set_title("Settings files");
+        files.set_description(Some(
+            "drift reads these the moment they are saved, and this window writes them. Edit them by hand as well: your comments stay.",
+        ));
+    }
     let folder = adw::ActionRow::new();
-    folder.set_title("Folder");
+    folder.set_title(if kept {
+        "Folder files are taken in from"
+    } else {
+        "Folder"
+    });
     folder.set_subtitle(&ui.store.folder.display().to_string());
     folder.set_subtitle_selectable(true);
     let open = gtk::Button::with_label("Open");
@@ -368,12 +379,17 @@ fn general_page(ui: &Rc<Ui>) -> adw::PreferencesPage {
     });
     folder.add_suffix(&open);
     files.add(&folder);
-    for (name, what) in [
-        ("config.toml", "drift's settings"),
-        ("theme.toml", "the colors of syntax roles"),
-        ("keys.toml", "which key each command has"),
-        ("themes/", "themes of your own, a file each"),
-    ] {
+    let rows: &[(&str, &str)] = if kept {
+        &[]
+    } else {
+        &[
+            ("config.toml", "drift's settings"),
+            ("theme.toml", "the colors of syntax roles"),
+            ("keys.toml", "which key each command has"),
+            ("themes/", "themes of your own, a file each"),
+        ]
+    };
+    for (name, what) in rows {
         let row = adw::ActionRow::new();
         row.set_title(name);
         row.set_subtitle(what);
@@ -382,7 +398,11 @@ fn general_page(ui: &Rc<Ui>) -> adw::PreferencesPage {
     page.add(&files);
 
     let problems = adw::PreferencesGroup::new();
-    problems.set_title("Mistakes in the files");
+    problems.set_title(if kept {
+        "Mistakes in your settings"
+    } else {
+        "Mistakes in the files"
+    });
     problems.set_description(Some(
         "A line drift cannot read changes nothing else. These are also on standard error.",
     ));

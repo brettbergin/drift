@@ -407,6 +407,18 @@ item = "Task"
     let again = run(&mut engine, "config.import", json!({"folder": files}));
     assert_eq!(again["files"], json!([]));
     assert_eq!(again["entries"], json!(0));
+
+    // A file put there later is taken in too, and the one kept from
+    // before is not written over.
+    fs::write(files.join("keys.toml"), "pane.zoom = \"f7\"\n").expect("keys.toml");
+    run(&mut engine, "config.import", json!({"folder": files}));
+    assert_eq!(get(&mut engine, "key", "pane.zoom")["value"], json!("f7"));
+    assert!(
+        fs::read_to_string(files.join("keys.toml.imported"))
+            .expect("the first")
+            .contains("f6")
+    );
+    assert!(files.join("keys.toml.imported.2").is_file());
 }
 
 #[test]

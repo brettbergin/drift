@@ -79,7 +79,7 @@ fn start(app: &adw::Application, options: &Options, status: Rc<Cell<u8>>) -> Res
         std::env::current_exe().ok().as_deref(),
         &crate::source_root(),
     );
-    crate::config::start();
+    crate::config::start(None);
     let engine = Shared::new(&resources);
     let started = Instant::now();
     let doc = engine

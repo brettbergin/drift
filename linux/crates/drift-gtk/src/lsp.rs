@@ -88,7 +88,13 @@ pub fn configure(engine: &Shared) {
     let file = dir.join("config.toml");
     // Where servers are looked for: the search path, then what drift got
     // itself, so that one you installed is used first.
-    let mut args = json!({ "settings": file.to_string_lossy() });
+    // Your settings for servers: in the settings database when the
+    // settings are kept there, and otherwise in config.toml.
+    let mut args = if crate::config::kept() {
+        json!({ "database": true })
+    } else {
+        json!({ "settings": file.to_string_lossy() })
+    };
     if let Some(bin) = with(|servers| servers.supply.as_ref().map(ServerSupply::bin)) {
         let mut path: Vec<String> =
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())

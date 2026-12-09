@@ -476,7 +476,7 @@ const ALL: &[Described] = &[
     },
     Described {
         name: "config.import",
-        about: "Takes in, as the person's entries, the files drift read before it had a database: `config.toml` (a language server's table as one `server` entry, a feature's settings as `feature` entries named `<feature>.<name>`, every other value a `setting` by its dotted name), `keys.toml` (`key`), `theme.toml` (`syntax_color` and `italic`, by role), and each `themes/<Name>.toml` (`theme`). A file that is taken in is renamed `<name>.imported`, so it is taken in once and nothing is lost; one that cannot be read as TOML is left as it is and said in `problems`. An entry that is what drift comes with is not kept as the person's.",
+        about: "Takes in, as the person's entries, the files drift read before it had a database: `config.toml` (a language server's table as one `server` entry, a feature's settings as `feature` entries named `<feature>.<name>`, every other value a `setting` by its dotted name), `keys.toml` (`key`), `theme.toml` (`syntax_color` and `italic`, by role), and each `themes/<Name>.toml` (`theme`). A file that is taken in is renamed `<name>.imported` (`.imported.2` and so on when that is there already), so it is taken in once and nothing is lost; one that cannot be read as TOML is left as it is and said in `problems`. An entry that is what drift comes with is not kept as the person's.",
         access: "files",
         changes: "everything",
         params: &[

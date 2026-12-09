@@ -704,6 +704,25 @@ fn read_theme(text: &str) -> Read {
     Ok(entries)
 }
 
+/// The name a file that was taken in is kept under: `<name>.imported`,
+/// or with a number after it when one taken in before is still there,
+/// so that none is written over.
+fn set_aside(path: &Path) -> PathBuf {
+    let named = |ending: String| {
+        let mut to = path.to_owned().into_os_string();
+        to.push(ending);
+        PathBuf::from(to)
+    };
+    let first = named(".imported".to_owned());
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|count| named(format!(".imported.{count}")))
+        .find(|to| !to.exists())
+        .unwrap_or(first)
+}
+
 #[derive(Deserialize)]
 struct ImportArgs {
     folder: Option<PathBuf>,
@@ -764,9 +783,7 @@ fn config_import(engine: &mut Engine, args: Value) -> Result<Value, CommandError
     let count = store.set(&entries)?;
     if !keep {
         for path in &taken {
-            let mut to = path.clone().into_os_string();
-            to.push(".imported");
-            if let Err(why) = std::fs::rename(path, &to) {
+            if let Err(why) = std::fs::rename(path, set_aside(path)) {
                 problems.push(json!({"file": path, "message": why.to_string()}));
             }
         }
