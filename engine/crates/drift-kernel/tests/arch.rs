@@ -189,7 +189,8 @@ fn a_path_that_skips_the_check_breaks_the_requirement_at_its_sink() {
     );
     assert_eq!(
         found["requirements"],
-        json!([{"name": "Logins are checked", "from": "request", "to": "sql", "through": "auth", "broken": 1}])
+        json!([{"name": "Logins are checked", "from": "request", "to": "sql", "through": "auth",
+                "calls": null, "only_in": [], "broken": 1}])
     );
     // The path is a path as a look gives one.
     assert_eq!(
@@ -369,7 +370,12 @@ fn a_name_is_marked_as_being_for_something() {
         .iter()
         .map(|mark| mark["name"].as_str().unwrap())
         .collect();
-    assert_eq!(marks, ["Login check", "check_user (marked auth)"]);
+    // The pack's families first, then the folder's own.
+    assert!(marks[0].starts_with("Python cipher"), "{marks:?}");
+    assert_eq!(
+        marks[marks.len() - 2..],
+        ["Login check", "check_user (marked auth)"]
+    );
     assert_eq!(
         catalog["requirements"][0]["name"],
         json!("Logins are checked")
@@ -397,4 +403,185 @@ fn closing_the_folder_takes_its_marks_back() {
         run(&mut engine, "lsp.problems", json!({}))["files"],
         json!([])
     );
+}
+
+#[test]
+fn a_call_made_outside_where_it_may_be_breaks_it_at_the_call_with_a_fingerprint() {
+    let crypto = "\
+from cryptography.fernet import Fernet
+
+
+def encrypt(key, data):
+    return Fernet(key).encrypt(data)
+";
+    let billing = "\
+def export(key, rows):
+    return Fernet(key).encrypt(rows)
+";
+    let tree = Tree::new(&[
+        ("app/security/crypto.py", crypto),
+        ("app/billing/export.py", billing),
+        (
+            ".drift/flow.toml",
+            "[[require]]\nname = \"One way to encrypt\"\ncalls = \"cipher\"\n\
+             only_in = [\"app/security/crypto.py\"]\n",
+        ),
+    ]);
+    let (mut engine, workspace) = tree.open();
+    let (doc, view) = open(&mut engine, &tree.path("app/billing/export.py"));
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(
+        broken(&found),
+        [
+            "One way to encrypt at app/billing/export.py:1:11: One way to encrypt: Fernet is called \
+          here, outside app/security/crypto.py"
+        ]
+    );
+    assert_eq!(
+        found["requirements"],
+        json!([{"name": "One way to encrypt", "from": "", "to": "", "through": null,
+                "calls": "cipher", "only_in": ["app/security/crypto.py"], "broken": 1}])
+    );
+    let entry = &found["broken"][0];
+    let fingerprint = entry["fingerprint"]
+        .as_str()
+        .expect("a fingerprint")
+        .to_string();
+    assert_eq!(fingerprint.len(), 16);
+    assert_eq!(entry["calls"], json!("cipher"));
+    assert_eq!(entry["callee"], json!("Fernet"));
+    // A shell that reads only paths still reads it: the call alone, at
+    // both ends.
+    assert_eq!(
+        entry["path"]["sink"]["file"],
+        json!("app/billing/export.py")
+    );
+    assert_eq!(entry["path"]["hops"], json!([]));
+    assert_eq!(entry["path"]["fingerprint"], json!(fingerprint));
+    // Marked at the call, and said as a problem.
+    assert_eq!(
+        problems_marked(&engine, view, 2),
+        [vec![], vec![(11, 17, MARK_WARNING)]]
+    );
+    let said = run(&mut engine, "lsp.diagnostics", json!({"doc": doc}));
+    assert_eq!(said["diagnostics"][0]["code"], json!("One way to encrypt"));
+    // Lines written above it leave its fingerprint as it was.
+    tree.write("app/billing/export.py", &format!("import os\n\n{billing}"));
+    run(&mut engine, "doc.close", json!({"doc": doc}));
+    let again = checked(&mut engine, workspace);
+    assert_eq!(again["broken"][0]["at"]["line"], json!(3));
+    assert_eq!(again["broken"][0]["fingerprint"], json!(fingerprint));
+}
+
+const SEALED: &str = "\
+from flask import request
+
+from app import crypto
+
+
+def create():
+    row = request.form
+    db.save(crypto.encrypt(row))
+
+
+def update():
+    row = request.form
+    crypto.encrypt(other)
+    db.save(row)
+
+
+def store(record):
+    db.save(record)
+
+
+class Cache:
+    def flush(self):
+        db.save(self.pending)
+";
+const SEALED_RULES: &str = r#"
+[[sink]]
+name = "Datastore"
+kind = "datastore"
+symbols = ["*.save"]
+
+[[mark]]
+name = "Encryption"
+kind = "encrypt"
+symbols = ["*.encrypt"]
+
+[[require]]
+name = "Encrypted"
+to = "datastore"
+through = "encrypt"
+by = "value"
+
+[[require]]
+name = "Sealed"
+from = "request"
+to = "datastore"
+through = "encrypt"
+by = "value"
+"#;
+
+#[test]
+fn every_write_and_by_value_are_checked_and_what_cannot_be_told_is_uncertain() {
+    let tree = Tree::new(&[("app.py", SEALED), (".drift/flow.toml", SEALED_RULES)]);
+    let (mut engine, workspace) = tree.open();
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["done"], json!(true));
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(
+        broken(&found),
+        [
+            "Encrypted at app.py:13:4: Encrypted: handed here from app.py:12, not as what encrypt made",
+            "Encrypted at app.py:17:4: Encrypted: handed here from app.py:17, not as what encrypt made",
+            "Encrypted at app.py:22:8: Encrypted: drift cannot tell whether what is handed here passed encrypt",
+            "Sealed at app.py:13:4: Sealed: Flask request data at app.py:12 reaches here by calls, not as what encrypt made"
+        ]
+    );
+    let uncertain: Vec<bool> = found["broken"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|broken| broken["uncertain"].as_bool().unwrap())
+        .collect();
+    assert_eq!(uncertain, [false, false, true, false]);
+    // Each is known by a fingerprint, as any break is, and no two alike.
+    let mut fingerprints: Vec<&str> = found["broken"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|broken| broken["fingerprint"].as_str().expect("a fingerprint"))
+        .collect();
+    assert!(fingerprints.iter().all(|one| one.len() == 16));
+    fingerprints.sort_unstable();
+    fingerprints.dedup();
+    assert_eq!(fingerprints.len(), 4);
+    assert_eq!(found["broken"][3]["by"], json!("value"));
+    assert_eq!(
+        found["requirements"],
+        json!([
+            {"name": "Encrypted", "from": "", "to": "datastore", "through": "encrypt",
+             "calls": null, "only_in": [], "by": "value", "broken": 2, "uncertain": 1},
+            {"name": "Sealed", "from": "request", "to": "datastore", "through": "encrypt",
+             "calls": null, "only_in": [], "by": "value", "broken": 1}
+        ])
+    );
+    // flow.config shows them as the file says, `from` empty for none.
+    let config = run(&mut engine, "flow.config", json!({"workspace": workspace}));
+    let said: Vec<(Value, Value)> = config["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|requirement| (requirement["from"].clone(), requirement["by"].clone()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (json!(""), json!("value")),
+            (json!("request"), json!("value"))
+        ]
+    );
+    assert_eq!(config["requirements"][0]["unknown"], json!([]));
 }

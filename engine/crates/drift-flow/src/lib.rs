@@ -18,7 +18,10 @@
 //!   ([`Requirement`]): that every path from some sources to some sinks
 //!   passes a place marked as being for something (a check, a
 //!   sanitizer), or that there is none. A path that does not is
-//!   [`Broken`].
+//!   [`Broken`]. A mark is passed by call or by value ([`By`]); a
+//!   requirement with no sources is about every call of its sinks. A
+//!   requirement can say instead where the calls of a mark may be made
+//!   (Only Here): each call made anywhere else is broken.
 //!
 //! This is reachability, not proof. A source's data is followed by
 //! name, roughly: in one function, so that a sink there is reached
@@ -35,17 +38,20 @@ mod catalog;
 mod catalogs;
 mod check;
 mod config;
+mod every;
 mod export;
 mod facts;
 mod graph;
 mod link;
+mod only;
 mod readers;
 mod review;
+mod value;
 
 pub use ask::{Asked, AskedOf, ask, function_at, function_named};
-pub use catalog::{Catalog, Defined, Project, Requirement, Rule, names, names_rule};
+pub use catalog::{By, Catalog, Defined, Project, Requirement, Rule, names, names_rule};
 pub use catalogs::Catalogs;
-pub use check::{Broken, Checked, check};
+pub use check::{Breaks, Broken, Checked, check};
 pub use config::{As, Bound, Edit, Look, RequirementEntry, RuleEntry, edit};
 pub use export::{markdown, sarif};
 pub use facts::{Call, Facts, Function, Import, Place, Reader, Site, indent, shown};

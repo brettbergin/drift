@@ -11,15 +11,45 @@
 //! The paths that break a requirement are looked for as they are, not
 //! picked out of what a look found: ways that pass the mark are not
 //! taken, so a way that does not is found however many shorter ones
-//! do. It is still by calls and not by values, as every path is: a
-//! check on the way is passed whether or not it checks the data.
+//! do. By call, the usual, a check on the way is passed whether or not
+//! it checks the data. By value, a mark that is a call is passed only
+//! by what it made (`crate::value`).
+//!
+//! A requirement with no sources is about every call of its sinks:
+//! each is to be handed what passed the mark (`crate::every`).
+//!
+//! A requirement can be about where calls are instead (Only Here,
+//! `crate::only`): each call of a mark it names made outside the places
+//! it lists breaks it, at the call, whatever reaches it.
 
 use serde::Serialize;
 
-use crate::graph::paths_guarded;
-use crate::{Bounds, File, Known, Path, Requirement, names_rule};
+use crate::every::every_write;
+use crate::graph::{End, paths_guarded, paths_sealed, tied};
+use crate::value::sealed;
+use crate::{Bounds, By, File, Known, Path, Place, Requirement, names_rule};
 
-/// A path that breaks a requirement.
+/// What breaks a requirement: a path, or a call made where it may not
+/// be.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Breaks {
+    /// A path that does not pass the mark, or that may not go at all.
+    Path(Path),
+    /// A call of a mark made outside every place it may be (Only Here).
+    Call {
+        /// Where the call is, as the end of a path says a place.
+        site: End,
+        /// The marks the requirement is about, as it names them.
+        calls: String,
+        /// What is called, as it is written: `Fernet`, `AES.new`.
+        callee: String,
+        /// The places it may be made, as the requirement lists them.
+        only_in: Vec<String>,
+    },
+}
+
+/// What breaks a requirement, and where.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Broken {
     /// The requirement's name.
@@ -28,20 +58,98 @@ pub struct Broken {
     pub through: Option<String>,
     /// What it says to say where it is broken, if it says.
     pub message: Option<String>,
-    /// The path.
-    pub path: Path,
+    /// What it is known by from one check to the next: the requirement
+    /// and the path's fingerprint, or, for a call, the requirement, the
+    /// mark, the file, the functions it is in, and what is called. Not
+    /// where any of it is, so that it stays the same while lines move.
+    pub fingerprint: String,
+    /// What breaks it. For a requirement with no sources, a path whose
+    /// source is where what the sink is handed is from, with no rule.
+    pub breaks: Breaks,
+    /// Whether the mark was to be passed by call or by value.
+    pub by: By,
+    /// Whether drift could not tell what the sink is handed (a field
+    /// of an object, a name from elsewhere): it may be fine.
+    pub uncertain: bool,
 }
 
 impl Broken {
-    /// What to say at the place it is broken, its sink: the
-    /// requirement's message, or where the path comes from and what it
-    /// did not pass.
+    /// The path that breaks it, if a path does.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        match &self.breaks {
+            Breaks::Path(path) => Some(path),
+            Breaks::Call { .. } => None,
+        }
+    }
+
+    /// Where it is broken: a path's sink, or the call.
+    #[must_use]
+    pub fn place(&self) -> &End {
+        match &self.breaks {
+            Breaks::Path(path) => &path.sink,
+            Breaks::Call { site, .. } => site,
+        }
+    }
+
+    /// The file it is broken in, and where.
+    #[must_use]
+    pub fn at(&self) -> (&str, Place) {
+        let place = self.place();
+        (&place.file, place.at)
+    }
+
+    /// What to say at the place it is broken: the requirement's
+    /// message, or where the path comes from and what it did not pass,
+    /// or what is called and where it may be.
     #[must_use]
     pub fn said(&self) -> String {
         if let Some(message) = &self.message {
             return format!("{}: {message}", self.requirement);
         }
-        let source = &self.path.source;
+        let path = match &self.breaks {
+            Breaks::Path(path) => path,
+            Breaks::Call {
+                callee, only_in, ..
+            } => {
+                return format!(
+                    "{}: {callee} is called here, outside {}",
+                    self.requirement,
+                    only_in.join(" and ")
+                );
+            }
+        };
+        let source = &path.source;
+        let not = match (&self.through, self.by) {
+            (Some(through), By::Value) => format!(", not as what {through} made"),
+            (Some(through), By::Call) => format!(", passing no {through}"),
+            (None, _) => ", not written out".to_string(),
+        };
+        if source.rule.is_empty() {
+            if self.uncertain {
+                return match &self.through {
+                    Some(through) => format!(
+                        "{}: drift cannot tell whether what is handed here passed {through}",
+                        self.requirement
+                    ),
+                    None => format!(
+                        "{}: drift cannot tell whether what is handed here is written out",
+                        self.requirement
+                    ),
+                };
+            }
+            let by_calls = if path.hops.is_empty() {
+                ""
+            } else {
+                " by calls"
+            };
+            return format!(
+                "{}: handed here from {}:{}{by_calls}{not}",
+                self.requirement,
+                source.file,
+                source.at.line + 1
+            );
+        }
         let from = format!(
             "{}: {} at {}:{} reaches here by calls",
             self.requirement,
@@ -49,9 +157,9 @@ impl Broken {
             source.file,
             source.at.line + 1
         );
-        match &self.through {
-            Some(through) => format!("{from}, passing no {through}"),
-            None => from,
+        match (&self.through, self.by) {
+            (Some(_), _) => format!("{from}{not}"),
+            (None, _) => from,
         }
     }
 }
@@ -59,8 +167,8 @@ impl Broken {
 /// What holding paths to requirements found.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Checked {
-    /// The paths that break them, requirement by requirement, the
-    /// shortest first in each.
+    /// What breaks them, requirement by requirement: paths the
+    /// shortest first in each, calls in the order of the files.
     pub broken: Vec<Broken>,
     /// Whether looking stopped at a bound, so that there may be more.
     pub truncated: bool,
@@ -69,7 +177,8 @@ pub struct Checked {
 }
 
 /// The paths through `files`, within `bounds`, that break each of
-/// `requirements`; the calls `known` is about taken to reach what a
+/// `requirements`, and the calls made outside where one says they may
+/// be; the calls `known` is about taken to reach what a
 /// language server said they do.
 #[must_use]
 pub fn check(
@@ -80,14 +189,40 @@ pub fn check(
 ) -> Checked {
     let mut checked = Checked::default();
     for requirement in requirements {
+        if requirement.calls.is_some() {
+            checked
+                .broken
+                .extend(
+                    crate::only::outside(files, requirement)
+                        .into_iter()
+                        .map(|outside| Broken {
+                            requirement: requirement.name.clone(),
+                            through: None,
+                            message: requirement.message.clone(),
+                            fingerprint: outside.fingerprint,
+                            by: By::Call,
+                            uncertain: false,
+                            breaks: Breaks::Call {
+                                site: outside.site,
+                                calls: requirement.calls.clone().unwrap_or_default(),
+                                callee: outside.callee,
+                                only_in: requirement.only_in.clone(),
+                            },
+                        }),
+                );
+            continue;
+        }
         let kept: Vec<File> = files
             .iter()
             .map(|file| {
                 let mut file = file.clone();
                 let facts = &mut file.facts;
-                facts
-                    .sources
-                    .retain(|site| names_rule(&requirement.from, &site.rule, &site.kind));
+                // With no `from`, every source is kept: what one reads is
+                // from outside, and was made by no mark.
+                facts.sources.retain(|site| {
+                    requirement.from.is_empty()
+                        || names_rule(&requirement.from, &site.rule, &site.kind)
+                });
                 facts
                     .sinks
                     .retain(|site| names_rule(&requirement.to, &site.rule, &site.kind));
@@ -100,21 +235,49 @@ pub fn check(
                 file
             })
             .collect();
-        if kept.iter().all(|file| file.facts.sources.is_empty())
-            || kept.iter().all(|file| file.facts.sinks.is_empty())
-        {
+        if kept.iter().all(|file| file.facts.sinks.is_empty()) {
             continue;
         }
-        let found = paths_guarded(&kept, bounds, known, true);
+        let broken = |path: Path, uncertain: bool| Broken {
+            requirement: requirement.name.clone(),
+            through: requirement.through.clone(),
+            message: requirement.message.clone(),
+            fingerprint: format!(
+                "{:016x}",
+                crate::review::fnv(&format!("{}\n{}", requirement.name, path.fingerprint))
+            ),
+            breaks: Breaks::Path(path),
+            by: requirement.by,
+            uncertain,
+        };
+        if requirement.from.is_empty() {
+            // Every call of the sinks: a sink tied to one definition is
+            // one only where its call is to that.
+            let kept = tied(&kept, bounds, known).unwrap_or(kept);
+            let made = sealed(&kept, bounds, known, requirement.by == By::Call);
+            let (written, truncated) = every_write(&made.files, &kept, &made.spans, bounds, known);
+            checked.truncated |= truncated;
+            checked.broken.extend(
+                written
+                    .into_iter()
+                    .map(|written| broken(written.path, written.uncertain)),
+            );
+            continue;
+        }
+        if kept.iter().all(|file| file.facts.sources.is_empty()) {
+            continue;
+        }
+        let found = match requirement.by {
+            By::Call => paths_guarded(&kept, bounds, known, true),
+            By::Value => {
+                let made = sealed(&kept, bounds, known, false);
+                paths_sealed(&made.files, bounds, known, true, &made.spans)
+            }
+        };
         checked.truncated |= found.truncated;
         checked
             .broken
-            .extend(found.paths.into_iter().map(|path| Broken {
-                requirement: requirement.name.clone(),
-                through: requirement.through.clone(),
-                message: requirement.message.clone(),
-                path,
-            }));
+            .extend(found.paths.into_iter().map(|path| broken(path, false)));
     }
     checked
 }

@@ -1,0 +1,592 @@
+//! `drift check`: a folder's assertions held as the editor holds them,
+//! to the working tree, to what is staged, or to what is new since a
+//! commit, with what a person accepted let through. docs/gate.md.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use drift_flow::{Project, names_rule};
+use serde_json::{Value, json};
+
+use crate::accepted::{ACCEPTED, AcceptedFile};
+use crate::breaks::{Break, Sanctioned, Status, Texts};
+use crate::cache::{self, Base};
+use crate::drive::{self, Found};
+use crate::git::{Repo, Scratch};
+use crate::output::{BaseSaid, Format, Report};
+use crate::resources::{self, Asked, Resources};
+use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, EXIT_TRUNCATED};
+
+/// Where a folder's assertions are.
+pub const ASSERTIONS: &str = ".drift/flow.toml";
+
+/// What `drift check --help` says.
+pub const USAGE: &str = "\
+drift check: hold a folder to the assertions in its .drift/flow.toml.
+
+Usage: drift-check [check] [PATH] [options]
+
+PATH is the folder to check: by default the top of the git repository
+the current folder is in, or the current folder.
+
+  --staged            check what is staged, exactly as it will be committed
+  --base REV          block only on what is new since REV (HEAD; or a
+                      branch, from where HEAD left it)
+  --files FILE...     report only breaks whose path touches these files
+  --format FORMAT     text (the default), json, or sarif (--json, --sarif)
+  --strict            exit 3 when the check stopped at a bound
+  --packs DIR         the language packs (or DRIFT_PACKS)
+  --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
+  --verbose           say how long each part took, on standard error
+  -h, --help          this
+  --version           drift's version
+
+Exit status: 0 nothing new is broken; 1 something is; 2 the assertions,
+the folder, or what was asked cannot be read; 3 with --strict, the
+check stopped at a bound before it could say. What drift could not
+tell of is said as not sure, and never changes the exit status.
+";
+
+/// What was asked.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// The folder, as given.
+    pub path: Option<PathBuf>,
+    /// `--staged`.
+    pub staged: bool,
+    /// `--base`.
+    pub base: Option<String>,
+    /// `--files`.
+    pub files: Option<Vec<String>>,
+    /// `--format`, if given.
+    pub format: Option<Format>,
+    /// `--strict`.
+    pub strict: bool,
+    /// `--verbose`.
+    pub verbose: bool,
+    /// `--packs` and `--grammars`.
+    pub resources: Asked,
+    /// `--help`.
+    pub help: bool,
+    /// `--version`.
+    pub version: bool,
+}
+
+impl Options {
+    /// Reads `args`, the program's name and the subcommand left out.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with them, for a person.
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        let mut options = Self::default();
+        let mut args = args.iter().peekable();
+        let format = |options: &mut Self, format: Format| -> Result<(), String> {
+            if options.format.is_some_and(|already| already != format) {
+                return Err("only one format can be asked for".into());
+            }
+            options.format = Some(format);
+            Ok(())
+        };
+        while let Some(arg) = args.next() {
+            let mut value = |name: &str| {
+                args.next()
+                    .cloned()
+                    .ok_or_else(|| format!("{name} needs a value"))
+            };
+            match arg.as_str() {
+                "-h" | "--help" => options.help = true,
+                "--version" => options.version = true,
+                "--staged" | "--cached" => options.staged = true,
+                "--strict" => options.strict = true,
+                "-v" | "--verbose" => options.verbose = true,
+                "--base" => options.base = Some(value("--base")?),
+                "--packs" => options.resources.packs = Some(value("--packs")?.into()),
+                "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
+                "--format" => {
+                    let name = value("--format")?;
+                    let named = Format::named(&name)
+                        .ok_or_else(|| format!("--format is text, json, or sarif, not {name:?}"))?;
+                    format(&mut options, named)?;
+                }
+                "--json" => format(&mut options, Format::Json)?,
+                "--sarif" => format(&mut options, Format::Sarif)?,
+                "--files" => {
+                    let files = options.files.get_or_insert_with(Vec::new);
+                    while let Some(file) = args.next_if(|next| !next.starts_with("--")) {
+                        files.push(file.clone());
+                    }
+                }
+                other if other.starts_with('-') && other != "-" => {
+                    return Err(format!("{other} is not an option of drift check"));
+                }
+                path => {
+                    if options.path.is_some() {
+                        return Err("drift check takes one folder".into());
+                    }
+                    options.path = Some(path.into());
+                }
+            }
+        }
+        Ok(options)
+    }
+}
+
+/// Why a check could not say: exit 2, with this on standard error.
+#[derive(Debug)]
+pub struct Unreadable(pub String);
+
+impl<T: Into<String>> From<T> for Unreadable {
+    fn from(why: T) -> Self {
+        Self(why.into())
+    }
+}
+
+/// How long each part took, said with `--verbose`.
+struct Timings {
+    verbose: bool,
+    started: Instant,
+}
+
+impl Timings {
+    fn say(&self, what: &str, took: Duration) {
+        if self.verbose {
+            eprintln!("drift check: {what}: {} ms", took.as_millis());
+        }
+    }
+}
+
+/// The folder asked for, whole; else the top of the repository the
+/// current folder is in; else the current folder.
+fn folder_of(options: &Options) -> Result<PathBuf, Unreadable> {
+    let here = std::env::current_dir()
+        .map_err(|why| format!("the current folder cannot be read: {why}"))?;
+    if let Some(path) = &options.path {
+        let whole = fs::canonicalize(here.join(path))
+            .map_err(|why| format!("{}: {why}", path.display()))?;
+        if !whole.is_dir() {
+            return Err(format!("{} is not a folder", path.display()).into());
+        }
+        return Ok(whole);
+    }
+    Ok(Repo::discover(&here)
+        .and_then(|repo| fs::canonicalize(repo.root()).ok())
+        .unwrap_or(here))
+}
+
+/// `file` from `folder`, as the engine names files: given whole or from
+/// the current folder.
+fn from_folder(file: &str, folder: &Path) -> String {
+    let here = std::env::current_dir().unwrap_or_default();
+    let whole = here.join(file);
+    let whole = whole
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| whole.file_name().map(|name| parent.join(name)))
+        .unwrap_or(whole);
+    whole.strip_prefix(folder).map_or_else(
+        |_| file.trim_start_matches("./").to_string(),
+        |inside| inside.to_string_lossy().into_owned(),
+    )
+}
+
+/// Reads the folder's file at `name`, if it has one.
+fn read_file(root: &Path, name: &str) -> Result<Option<String>, Unreadable> {
+    match fs::read_to_string(root.join(name)) {
+        Ok(text) => Ok(Some(text)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(format!("{name}: {why}").into()),
+    }
+}
+
+/// Runs the engine over `root`, and refuses what says the assertions
+/// cannot be read.
+fn checked(resources: &Resources, root: &Path) -> Result<Found, Unreadable> {
+    let found = drive::check(resources, root)?;
+    if let Some(problem) = found
+        .problems
+        .iter()
+        .find(|problem| problem.starts_with(ASSERTIONS))
+    {
+        return Err(problem.clone().into());
+    }
+    Ok(found)
+}
+
+/// The sanctioned way past each requirement: its `through` names one
+/// mark, and that mark is tied to one definition.
+fn sanctioned(config: &Value, through: &str) -> Option<Sanctioned> {
+    let marks: Vec<&Value> = config["rules"]
+        .as_array()?
+        .iter()
+        .filter(|rule| rule["as"] == "mark" && rule["on"] != false && rule["overridden"] != true)
+        .filter(|rule| {
+            names_rule(
+                through,
+                rule["name"].as_str().unwrap_or(""),
+                rule["kind"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    let [mark] = marks.as_slice() else {
+        return None;
+    };
+    let defined = &mark["defined"];
+    let name = mark["symbols"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|symbol| symbol.trim_start_matches("*."))
+        .next()?;
+    Some(Sanctioned {
+        name: name.to_string(),
+        mark: mark["name"].as_str()?.to_string(),
+        file: defined["file"].as_str()?.to_string(),
+        line: defined["line"].as_u64()? + 1,
+    })
+}
+
+/// What a commit was found to break, by the assertions as they are now:
+/// kept from an earlier check if one was made, or found.
+fn base_found(
+    repo: &Repo,
+    commit: &str,
+    sub: &Path,
+    assertions: &str,
+    resources: &Resources,
+    timings: &Timings,
+) -> Result<(Base, bool), Unreadable> {
+    let tree = repo.tree_of(commit)?;
+    let entry = repo
+        .common_dir()
+        .ok()
+        .map(|git_dir| cache::entry(&git_dir, &tree, assertions, &sub.to_string_lossy()));
+    if let Some(base) = entry.as_deref().and_then(cache::read) {
+        if timings.verbose {
+            eprintln!("drift check: base: kept from an earlier check");
+        }
+        return Ok((base, true));
+    }
+    let started = Instant::now();
+    let scratch = Scratch::new()?;
+    repo.write_commit(commit, &scratch)?;
+    let root = scratch.tree().join(sub);
+    // The assertions as they are now, so that one added since does not
+    // make what already broke it new.
+    let rules = root.join(ASSERTIONS);
+    if let Some(folder) = rules.parent() {
+        fs::create_dir_all(folder).map_err(|why| format!("the base: {why}"))?;
+    }
+    fs::write(&rules, assertions).map_err(|why| format!("the base: {why}"))?;
+    timings.say("base: written out", started.elapsed());
+    let started = Instant::now();
+    let found = checked(resources, &root)?;
+    timings.say("base: checked", started.elapsed());
+    let of = |unsure: bool| {
+        found
+            .broken
+            .iter()
+            .filter(|broken| broken["uncertain"].as_bool().unwrap_or(false) == unsure)
+            .map(crate::breaks::fingerprint)
+            .collect()
+    };
+    let base = Base {
+        fingerprints: of(false),
+        unsure: of(true),
+        truncated: found.truncated,
+    };
+    if let Some(entry) = &entry {
+        cache::write(entry, &base);
+    }
+    Ok((base, false))
+}
+
+/// Checks as `options` ask, and says what was found as a report whose
+/// `exit` is the exit status.
+///
+/// # Errors
+///
+/// When the folder, its assertions, what it accepted, or what was asked
+/// cannot be read: exit 2.
+pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
+    let timings = Timings {
+        verbose: options.verbose,
+        started: Instant::now(),
+    };
+    // The same for whoever runs it: the gate does not look at who.
+    let format = options.format.unwrap_or(Format::Text);
+    let folder = folder_of(options)?;
+    let repo = Repo::discover(&folder);
+    if (options.staged || options.base.is_some()) && repo.is_none() {
+        return Err(format!(
+            "{} is in no git repository (or git is not installed): --staged and --base need one",
+            folder.display()
+        )
+        .into());
+    }
+    let resources = resources::find(
+        &options.resources,
+        |name| std::env::var(name).ok(),
+        std::env::current_exe().ok().as_deref(),
+    );
+    if let Some(missing) = resources.missing() {
+        return Err(missing.into());
+    }
+    let sub: PathBuf = repo
+        .as_ref()
+        .and_then(|repo| {
+            let top = fs::canonicalize(repo.root()).ok()?;
+            folder.strip_prefix(top).ok().map(Path::to_path_buf)
+        })
+        .unwrap_or_default();
+    let mut notes = Vec::new();
+
+    // What is checked: the folder, or what is staged written out.
+    let mut scratch = None;
+    let root = match (&repo, options.staged) {
+        (Some(repo), true) => {
+            let started = Instant::now();
+            let made = Scratch::new()?;
+            repo.write_staged(&made)?;
+            let root = made.tree().join(&sub);
+            fs::create_dir_all(&root).map_err(|why| format!("what is staged: {why}"))?;
+            // Assertions written and not yet added are still the
+            // person's: held, and said to be.
+            for name in [ASSERTIONS, ACCEPTED] {
+                let ours = folder.join(name);
+                if !root.join(name).exists() && ours.is_file() {
+                    if let Some(parent) = root.join(name).parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    fs::copy(&ours, root.join(name)).map_err(|why| format!("{name}: {why}"))?;
+                    notes.push(format!("{name} is not staged; it is held as it is on disk"));
+                }
+            }
+            timings.say("staged: written out", started.elapsed());
+            scratch = Some(made);
+            root
+        }
+        _ => folder.clone(),
+    };
+
+    let assertions = read_file(&root, ASSERTIONS)?.unwrap_or_default();
+    let project = Project::parse(&assertions).map_err(|why| format!("{ASSERTIONS}: {why}"))?;
+    let accepted = match read_file(&root, ACCEPTED)? {
+        None => AcceptedFile::default(),
+        Some(text) => AcceptedFile::parse(&text).map_err(|why| format!("{ACCEPTED}: {why}"))?,
+    };
+    let mode = if options.staged { "staged" } else { "worktree" };
+    let folder_said = folder.to_string_lossy().into_owned();
+    if project.requirements().is_empty() {
+        let report = Report {
+            folder: folder_said,
+            mode,
+            base: None,
+            requirements: Vec::new(),
+            broken: 0,
+            breaks: Vec::new(),
+            not_sure: Vec::new(),
+            unsure_before: Vec::new(),
+            truncated: false,
+            problems: Vec::new(),
+            notes,
+            exit: EXIT_CLEAN,
+        };
+        return Ok((report, format));
+    }
+
+    // What is broken now.
+    let found = checked(&resources, &root)?;
+    timings.say(&format!("listed {} files", found.files), found.listing);
+    timings.say("checked", found.checking);
+
+    // What was broken at the base.
+    let mut base_said = None;
+    let mut before: Option<Base> = None;
+    if let (Some(repo), Some(rev)) = (&repo, &options.base) {
+        let commit = repo.base_of(rev)?;
+        let kept = match &commit {
+            None => {
+                before = Some(Base::default());
+                false
+            }
+            Some(commit) => {
+                let (base, kept) =
+                    base_found(repo, commit, &sub, &assertions, &resources, &timings)?;
+                before = Some(base);
+                kept
+            }
+        };
+        base_said = Some(BaseSaid {
+            rev: rev.clone(),
+            commit,
+            kept,
+        });
+    }
+
+    let messages: Vec<(&str, Option<String>, Option<String>)> = found.config["requirements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|requirement| {
+            (
+                requirement["name"].as_str().unwrap_or(""),
+                requirement["message"].as_str().map(str::to_string),
+                requirement["through"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    let mut texts = Texts::new(&root);
+    let mut elsewhere = 0;
+    let mut breaks: Vec<Break> = found
+        .broken
+        .iter()
+        .map(|broken| {
+            let of = messages
+                .iter()
+                .find(|(name, _, _)| broken["requirement"].as_str() == Some(name));
+            let mut read = Break::read(
+                broken,
+                of.and_then(|(_, message, _)| message.clone()),
+                &mut texts,
+            );
+            read.sanctioned = of
+                .and_then(|(_, _, through)| through.as_deref())
+                .and_then(|through| sanctioned(&found.config, through));
+            if read.status == Status::NotSure {
+                // What drift could not tell of never blocks, and is
+                // not what was accepted or was broken before either.
+            } else if let Some(accepted) = accepted.get(&read.fingerprint) {
+                read.status = Status::Accepted;
+                read.accepted = Some(accepted.clone());
+            } else if before
+                .as_ref()
+                .is_some_and(|base| base.fingerprints.contains(&read.fingerprint))
+            {
+                read.status = Status::Existing;
+            }
+            read
+        })
+        .collect();
+    if let Some(files) = &options.files {
+        let files: Vec<String> = files
+            .iter()
+            .map(|file| from_folder(file, &folder))
+            .collect();
+        let sure = |broken: &Break| broken.status != Status::NotSure;
+        let found = breaks.iter().filter(|broken| sure(broken)).count();
+        breaks.retain(|broken| broken.touches(&files));
+        elsewhere = found - breaks.iter().filter(|broken| sure(broken)).count();
+    }
+    let (not_sure, breaks): (Vec<Break>, Vec<Break>) = breaks
+        .into_iter()
+        .partition(|broken| broken.status == Status::NotSure);
+    let broken = breaks.len() + elsewhere;
+    drop(scratch);
+
+    let requirements: Vec<Value> = found
+        .requirements
+        .iter()
+        .map(|requirement| {
+            let message = messages
+                .iter()
+                .find(|(name, _, _)| requirement["name"].as_str() == Some(name))
+                .and_then(|(_, message, _)| message.clone());
+            let mut said = json!({
+                "name": requirement["name"],
+                "from": requirement["from"],
+                "to": requirement["to"],
+                "through": requirement["through"],
+                "message": message,
+                "broken": requirement["broken"],
+            });
+            // Said only where they are not the usual, as the engine
+            // says them: one about where calls are made, one by value,
+            // and how many drift could not tell of.
+            if !requirement["calls"].is_null() {
+                said["calls"] = requirement["calls"].clone();
+                said["only_in"] = requirement["only_in"].clone();
+            }
+            for key in ["by", "uncertain"] {
+                if !requirement[key].is_null() {
+                    said[key] = requirement[key].clone();
+                }
+            }
+            said
+        })
+        .collect();
+    let truncated = found.truncated || before.as_ref().is_some_and(|base| base.truncated);
+    let blocking = breaks
+        .iter()
+        .filter(|broken| broken.status == Status::Blocking)
+        .count();
+    let exit = if blocking > 0 {
+        EXIT_BLOCKED
+    } else if truncated && options.strict {
+        EXIT_TRUNCATED
+    } else {
+        EXIT_CLEAN
+    };
+    if truncated {
+        notes.push(
+            "the check stopped at a bound ([look] in .drift/flow.toml), so more may be broken"
+                .to_string(),
+        );
+    }
+    timings.say("in all", timings.started.elapsed());
+    let report = Report {
+        folder: folder_said,
+        mode,
+        base: base_said,
+        requirements,
+        broken,
+        breaks,
+        not_sure,
+        unsure_before: before
+            .as_ref()
+            .map(|base| base.unsure.iter().cloned().collect())
+            .unwrap_or_default(),
+        truncated,
+        problems: found.problems,
+        notes,
+        exit,
+    };
+    Ok((report, format))
+}
+
+/// `drift check` with `args`: what it prints, and its exit status.
+#[must_use]
+pub fn main(args: &[String]) -> i32 {
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(why) => {
+            eprintln!("drift check: {why}\n\n{USAGE}");
+            return EXIT_BAD;
+        }
+    };
+    if options.help {
+        print!("{USAGE}");
+        return EXIT_CLEAN;
+    }
+    if options.version {
+        println!("drift check {}", drift_kernel::version());
+        return EXIT_CLEAN;
+    }
+    match run(&options) {
+        Err(Unreadable(why)) => {
+            eprintln!("drift check: {why}");
+            EXIT_BAD
+        }
+        Ok((report, format)) => {
+            for problem in &report.problems {
+                eprintln!("drift check: warning: {problem}");
+            }
+            for note in &report.notes {
+                eprintln!("drift check: {note}");
+            }
+            print!("{}", report.said(format));
+            report.exit
+        }
+    }
+}

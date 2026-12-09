@@ -285,23 +285,23 @@ const BY_THE_SERVER: f32 = 0.95;
 
 /// A place data can be: a function of a file, or the top of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Node {
-    file: usize,
+pub(crate) struct Node {
+    pub(crate) file: usize,
     /// Which of the file's functions. None is the top of the file.
-    function: Option<usize>,
+    pub(crate) function: Option<usize>,
 }
 
 /// One function a call may be to.
 #[derive(Clone, Copy)]
-struct Target {
-    node: Node,
-    resolved: Resolved,
-    confidence: f32,
+pub(crate) struct Target {
+    pub(crate) node: Node,
+    pub(crate) resolved: Resolved,
+    pub(crate) confidence: f32,
 }
 
 /// The name a callee ends in, if it ends in one: `run` of
 /// `self.db.run`. None for what is called but is not a name.
-fn last_name(callee: &str) -> Option<&str> {
+pub(crate) fn last_name(callee: &str) -> Option<&str> {
     // `db.run`, and Rust's `db::run`, are both `run`.
     let name = callee
         .rsplit(['.', ':'])
@@ -421,11 +421,11 @@ fn modules<'a>(
 }
 
 /// Everything read, laid out for looking through.
-struct Map<'a> {
+pub(crate) struct Map<'a> {
     files: &'a [File],
     /// For each file, for each of its functions, the function it is
     /// written inside, if it is inside one.
-    outer: Vec<Vec<Option<usize>>>,
+    pub(crate) outer: Vec<Vec<Option<usize>>>,
     /// The functions of each name, in each family.
     named: HashMap<(&'a str, &'a str), Vec<Node>>,
     /// For each file, where each name it imports is from, where that
@@ -437,13 +437,13 @@ struct Map<'a> {
     sinks: HashMap<Node, Vec<usize>>,
     /// For each node, the places marked in it, the same; a mark of
     /// all of a function is in that function.
-    marks: HashMap<Node, Vec<usize>>,
+    pub(crate) marks: HashMap<Node, Vec<usize>>,
     /// For each node, the functions written straight inside it.
     inner: HashMap<Node, Vec<usize>>,
     /// For each node, the calls that may be to it: the node the call
     /// is written in, which of its file's calls it is, and how it was
     /// worked out.
-    callers: HashMap<Node, Vec<(Node, usize, Target)>>,
+    pub(crate) callers: HashMap<Node, Vec<(Node, usize, Target)>>,
     /// For the calls a language server answered for, by their file and
     /// bytes, the functions it said they reach.
     known: HashMap<(usize, usize, usize), Vec<Node>>,
@@ -478,7 +478,7 @@ fn holds(place: &Place, spot: &Spot) -> bool {
 /// The function of `functions` that `bytes` is inside and that is
 /// inside every other it is inside of. `not` is one to leave out: a
 /// function is not inside itself.
-fn innermost(
+pub(crate) fn innermost(
     functions: &[Function],
     bytes: &std::ops::Range<usize>,
     not: Option<usize>,
@@ -498,7 +498,7 @@ fn innermost(
 }
 
 impl<'a> Map<'a> {
-    fn new(files: &'a [File], bounds: &Bounds, known: &[Known]) -> Self {
+    pub(crate) fn new(files: &'a [File], bounds: &Bounds, known: &[Known]) -> Self {
         let mut map = Self {
             files,
             outer: Vec::new(),
@@ -668,7 +668,7 @@ impl<'a> Map<'a> {
     /// that, each one there is, unless there are too many for the name
     /// to say anything, or the call is of a method of the language's
     /// own (`Call::builtin`), whose name says nothing of the folder's.
-    fn targets(&self, file: usize, call: &Call, bounds: &Bounds) -> Vec<Target> {
+    pub(crate) fn targets(&self, file: usize, call: &Call, bounds: &Bounds) -> Vec<Target> {
         if let Some(reached) = self.known.get(&(file, call.bytes.start, call.bytes.end)) {
             let resolved = Resolved::Server {
                 candidates: reached.len(),
@@ -1007,24 +1007,24 @@ impl<'a> Map<'a> {
         )
     }
 
-    fn function(&self, node: Node) -> Option<&'a Function> {
+    pub(crate) fn function(&self, node: Node) -> Option<&'a Function> {
         node.function
             .map(|index| &self.files[node.file].facts.functions[index])
     }
 
     /// What a report calls the function `node` is: its name, empty if
     /// it has none, or None for the top of a file.
-    fn name(&self, node: Node) -> Option<String> {
+    pub(crate) fn name(&self, node: Node) -> Option<String> {
         self.function(node).map(|function| function.name.clone())
     }
 
     /// Where `node` is: its function's name, or the top of its file.
-    fn at(&self, node: Node) -> Place {
+    pub(crate) fn at(&self, node: Node) -> Place {
         self.function(node)
             .map_or(Place::default(), |function| function.at)
     }
 
-    fn end(&self, node: Node, site: &Site) -> End {
+    pub(crate) fn end(&self, node: Node, site: &Site) -> End {
         End {
             rule: site.rule.clone(),
             kind: site.kind.clone(),
@@ -1088,6 +1088,30 @@ pub(crate) fn paths_guarded(
     known: &[Known],
     guarded: bool,
 ) -> Found {
+    paths_sealed(files, bounds, known, guarded, &[])
+}
+
+/// The paths, as [`paths_guarded`] finds them, in files whose text
+/// has what marks made taken out of it (`crate::value`): `sealed` is
+/// where that was, file by file. A path does not go back up to a call
+/// written there: what it hands back went into the mark.
+pub(crate) fn paths_sealed(
+    files: &[File],
+    bounds: &Bounds,
+    known: &[Known],
+    guarded: bool,
+    sealed: &[Vec<Range<usize>>],
+) -> Found {
+    match tied(files, bounds, known) {
+        None => search(files, bounds, known, guarded, sealed),
+        Some(kept) => search(&kept, bounds, known, guarded, sealed),
+    }
+}
+
+/// `files` with the places a rule tied to one definition found kept
+/// only where their call is worked out to be to it; None if no rule
+/// is tied to one, and they are as they are.
+pub(crate) fn tied(files: &[File], bounds: &Bounds, known: &[Known]) -> Option<Vec<File>> {
     let tied = files.iter().any(|read| {
         read.facts
             .sources
@@ -1096,7 +1120,7 @@ pub(crate) fn paths_guarded(
             .any(|site| site.defined.is_some())
     });
     if !tied {
-        return search(files, bounds, known, guarded);
+        return None;
     }
     // A place a rule tied to one definition found is one only where
     // its call is worked out to be to that definition.
@@ -1132,13 +1156,27 @@ pub(crate) fn paths_guarded(
             read
         })
         .collect();
-    search(&kept, bounds, known, guarded)
+    Some(kept)
 }
 
 /// The paths through `files`, as [`paths_with`] finds them, every
 /// place in them a source or a sink.
-fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Found {
+fn search(
+    files: &[File],
+    bounds: &Bounds,
+    known: &[Known],
+    guarded: bool,
+    sealed: &[Vec<Range<usize>>],
+) -> Found {
     let map = Map::new(files, bounds, known);
+    // Whether `bytes` of `file` are inside what a mark made.
+    let in_a_mark = |file: usize, bytes: &Range<usize>| {
+        sealed.get(file).is_some_and(|spans| {
+            spans
+                .iter()
+                .any(|span| span.start <= bytes.start && bytes.end <= span.end)
+        })
+    };
     // Whether data that leaves `node` by what ends at byte `end` has
     // passed a mark there: one that begins before that. What is written
     // inside a call (`run(escape(q))`) is passed before the call is.
@@ -1369,6 +1407,9 @@ fn search(files: &[File], bounds: &Bounds, known: &[Known], guarded: bool) -> Fo
                 {
                     for (caller, index, target) in map.callers.get(&node).into_iter().flatten() {
                         let call = &files[caller.file].facts.calls[*index];
+                        if in_a_mark(caller.file, &call.bytes) {
+                            continue;
+                        }
                         let handed = Target {
                             confidence: target.confidence * HANDED_BACK,
                             ..*target

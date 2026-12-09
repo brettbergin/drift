@@ -39,7 +39,7 @@ Architecture Rules Broken So Far: How a check of a folder's requirements is gett
 
 - Access: `read`
 - Changes: everything
-- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, each of the folder's `requirements` (`{name, from, to, through, broken}`, `broken` being how many paths break it), what is `broken` (each `{requirement, through, said, file, at, path}`: `said` is what is said at the place, `file` and `at` where the path's sink is, and `path` the path as `flow.poll` gives one), whether looking was `truncated`, and `problems`, among them a requirement whose source, sink, or mark no catalog has.
+- Gives: Whether it is `done` or `cancelled`, how many `files` there are and how many are `read`, each of the folder's `requirements` (`{name, from, to, through, calls, only_in, broken}`, `broken` being how many paths or calls break it for sure; `from` empty for every call of the sink; one about where calls are has `calls` and `only_in` and empty ends; `by: "value"` if it is by value; `uncertain`, if any, how many drift could not tell of), what is `broken` (each `{requirement, through, by, uncertain, said, file, at, fingerprint, path}`: `said` is what is said at the place, `file` and `at` where the path's sink is, or the call; `fingerprint` what the break is known by from one check to the next, which lines moving do not change; `path` the path as `flow.poll` gives one (with no `from`, its source is where what the sink is handed is from, with no rule), which for a call made outside where it may be is the call alone, at both ends, and comes with `calls`, `callee`, and `only_in`; and `uncertain` whether drift could not tell, which is marked as information, not a warning), whether looking was `truncated`, and `problems`, among them a requirement whose source, sink, or mark no catalog has.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -47,7 +47,7 @@ Architecture Rules Broken So Far: How a check of a folder's requirements is gett
 
 ### `arch.start`
 
-Check Architecture Rules: Sets a check of a folder's requirements going: the `[[require]]`s of its `.drift/flow.toml`, each that every path by calls from some sources to some sinks passes a place marked (`[[mark]]`) as being for something, or that there is none. Whatever check the folder had is called off. Text that is open and not saved is read as it is. A folder that requires nothing is checked at once, and reads nothing.
+Check Architecture Rules: Sets a check of a folder's requirements going: the `[[require]]`s of its `.drift/flow.toml`, each that every path by calls from some sources to some sinks passes a place marked (`[[mark]]`) as being for something (by call, or by value: the sink is handed what the mark made), or that there is none; or, with no `from`, that every call of the sinks is handed what passed the mark; or that the calls of a mark are made only in the places it lists (`calls`, `only_in`). Whatever check the folder had is called off. Text that is open and not saved is read as it is. A folder that requires nothing is checked at once, and reads nothing.
 
 - Access: `read`
 - Changes: nothing
@@ -695,7 +695,7 @@ What Flow Looks For: What is looked for in a folder: for each language that has 
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{languages, disabled, requirements, problems}`: for each language its `sources`, `sinks` and `marks`; each rule the folder switches off; what the folder requires of its paths (`{name, from, to, through, message}`); and what is wrong with the folder's own rules.
+- Gives: `{languages, disabled, requirements, problems}`: for each language its `sources`, `sinks` and `marks`; each rule the folder switches off; what the folder requires (`{name, from, to, through, message, by, calls, only_in}`, `from` empty for every call of the sink, `by` `call` or `value`, `calls` and `only_in` for one about where calls are made); and what is wrong with the folder's own rules.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -707,7 +707,7 @@ Flow Configuration: Everything that sets what flow looks for in a folder, for a 
 
 - Access: `read`
 - Changes: nothing
-- Gives: `{path, exists, version, problem, disable, tests, servers, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`""` for none), and what is wrong with it; the names it switches off; whether tests are read; whether a look's calls are put to the language servers (`[look] servers`); the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, argument, builds, from, on, overridden}`, `argument` and `builds` saying, for a sink, which argument is judged and whether its calls build what they hand on, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.
+- Gives: `{path, exists, version, problem, disable, tests, servers, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`""` for none), and what is wrong with it; the names it switches off; whether tests are read; whether a look's calls are put to the language servers (`[look] servers`); the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, argument, builds, from, on, overridden}`, `argument` and `builds` saying, for a sink, which argument is judged and whether its calls build what they hand on, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement (`{name, from, to, through, message, by, calls, only_in}`, `from` empty for every call of the sink, `by` `call` or `value`, `calls` and `only_in` for one about where calls are made) with what it names that nothing is (`unknown`); `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.
 
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
@@ -724,7 +724,7 @@ Change Flow Configuration: Changes a folder's `.drift/flow.toml` an entry at a t
 | Takes | Kind | Needed | What it is |
 |---|---|---|---|
 | `workspace` | number | yes | The open folder, by the number `workspace.open` gave it. |
-| `edits` | array of object | yes | The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `servers` with a boolean `on`; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?, argument?, builds?}`, the last two a sink's only), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from, to, through?, message?}`) and `was`; `unrequire` with a `name`. |
+| `edits` | array of object | yes | The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `servers` with a boolean `on`; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?, argument?, builds?}`, the last two a sink's only), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from?, to, through?, message?, by?}`: `from` empty or left out for every call of the sink; `by` `call` (not written) or `value`, left out to leave it as it is; or `{name, calls, only_in, message?}` for one about where calls are made) and `was`; `unrequire` with a `name`. |
 | `version` | string |  | The file's version as `flow.config` said it. If the file has been changed since, nothing is changed (`changed`). |
 
 ### `flow.config_try`

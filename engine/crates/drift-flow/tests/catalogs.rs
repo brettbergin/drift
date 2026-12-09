@@ -172,6 +172,7 @@ fn the_packs_own_catalogs_are_read_and_every_query_in_them_is_right() {
             "go",
             "javascript",
             "python",
+            "ruby",
             "rust",
             "tsx",
             "typescript"

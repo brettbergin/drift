@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::catalog::{Defined, Project};
+use crate::catalog::{By, Defined, Project};
 use crate::graph::Bounds;
 
 /// How far a look goes, as a folder says in `[look]`: each bound left
@@ -135,9 +135,13 @@ pub struct RuleEntry {
 pub struct RequirementEntry {
     /// What it is called.
     pub name: String,
-    /// The sources it is about.
+    /// The sources it is about. Empty or left out: none, but every
+    /// call of its sinks (every write goes through the mark), or it is
+    /// one about calls.
+    #[serde(default)]
     pub from: String,
-    /// The sinks it is about.
+    /// The sinks it is about. Empty for one about calls.
+    #[serde(default)]
     pub to: String,
     /// The marks a path is to pass; none, no path may go.
     #[serde(default)]
@@ -145,6 +149,19 @@ pub struct RequirementEntry {
     /// What to say where it is broken.
     #[serde(default)]
     pub message: Option<String>,
+    /// The marks whose calls it is about (Only Here); none, it is about
+    /// paths.
+    #[serde(default)]
+    pub calls: Option<String>,
+    /// Where those calls may be made: globs of files, or
+    /// `file::function`.
+    #[serde(default)]
+    pub only_in: Vec<String>,
+    /// How the mark is to be passed: by call (the usual, not written)
+    /// or by value. Left out, as the file says already: a window that
+    /// does not know of it does not take it away.
+    #[serde(default)]
+    pub by: Option<By>,
 }
 
 /// Which of a folder's tables of rules an edit is about.
@@ -574,10 +591,35 @@ fn require(
         }
     };
     set(table, "name", Value::from(requirement.name.as_str()));
-    set(table, "from", Value::from(requirement.from.as_str()));
-    set(table, "to", Value::from(requirement.to.as_str()));
-    set_or_remove(table, "through", text(requirement.through.as_ref()));
+    if requirement.calls.is_some() {
+        // About where calls are: not about paths.
+        for key in ["from", "to", "through", "by"] {
+            table.remove(key);
+        }
+        set_or_remove(table, "calls", text(requirement.calls.as_ref()));
+        set(table, "only_in", words(&requirement.only_in));
+    } else {
+        for key in ["calls", "only_in"] {
+            table.remove(key);
+        }
+        set_or_remove(
+            table,
+            "from",
+            (!requirement.from.trim().is_empty()).then(|| Value::from(requirement.from.as_str())),
+        );
+        set(table, "to", Value::from(requirement.to.as_str()));
+        set_or_remove(table, "through", text(requirement.through.as_ref()));
+    }
     set_or_remove(table, "message", text(requirement.message.as_ref()));
+    if let Some(by) = requirement.by
+        && requirement.calls.is_none()
+    {
+        set_or_remove(
+            table,
+            "by",
+            (by == By::Value).then(|| Value::from(By::Value.word())),
+        );
+    }
     Ok(())
 }
 

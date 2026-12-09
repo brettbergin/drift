@@ -82,12 +82,22 @@ pub struct Catalog {
 /// What a folder requires of its paths: that every path from a source
 /// `from` names to a sink `to` names passes a mark `through` names, or,
 /// with no `through`, that there is no such path at all. Each of the
-/// three is a rule's name or its kind; `*` is any.
+/// three is a rule's name or its kind; `*` is any. With no `from`, it
+/// is about every call of a sink `to` names, whatever it is handed:
+/// each is to be handed what passed a mark (every write goes through
+/// it), or, with no `through`, only what is written out.
+///
+/// Or, given `calls`, that every call a mark `calls` names is made
+/// only in the places `only_in` lists (Only Here): files by glob, or
+/// one function of a file as `file::function`. That is about where
+/// calls are, not about paths: `from`, `to`, and `through` are empty
+/// and none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requirement {
     /// What it is called, which says what is broken.
     pub name: String,
-    /// The sources it is about.
+    /// The sources it is about. Empty: none, but every call of a sink
+    /// it is to.
     pub from: String,
     /// The sinks it is about.
     pub to: String,
@@ -96,6 +106,43 @@ pub struct Requirement {
     /// What to say where it is broken, in a person's words, if not
     /// what drift says.
     pub message: Option<String>,
+    /// The marks whose calls it is about, if it is about where calls
+    /// are: a rule's name or its kind (a family: `cipher`), or `*`.
+    pub calls: Option<String>,
+    /// Where those calls may be, and nowhere else: globs of files from
+    /// the folder (`app/security/*.py`, `lib/**`), or a function of
+    /// them, `file::function` (`app/crypto.py::seal`,
+    /// `app/crypto.py::Vault.seal`).
+    pub only_in: Vec<String>,
+    /// How a mark is to be passed: by a call above (the usual), or by
+    /// the value a sink is handed being what the mark made.
+    pub by: By,
+}
+
+/// How a requirement's mark is to be passed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// A mark written above, in a function the path goes through,
+    /// is passed, whether or not it was handed the data.
+    #[default]
+    Call,
+    /// Only a mark that made what the sink is handed is passed:
+    /// `save(encrypt(row))`, or `sealed = encrypt(row)` and then
+    /// `save(sealed)`. A mark that is not a call (one of all of a
+    /// function) is still passed by call.
+    Value,
+}
+
+impl By {
+    /// How a file writes it.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Call => "call",
+            Self::Value => "value",
+        }
+    }
 }
 
 /// Whether `word`, a requirement's end or mark, names `rule`: by its
@@ -120,7 +167,17 @@ impl Requirement {
             }) || word == "*"
         };
         let mut said = Vec::new();
-        if !any(&self.from, &|catalog| &catalog.sources) {
+        if let Some(calls) = &self.calls {
+            if !any(calls, &|catalog| &catalog.marks) {
+                said.push(format!(
+                    "the requirement \"{}\" is about calls of \"{calls}\", which no mark is called \
+                     or is of",
+                    self.name
+                ));
+            }
+            return said;
+        }
+        if !self.from.is_empty() && !any(&self.from, &|catalog| &catalog.sources) {
             said.push(format!(
                 "the requirement \"{}\" is from \"{}\", which no source is called or is of",
                 self.name, self.from
@@ -197,10 +254,13 @@ struct CatalogFile {
 #[serde(deny_unknown_fields)]
 struct RequirementFile {
     name: String,
-    from: String,
-    to: String,
+    from: Option<String>,
+    to: Option<String>,
     through: Option<String>,
     message: Option<String>,
+    by: Option<String>,
+    calls: Option<String>,
+    only_in: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -340,8 +400,59 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
         return Err("a requirement has no name".to_string());
     }
     let word = |text: String| text.trim().to_string();
-    let (from, to) = (word(file.from), word(file.to));
-    if from.is_empty() {
+    let message = file.message.map(word).filter(|message| !message.is_empty());
+    if let Some(calls) = file.calls.map(word) {
+        if file.from.is_some() || file.to.is_some() || file.through.is_some() || file.by.is_some() {
+            return Err(format!(
+                "the requirement \"{name}\" says calls and from, to, through, or by: calls is \
+                 about where calls are made, not about paths, so it goes alone"
+            ));
+        }
+        if calls.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" says an empty mark whose calls it is about"
+            ));
+        }
+        let only_in: Vec<String> = file
+            .only_in
+            .unwrap_or_default()
+            .into_iter()
+            .map(word)
+            .collect();
+        if only_in.is_empty() {
+            return Err(format!(
+                "the requirement \"{name}\" is about calls of \"{calls}\" and says no only_in: \
+                 the places they may be made"
+            ));
+        }
+        if let Some(wrong) = only_in.iter().find(|place| !place_is_right(place)) {
+            return Err(format!(
+                "the requirement \"{name}\" has \"{wrong}\" in only_in, which names no place: \
+                 a glob of files, or file::function"
+            ));
+        }
+        return Ok(Requirement {
+            name,
+            message,
+            calls: Some(calls),
+            only_in,
+            ..Requirement::default()
+        });
+    }
+    if file.only_in.is_some() {
+        return Err(format!(
+            "the requirement \"{name}\" says only_in and no calls: only_in says where the calls \
+             of a mark may be made"
+        ));
+    }
+    // No `from` at all is every call of the sink; one written empty is
+    // more likely a slip.
+    let every = file.from.is_none();
+    let (from, to) = (
+        file.from.map(word).unwrap_or_default(),
+        file.to.map(word).unwrap_or_default(),
+    );
+    if from.is_empty() && !every {
         return Err(format!(
             "the requirement \"{name}\" says no source it is from"
         ));
@@ -355,13 +466,41 @@ fn required(file: RequirementFile) -> Result<Requirement, String> {
             "the requirement \"{name}\" says an empty mark to pass"
         ));
     }
+    let by = match file.by.map(word).as_deref() {
+        None | Some("call") => By::Call,
+        Some("value") => By::Value,
+        Some(other) => {
+            return Err(format!(
+                "the requirement \"{name}\" is by \"{other}\": it is by \"call\" or by \"value\""
+            ));
+        }
+    };
     Ok(Requirement {
         name,
         from,
         to,
         through,
-        message: file.message.map(word).filter(|message| !message.is_empty()),
+        message,
+        by,
+        calls: None,
+        only_in: Vec::new(),
     })
+}
+
+/// Whether `place`, one of a requirement's `only_in`, names somewhere:
+/// a glob, or a glob and a function's name after `::`.
+fn place_is_right(place: &str) -> bool {
+    match place.split_once("::") {
+        None => !place.is_empty(),
+        Some((file, function)) => {
+            !file.trim().is_empty()
+                && !function.trim().is_empty()
+                && function
+                    .replace("::", ".")
+                    .split('.')
+                    .all(|part| !part.trim().is_empty())
+        }
+    }
 }
 
 impl Project {

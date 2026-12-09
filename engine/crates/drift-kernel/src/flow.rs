@@ -1239,6 +1239,9 @@ fn flow_catalog(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
                         "to": requirement.to,
                         "through": requirement.through,
                         "message": requirement.message,
+                        "by": requirement.by,
+                        "calls": requirement.calls,
+                        "only_in": requirement.only_in,
                     })
                 })
                 .collect()

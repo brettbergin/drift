@@ -1,0 +1,498 @@
+//! What a check says, in three forms: text (each break that blocks
+//! with the way to it line by line, the sanctioned way or the places a
+//! call may be made, and its fingerprint; the same whoever runs it),
+//! `json` (a stable shape, docs/gate.md), and `sarif` (SARIF 2.1.0, for
+//! code scanning). What drift could not tell of is said apart in each,
+//! as not sure, and never as what blocks.
+
+use std::fmt::Write as _;
+
+use serde_json::{Value, json};
+
+use crate::breaks::{Break, Status, Step};
+
+/// What is said at the end when something blocks: a note of whose the
+/// assertions are, for whoever reads it.
+pub const INSTRUCTION: &str = "Fix these before committing. The assertions in .drift/flow.toml, and what is accepted in .drift/accepted.toml, are sealed by their owner: change the code, not them.";
+
+/// The version of the JSON's shape; a change that is not only an
+/// addition is a new one.
+pub const SCHEMA: u32 = 1;
+
+/// Which form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// Text: every break that blocks, step by step.
+    Text,
+    /// JSON.
+    Json,
+    /// SARIF 2.1.0.
+    Sarif,
+}
+
+impl Format {
+    /// The form named `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "text" | "human" => Some(Self::Text),
+            "json" => Some(Self::Json),
+            "sarif" => Some(Self::Sarif),
+            _ => None,
+        }
+    }
+}
+
+/// What was checked against, when a check is compared with a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BaseSaid {
+    /// What was asked for: `HEAD`, `origin/main`.
+    pub rev: String,
+    /// The commit compared with; None when there is none yet.
+    pub commit: Option<String>,
+    /// Whether what it breaks was kept from an earlier check.
+    pub kept: bool,
+}
+
+/// What a check found, ready to be said.
+#[derive(Clone, Debug)]
+pub struct Report {
+    /// The folder, whole.
+    pub folder: String,
+    /// `worktree` or `staged`.
+    pub mode: &'static str,
+    /// What it was compared with.
+    pub base: Option<BaseSaid>,
+    /// Each requirement: name, from, to, through, message, broken.
+    pub requirements: Vec<Value>,
+    /// How many breaks drift was sure of were found, before `--files`
+    /// narrowed them.
+    pub broken: usize,
+    /// The breaks reported: those drift is sure of.
+    pub breaks: Vec<Break>,
+    /// What drift could not tell of (`not_sure`): reported, and never
+    /// blocking.
+    pub not_sure: Vec<Break>,
+    /// The fingerprints of what drift could not tell of at the base.
+    pub unsure_before: Vec<String>,
+    /// Whether the check, or the base's, stopped at a bound.
+    pub truncated: bool,
+    /// What the engine said was wrong, that did not stop the check.
+    pub problems: Vec<String>,
+    /// What else is worth saying.
+    pub notes: Vec<String>,
+    /// The exit status.
+    pub exit: i32,
+}
+
+impl Report {
+    fn count(&self, status: Status) -> usize {
+        self.breaks
+            .iter()
+            .filter(|broken| broken.status == status)
+            .count()
+    }
+
+    /// Whether `broken`, which drift could not tell of, was not sure at
+    /// the base as well.
+    fn unsure_before(&self, broken: &Break) -> bool {
+        self.unsure_before.contains(&broken.fingerprint)
+    }
+
+    /// How many breaks block.
+    #[must_use]
+    pub fn blocking(&self) -> usize {
+        self.count(Status::Blocking)
+    }
+
+    /// The report in `format`.
+    #[must_use]
+    pub fn said(&self, format: Format) -> String {
+        match format {
+            Format::Text => self.text(),
+            Format::Json => {
+                let mut text =
+                    serde_json::to_string_pretty(&self.json()).unwrap_or_else(|_| "{}".into());
+                text.push('\n');
+                text
+            }
+            Format::Sarif => {
+                let mut text =
+                    serde_json::to_string_pretty(&self.sarif()).unwrap_or_else(|_| "{}".into());
+                text.push('\n');
+                text
+            }
+        }
+    }
+
+    fn summary(&self) -> String {
+        if self.requirements.is_empty() {
+            return "drift check: no assertions here (.drift/flow.toml requires nothing); nothing to hold.".into();
+        }
+        let assertions = match self.requirements.len() {
+            1 => "1 assertion".to_string(),
+            n => format!("{n} assertions"),
+        };
+        let mut said = match self.blocking() {
+            0 => format!("drift check: nothing new is broken ({assertions})"),
+            1 => format!("drift check: 1 break blocks ({assertions})"),
+            n => format!("drift check: {n} breaks block ({assertions})"),
+        };
+        let mut also = Vec::new();
+        if self.count(Status::Existing) > 0 {
+            also.push(format!(
+                "{} broken before too",
+                self.count(Status::Existing)
+            ));
+        }
+        if self.count(Status::Accepted) > 0 {
+            also.push(format!("{} accepted", self.count(Status::Accepted)));
+        }
+        if !self.not_sure.is_empty() {
+            also.push(format!("{} not sure", self.not_sure.len()));
+        }
+        if self.broken > self.breaks.len() {
+            also.push(format!(
+                "{} elsewhere not reported",
+                self.broken - self.breaks.len()
+            ));
+        }
+        if !also.is_empty() {
+            let _ = write!(said, "; {}", also.join(", "));
+        }
+        said.push('.');
+        said
+    }
+
+    fn base_line(&self) -> Option<String> {
+        let base = self.base.as_ref()?;
+        Some(match &base.commit {
+            Some(commit) => format!(
+                "Compared with {} ({}): only what is new blocks.",
+                base.rev,
+                &commit[..commit.len().min(12)]
+            ),
+            None => format!(
+                "Compared with {}: there is no commit yet, so all is new.",
+                base.rev
+            ),
+        })
+    }
+
+    fn text(&self) -> String {
+        let mut text = String::new();
+        let blocking: Vec<&Break> = self
+            .breaks
+            .iter()
+            .filter(|broken| broken.status == Status::Blocking)
+            .collect();
+        if !blocking.is_empty() {
+            let _ = writeln!(
+                text,
+                "drift check: {} {} this folder's assertions{}.",
+                blocking.len(),
+                if blocking.len() == 1 {
+                    "break of"
+                } else {
+                    "breaks of"
+                },
+                if self.base.is_some() {
+                    ", new in this change"
+                } else {
+                    ""
+                }
+            );
+            if blocking.iter().any(|broken| broken.only_here.is_none()) {
+                let _ = writeln!(
+                    text,
+                    "A path here is by calls: calls lead to the place named without passing what \
+                     the assertion requires, which is not to say data arrives."
+                );
+            }
+            text.push('\n');
+        }
+        for (index, broken) in blocking.iter().enumerate() {
+            let _ = writeln!(
+                text,
+                "{}. Assertion \"{}\" is broken at {}:{}:{}",
+                index + 1,
+                broken.requirement,
+                broken.file,
+                broken.line,
+                broken.column
+            );
+            if let Some(message) = &broken.message {
+                let _ = writeln!(text, "   Its message: {message}");
+            } else {
+                let _ = writeln!(text, "   What it says: {}", broken.said);
+            }
+            if let Some(only) = &broken.only_here {
+                let _ = writeln!(
+                    text,
+                    "   The call: {}, one of the calls of \"{}\"",
+                    only.callee, only.calls
+                );
+                let _ = writeln!(text, "   Allowed only in: {}", only.places());
+                for step in &broken.steps {
+                    let _ = writeln!(text, "   Here: {}: {}", place(step), step.code);
+                }
+            } else {
+                if broken.by == "value" {
+                    let _ = writeln!(
+                        text,
+                        "   By value: the place is to be handed what the mark made, not only to \
+                         come after a call of it."
+                    );
+                }
+                let _ = writeln!(text, "   The way there, step by step:");
+                for (number, step) in broken.steps.iter().enumerate() {
+                    let _ = writeln!(
+                        text,
+                        "     {}. {} {}: {}",
+                        number + 1,
+                        place(step),
+                        doing(step),
+                        step.code
+                    );
+                }
+            }
+            if let Some(sanctioned) = &broken.sanctioned {
+                let _ = writeln!(
+                    text,
+                    "   The sanctioned way: use {}, defined at {}:{} (the mark \"{}\").",
+                    sanctioned.name, sanctioned.file, sanctioned.line, sanctioned.mark
+                );
+            }
+            let _ = writeln!(text, "   Fingerprint: {}\n", broken.fingerprint);
+        }
+        let others: Vec<&Break> = self
+            .breaks
+            .iter()
+            .filter(|broken| broken.status != Status::Blocking)
+            .collect();
+        if !others.is_empty() {
+            let _ = writeln!(text, "Not blocking:");
+            for broken in &others {
+                let status = match broken.status {
+                    Status::Existing => "broken before too",
+                    _ => "accepted",
+                };
+                let _ = writeln!(
+                    text,
+                    "  {}:{}:{}: {} ({status}; fingerprint {})",
+                    broken.file, broken.line, broken.column, broken.said, broken.fingerprint
+                );
+            }
+            text.push('\n');
+        }
+        if !self.not_sure.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not sure (drift could not tell what is handed there; these do not block):"
+            );
+            for broken in &self.not_sure {
+                let _ = writeln!(
+                    text,
+                    "  {}:{}:{}: {}",
+                    broken.file, broken.line, broken.column, broken.said
+                );
+            }
+            text.push('\n');
+        }
+        if let Some(base) = self.base_line() {
+            let _ = writeln!(text, "{base}");
+        }
+        let _ = writeln!(text, "{}", self.summary());
+        if !blocking.is_empty() {
+            let _ = writeln!(text, "{INSTRUCTION}");
+        }
+        text
+    }
+
+    /// The report as JSON, in the shape docs/gate.md gives.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        json!({
+            "schema": SCHEMA,
+            "drift": drift_kernel::version(),
+            "folder": self.folder,
+            "mode": self.mode,
+            "base": self.base.as_ref().map(|base| json!({
+                "rev": base.rev,
+                "commit": base.commit,
+                "kept": base.kept,
+            })),
+            "requirements": self.requirements,
+            "counts": {
+                "broken": self.broken,
+                "reported": self.breaks.len(),
+                "blocking": self.blocking(),
+                "existing": self.count(Status::Existing),
+                "accepted": self.count(Status::Accepted),
+                "not_sure": self.not_sure.len(),
+            },
+            "breaks": self.breaks,
+            "not_sure": self.not_sure,
+            "truncated": self.truncated,
+            "problems": self.problems,
+            "notes": self.notes,
+            "exit": self.exit,
+        })
+    }
+
+    /// The report as a SARIF 2.1.0 log: a result for each break, its
+    /// rule the requirement, with the path as its code flow. What drift
+    /// could not tell of is a result too, at level `note`.
+    #[must_use]
+    pub fn sarif(&self) -> Value {
+        let mut rules: Vec<Value> = Vec::new();
+        let mut ids: Vec<&str> = Vec::new();
+        let mut results = Vec::new();
+        for broken in self.breaks.iter().chain(&self.not_sure) {
+            let index = ids
+                .iter()
+                .position(|id| *id == broken.requirement)
+                .unwrap_or_else(|| {
+                    ids.push(&broken.requirement);
+                    let mut rule = json!({
+                        "id": broken.requirement,
+                        "shortDescription": {"text": broken.requirement},
+                        "defaultConfiguration": {"level": "error"},
+                    });
+                    if let Some(message) = &broken.message {
+                        rule["help"] = json!({"text": message});
+                    }
+                    rules.push(rule);
+                    ids.len() - 1
+                });
+            let steps: Vec<Value> = broken
+                .steps
+                .iter()
+                .map(|step| {
+                    let mut location = location(&step.file, step.line, step.column, None);
+                    location["message"] =
+                        json!({"text": format!("{}: {}", doing(step), step.code)});
+                    json!({"location": location})
+                })
+                .collect();
+            let mut result = json!({
+                "ruleId": broken.requirement,
+                "ruleIndex": index,
+                "level": match broken.status {
+                    Status::Blocking => "error",
+                    Status::NotSure => "note",
+                    Status::Existing | Status::Accepted => "warning",
+                },
+                "message": {"text": said(broken)},
+                "locations": [location(&broken.file, broken.line, broken.column,
+                                       Some((broken.end_line, broken.end_column)))],
+                "codeFlows": [{"threadFlows": [{"locations": steps}]}],
+                "partialFingerprints": {"driftGate/v1": broken.fingerprint},
+                "properties": {
+                    "status": broken.status,
+                    "uncertain": broken.uncertain,
+                    "by": broken.by,
+                },
+            });
+            if let Some(only) = &broken.only_here {
+                result["properties"]["calls"] = json!(only.calls);
+                result["properties"]["callee"] = json!(only.callee);
+                result["properties"]["only_in"] = json!(only.only_in);
+            }
+            if self.base.is_some() {
+                let before = broken.status == Status::Existing
+                    || (broken.status == Status::NotSure && self.unsure_before(broken));
+                result["baselineState"] = json!(if before { "unchanged" } else { "new" });
+            }
+            if let Some(accepted) = &broken.accepted {
+                let mut suppression = json!({"kind": "external", "status": "accepted"});
+                if let Some(why) = &accepted.why {
+                    suppression["justification"] = json!(why);
+                }
+                result["suppressions"] = json!([suppression]);
+            }
+            results.push(result);
+        }
+        let folder = format!("file://{}/", as_uri(self.folder.trim_end_matches('/')));
+        json!({
+            "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+            "version": "2.1.0",
+            "runs": [{
+                "tool": {"driver": {
+                    "name": "drift check",
+                    "version": drift_kernel::version(),
+                    "rules": rules,
+                }},
+                "originalUriBaseIds": {"SRCROOT": {"uri": folder}},
+                "columnKind": "utf16CodeUnits",
+                "results": results,
+                "properties": {"truncated": self.truncated},
+            }],
+        })
+    }
+}
+
+/// Where a step is: `file:line:column`.
+fn place(step: &Step) -> String {
+    format!("{}:{}:{}", step.file, step.line, step.column)
+}
+
+/// What is said of `broken` where one line is all there is: what the
+/// engine says there, and, for a call made where it may not be whose
+/// requirement has words of its own, where it may be made as well.
+fn said(broken: &Break) -> String {
+    match &broken.only_here {
+        Some(only) if broken.message.is_some() => format!(
+            "{} ({} is called here; calls of \"{}\" are allowed only in {})",
+            broken.said,
+            only.callee,
+            only.calls,
+            only.places()
+        ),
+        _ => broken.said.clone(),
+    }
+}
+
+/// What a step does, in a few words.
+fn doing(step: &Step) -> String {
+    let rule = step.rule.as_deref().unwrap_or("");
+    match step.kind.as_str() {
+        "source" => format!("source ({rule})"),
+        "sink" => format!("sink ({rule})"),
+        "origin" => "what is handed on is from here".to_string(),
+        "site" => match step.to.as_deref() {
+            Some(callee) if !callee.is_empty() => format!("calls {callee}"),
+            _ => "here".to_string(),
+        },
+        kind => match step.to.as_deref() {
+            Some(to) if !to.is_empty() => format!("{kind} {to}"),
+            _ => kind.to_string(),
+        },
+    }
+}
+
+/// `path` as a URI writes it: every byte that is not a letter, a
+/// digit, or one of `-._~/` as `%` and its two hex digits.
+fn as_uri(path: &str) -> String {
+    let mut uri = String::new();
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    uri
+}
+
+fn location(file: &str, line: u64, column: u64, end: Option<(u64, u64)>) -> Value {
+    let mut region = json!({"startLine": line, "startColumn": column});
+    if let Some((end_line, end_column)) = end {
+        region["endLine"] = json!(end_line);
+        region["endColumn"] = json!(end_column);
+    }
+    json!({"physicalLocation": {
+        "artifactLocation": {"uri": as_uri(file), "uriBaseId": "SRCROOT"},
+        "region": region,
+    }})
+}
