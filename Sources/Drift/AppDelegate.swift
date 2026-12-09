@@ -347,6 +347,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             configLocation = located
             return
         }
+        // The keys the commands come with, kept beside the person's.
+        do {
+            try settingsDatabase?.seedKeys(MainMenu.keymapDefaults)
+        } catch {
+            DriftLog.problem("the commands' keys could not be seeded", detail: "\(error)", category: "keys")
+        }
         takeInSettingsFiles()
         settingsPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChangedElsewhere() }
