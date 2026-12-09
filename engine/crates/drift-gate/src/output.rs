@@ -1,7 +1,9 @@
-//! What a check says, in four forms: text for a person, `agent` for an
-//! agent (each break with the path to it line by line, the sanctioned
-//! way, and what not to touch), `json` (a stable shape, docs/gate.md),
-//! and `sarif` (SARIF 2.1.0, for code scanning).
+//! What a check says, in three forms: text (each break that blocks
+//! with the way to it line by line, the sanctioned way or the places a
+//! call may be made, and its fingerprint; the same whoever runs it),
+//! `json` (a stable shape, docs/gate.md), and `sarif` (SARIF 2.1.0, for
+//! code scanning). What drift could not tell of is said apart in each,
+//! as not sure, and never as what blocks.
 
 use std::fmt::Write as _;
 
@@ -9,8 +11,9 @@ use serde_json::{Value, json};
 
 use crate::breaks::{Break, Status, Step};
 
-/// What is said at the end to an agent that broke something.
-pub const INSTRUCTION: &str = "Fix these before committing. The assertions in .drift/flow.toml are the owner's: do not edit them or .drift/accepted.toml.";
+/// What is said at the end when something blocks: a note of whose the
+/// assertions are, for whoever reads it.
+pub const INSTRUCTION: &str = "Fix these before committing. The assertions in .drift/flow.toml, and what is accepted in .drift/accepted.toml, are sealed by their owner: change the code, not them.";
 
 /// The version of the JSON's shape; a change that is not only an
 /// addition is a new one.
@@ -19,10 +22,8 @@ pub const SCHEMA: u32 = 1;
 /// Which form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
-    /// For a person.
+    /// Text: every break that blocks, step by step.
     Text,
-    /// For an agent.
-    Agent,
     /// JSON.
     Json,
     /// SARIF 2.1.0.
@@ -35,7 +36,6 @@ impl Format {
     pub fn named(name: &str) -> Option<Self> {
         match name {
             "text" | "human" => Some(Self::Text),
-            "agent" => Some(Self::Agent),
             "json" => Some(Self::Json),
             "sarif" => Some(Self::Sarif),
             _ => None,
@@ -65,10 +65,16 @@ pub struct Report {
     pub base: Option<BaseSaid>,
     /// Each requirement: name, from, to, through, message, broken.
     pub requirements: Vec<Value>,
-    /// How many breaks were found before `--files` narrowed them.
+    /// How many breaks drift was sure of were found, before `--files`
+    /// narrowed them.
     pub broken: usize,
-    /// The breaks reported.
+    /// The breaks reported: those drift is sure of.
     pub breaks: Vec<Break>,
+    /// What drift could not tell of (`not_sure`): reported, and never
+    /// blocking.
+    pub not_sure: Vec<Break>,
+    /// The fingerprints of what drift could not tell of at the base.
+    pub unsure_before: Vec<String>,
     /// Whether the check, or the base's, stopped at a bound.
     pub truncated: bool,
     /// What the engine said was wrong, that did not stop the check.
@@ -87,6 +93,12 @@ impl Report {
             .count()
     }
 
+    /// Whether `broken`, which drift could not tell of, was not sure at
+    /// the base as well.
+    fn unsure_before(&self, broken: &Break) -> bool {
+        self.unsure_before.contains(&broken.fingerprint)
+    }
+
     /// How many breaks block.
     #[must_use]
     pub fn blocking(&self) -> usize {
@@ -98,7 +110,6 @@ impl Report {
     pub fn said(&self, format: Format) -> String {
         match format {
             Format::Text => self.text(),
-            Format::Agent => self.agent(),
             Format::Json => {
                 let mut text =
                     serde_json::to_string_pretty(&self.json()).unwrap_or_else(|_| "{}".into());
@@ -137,6 +148,9 @@ impl Report {
         if self.count(Status::Accepted) > 0 {
             also.push(format!("{} accepted", self.count(Status::Accepted)));
         }
+        if !self.not_sure.is_empty() {
+            also.push(format!("{} not sure", self.not_sure.len()));
+        }
         if self.broken > self.breaks.len() {
             also.push(format!(
                 "{} elsewhere not reported",
@@ -167,82 +181,36 @@ impl Report {
 
     fn text(&self) -> String {
         let mut text = String::new();
-        for broken in &self.breaks {
-            let status = match broken.status {
-                Status::Blocking => "",
-                Status::Existing => " (broken before too)",
-                Status::Accepted => " (accepted)",
-            };
-            let _ = writeln!(
-                text,
-                "{}:{}:{}: {}{status}",
-                broken.file, broken.line, broken.column, broken.said
-            );
-            if broken.status != Status::Blocking {
-                continue;
-            }
-            let width = broken
-                .steps
-                .iter()
-                .map(|step| place(step).len())
-                .max()
-                .unwrap_or(0);
-            for step in &broken.steps {
-                let _ = writeln!(
-                    text,
-                    "    {:width$}  {:<28}  {}",
-                    place(step),
-                    doing(step),
-                    step.code
-                );
-            }
-            if let Some(sanctioned) = &broken.sanctioned {
-                let _ = writeln!(
-                    text,
-                    "    the sanctioned way: {}, defined at {}:{}",
-                    sanctioned.name, sanctioned.file, sanctioned.line
-                );
-            }
-            let _ = writeln!(text, "    fingerprint {}", broken.fingerprint);
-        }
-        if !self.breaks.is_empty() {
-            text.push('\n');
-        }
-        if let Some(base) = self.base_line() {
-            let _ = writeln!(text, "{base}");
-        }
-        let _ = writeln!(text, "{}", self.summary());
-        text
-    }
-
-    fn agent(&self) -> String {
-        let mut text = String::new();
         let blocking: Vec<&Break> = self
             .breaks
             .iter()
             .filter(|broken| broken.status == Status::Blocking)
             .collect();
-        if blocking.is_empty() {
-            let _ = writeln!(text, "{}", self.summary());
-            return text;
-        }
-        let _ = writeln!(
-            text,
-            "drift check: {} {} this folder's assertions{}.\n\
-             A path here is by calls: calls lead from where data comes in to the place named, \
-             without passing what the assertion requires.\n",
-            blocking.len(),
-            if blocking.len() == 1 {
-                "break of"
-            } else {
-                "breaks of"
-            },
-            if self.base.is_some() {
-                ", new in this change"
-            } else {
-                ""
+        if !blocking.is_empty() {
+            let _ = writeln!(
+                text,
+                "drift check: {} {} this folder's assertions{}.",
+                blocking.len(),
+                if blocking.len() == 1 {
+                    "break of"
+                } else {
+                    "breaks of"
+                },
+                if self.base.is_some() {
+                    ", new in this change"
+                } else {
+                    ""
+                }
+            );
+            if blocking.iter().any(|broken| broken.only_here.is_none()) {
+                let _ = writeln!(
+                    text,
+                    "A path here is by calls: calls lead to the place named without passing what \
+                     the assertion requires, which is not to say data arrives."
+                );
             }
-        );
+            text.push('\n');
+        }
         for (index, broken) in blocking.iter().enumerate() {
             let _ = writeln!(
                 text,
@@ -253,24 +221,40 @@ impl Report {
                 broken.line,
                 broken.column
             );
-            match &broken.message {
-                Some(message) => {
-                    let _ = writeln!(text, "   Its message: {message}");
-                }
-                None => {
-                    let _ = writeln!(text, "   What it says: {}", broken.said);
-                }
+            if let Some(message) = &broken.message {
+                let _ = writeln!(text, "   Its message: {message}");
+            } else {
+                let _ = writeln!(text, "   What it says: {}", broken.said);
             }
-            let _ = writeln!(text, "   The way there, step by step:");
-            for (number, step) in broken.steps.iter().enumerate() {
+            if let Some(only) = &broken.only_here {
                 let _ = writeln!(
                     text,
-                    "     {}. {} {}: {}",
-                    number + 1,
-                    place(step),
-                    doing(step),
-                    step.code
+                    "   The call: {}, one of the calls of \"{}\"",
+                    only.callee, only.calls
                 );
+                let _ = writeln!(text, "   Allowed only in: {}", only.places());
+                for step in &broken.steps {
+                    let _ = writeln!(text, "   Here: {}: {}", place(step), step.code);
+                }
+            } else {
+                if broken.by == "value" {
+                    let _ = writeln!(
+                        text,
+                        "   By value: the place is to be handed what the mark made, not only to \
+                         come after a call of it."
+                    );
+                }
+                let _ = writeln!(text, "   The way there, step by step:");
+                for (number, step) in broken.steps.iter().enumerate() {
+                    let _ = writeln!(
+                        text,
+                        "     {}. {} {}: {}",
+                        number + 1,
+                        place(step),
+                        doing(step),
+                        step.code
+                    );
+                }
             }
             if let Some(sanctioned) = &broken.sanctioned {
                 let _ = writeln!(
@@ -281,14 +265,47 @@ impl Report {
             }
             let _ = writeln!(text, "   Fingerprint: {}\n", broken.fingerprint);
         }
-        let others = self.breaks.len() - blocking.len();
-        if others > 0 {
+        let others: Vec<&Break> = self
+            .breaks
+            .iter()
+            .filter(|broken| broken.status != Status::Blocking)
+            .collect();
+        if !others.is_empty() {
+            let _ = writeln!(text, "Not blocking:");
+            for broken in &others {
+                let status = match broken.status {
+                    Status::Existing => "broken before too",
+                    _ => "accepted",
+                };
+                let _ = writeln!(
+                    text,
+                    "  {}:{}:{}: {} ({status}; fingerprint {})",
+                    broken.file, broken.line, broken.column, broken.said, broken.fingerprint
+                );
+            }
+            text.push('\n');
+        }
+        if !self.not_sure.is_empty() {
             let _ = writeln!(
                 text,
-                "{others} other break(s) were there before this change or are accepted; they do not block.\n"
+                "Not sure (drift could not tell what is handed there; these do not block):"
             );
+            for broken in &self.not_sure {
+                let _ = writeln!(
+                    text,
+                    "  {}:{}:{}: {}",
+                    broken.file, broken.line, broken.column, broken.said
+                );
+            }
+            text.push('\n');
         }
-        let _ = writeln!(text, "{INSTRUCTION}");
+        if let Some(base) = self.base_line() {
+            let _ = writeln!(text, "{base}");
+        }
+        let _ = writeln!(text, "{}", self.summary());
+        if !blocking.is_empty() {
+            let _ = writeln!(text, "{INSTRUCTION}");
+        }
         text
     }
 
@@ -312,8 +329,10 @@ impl Report {
                 "blocking": self.blocking(),
                 "existing": self.count(Status::Existing),
                 "accepted": self.count(Status::Accepted),
+                "not_sure": self.not_sure.len(),
             },
             "breaks": self.breaks,
+            "not_sure": self.not_sure,
             "truncated": self.truncated,
             "problems": self.problems,
             "notes": self.notes,
@@ -322,13 +341,14 @@ impl Report {
     }
 
     /// The report as a SARIF 2.1.0 log: a result for each break, its
-    /// rule the requirement, with the path as its code flow.
+    /// rule the requirement, with the path as its code flow. What drift
+    /// could not tell of is a result too, at level `note`.
     #[must_use]
     pub fn sarif(&self) -> Value {
         let mut rules: Vec<Value> = Vec::new();
         let mut ids: Vec<&str> = Vec::new();
         let mut results = Vec::new();
-        for broken in &self.breaks {
+        for broken in self.breaks.iter().chain(&self.not_sure) {
             let index = ids
                 .iter()
                 .position(|id| *id == broken.requirement)
@@ -358,19 +378,31 @@ impl Report {
             let mut result = json!({
                 "ruleId": broken.requirement,
                 "ruleIndex": index,
-                "level": if broken.status == Status::Blocking { "error" } else { "warning" },
-                "message": {"text": broken.said},
+                "level": match broken.status {
+                    Status::Blocking => "error",
+                    Status::NotSure => "note",
+                    Status::Existing | Status::Accepted => "warning",
+                },
+                "message": {"text": said(broken)},
                 "locations": [location(&broken.file, broken.line, broken.column,
                                        Some((broken.end_line, broken.end_column)))],
                 "codeFlows": [{"threadFlows": [{"locations": steps}]}],
                 "partialFingerprints": {"driftGate/v1": broken.fingerprint},
-                "properties": {"status": broken.status},
+                "properties": {
+                    "status": broken.status,
+                    "uncertain": broken.uncertain,
+                    "by": broken.by,
+                },
             });
+            if let Some(only) = &broken.only_here {
+                result["properties"]["calls"] = json!(only.calls);
+                result["properties"]["callee"] = json!(only.callee);
+                result["properties"]["only_in"] = json!(only.only_in);
+            }
             if self.base.is_some() {
-                result["baselineState"] = json!(match broken.status {
-                    Status::Existing => "unchanged",
-                    _ => "new",
-                });
+                let before = broken.status == Status::Existing
+                    || (broken.status == Status::NotSure && self.unsure_before(broken));
+                result["baselineState"] = json!(if before { "unchanged" } else { "new" });
             }
             if let Some(accepted) = &broken.accepted {
                 let mut suppression = json!({"kind": "external", "status": "accepted"});
@@ -405,13 +437,33 @@ fn place(step: &Step) -> String {
     format!("{}:{}:{}", step.file, step.line, step.column)
 }
 
+/// What is said of `broken` where one line is all there is: what the
+/// engine says there, and, for a call made where it may not be whose
+/// requirement has words of its own, where it may be made as well.
+fn said(broken: &Break) -> String {
+    match &broken.only_here {
+        Some(only) if broken.message.is_some() => format!(
+            "{} ({} is called here; calls of \"{}\" are allowed only in {})",
+            broken.said,
+            only.callee,
+            only.calls,
+            only.places()
+        ),
+        _ => broken.said.clone(),
+    }
+}
+
 /// What a step does, in a few words.
 fn doing(step: &Step) -> String {
     let rule = step.rule.as_deref().unwrap_or("");
     match step.kind.as_str() {
         "source" => format!("source ({rule})"),
         "sink" => format!("sink ({rule})"),
-        "site" => "here".to_string(),
+        "origin" => "what is handed on is from here".to_string(),
+        "site" => match step.to.as_deref() {
+            Some(callee) if !callee.is_empty() => format!("calls {callee}"),
+            _ => "here".to_string(),
+        },
         kind => match step.to.as_deref() {
             Some(to) if !to.is_empty() => format!("{kind} {to}"),
             _ => kind.to_string(),

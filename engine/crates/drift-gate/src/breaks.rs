@@ -1,7 +1,9 @@
 //! What breaks an assertion, as the gate reports it: the requirement
 //! and what it says, where it breaks, each step of the path there with
 //! its line of code, and the fingerprint it is known by from one check
-//! to the next.
+//! to the next. A call made where it may not be (Only Here) is one
+//! place, with what is called and where it may be; what drift could not
+//! tell of is not sure, and never blocks.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -23,13 +25,18 @@ pub enum Status {
     Existing,
     /// Accepted in `.drift/accepted.toml`: it does not block.
     Accepted,
+    /// drift could not tell whether it is broken (the engine's
+    /// `uncertain`): it never blocks, and is reported apart.
+    NotSure,
 }
 
 /// One step of the way to a break, lines and columns from 1.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Step {
-    /// `source`, `calls`, `returns`, `encloses`, `sink`, or `site` (a
-    /// break at one place, with no path to it).
+    /// `source`, `calls`, `returns`, `encloses`, `sink`; `origin`
+    /// (where what a sink is handed is from, for a requirement of every
+    /// call of the sink, which has no source); or `site` (a break at
+    /// one place, with no path to it: a call made where it may not be).
     pub kind: String,
     /// The file, from the checked folder.
     pub file: String,
@@ -43,7 +50,8 @@ pub struct Step {
     /// The function it is in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
-    /// For a hop, the function it goes on to.
+    /// For a hop, the function it goes on to; for a call made where
+    /// it may not be, what is called.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     /// Its line of code as the checked tree has it, without the space
@@ -65,6 +73,27 @@ pub struct Sanctioned {
     pub line: u64,
 }
 
+/// A call made outside the places a requirement lets it be made in
+/// (Only Here).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OnlyHere {
+    /// The marks the requirement is about, as it names them: a family
+    /// (`cipher`), or a mark's name.
+    pub calls: String,
+    /// What is called, as it is written: `Fernet`, `AES.new`.
+    pub callee: String,
+    /// The places it may be made, as the requirement lists them.
+    pub only_in: Vec<String>,
+}
+
+impl OnlyHere {
+    /// The places, as a sentence lists them.
+    #[must_use]
+    pub fn places(&self) -> String {
+        self.only_in.join(", ")
+    }
+}
+
 /// What breaks a requirement.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Break {
@@ -78,6 +107,14 @@ pub struct Break {
     pub fingerprint: String,
     /// How it stands.
     pub status: Status,
+    /// Whether drift could not tell (then it is `not_sure`, and does
+    /// not block).
+    pub uncertain: bool,
+    /// How the requirement's mark was to be passed: `call` or `value`.
+    pub by: String,
+    /// For a call made where it may not be: what is called, of which
+    /// marks, and where it may be. None for a path.
+    pub only_here: Option<OnlyHere>,
     /// Where it breaks: a path's sink, or the place itself.
     pub file: String,
     /// The line, from 1.
@@ -221,9 +258,44 @@ impl Break {
     #[must_use]
     pub fn read(broken: &Value, message: Option<String>, texts: &mut Texts<'_>) -> Self {
         let path = &broken["path"];
+        let uncertain = broken["uncertain"].as_bool().unwrap_or(false);
+        let only_here = broken["callee"].as_str().map(|callee| OnlyHere {
+            calls: word(&broken["calls"]).to_string(),
+            callee: callee.to_string(),
+            only_in: broken["only_in"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|place| place.as_str().map(str::to_string))
+                .collect(),
+        });
         let mut steps = Vec::new();
-        if path.is_object() {
-            steps.push(step("source", &path["source"], texts));
+        if let Some(only_here) = &only_here {
+            // The engine gives the call alone, at both ends of a path,
+            // for what reads only paths: it is one place.
+            let site = if path.is_object() {
+                &path["sink"]
+            } else {
+                broken
+            };
+            let mut site = step("site", site, texts);
+            site.rule = None;
+            site.to = Some(only_here.callee.clone());
+            steps.push(site);
+        } else if path.is_object() {
+            // With no source (every call of the sink), the path starts
+            // where what the sink is handed is from.
+            let source = &path["source"];
+            let ruled = !word(&source["rule"]).is_empty();
+            let hops = path["hops"].as_array().map_or(0, Vec::len);
+            let same = source["file"] == path["sink"]["file"] && source["at"] == path["sink"]["at"];
+            if ruled {
+                steps.push(step("source", source, texts));
+            } else if !uncertain && (hops > 0 || !same) {
+                let mut origin = step("origin", source, texts);
+                origin.rule = None;
+                steps.push(origin);
+            }
             for hop in path["hops"].as_array().into_iter().flatten() {
                 steps.push(step(word(&hop["kind"]), hop, texts));
             }
@@ -237,7 +309,14 @@ impl Break {
             message,
             said: word(&broken["said"]).to_string(),
             fingerprint: fingerprint(broken),
-            status: Status::Blocking,
+            status: if uncertain {
+                Status::NotSure
+            } else {
+                Status::Blocking
+            },
+            uncertain,
+            by: broken["by"].as_str().unwrap_or("call").to_string(),
+            only_here,
             file: word(&broken["file"]).to_string(),
             line: at(place, "line") + 1,
             column: at(place, "column") + 1,
@@ -285,5 +364,60 @@ mod tests {
         let site_moved = json!({"requirement": "Only here", "file": "a.py", "function": "f",
                                 "callee": "AES.new", "at": {"line": 7}});
         assert_eq!(fingerprint(&site), fingerprint(&site_moved));
+    }
+
+    #[test]
+    fn a_call_made_where_it_may_not_be_is_one_place_with_where_it_may() {
+        let end = json!({"rule": "Fernet", "kind": "cipher", "file": "billing.py",
+                         "function": "export", "at": {"line": 1, "column": 11},
+                         "text": "return Fernet(key).encrypt(rows)"});
+        let broken = json!({"requirement": "One way", "said": "One way: Fernet is called here",
+                            "file": "billing.py", "at": {"line": 1, "column": 11},
+                            "fingerprint": "00112233aabbccdd", "by": "call", "uncertain": false,
+                            "calls": "cipher", "callee": "Fernet", "only_in": ["crypto.py"],
+                            "path": {"source": end, "hops": [], "sink": end}});
+        let root = std::env::temp_dir();
+        let read = Break::read(&broken, None, &mut Texts::new(&root));
+        assert_eq!(read.status, Status::Blocking);
+        assert_eq!(read.fingerprint, "00112233aabbccdd");
+        let only = read.only_here.expect("only here");
+        assert_eq!(
+            (only.calls.as_str(), only.callee.as_str()),
+            ("cipher", "Fernet")
+        );
+        assert_eq!(only.only_in, ["crypto.py"]);
+        assert_eq!(read.steps.len(), 1);
+        assert_eq!(read.steps[0].kind, "site");
+        assert_eq!(read.steps[0].to.as_deref(), Some("Fernet"));
+        assert_eq!((read.steps[0].line, read.steps[0].column), (2, 12));
+    }
+
+    #[test]
+    fn what_drift_could_not_tell_is_not_sure_and_a_sink_with_no_source_has_an_origin() {
+        let sink = json!({"rule": "Datastore", "file": "app.py", "function": "flush",
+                          "at": {"line": 21, "column": 8}, "text": "db.save(self.pending)"});
+        let here = json!({"rule": "", "file": "app.py", "function": "flush",
+                          "at": {"line": 21, "column": 8}, "text": "db.save(self.pending)"});
+        let unsure = json!({"requirement": "Encrypted", "uncertain": true, "by": "value",
+                            "file": "app.py", "at": {"line": 21, "column": 8},
+                            "path": {"source": here, "hops": [], "sink": sink}});
+        let root = std::env::temp_dir();
+        let read = Break::read(&unsure, None, &mut Texts::new(&root));
+        assert_eq!(read.status, Status::NotSure);
+        assert!(read.uncertain);
+        assert_eq!(read.by, "value");
+        let kinds: Vec<&str> = read.steps.iter().map(|step| step.kind.as_str()).collect();
+        assert_eq!(kinds, ["sink"]);
+        // Sure of, it starts where what is handed is from.
+        let from = json!({"rule": "", "file": "app.py", "function": "update",
+                          "at": {"line": 11, "column": 4}, "text": "row = request.form"});
+        let broken = json!({"requirement": "Encrypted", "uncertain": false, "by": "value",
+                            "file": "app.py", "at": {"line": 12, "column": 4},
+                            "path": {"source": from, "hops": [], "sink": sink}});
+        let read = Break::read(&broken, None, &mut Texts::new(&root));
+        assert_eq!(read.status, Status::Blocking);
+        let kinds: Vec<&str> = read.steps.iter().map(|step| step.kind.as_str()).collect();
+        assert_eq!(kinds, ["origin", "sink"]);
+        assert_eq!(read.steps[0].rule, None);
     }
 }

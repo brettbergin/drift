@@ -16,7 +16,7 @@ use crate::drive::{self, Found};
 use crate::git::{Repo, Scratch};
 use crate::output::{BaseSaid, Format, Report};
 use crate::resources::{self, Asked, Resources};
-use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, EXIT_TRUNCATED, is_agent};
+use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, EXIT_TRUNCATED};
 
 /// Where a folder's assertions are.
 pub const ASSERTIONS: &str = ".drift/flow.toml";
@@ -34,8 +34,7 @@ the current folder is in, or the current folder.
   --base REV          block only on what is new since REV (HEAD; or a
                       branch, from where HEAD left it)
   --files FILE...     report only breaks whose path touches these files
-  --format FORMAT     text, agent, json, or sarif (--json, --sarif, --agent);
-                      agent is the default when an agent runs it
+  --format FORMAT     text (the default), json, or sarif (--json, --sarif)
   --strict            exit 3 when the check stopped at a bound
   --packs DIR         the language packs (or DRIFT_PACKS)
   --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
@@ -45,7 +44,8 @@ the current folder is in, or the current folder.
 
 Exit status: 0 nothing new is broken; 1 something is; 2 the assertions,
 the folder, or what was asked cannot be read; 3 with --strict, the
-check stopped at a bound before it could say.
+check stopped at a bound before it could say. What drift could not
+tell of is said as not sure, and never changes the exit status.
 ";
 
 /// What was asked.
@@ -106,14 +106,12 @@ impl Options {
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
                 "--format" => {
                     let name = value("--format")?;
-                    let named = Format::named(&name).ok_or_else(|| {
-                        format!("--format is text, agent, json, or sarif, not {name:?}")
-                    })?;
+                    let named = Format::named(&name)
+                        .ok_or_else(|| format!("--format is text, json, or sarif, not {name:?}"))?;
                     format(&mut options, named)?;
                 }
                 "--json" => format(&mut options, Format::Json)?,
                 "--sarif" => format(&mut options, Format::Sarif)?,
-                "--agent" => format(&mut options, Format::Agent)?,
                 "--files" => {
                     let files = options.files.get_or_insert_with(Vec::new);
                     while let Some(file) = args.next_if(|next| !next.starts_with("--")) {
@@ -285,12 +283,17 @@ fn base_found(
     let started = Instant::now();
     let found = checked(resources, &root)?;
     timings.say("base: checked", started.elapsed());
-    let base = Base {
-        fingerprints: found
+    let of = |unsure: bool| {
+        found
             .broken
             .iter()
+            .filter(|broken| broken["uncertain"].as_bool().unwrap_or(false) == unsure)
             .map(crate::breaks::fingerprint)
-            .collect(),
+            .collect()
+    };
+    let base = Base {
+        fingerprints: of(false),
+        unsure: of(true),
         truncated: found.truncated,
     };
     if let Some(entry) = &entry {
@@ -311,13 +314,8 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         verbose: options.verbose,
         started: Instant::now(),
     };
-    let format = options
-        .format
-        .unwrap_or(if is_agent(|name| std::env::var(name).ok()) {
-            Format::Agent
-        } else {
-            Format::Text
-        });
+    // The same for whoever runs it: the gate does not look at who.
+    let format = options.format.unwrap_or(Format::Text);
     let folder = folder_of(options)?;
     let repo = Repo::discover(&folder);
     if (options.staged || options.base.is_some()) && repo.is_none() {
@@ -388,6 +386,8 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             requirements: Vec::new(),
             broken: 0,
             breaks: Vec::new(),
+            not_sure: Vec::new(),
+            unsure_before: Vec::new(),
             truncated: false,
             problems: Vec::new(),
             notes,
@@ -438,6 +438,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         })
         .collect();
     let mut texts = Texts::new(&root);
+    let mut elsewhere = 0;
     let mut breaks: Vec<Break> = found
         .broken
         .iter()
@@ -453,7 +454,10 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             read.sanctioned = of
                 .and_then(|(_, _, through)| through.as_deref())
                 .and_then(|through| sanctioned(&found.config, through));
-            if let Some(accepted) = accepted.get(&read.fingerprint) {
+            if read.status == Status::NotSure {
+                // What drift could not tell of never blocks, and is
+                // not what was accepted or was broken before either.
+            } else if let Some(accepted) = accepted.get(&read.fingerprint) {
                 read.status = Status::Accepted;
                 read.accepted = Some(accepted.clone());
             } else if before
@@ -465,14 +469,20 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             read
         })
         .collect();
-    let broken = breaks.len();
     if let Some(files) = &options.files {
         let files: Vec<String> = files
             .iter()
             .map(|file| from_folder(file, &folder))
             .collect();
+        let sure = |broken: &Break| broken.status != Status::NotSure;
+        let found = breaks.iter().filter(|broken| sure(broken)).count();
         breaks.retain(|broken| broken.touches(&files));
+        elsewhere = found - breaks.iter().filter(|broken| sure(broken)).count();
     }
+    let (not_sure, breaks): (Vec<Break>, Vec<Break>) = breaks
+        .into_iter()
+        .partition(|broken| broken.status == Status::NotSure);
+    let broken = breaks.len() + elsewhere;
     drop(scratch);
 
     let requirements: Vec<Value> = found
@@ -483,14 +493,27 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
                 .iter()
                 .find(|(name, _, _)| requirement["name"].as_str() == Some(name))
                 .and_then(|(_, message, _)| message.clone());
-            json!({
+            let mut said = json!({
                 "name": requirement["name"],
                 "from": requirement["from"],
                 "to": requirement["to"],
                 "through": requirement["through"],
                 "message": message,
                 "broken": requirement["broken"],
-            })
+            });
+            // Said only where they are not the usual, as the engine
+            // says them: one about where calls are made, one by value,
+            // and how many drift could not tell of.
+            if !requirement["calls"].is_null() {
+                said["calls"] = requirement["calls"].clone();
+                said["only_in"] = requirement["only_in"].clone();
+            }
+            for key in ["by", "uncertain"] {
+                if !requirement[key].is_null() {
+                    said[key] = requirement[key].clone();
+                }
+            }
+            said
         })
         .collect();
     let truncated = found.truncated || before.as_ref().is_some_and(|base| base.truncated);
@@ -519,6 +542,11 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         requirements,
         broken,
         breaks,
+        not_sure,
+        unsure_before: before
+            .as_ref()
+            .map(|base| base.unsure.iter().cloned().collect())
+            .unwrap_or_default(),
         truncated,
         problems: found.problems,
         notes,

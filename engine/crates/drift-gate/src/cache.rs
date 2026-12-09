@@ -16,8 +16,11 @@ use crate::breaks::fnv;
 /// What the base was found to break.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Base {
-    /// The fingerprint of each break.
+    /// The fingerprint of each break drift was sure of.
     pub fingerprints: BTreeSet<String>,
+    /// The fingerprint of each it could not tell of. Kept apart: what
+    /// was not sure at the base and is broken now is new.
+    pub unsure: BTreeSet<String>,
     /// Whether its check stopped at a bound.
     pub truncated: bool,
 }
@@ -36,12 +39,20 @@ pub fn entry(git_dir: &Path, tree: &str, assertions: &str, sub: &str) -> PathBuf
 #[must_use]
 pub fn read(entry: &Path) -> Option<Base> {
     let kept: Value = serde_json::from_str(&fs::read_to_string(entry).ok()?).ok()?;
+    let all = |key: &str| -> Option<BTreeSet<String>> {
+        Some(
+            kept[key]
+                .as_array()?
+                .iter()
+                .filter_map(|one| one.as_str().map(str::to_string))
+                .collect(),
+        )
+    };
     Some(Base {
-        fingerprints: kept["fingerprints"]
-            .as_array()?
-            .iter()
-            .filter_map(|one| one.as_str().map(str::to_string))
-            .collect(),
+        fingerprints: all("fingerprints")?,
+        // One kept without it was kept before the two were told apart:
+        // checked again.
+        unsure: all("unsure")?,
         truncated: kept["truncated"].as_bool()?,
     })
 }
@@ -58,6 +69,7 @@ pub fn write(entry: &Path, base: &Base) {
     let kept = json!({
         "drift": drift_kernel::version(),
         "fingerprints": base.fingerprints,
+        "unsure": base.unsure,
         "truncated": base.truncated,
     });
     // Written beside and moved over, so that a check at the same moment

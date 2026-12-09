@@ -106,9 +106,8 @@ status, its JSON, and `.drift/accepted.toml`.
 (takes a requirement or a mark out, widens `only_in`, adds to
 `disable` or to `accepted.toml`) is refused when an agent makes it.
 An agent is known by its environment (`CLAUDECODE`, and the variables
-other agents set: so far `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`,
-`CURSOR_AGENT`, `GEMINI_CLI`; `AGENT_ENV` in drift-gate) or by
-`DRIFT_AGENT=1`. A person's commit that weakens them goes through
+other agents set, listed in docs/assertions.md as they are added) or
+by `DRIFT_AGENT=1`. A person's commit that weakens them goes through
 and is said.
 
 **CI is the backstop.** A hook can be skipped on a machine; CI cannot.

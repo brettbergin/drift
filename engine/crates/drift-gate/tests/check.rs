@@ -303,9 +303,9 @@ fn an_accepted_break_does_not_block_and_is_counted() {
 }
 
 #[test]
-fn the_agent_format_says_what_to_fix_and_how() {
+fn text_says_what_to_fix_and_how_step_by_step() {
     let repo = committed(APP);
-    let ran = repo.check(&["--format", "agent"]);
+    let ran = repo.check(&["--format", "text"]);
     assert_eq!(ran.code, 1, "{ran:?}");
     let out = &ran.out;
     for said in [
@@ -317,7 +317,8 @@ fn the_agent_format_says_what_to_fix_and_how() {
         "return db.run_query(q)",
         "cursor.execute(q)",
         "use require_login, defined at auth.py:1",
-        "Fix these before committing. The assertions in .drift/flow.toml are the owner's: do not edit them or .drift/accepted.toml.",
+        "Fingerprint: ",
+        "sealed by their owner",
     ] {
         assert!(out.contains(said), "{said:?} in {ran:?}");
     }
@@ -329,21 +330,313 @@ fn the_agent_format_says_what_to_fix_and_how() {
 }
 
 #[test]
-fn an_agent_gets_the_agent_format_without_asking() {
+fn the_text_is_the_same_whoever_runs_it() {
     let repo = committed(APP);
-    for var in ["CLAUDECODE", "DRIFT_AGENT", "CURSOR_AGENT"] {
+    let plain = repo.check(&[]);
+    assert_eq!(plain.code, 1, "{plain:?}");
+    // Text is what is said when no format is asked for.
+    assert_eq!(plain.out, repo.check(&["--format", "text"]).out);
+    // What an agent's program sets in its environment changes nothing:
+    // the gate does not look at who runs it.
+    for var in ["CLAUDECODE", "DRIFT_AGENT", "CURSOR_AGENT", "CODEX_SANDBOX"] {
         let ran = repo.check_with(&[], &[(var, "1")]);
         assert_eq!(ran.code, 1, "{ran:?}");
-        assert!(
-            ran.out.contains("Fix these before committing."),
-            "{var}: {ran:?}"
-        );
+        assert_eq!(ran.out, plain.out, "{var}");
     }
-    // Asked for, a format is what was asked.
-    let ran = repo.check_with(&["--format", "json"], &[("CLAUDECODE", "1")]);
-    ran.json();
-    // A person's run is plain.
-    assert!(!repo.check(&[]).out.contains("Fix these before committing."));
+    // There is no format for one kind of reader.
+    let ran = repo.check(&["--format", "agent"]);
+    assert_eq!(ran.code, 2, "{ran:?}");
+    assert_eq!(repo.check(&["--agent"]).code, 2);
+}
+
+/// One module that may call a cipher, and one that does anyway.
+const CRYPTO: &str = "\
+from cryptography.fernet import Fernet
+
+
+def encrypt(key, data):
+    return Fernet(key).encrypt(data)
+";
+const BILLING: &str = "\
+from cryptography.fernet import Fernet
+
+
+def export(key, rows):
+    return Fernet(key).encrypt(rows)
+";
+const ONLY_RULES: &str = r#"
+[[require]]
+name = "One way to encrypt"
+calls = "cipher"
+only_in = ["app/security/crypto.py", "app/legacy.py::seal"]
+"#;
+
+fn only_here() -> Repo {
+    let repo = Repo::new();
+    repo.write("app/security/crypto.py", CRYPTO);
+    repo.write(".drift/flow.toml", ONLY_RULES);
+    repo.commit("first");
+    repo
+}
+
+#[test]
+fn a_call_made_where_it_may_not_be_blocks_and_says_where_it_may() {
+    let repo = only_here();
+    assert_eq!(repo.check(&[]).code, 0);
+    repo.write("app/billing/export.py", BILLING);
+    let ran = repo.check(&[]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    for said in [
+        "Assertion \"One way to encrypt\" is broken at app/billing/export.py:5:12",
+        "The call: Fernet, one of the calls of \"cipher\"",
+        "Allowed only in: app/security/crypto.py, app/legacy.py::seal",
+        "return Fernet(key).encrypt(rows)",
+        "Fingerprint: ",
+    ] {
+        assert!(ran.out.contains(said), "{said:?} in {ran:?}");
+    }
+    // It is a call, not a path: nothing is said of one.
+    assert!(!ran.out.contains("step by step"), "{ran:?}");
+
+    let report = repo.check(&["--format", "json"]).json();
+    assert_eq!(report["exit"], json!(1));
+    assert_eq!(
+        report["requirements"],
+        json!([{"name": "One way to encrypt", "from": "", "to": "", "through": null,
+                "message": null, "broken": 1, "calls": "cipher",
+                "only_in": ["app/security/crypto.py", "app/legacy.py::seal"]}])
+    );
+    let broken = &report["breaks"][0];
+    assert_eq!(broken["status"], json!("blocking"));
+    assert_eq!(
+        broken["only_here"],
+        json!({"calls": "cipher", "callee": "Fernet",
+               "only_in": ["app/security/crypto.py", "app/legacy.py::seal"]})
+    );
+    // One place, not a path with the call at both ends.
+    let steps = broken["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1, "{broken}");
+    assert_eq!(steps[0]["kind"], json!("site"));
+    assert_eq!(steps[0]["to"], json!("Fernet"));
+    assert_eq!(steps[0]["code"], json!("return Fernet(key).encrypt(rows)"));
+    // The fingerprint is the engine's, and lines moving leave it.
+    let fingerprint = broken["fingerprint"].as_str().unwrap().to_string();
+    assert_eq!(fingerprint.len(), 16);
+    repo.write("app/billing/export.py", &format!("import os\n\n{BILLING}"));
+    let moved = repo.check(&["--format", "json"]).json();
+    assert_eq!(moved["breaks"][0]["line"], json!(7));
+    assert_eq!(moved["breaks"][0]["fingerprint"], json!(fingerprint));
+
+    let log = repo.check(&["--format", "sarif"]).json();
+    assert_eq!(sarif_schema::problems(&log), Vec::<String>::new());
+    let result = &log["runs"][0]["results"][0];
+    assert_eq!(result["level"], json!("error"));
+    assert_eq!(result["properties"]["callee"], json!("Fernet"));
+    assert_eq!(result["properties"]["calls"], json!("cipher"));
+    assert_eq!(
+        result["properties"]["only_in"],
+        json!(["app/security/crypto.py", "app/legacy.py::seal"])
+    );
+    assert!(
+        result["message"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("outside app/security/crypto.py"),
+        "{result}"
+    );
+    assert_eq!(
+        result["codeFlows"][0]["threadFlows"][0]["locations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Accepted, or there before, it does not block, as any break.
+    assert_eq!(repo.check(&["--base", "HEAD"]).code, 1);
+    repo.commit("billing");
+    assert_eq!(repo.check(&["--base", "HEAD"]).code, 0);
+    // With words of its own, where it may be made is still said.
+    repo.write(
+        ".drift/flow.toml",
+        &format!("{ONLY_RULES}message = \"use app.security.crypto.encrypt\"\n"),
+    );
+    let ran = repo.check(&[]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    assert!(
+        ran.out
+            .contains("Its message: use app.security.crypto.encrypt"),
+        "{ran:?}"
+    );
+    assert!(
+        ran.out.contains("Allowed only in: app/security/crypto.py"),
+        "{ran:?}"
+    );
+    let log = repo.check(&["--sarif"]).json();
+    assert!(
+        log["runs"][0]["results"][0]["message"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("allowed only in app/security/crypto.py, app/legacy.py::seal"),
+        "{log}"
+    );
+}
+
+/// Every write to the datastore is to be handed what encrypt made.
+const SEALED_RULES: &str = r#"
+[[sink]]
+name = "Datastore"
+kind = "datastore"
+symbols = ["*.save"]
+
+[[mark]]
+name = "Encryption"
+kind = "encrypt"
+symbols = ["*.encrypt"]
+
+[[require]]
+name = "Encrypted"
+to = "datastore"
+through = "encrypt"
+by = "value"
+"#;
+const SEALED: &str = "\
+from flask import request
+
+from app import crypto
+
+
+def create():
+    row = request.form
+    db.save(crypto.encrypt(row))
+";
+/// A write of something else, with encrypt called above it all the same.
+const UNSEALED: &str = "
+
+def update():
+    row = request.form
+    crypto.encrypt(other)
+    db.save(row)
+";
+/// A write of what drift cannot tell of: a field of an object.
+const UNSURE: &str = "
+
+class Cache:
+    def flush(self):
+        db.save(self.pending)
+";
+
+fn sealed(app: &str) -> Repo {
+    let repo = Repo::new();
+    repo.write("app.py", app);
+    repo.write(".drift/flow.toml", SEALED_RULES);
+    repo.commit("first");
+    repo
+}
+
+#[test]
+fn a_write_not_handed_what_the_mark_made_blocks() {
+    let repo = sealed(SEALED);
+    assert_eq!(repo.check(&[]).code, 0);
+    repo.write("app.py", &format!("{SEALED}{UNSEALED}"));
+    let ran = repo.check(&[]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    for said in [
+        "Assertion \"Encrypted\" is broken at app.py:14:5",
+        "handed here from app.py:12, not as what encrypt made",
+        "By value",
+        "row = request.form",
+        "db.save(row)",
+    ] {
+        assert!(ran.out.contains(said), "{said:?} in {ran:?}");
+    }
+    let ran = repo.check(&["--format", "json", "--base", "HEAD"]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    let report = ran.json();
+    assert_eq!(breaks(&report), ["Encrypted at app.py:14 blocking"]);
+    assert_eq!(
+        report["requirements"],
+        json!([{"name": "Encrypted", "from": "", "to": "datastore", "through": "encrypt",
+                "message": null, "broken": 1, "by": "value"}])
+    );
+    let broken = &report["breaks"][0];
+    assert_eq!(broken["by"], json!("value"));
+    assert_eq!(broken["uncertain"], json!(false));
+    assert_eq!(broken["only_here"], Value::Null);
+    assert_eq!(broken["fingerprint"].as_str().unwrap().len(), 16);
+    // It has no source: the way starts where what is handed is from.
+    let kinds: Vec<&str> = broken["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["origin", "sink"]);
+    assert_eq!(report["not_sure"], json!([]));
+    assert_eq!(report["counts"]["not_sure"], json!(0));
+}
+
+#[test]
+fn what_drift_could_not_tell_of_does_not_block_and_is_said_apart() {
+    let repo = sealed(&format!("{SEALED}{UNSURE}"));
+    let ran = repo.check(&[]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    assert!(ran.out.contains("Not sure"), "{ran:?}");
+    assert!(
+        ran.out
+            .contains("app.py:13:9: Encrypted: drift cannot tell whether what is handed here"),
+        "{ran:?}"
+    );
+    assert!(ran.out.contains("nothing new is broken"), "{ran:?}");
+    assert!(ran.out.contains("1 not sure"), "{ran:?}");
+    assert!(!ran.out.contains("is broken at"), "{ran:?}");
+    // Strict is about a check cut short, not about this.
+    assert_eq!(repo.check(&["--strict"]).code, 0);
+    assert_eq!(repo.check(&["--base", "HEAD"]).code, 0);
+
+    let ran = repo.check(&["--format", "json"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let report = ran.json();
+    assert_eq!(report["exit"], json!(0));
+    assert_eq!(report["breaks"], json!([]));
+    assert_eq!(
+        report["counts"],
+        json!({"broken": 0, "reported": 0, "blocking": 0, "existing": 0, "accepted": 0,
+               "not_sure": 1})
+    );
+    assert_eq!(report["requirements"][0]["broken"], json!(0));
+    assert_eq!(report["requirements"][0]["uncertain"], json!(1));
+    let unsure = &report["not_sure"][0];
+    assert_eq!(unsure["status"], json!("not_sure"));
+    assert_eq!(unsure["uncertain"], json!(true));
+    assert_eq!(
+        (unsure["file"].clone(), unsure["line"].clone()),
+        (json!("app.py"), json!(13))
+    );
+
+    let ran = repo.check(&["--format", "sarif", "--base", "HEAD"]);
+    assert_eq!(ran.code, 0, "{ran:?}");
+    let log = ran.json();
+    assert_eq!(sarif_schema::problems(&log), Vec::<String>::new());
+    let results = log["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["level"], json!("note"));
+    assert_eq!(results[0]["properties"]["status"], json!("not_sure"));
+    assert_eq!(results[0]["baselineState"], json!("unchanged"));
+
+    // Beside a break drift is sure of, only that one blocks; and what
+    // was not sure before and is broken now is new.
+    repo.write("app.py", &format!("{SEALED}{UNSURE}{UNSEALED}"));
+    let ran = repo.check(&["--format", "json", "--base", "HEAD"]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    let report = ran.json();
+    assert_eq!(breaks(&report), ["Encrypted at app.py:19 blocking"]);
+    assert_eq!(report["counts"]["blocking"], json!(1));
+    assert_eq!(report["counts"]["not_sure"], json!(1));
+    let text = repo.check(&[]);
+    assert_eq!(text.code, 1, "{text:?}");
+    assert!(text.out.contains("drift check: 1 break of"), "{text:?}");
+    assert!(text.out.contains("Not sure"), "{text:?}");
 }
 
 #[test]
@@ -365,7 +658,8 @@ fn json_has_a_stable_shape() {
     );
     assert_eq!(
         report["counts"],
-        json!({"broken": 1, "reported": 1, "blocking": 1, "existing": 0, "accepted": 0})
+        json!({"broken": 1, "reported": 1, "blocking": 1, "existing": 0, "accepted": 0,
+               "not_sure": 0})
     );
     let broken = &report["breaks"][0];
     assert_eq!(broken["requirement"], json!("Logins are checked"));
