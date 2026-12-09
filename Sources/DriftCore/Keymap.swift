@@ -124,17 +124,45 @@ public struct Keymap: Equatable, Sendable {
     }
 }
 
-/// Where drift's own config files are.
+/// Where what a person has set is: in drift's settings database when
+/// there is one (`database`), and otherwise in the files of drift's
+/// settings folder. The folder is where those files are taken in from
+/// when there is a database (`KeptSettings`).
 public struct DriftConfigLocation: Equatable, Sendable {
     /// Names the folder outright, for tests and for trying a config out.
     public static let overrideVariable = "DRIFT_CONFIG_DIR"
 
     public var directory: URL
+    /// The settings database the settings are kept in, if they are.
+    public var database: (any SettingsDatabase)?
     /// The keys file: which key each command has.
     public var keys: URL { directory.appendingPathComponent("keys.toml") }
 
-    public init(directory: URL) {
+    public init(directory: URL, database: (any SettingsDatabase)? = nil) {
         self.directory = directory
+        self.database = database
+    }
+
+    public static func == (one: Self, other: Self) -> Bool {
+        one.directory == other.directory && one.database === other.database
+    }
+
+    /// The text of `file`, which is `config.toml`, `keys.toml` or
+    /// `theme.toml`: from the database when there is one, written out
+    /// as the file would be; otherwise the file's, if it can be read.
+    func text(of file: SettingsFile) -> String? {
+        if let database, KeptSettings.holds(file) { return KeptSettings.text(of: file, in: database) }
+        guard let data = try? Data(contentsOf: file.url(in: self)) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Where a problem of `file` is, to be said: the file and its line,
+    /// or with a database, the part of the settings it is in.
+    public func place(of file: SettingsFile, line: Int?) -> String {
+        if database != nil, KeptSettings.holds(file) {
+            return file.url(in: self).deletingPathExtension().lastPathComponent
+        }
+        return file.url(in: self).path + (line.map { ":\($0)" } ?? "")
     }
 
     /// `$DRIFT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/drift` when that is an
@@ -154,10 +182,9 @@ public struct DriftConfigLocation: Equatable, Sendable {
         return DriftConfigLocation(directory: base.appendingPathComponent("drift", isDirectory: true))
     }
 
-    /// The keys file, read. Nil if there is none or it cannot be read as
-    /// text.
+    /// The keys file, read: from the database when there is one. Nil
+    /// if there is no file or it cannot be read as text.
     public func readKeys() -> TOMLDocument? {
-        guard let data = try? Data(contentsOf: keys), let text = String(data: data, encoding: .utf8) else { return nil }
-        return TOMLDocument.parse(text)
+        text(of: .keys).map(TOMLDocument.parse)
     }
 }

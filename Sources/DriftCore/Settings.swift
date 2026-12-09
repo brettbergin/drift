@@ -1,7 +1,9 @@
 import Foundation
 
-/// drift's own settings: what `~/.config/drift/config.toml` says, over
-/// what drift does when the file says nothing.
+/// drift's own settings: what the person set, over what drift does when
+/// they set nothing. They are read as the text of `config.toml`: the
+/// settings database's, written out as that file (`KeptSettings`), or
+/// without a database the file in drift's settings folder.
 ///
 ///     [editor]
 ///     soft_wrap = true
@@ -367,10 +369,9 @@ extension DriftConfigLocation {
     /// The settings file.
     public var config: URL { directory.appendingPathComponent("config.toml") }
 
-    /// The settings file, read. Nil if there is none or it cannot be
-    /// read as text.
+    /// The settings file, read: from the database when there is one.
+    /// Nil if there is no file or it cannot be read as text.
     public func readConfig() -> TOMLDocument? {
-        guard let data = try? Data(contentsOf: config), let text = String(data: data, encoding: .utf8) else { return nil }
-        return TOMLDocument.parse(text)
+        text(of: .config).map(TOMLDocument.parse)
     }
 }

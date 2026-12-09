@@ -712,7 +712,7 @@ public final class FlowConsoleTab: PaneTab {
         views.append(serversNote)
 
         views.append(heading("Yours, in every folder", size: 14))
-        views.append(note("Kept in your config.toml, under [flow]."))
+        views.append(note("Kept with your settings, as flow.auto_look and flow.group_by."))
         let mine = settings()
         let auto = keep { [weak self] sender in
             guard let box = sender as? NSButton else { return }

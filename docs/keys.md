@@ -1,9 +1,16 @@
 # Keys
 
 Every menu item in drift is a command with a name, and a key you can
-change. Put the changes in `~/.config/drift/keys.toml`; drift reads the
-file again the moment you save it. (`$XDG_CONFIG_HOME/drift` is used when
-that is set, and `DRIFT_CONFIG_DIR` names the folder outright.)
+change in Settings > Keys. The keys you give are kept in drift's
+settings database with the rest of your settings, on the Mac and on
+Linux ([config.md](config.md), The settings database), and every
+window takes a change in at once.
+
+A `keys.toml` is still a way to hand drift keys: put one in drift's
+settings folder, `~/.config/drift` (`$XDG_CONFIG_HOME/drift` when that
+is set, and the folder `DRIFT_CONFIG_DIR` names outright), and drift
+takes it into the database and renames it `keys.toml.imported`. It is
+written like this:
 
 ```toml
 # A command and its key.
@@ -30,14 +37,17 @@ add_cursor_above = ""
 - A key must hold `cmd` or `ctrl`, unless it is a function key, so that
   it cannot take a key you type with.
 - A key you give to one command is taken from the command that had it.
-  The same key for two commands in the file goes to the first.
-- A mistake is reported with its line, in the system log (`make logs`)
-  and on standard error, and changes nothing else: the other lines
-  still apply.
+  The same key for two commands goes to the first.
+- A mistake is reported in the system log (`make logs`) and on
+  standard error, and changes nothing else: the other keys still
+  apply.
+- `drift ctl config.set '{"kind": "key", "name": "pane.zoom", "value":
+  "f6"}'` gives a command a key from outside drift, and `config.reset`
+  gives it back its own (docs/commands.md).
 
-The file is TOML, of which drift reads tables, dotted keys, strings,
-numbers, booleans, and arrays. Settings that are not keys are in
-`config.toml`, beside it; see [config.md](config.md).
+A file taken in is TOML, of which drift reads tables, dotted keys,
+strings, numbers, booleans, and arrays. Settings that are not keys are
+in [config.md](config.md).
 
 ## Commands and their default keys
 

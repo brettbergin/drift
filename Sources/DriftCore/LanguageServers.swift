@@ -839,10 +839,28 @@ public final class LanguageServers {
     /// the file now says to start another way is let go and started
     /// that way, so which server each document has is asked again.
     public func readSettings(at file: String) throws(EngineError) {
-        struct Configure: Encodable {
-            var settings: String
+        try readSettings(Configure(settings: file))
+    }
+
+    /// Has the engine read your settings for servers where `location`
+    /// keeps them: in the settings database (each server an entry of
+    /// kind `server`) when it has one, and otherwise in its config.toml.
+    /// As `readSettings(at:)` does.
+    public func readSettings(in location: DriftConfigLocation) throws(EngineError) {
+        if location.database != nil {
+            try readSettings(Configure(database: true))
+        } else {
+            try readSettings(at: location.config.path)
         }
-        let _: Nothing = try session.run(.lspConfigure, Configure(settings: file))
+    }
+
+    private struct Configure: Encodable {
+        var settings: String?
+        var database: Bool?
+    }
+
+    private func readSettings(_ configure: Configure) throws(EngineError) {
+        let _: Nothing = try session.run(.lspConfigure, configure)
         let shown = Array(serving.keys)
         guard !shown.isEmpty else { return }
         live.removeAll()

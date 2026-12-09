@@ -1,6 +1,8 @@
 import Foundation
 
-/// The files the Settings window changes.
+/// What the Settings window changes: drift's own settings, kept in the
+/// settings database when there is one (`KeptSettings`) and otherwise
+/// in files of their own, and a folder's own files.
 public enum SettingsFile: Hashable, Sendable {
     /// config.toml: drift's settings.
     case config
@@ -132,7 +134,9 @@ public struct SettingsDraft: Equatable, Sendable {
     }
 }
 
-/// Reads and writes the files of a draft.
+/// Reads and writes what a draft changes: in drift's settings database
+/// when the location has one, and otherwise in the files of the
+/// settings folder. A folder's own files are files either way.
 public struct SettingsStore: Sendable {
     public var location: DriftConfigLocation
 
@@ -140,10 +144,13 @@ public struct SettingsStore: Sendable {
         self.location = location
     }
 
-    /// The text of `file`; nothing if there is no such file.
+    /// Whether the settings are kept in a database.
+    public var isKept: Bool { location.database != nil }
+
+    /// The text of `file`: nothing if there is no such file. One kept in
+    /// the database is written out as the file would be.
     public func read(_ file: SettingsFile) -> String {
-        guard let data = try? Data(contentsOf: file.url(in: location)) else { return "" }
-        return String(data: data, encoding: .utf8) ?? ""
+        location.text(of: file) ?? ""
     }
 
     /// The file as it would be with `draft` applied, read.
@@ -151,10 +158,10 @@ public struct SettingsStore: Sendable {
         TOMLDocument.parse(draft.text(of: file, over: read(file)))
     }
 
-    /// Makes every change of `draft` to its file, each file written
-    /// whole and at once. A file that would be the same is not written,
-    /// and one that would be empty and is not there is not made.
-    /// Returns the files written.
+    /// Makes every change of `draft`: to the database, a value at a
+    /// time, or to its file, written whole and at once. A file that
+    /// would be the same is not written, and one that would be empty and
+    /// is not there is not made. Returns the files changed.
     @discardableResult
     public func apply(_ draft: SettingsDraft) throws -> [SettingsFile] {
         var written: [SettingsFile] = []
@@ -162,6 +169,13 @@ public struct SettingsStore: Sendable {
             let disk = read(file)
             let text = draft.text(of: file, over: disk)
             guard text != disk else { continue }
+            if let database = location.database, KeptSettings.holds(file) {
+                for change in draft.changes where change.file == file {
+                    try KeptSettings.change(change.path, to: change.value, in: file, database: database)
+                }
+                written.append(file)
+                continue
+            }
             let url = file.url(in: location)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url, options: .atomic)

@@ -209,6 +209,28 @@ extension SettingsWindowController {
                 onOpenFile?(file.url(in: context.location))
             }
         }
+        let reveal = button("Show in Finder", named: "general.reveal") {
+            NSWorkspace.shared.activateFileViewerSelecting([location.directory])
+        }
+        let applying = [
+            heading("Applying"),
+            note(
+                "A change made here waits until you press Apply, and Revert forgets what is waiting. "
+                    + "Restore Defaults puts the category in front back to what drift comes with, and waits for Apply too."
+            ),
+        ]
+        guard location.database == nil else {
+            let kept = note(
+                "In drift's settings database, beside what drift comes with: every window, and every drift that is "
+                    + "running, takes in a change within a second of its being made, and Restore Defaults takes yours away. "
+                    + "A config.toml, keys.toml, theme.toml, or a theme's file in themes/, put in the folder below, is taken "
+                    + "into the database and renamed .imported. drift ctl config.export writes out what you have set, and "
+                    + "drift ctl config.load takes it in, on this Mac or another."
+            )
+            register(kept, as: "general.kept")
+            return [heading("Where your settings are kept"), kept, heading("The folder files are taken in from"), folder, row([reveal])]
+                + applying
+        }
         return [
             heading("Where the settings are kept"),
             folder,
@@ -218,19 +240,12 @@ extension SettingsWindowController {
                     + "and this window leaves what it does not change as it is written."
             ),
             row([
-                button("Show in Finder", named: "general.reveal") {
-                    NSWorkspace.shared.activateFileViewerSelecting([location.directory])
-                },
+                reveal,
                 open(.config, "Open config.toml", "general.open_config"),
                 open(.keys, "Open keys.toml", "general.open_keys"),
                 open(.theme, "Open theme.toml", "general.open_theme"),
             ]),
-            heading("Applying"),
-            note(
-                "A change made here waits until you press Apply, and Revert forgets what is waiting. "
-                    + "Restore Defaults puts the category in front back to what drift has with no file, and waits for Apply too."
-            ),
-        ]
+        ] + applying
     }
 
     // MARK: Syntax colors

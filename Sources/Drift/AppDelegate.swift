@@ -51,15 +51,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// The themes the settings named that there are none of: each is
     /// said once.
     private var missingThemesSaid: Set<String> = []
-    /// What theme.toml last said, for the same reason.
+    /// What the colors of syntax roles last were, for the same reason.
     private var themeOverrides = ThemeOverrides()
     /// Which key each command has: drift's defaults with the keys file
     /// on top. The menus are built from it.
     private var keymap: Keymap?
-    /// Watches the folder of drift's own config files, so saving the keys
-    /// file rebinds at once and saving the settings applies them at once.
+    /// Watches drift's settings folder: with a settings database, so
+    /// that a settings file put there is taken in at once; without one,
+    /// so that saving the keys file rebinds at once and saving the
+    /// settings applies them at once.
     private var keysWatcher: DirectoryWatcher?
-    /// What config.toml says, over drift's standard settings.
+    /// Where what the person set is: drift's settings database, opened
+    /// at launch, or without one the files of the settings folder.
+    private var configLocation = DriftConfigLocation.locate()
+    /// The settings database, while drift keeps its settings in one.
+    /// Nil in a run that is only a check (the smoke check, a
+    /// benchmark), which reads the files and changes nothing, and when
+    /// the database could not be opened.
+    private var settingsDatabase: EngineSettingsDatabase?
+    /// Asks the database once a second whether anything changed it:
+    /// another window's Settings, `drift ctl`, another drift.
+    private var settingsPoll: Timer?
+    /// What was said to be wrong with a settings file taken in: each
+    /// thing once.
+    private var importProblemsSaid: Set<String> = []
+    /// What the settings say, over drift's standard settings.
     private var settings = Settings()
     /// Looks for newer releases and installs one when asked. Nil in a
     /// run that is only a check (the smoke check, a benchmark).
@@ -122,6 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
             exit(1)
         }
         findLanguagePacks()
+        let onlyChecking = options.contains("--smoke") || options.contains("--benchmark")
+            || options.contains("--benchmark-preview")
+        if !onlyChecking { openSettingsDatabase() }
         // One line for each start, before anything else is reported, so
         // that what follows it in the log is known to be from this
         // build. A smoke check or a benchmark is not a start worth
@@ -307,16 +326,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
     }
 
-    /// Reads the keys file again and rebuilds the menus if any command's
-    /// key has changed. Called at launch, when the file's folder
-    /// changes, and when drift becomes active.
+    // MARK: The settings database
+
+    /// Opens drift's settings database (docs/config.md, The settings
+    /// database), takes in the settings files drift read before, and
+    /// asks once a second whether anything changed it. One that cannot
+    /// be opened is said, and the files are read as they were.
+    private func openSettingsDatabase() {
+        guard let session else { return }
+        let located = DriftConfigLocation.locate()
+        do {
+            let database = try EngineSettingsDatabase(session: session, path: EngineSettingsDatabase.path(for: located))
+            settingsDatabase = database
+            configLocation = DriftConfigLocation(directory: located.directory, database: database)
+        } catch {
+            DriftLog.problem(
+                "the settings database could not be opened: the settings files are read instead", detail: "\(error)",
+                category: "config"
+            )
+            configLocation = located
+            return
+        }
+        takeInSettingsFiles()
+        settingsPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settingsChangedElsewhere() }
+        }
+    }
+
+    /// Takes any settings file in the settings folder (config.toml,
+    /// keys.toml, theme.toml, a theme's file) into the database, which
+    /// renames it `.imported`. Says whether any was.
+    @discardableResult
+    private func takeInSettingsFiles() -> Bool {
+        guard let settingsDatabase, KeptSettings.filesWaiting(in: configLocation.directory) else { return false }
+        do {
+            let taken = try settingsDatabase.importFiles(from: configLocation.directory)
+            for problem in taken.problems where importProblemsSaid.insert("\(problem.file): \(problem.message)").inserted {
+                DriftLog.problem(
+                    "a settings file was not taken into the database", detail: "\(problem.file): \(problem.message)",
+                    category: "config"
+                )
+            }
+            if !taken.files.isEmpty {
+                DriftLog.note("took \(taken.files.count) settings files into the database", category: "config")
+            }
+            return !taken.files.isEmpty
+        } catch {
+            DriftLog.problem("the settings files could not be taken in", detail: "\(error)", category: "config")
+            return false
+        }
+    }
+
+    /// What the database holds was changed, here or elsewhere: every
+    /// window takes it in.
+    private func settingsChangedElsewhere() {
+        guard let settingsDatabase, !settingsDatabase.changedElsewhere().isEmpty else { return }
+        reloadKeys()
+        reloadSettings()
+        reloadTheme()
+        if let window = settingsWindow { window.update(context: window.context) }
+    }
+
+    /// The settings folder changed. With a database only a settings
+    /// file to take in matters; without one, every file is read again.
+    private func settingsFolderChanged() {
+        if settingsDatabase != nil {
+            guard takeInSettingsFiles() else { return }
+            // Read now, not at the next look: what was taken in is new.
+            settingsDatabase?.changedElsewhere()
+        }
+        reloadKeys()
+        reloadSettings()
+        reloadTheme()
+    }
+
+    /// Reads the keys again and rebuilds the menus if any command's key
+    /// has changed. Called at launch, when the settings change, and
+    /// when drift becomes active.
     private func reloadKeys() {
-        let location = DriftConfigLocation.locate()
+        let location = configLocation
         let keymap = Keymap(defaults: MainMenu.keymapDefaults, file: location.readKeys())
         if keymap != self.keymap {
             for diagnostic in keymap.diagnostics {
-                let line = diagnostic.line.map { ":\($0)" } ?? ""
-                DriftLog.problem("\(location.keys.path)\(line): \(diagnostic.message)", category: "keys")
+                DriftLog.problem("\(location.place(of: .keys, line: diagnostic.line)): \(diagnostic.message)", category: "keys")
             }
             self.keymap = keymap
             let menu = MainMenu.build(keymap: keymap)
@@ -339,31 +431,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         if folder != watchedKeysDirectory {
             watchedKeysDirectory = folder
             keysWatcher = DirectoryWatcher(directories: [folder]) { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.reloadKeys()
-                    self?.reloadSettings()
-                    self?.reloadTheme()
-                }
+                MainActor.assumeIsolated { self?.settingsFolderChanged() }
             }
         }
     }
 
-    /// Reads config.toml again. Called at launch, when its folder
-    /// changes, and when drift becomes active.
+    /// Reads the settings again. Called at launch, when they change,
+    /// and when drift becomes active.
     ///
     /// A window opened from here on starts as the settings say. A
     /// setting that has changed also switches the windows that are open,
-    /// so that saving the file shows at once; a window's own switch (View
-    /// > Soft Wrap) still changes that window alone afterwards.
+    /// so that a change shows at once; a window's own switch (View >
+    /// Soft Wrap) still changes that window alone afterwards.
     private func reloadSettings() {
-        let location = DriftConfigLocation.locate()
+        let location = configLocation
         let settings = Settings(file: location.readConfig())
         // A feature's settings are in the same file, and are its own
         // to be told of.
         useFeatureSettings()
         guard settings != self.settings else { return }
         for diagnostic in settings.diagnostics {
-            DriftLog.problem("\(location.config.path):\(diagnostic.line): \(diagnostic.message)", category: "config")
+            DriftLog.problem("\(location.place(of: .config, line: diagnostic.line)): \(diagnostic.message)", category: "config")
         }
         let before = self.settings
         self.settings = settings
@@ -373,8 +461,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         updates?.asksByItself = settings.checksForUpdates
         updates?.interval = TimeInterval(settings.updateIntervalMinutes * 60)
         if settings.servers != before.servers {
-            // The engine reads what the file says of servers itself.
-            try? session?.languageServers.readSettings(at: location.config.path)
+            // The engine reads what is set of servers itself.
+            try? session?.languageServers.readSettings(in: location)
         }
         if settings.languageServers != before.languageServers {
             useLanguageServers()
@@ -514,10 +602,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// the control channel tell the features whose settings changed.
     private func useFeatureSettings() {
         guard let control else { return }
-        let location = DriftConfigLocation.locate()
+        let location = configLocation
         let resolved = FeatureSettings.resolve(programs: FeatureFolder.locate().programs().programs, file: location.readConfig())
         for problem in resolved.problems {
-            let said = "\(location.config.path):\(problem.line): \(problem.message)"
+            let said = "\(location.place(of: .config, line: problem.line)): \(problem.message)"
             if featureProblemsSaid.insert(said).inserted { DriftLog.problem(said, category: "config") }
         }
         control.setFeatureSettings(resolved.settings)
@@ -717,7 +805,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
     /// drift > Settings, and File > Settings: the one Settings window,
     /// for the folders of the window that was in front.
     @objc func showSettings(_: Any?) {
-        let location = DriftConfigLocation.locate()
+        let location = configLocation
         let context = SettingsWindowController.Context(
             location: location,
             folders: frontEditor()?.folders.map(\.root) ?? [],
@@ -751,14 +839,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         editor.openFlowConsole(in: workspace, at: section)
     }
 
-    /// Sets the setting called `name` in config.toml, as the Settings
-    /// window would on Apply, and takes it in now. The rest of the file
-    /// stays as it is written.
+    /// Sets the setting called `name`, as the Settings window would on
+    /// Apply, and takes it in now.
     private func setSetting(_ name: String, to value: TOMLValue) {
         var draft = SettingsDraft()
         draft.set(name, to: value, in: .config)
         do {
-            let written = try SettingsStore(location: DriftConfigLocation.locate()).apply(draft)
+            let written = try SettingsStore(location: configLocation).apply(draft)
             settingsApplied(written)
             if let window = settingsWindow { window.update(context: window.context) }
         } catch {
@@ -766,9 +853,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         }
     }
 
-    /// The Settings window wrote these files: what they say is taken
-    /// in now, without waiting to be told the folder changed.
+    /// The Settings window changed these: what they say is taken in
+    /// now, without waiting to be told they changed.
     private func settingsApplied(_ written: [SettingsFile]) {
+        // What this drift changed is not news a second from now.
+        settingsDatabase?.changedElsewhere()
         reloadKeys()
         reloadSettings()
         reloadTheme()
@@ -776,7 +865,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         // read; it reads them when it reads yours.
         let forServers = written.contains { if case .projectServers = $0 { true } else { false } }
         if forServers {
-            try? session?.languageServers.readSettings(at: DriftConfigLocation.locate().config.path)
+            try? session?.languageServers.readSettings(in: configLocation)
         }
         // A folder's rules for flow are checked again by the windows
         // that check them.
@@ -857,18 +946,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AppActions {
         for editor in editors { editor.theme = theme }
     }
 
-    /// Reads the look again (the settings' `[appearance]`, the themes
-    /// folder, theme.toml) and restyles every window if what they say
-    /// has changed. Called at launch, when the config folder changes,
+    /// Reads the look again (the settings' `[appearance]`, your themes,
+    /// the colors of syntax roles) and restyles every window if what
+    /// they say has changed. Called at launch, when the settings change,
     /// when drift becomes active, and when the Mac goes between light
     /// and dark.
     private func reloadTheme() {
-        // theme.toml goes on top of the theme's colors.
-        let location = DriftConfigLocation.locate()
+        // The colors of roles go on top of the theme's.
+        let location = configLocation
         let overrides = ThemeOverrides(file: location.readTheme())
         if overrides != themeOverrides {
             for diagnostic in overrides.diagnostics {
-                DriftLog.problem("\(location.theme.path):\(diagnostic.line): \(diagnostic.message)", category: "theme")
+                DriftLog.problem("\(location.place(of: .theme, line: diagnostic.line)): \(diagnostic.message)", category: "theme")
             }
         }
         let asked = Settings(file: location.readConfig())

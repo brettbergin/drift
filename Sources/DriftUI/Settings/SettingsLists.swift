@@ -239,7 +239,7 @@ final class SettingsKeysView: NSView, NSTableViewDataSource, NSTableViewDelegate
         self.owner = owner
         super.init(frame: .zero)
 
-        for (id, title, width) in [("command", "Command", 300.0), ("id", "Name in keys.toml", 210.0), ("key", "Key", 110.0)] {
+        for (id, title, width) in [("command", "Command", 300.0), ("id", "Name", 210.0), ("key", "Key", 110.0)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.title = title
             column.width = width

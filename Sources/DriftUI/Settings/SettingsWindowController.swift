@@ -4,18 +4,22 @@ import DriftCore
 /// The Settings window: the categories down the side, and beside them
 /// what the chosen one has to set.
 ///
-/// Everything it shows is read from drift's config files, and every
-/// change is kept as a draft (`SettingsDraft`) until Apply writes it to
-/// those files, each value where it is and the rest of the file left as
-/// it is written. Nothing here decides what a setting means: the files
-/// are read as they always are (`Settings`, `Keymap`, `ThemeOverrides`),
-/// and what is in a category is `SettingsCatalog`'s to say.
+/// Everything it shows is read from where drift keeps what is set: its
+/// settings database, or without one its config files. Every change is
+/// kept as a draft (`SettingsDraft`) until Apply makes it there
+/// (`SettingsStore`): to the database a value at a time, or to a file
+/// with the rest of it left as it is written. A folder's own files are
+/// files either way. Nothing here decides what a setting means: the
+/// settings are read as they always are (`Settings`, `Keymap`,
+/// `ThemeOverrides`), and what is in a category is `SettingsCatalog`'s
+/// to say.
 @MainActor
 public final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource,
     NSTableViewDelegate {
     /// What the window is told of the drift it is opened in.
     public struct Context {
-        /// Where drift's config files are.
+        /// Where what is set is kept: the settings database, or drift's
+        /// config files.
         public var location: DriftConfigLocation
         /// The folders of the window in front, for the Project category.
         public var folders: [String]

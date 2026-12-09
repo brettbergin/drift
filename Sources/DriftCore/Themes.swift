@@ -158,10 +158,8 @@ public enum Themes {
     public static func all(in location: DriftConfigLocation?) -> [Theme] {
         var themes = builtIn
         guard let location else { return themes }
-        let files = (try? FileManager.default.contentsOfDirectory(at: location.themes, includingPropertiesForKeys: nil)) ?? []
-        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.pathExtension == "toml" {
-            guard let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) else { continue }
-            let theme = Theme(name: file.deletingPathExtension().lastPathComponent, colors: read(TOMLDocument.parse(text)).colors)
+        for (name, text) in yours(in: location) {
+            let theme = Theme(name: name, colors: read(TOMLDocument.parse(text)).colors)
             if let index = themes.firstIndex(where: { $0.name == theme.name }) {
                 themes[index] = theme
             } else {
@@ -169,6 +167,20 @@ public enum Themes {
             }
         }
         return themes
+    }
+
+    /// Your themes, by name, each as its file says it: the database's
+    /// when there is one, and otherwise the files of the themes folder.
+    private static func yours(in location: DriftConfigLocation) -> [(name: String, text: String)] {
+        if let database = location.database {
+            return database.entries("theme").map { (name: $0.name, text: KeptSettings.themeText($0.value)) }
+        }
+        let files = (try? FileManager.default.contentsOfDirectory(at: location.themes, includingPropertiesForKeys: nil)) ?? []
+        return files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { file in
+            guard file.pathExtension == "toml", let data = try? Data(contentsOf: file),
+                  let text = String(data: data, encoding: .utf8) else { return nil }
+            return (name: file.deletingPathExtension().lastPathComponent, text: text)
+        }
     }
 
     /// The colors of the theme called `name`, if there is one.
