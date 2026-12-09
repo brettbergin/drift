@@ -26,7 +26,7 @@ struct UpdateNoticeTests {
         let notice = UpdateNotice(.available(offer(notes: "  Tabs.\nFaster search.\n\n")), installed: installed)
         #expect(notice == UpdateNotice(
             label: "New version 0.2.0 available", title: "drift 0.2.0 is available",
-            detail: "You have 0.1.0.\n\nTabs.\nFaster search.", action: .install
+            detail: "You have 0.1.0.", notes: "Tabs.\nFaster search.", action: .install
         ))
         #expect(notice?.action?.title == "Install and Relaunch")
     }
@@ -49,6 +49,7 @@ struct UpdateNoticeTests {
     func noNotes() {
         let notice = UpdateNotice(.available(offer(notes: " \n")), installed: installed)
         #expect(notice?.detail == "You have 0.1.0.")
+        #expect(notice?.notes == "")
     }
 
     @Test("While it installs there is nothing to press")

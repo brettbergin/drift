@@ -452,18 +452,15 @@ pub fn apt_update_argv() -> Vec<String> {
 
 /// What an update offer says, for the dialog.
 #[must_use]
-pub fn describe(kind: Kind, manifest: &Manifest, installed: &str) -> (String, String) {
+pub fn describe(kind: Kind, manifest: &Manifest, installed: &str) -> (String, String, String) {
     let title = format!("drift {} is available", manifest.version);
     let mut detail = format!("You have {installed}.");
     if kind == Kind::Apt {
         detail.push_str(" drift was installed with apt, which updates it.");
     }
-    let notes = manifest.notes.trim();
-    if !notes.is_empty() {
-        detail.push_str("\n\n");
-        detail.push_str(notes);
-    }
-    (title, detail)
+    // The notes go in a box of their own that scrolls, so that long
+    // notes never push the dialog's buttons off the screen.
+    (title, detail, manifest.notes.trim().to_string())
 }
 
 /// When drift last asked the feed by itself, kept so that starting it
@@ -556,9 +553,9 @@ mod tests {
     fn apt_installs_say_so() {
         let manifest =
             Manifest::parse(r#"{"version": "0.2.0", "notes": "Faster."}"#).expect("manifest");
-        let (title, detail) = describe(Kind::Apt, &manifest, "0.1.0");
+        let (title, detail, notes) = describe(Kind::Apt, &manifest, "0.1.0");
         assert_eq!(title, "drift 0.2.0 is available");
         assert!(detail.contains("apt"));
-        assert!(detail.ends_with("Faster."));
+        assert_eq!(notes, "Faster.");
     }
 }

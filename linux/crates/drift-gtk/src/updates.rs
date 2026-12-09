@@ -200,8 +200,11 @@ fn offer(
     install: &Install,
     manifest: Manifest,
 ) {
-    let (title, detail) = updates::describe(install.kind, &manifest, installed());
+    let (title, detail, notes) = updates::describe(install.kind, &manifest, installed());
     let dialog = adw::AlertDialog::new(Some(&title), Some(&detail));
+    if !notes.is_empty() {
+        dialog.set_extra_child(Some(&notes_view(&notes)));
+    }
     dialog.add_response("later", "Later");
     match install.kind {
         Kind::Apt => {
@@ -224,6 +227,32 @@ fn offer(
         _ => {}
     });
     dialog.present(over);
+}
+
+/// The tallest the notes box grows before it scrolls. Long notes once
+/// made the dialog taller than the window, hiding its buttons.
+const NOTES_MAX_HEIGHT: i32 = 240;
+
+/// A release's notes in a box that scrolls past `NOTES_MAX_HEIGHT`.
+fn notes_view(notes: &str) -> gtk::ScrolledWindow {
+    let label = gtk::Label::new(Some(notes));
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_xalign(0.0);
+    label.set_yalign(0.0);
+    label.set_selectable(true);
+    label.add_css_class("caption");
+    label.set_margin_top(6);
+    label.set_margin_bottom(6);
+    label.set_margin_start(8);
+    label.set_margin_end(8);
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_max_content_height(NOTES_MAX_HEIGHT);
+    scroll.add_css_class("card");
+    scroll.set_child(Some(&label));
+    scroll
 }
 
 fn copy_command() {

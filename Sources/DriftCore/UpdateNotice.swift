@@ -19,6 +19,10 @@ public struct UpdateNotice: Equatable, Sendable {
     public var label: String
     public var title: String
     public var detail: String
+    /// The release's notes, shown apart from `detail` in a box of their
+    /// own that scrolls, so that long notes never push the buttons off
+    /// the screen. Empty when there are none.
+    public var notes: String
     /// Nil when there is nothing to do but read.
     public var action: Action?
     /// The bar under the button, while an update comes down. Nil when
@@ -52,10 +56,11 @@ public struct UpdateNotice: Equatable, Sendable {
         case indeterminate
     }
 
-    public init(label: String, title: String, detail: String, action: Action?, progress: Progress? = nil) {
+    public init(label: String, title: String, detail: String, notes: String = "", action: Action?, progress: Progress? = nil) {
         self.label = label
         self.title = title
         self.detail = detail
+        self.notes = notes
         self.action = action
         self.progress = progress
     }
@@ -74,7 +79,7 @@ public struct UpdateNotice: Equatable, Sendable {
             let notes = offer.manifest.notes.trimmingCharacters(in: .whitespacesAndNewlines)
             self.init(
                 label: "New version \(version) available", title: "drift \(version) is available",
-                detail: notes.isEmpty ? "You have \(installed)." : "You have \(installed).\n\n\(notes)", action: .install
+                detail: "You have \(installed).", notes: notes, action: .install
             )
         case .installing(let version):
             let percent = download?.percent.map { " \($0)%" } ?? ""
