@@ -82,6 +82,11 @@ struct State {
     /// Whether the last check is to be listed once done.
     list_check: bool,
     check_booked: Option<glib::SourceId>,
+    /// How far the check under way has read, once it has said.
+    checking: Option<arch::Progress>,
+    /// What the last check started read of `.drift`: a change it
+    /// already read is not checked again.
+    rechecks: drift_shell::assertions::Rechecks,
     waiting_since: Option<Instant>,
     /// Each document's text revision when last seen, so a caret's move is
     /// not taken for typing.
@@ -1240,6 +1245,28 @@ fn console_follows(window: &Window) {
     }
 }
 
+/// Draws one part of the Flow Console again, if the window has it.
+fn console_part(window: &Window, key: &'static str) {
+    if let Some(console) = window.console() {
+        console.draw_part(key);
+    }
+}
+
+/// Whether the folder's assertions are being checked now: None if not,
+/// else how far the check has read, once it has said.
+pub(crate) fn checking(window: &Window) -> Option<Option<arch::Progress>> {
+    let flows = window.flows();
+    let state = flows.state.borrow();
+    state.check.map(|_| state.checking.clone())
+}
+
+/// What a check reads of the folder's `.drift`, as it is now.
+pub(super) fn check_inputs(root: &Path) -> drift_shell::assertions::Inputs {
+    let read =
+        |name: &str| std::fs::read_to_string(root.join(".drift").join(name)).unwrap_or_default();
+    drift_shell::assertions::Inputs::of(&read("flow.toml"), &read("accepted.toml"))
+}
+
 pub(crate) fn checked(window: &Window) -> Option<arch::Progress> {
     window.flows().state.borrow().checked.clone()
 }
@@ -1275,7 +1302,7 @@ fn check(window: &Window, listing: bool) {
     };
     let Some((workspace, root)) = folder else {
         if listing {
-            window.say("Architecture rules are a folder's: open one, or a file in one");
+            window.say("Assertions are a folder's: open one, or a file in one");
         }
         return;
     };
@@ -1288,6 +1315,7 @@ fn check(window: &Window, listing: bool) {
         let other = state.checked_root.as_ref() != Some(&root);
         if other {
             state.checked_root = Some(root.clone());
+            state.rechecks.forget();
         }
         other
     };
@@ -1311,21 +1339,26 @@ fn check(window: &Window, listing: bool) {
         return;
     }
     if flows.state.borrow().workspace.is_none() {
-        flows.state.borrow_mut().workspace = Some((workspace, root));
+        flows.state.borrow_mut().workspace = Some((workspace, root.clone()));
     }
     match window
         .engine()
         .run("arch.start", json!({ "workspace": workspace }))
     {
         Ok(started) => {
-            let mut state = flows.state.borrow_mut();
-            state.check = started.get("check").and_then(Value::as_u64);
-            state.list_check |= listing;
+            {
+                let mut state = flows.state.borrow_mut();
+                state.check = started.get("check").and_then(Value::as_u64);
+                state.checking = None;
+                state.list_check |= listing;
+                state.rechecks.started(&check_inputs(&root));
+            }
+            // The console says a check is under way.
+            console_part(window, "checking");
         }
         Err(failure) => {
-            window.say(&format!(
-                "The architecture rules could not be checked: {failure}"
-            ));
+            flows.state.borrow_mut().rechecks.forget();
+            window.say(&format!("The assertions could not be checked: {failure}"));
             return;
         }
     }
@@ -1357,19 +1390,50 @@ fn poll_check(window: &Window) -> bool {
     {
         Ok(Ok(progress)) => progress,
         _ => {
-            flows.state.borrow_mut().check = None;
+            {
+                let mut state = flows.state.borrow_mut();
+                state.check = None;
+                state.checking = None;
+                state.rechecks.forget();
+            }
+            console_part(window, "checking");
             return false;
         }
     };
     if !progress.done {
+        // How far it has read, for the console to say.
+        let moved = {
+            let mut state = flows.state.borrow_mut();
+            let moved = state
+                .checking
+                .as_ref()
+                .is_none_or(|had| had.read != progress.read || had.files != progress.files);
+            if moved {
+                state.checking = Some(arch::Progress {
+                    files: progress.files,
+                    read: progress.read,
+                    ..arch::Progress::default()
+                });
+            }
+            moved
+        };
+        if moved {
+            console_part(window, "checking");
+        }
         return true;
     }
-    flows.state.borrow_mut().check = None;
+    {
+        let mut state = flows.state.borrow_mut();
+        state.check = None;
+        state.checking = None;
+    }
     if progress.cancelled {
+        flows.state.borrow_mut().rechecks.forget();
+        console_part(window, "checking");
         return false;
     }
     for problem in &progress.problems {
-        crate::log::problem("an architecture rule has a problem", problem);
+        crate::log::problem("an assertion has a problem", problem);
     }
     let before = flows.state.borrow_mut().checked.take();
     if let Some(news) = arch::news(&progress, before.as_ref()) {
@@ -1422,7 +1486,7 @@ fn list_broken(window: &Window, progress: &arch::Progress) {
     picker::present(
         &window.window,
         picker::Source {
-            placeholder: "What breaks an architecture rule",
+            placeholder: "What breaks an assertion",
             search: Box::new(move |typed| {
                 let typed = typed.to_lowercase();
                 let fits: Vec<usize> = (0..items.len())

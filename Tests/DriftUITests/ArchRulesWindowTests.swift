@@ -104,9 +104,9 @@ struct ArchRulesWindowTests {
         #expect((console.control("requirement.0.standing") as? NSTextField)?.stringValue == "1 broken")
         #expect(FlowConsole.count(of: .requirements, in: try #require(console.config), broken: 1) == "1 · 1 broken")
         // Its breaking path is listed, and goes to the sink.
-        let path = try #require(console.control("requirement.0.break.0") as? NSButton)
-        #expect(path.title.contains("store/db.py:2"))
-        path.performClick(nil)
+        let path = try #require(console.control("requirement.0.break.0") as? ClickLabel)
+        #expect(path.stringValue.replacingOccurrences(of: String(Assertions.softBreak), with: "").contains("store/db.py:2"))
+        path.click()
         #expect(controller.currentTab.path == root + "/store/db.py")
         #expect((try controller.editorDocument.info()).caret.line == 1)
 
@@ -131,7 +131,7 @@ struct ArchRulesWindowTests {
         #expect(console.config?.requirements == [])
     }
 
-    @Test("Mark as a Check... and Check Architecture Rules are on only with a folder")
+    @Test("Mark as a Check... and Check Assertions are on only with a folder")
     func validation() throws {
         let (controller, _) = try window()
         for action in [#selector(EditorWindowController.checkArchitectureRules(_:)), #selector(EditorWindowController.markAsArchitectureCheck(_:))] {

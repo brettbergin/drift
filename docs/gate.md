@@ -627,10 +627,14 @@ from 1; columns are UTF-16 units, as the engine's are.
   path, a write, and a call alike.
 - A break's `by` is how its mark was to be passed, `call` or `value`.
 - `only_here` is null for a path. For a call made where it may not be
-  it is `{calls, callee, only_in}`: the marks the requirement is
-  about as it names them (a family, `cipher`), what is called as it
-  is written (`Fernet`), and the places it may be made. Its `steps`
-  are the one place, of kind `site`, with `to` what is called.
+  it is `{calls, callee, shown, only_in}`: the marks the requirement
+  is about as it names them (a family, `cipher`), what is called as it
+  is written (`Fernet`), the same with what it is sent to where a
+  language's call is known by its name alone (`shown`: Ruby's
+  `OpenSSL::Cipher.new`, whose `callee` is `new`; it is what the text
+  says, and nothing is known by it), and the places it may be made.
+  Its `steps` are the one place, of kind `site`, with `to` what is
+  called, as `shown` says it.
 - A break's `status` is `blocking`, `existing` (broken at the base
   too), or `accepted` (then `accepted` is its entry: `fingerprint`,
   `requirement`, `by`, `at`, `why`, `where`, each null if not said).

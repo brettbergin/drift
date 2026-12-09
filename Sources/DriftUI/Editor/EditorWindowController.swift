@@ -324,6 +324,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// The check of the folder's architecture rules that is under way,
     /// or the last that was, and the folder it is of.
     var archCheck: ArchCheck?
+    /// Whether a check is under way, and how far it has read.
+    var archChecking = false
+    var archProgress: ArchRules.Progress?
     weak var archFolder: Workspace?
     /// What the last check that finished found. Nil until one has.
     public internal(set) var archFound: ArchRules.Progress?

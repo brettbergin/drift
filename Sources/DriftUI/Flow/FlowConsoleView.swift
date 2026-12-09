@@ -22,6 +22,10 @@ final class FlowConsoleView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     var onPick: ((FlowConsole.Section) -> Void)?
     /// The keyboard came in.
     var onFocus: (() -> Void)?
+    /// The width there is for the section changed: what wraps is drawn
+    /// again.
+    var onWidth: (() -> Void)?
+    private var lastWidth: CGFloat = 0
     private var picking = false
 
     var theme: EditorTheme {
@@ -116,6 +120,27 @@ final class FlowConsoleView: NSView, NSTableViewDataSource, NSTableViewDelegate 
         layoutSubtreeIfNeeded()
         detail.contentView.scroll(to: keepScroll ? scroll : .zero)
         detail.reflectScrolledClipView(detail.contentView)
+    }
+
+    override func layout() {
+        super.layout()
+        widthMayHaveChanged()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        widthMayHaveChanged()
+    }
+
+    /// Says a change of width, by steps of 40 points, once a resize is over.
+    private func widthMayHaveChanged() {
+        let width = (detail.contentSize.width / 40).rounded(.down) * 40
+        guard width != lastWidth, !inLiveResize else { return }
+        let first = lastWidth == 0
+        lastWidth = width
+        if !first {
+            DispatchQueue.main.async { [weak self] in self?.onWidth?() }
+        }
     }
 
     override func becomeFirstResponder() -> Bool {

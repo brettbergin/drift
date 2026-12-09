@@ -8,6 +8,10 @@
 //!   at a time. Text open and not saved is read as it is, and tests
 //!   are left out unless the folder's own rules say `tests = true`, as
 //!   a look leaves them.
+//!   While it is under way `phase` says what it is doing: `reading`
+//!   the files, then `counting` (who calls what, once every file is
+//!   read), then `done`, or `cancelled`: a window says which, and
+//!   guesses nothing from the numbers.
 //! - `flow.census_propose` says what choosing places for a family
 //!   would write, as the edits `flow.config_edit` takes, and which
 //!   calls would break it today, each by the fingerprint a check gives
@@ -29,7 +33,7 @@ use serde_json::{Value, json};
 
 use crate::commands::parse;
 use crate::flow::{
-    KeptFiles, PROJECT, Shared, catalogs_for, look_wanted, read_folder, tests_wanted,
+    KeptFiles, PROJECT, Progress, Shared, catalogs_for, look_wanted, read_folder, tests_wanted,
 };
 use crate::{CommandError, CommandSpec, Engine};
 
@@ -72,6 +76,7 @@ fn take(
         return;
     };
     let bounds = look_wanted(root).over(Bounds::default());
+    shared.change(|progress| progress.counting = true);
     let found = census(&read, &bounds, &[], kinds);
     problems.extend(readers.take_problems());
     problems.extend(languages.take_problems());
@@ -123,15 +128,18 @@ fn census_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     let spawned = thread::Builder::new()
         .name("drift-census".to_owned())
         .spawn(move || {
-            take(
-                &from,
-                &files,
-                packs,
-                kinds.as_deref(),
-                &unsaved,
-                &kept,
-                &running,
-            );
+            let shared = running.clone();
+            shared.run("census", || {
+                take(
+                    &from,
+                    &files,
+                    packs,
+                    kinds.as_deref(),
+                    &unsaved,
+                    &kept,
+                    &running,
+                );
+            });
         });
     if spawned.is_err() {
         shared.finish(|progress| {
@@ -155,6 +163,20 @@ fn census_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
     Ok(json!({"census": id, "listing": listing}))
 }
 
+/// What a census is doing: `reading` the folder's files, `counting`
+/// who calls what once they are read, `done`, or `cancelled`.
+fn phase(progress: &Progress) -> &'static str {
+    if progress.cancelled {
+        "cancelled"
+    } else if progress.done {
+        "done"
+    } else if progress.counting {
+        "counting"
+    } else {
+        "reading"
+    }
+}
+
 /// How a census is getting on; and, once it is done, what it found.
 fn census_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let CensusArgs { census: id } = parse(args)?;
@@ -171,6 +193,7 @@ fn census_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> 
     Ok(json!({
         "done": progress.done,
         "cancelled": progress.cancelled,
+        "phase": phase(&progress),
         "files": progress.files,
         "read": progress.read,
         "tests_left_out": progress.tests_left_out,
@@ -269,9 +292,9 @@ fn census_propose(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
         .iter()
         .map(|broken| {
             let place = broken.place();
-            let callee = match &broken.breaks {
-                Breaks::Call { callee, .. } => callee.as_str(),
-                Breaks::Path(_) => "",
+            let (callee, shown) = match &broken.breaks {
+                Breaks::Call { callee, shown, .. } => (callee.as_str(), shown.as_str()),
+                Breaks::Path(_) => ("", ""),
             };
             json!({
                 "fingerprint": broken.fingerprint,
@@ -280,6 +303,7 @@ fn census_propose(engine: &mut Engine, args: Value) -> Result<Value, CommandErro
                 "function": place.function,
                 "at": place.at,
                 "callee": callee,
+                "shown": shown,
                 "text": place.text,
                 "said": broken.said(),
             })
@@ -326,3 +350,24 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         run: census_wait,
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_census_says_what_it_is_doing() {
+        let mut progress = Progress::default();
+        assert_eq!(phase(&progress), "reading");
+        progress.files = 3;
+        progress.read = 3;
+        // Every file read is not yet counting: the census says when.
+        assert_eq!(phase(&progress), "reading");
+        progress.counting = true;
+        assert_eq!(phase(&progress), "counting");
+        progress.done = true;
+        assert_eq!(phase(&progress), "done");
+        progress.cancelled = true;
+        assert_eq!(phase(&progress), "cancelled");
+    }
+}

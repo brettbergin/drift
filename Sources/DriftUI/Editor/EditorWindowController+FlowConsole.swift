@@ -60,6 +60,10 @@ extension EditorWindowController {
             return flowFound
         }
         console.checked = { [weak self] in self?.architectureFound(in: root) }
+        console.checking = { [weak self] in
+            guard let self, archCheck != nil, archFolder?.root == root || workspace?.root == root else { return (false, nil) }
+            return (archChecking, archProgress)
+        }
         console.settings = { [weak self] in (self?.flowAutoLook ?? true, self?.flowGroupingSetting ?? .kind) }
         console.onChanged = { [weak self] in
             guard let self else { return }

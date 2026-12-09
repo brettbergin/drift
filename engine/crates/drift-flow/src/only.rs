@@ -24,6 +24,8 @@ pub(crate) struct Outside {
     pub site: End,
     /// What is called, as it is written: `Fernet`, `AES.new`.
     pub callee: String,
+    /// What is called with what it is sent to, to show ([`shown`]).
+    pub shown: String,
     /// What it is known by from one check to the next, lines apart.
     pub fingerprint: String,
 }
@@ -85,6 +87,7 @@ pub(crate) fn outside(files: &[File], requirement: &Requirement) -> Vec<Outside>
                     indent: site.indent,
                 },
                 callee,
+                shown: shown(file, site),
                 fingerprint: format!("{:016x}", crate::review::fnv(&said)),
             });
         }
@@ -125,6 +128,35 @@ pub(crate) fn callee(file: &File, site: &Site) -> String {
         site.rule.clone()
     } else {
         cut
+    }
+}
+
+/// The longest a call is shown with what it is sent to.
+const MOST_SHOWN: usize = 120;
+
+/// What `site` calls, to show: as [`callee`] says it, and with what it
+/// is sent to where the catalog takes a call's name alone as what is
+/// called (Ruby's `OpenSSL::Cipher.new` is `new` there). A call sent to
+/// what is not a plain name (another call, something over lines) is
+/// shown as [`callee`] says it. Nothing is known by this: a break's
+/// fingerprint is made of [`callee`], so what is accepted stays so.
+pub(crate) fn shown(file: &File, site: &Site) -> String {
+    let callee = callee(file, site);
+    let written = file.facts.text.get(site.bytes.clone()).unwrap_or_default();
+    let cut = written
+        .find(['(', '\n', ' ', '\t'])
+        .map_or(written, |at| &written[..at]);
+    let Some(before) = cut.strip_suffix(callee.as_str()) else {
+        return callee;
+    };
+    let sent = before.ends_with('.') || before.ends_with("::");
+    let plain = before
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '$' | '&'));
+    if sent && plain && cut.len() <= MOST_SHOWN {
+        cut.to_string()
+    } else {
+        callee
     }
 }
 

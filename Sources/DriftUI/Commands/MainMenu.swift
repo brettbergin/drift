@@ -294,7 +294,7 @@ public enum MainMenu {
             ShellCommand("flow.catalog", "What Flow Looks For...", #selector(EditorWindowController.showFlowCatalog(_:))),
             ShellCommand("flow.console", "Flow Console", #selector(EditorWindowController.showFlowConsole(_:)), "cmd+opt+shift+f"),
             nil,
-            ShellCommand("flow.check_rules", "Check Architecture Rules", #selector(EditorWindowController.checkArchitectureRules(_:))),
+            ShellCommand("flow.check_rules", "Check Assertions", #selector(EditorWindowController.checkArchitectureRules(_:))),
             ShellCommand("flow.mark_check", "Mark as a Check...", #selector(EditorWindowController.markAsArchitectureCheck(_:))),
             ShellCommand("flow.sanction", "Make This the Sanctioned Way...", #selector(EditorWindowController.makeSanctionedWay(_:))),
             ShellCommand("flow.gate_status", "Gate Status", #selector(EditorWindowController.showGateStatus(_:))),

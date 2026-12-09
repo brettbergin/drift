@@ -410,7 +410,8 @@ fn a_call_made_where_it_may_not_be_blocks_and_says_where_it_may() {
     assert_eq!(broken["status"], json!("blocking"));
     assert_eq!(
         broken["only_here"],
-        json!({"calls": "cipher", "callee": "Fernet",
+        // `shown` is what is called as it is said: the same here.
+        json!({"calls": "cipher", "callee": "Fernet", "shown": "Fernet",
                "only_in": ["app/security/crypto.py", "app/legacy.py::seal"]})
     );
     // One place, not a path with the call at both ends.

@@ -246,7 +246,7 @@ impl Report {
                 let _ = writeln!(
                     text,
                     "   The call: {}, one of the calls of \"{}\"",
-                    only.callee, only.calls
+                    only.shown, only.calls
                 );
                 let _ = writeln!(text, "   Allowed only in: {}", only.places());
                 for step in &broken.steps {
@@ -510,7 +510,7 @@ fn said(broken: &Break) -> String {
         Some(only) if broken.message.is_some() => format!(
             "{} ({} is called here; calls of \"{}\" are allowed only in {})",
             broken.said,
-            only.callee,
+            only.shown,
             only.calls,
             only.places()
         ),

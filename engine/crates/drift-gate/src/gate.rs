@@ -21,13 +21,13 @@ use crate::{EXIT_BAD, EXIT_BLOCKED, EXIT_CLEAN, cache, hooks, install, ledger, s
 pub const USAGE: &str = "\
 drift gate: hold every commit of a repository to its assertions.
 
-Usage: drift-check gate install [PATH] [--if-missing block|allow] [--program FILE]
-       drift-check gate uninstall [PATH]
-       drift-check gate status [PATH] [--json] [--check]
-       drift-check gate check-unchecked [PATH]
-       drift-check gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
-       drift-check gate seal [PATH] [--init] [--key FILE] [--yes] ...
-       drift-check gate accept FINGERPRINT... --why REASON
+Usage: drift gate install [PATH] [--if-missing block|allow] [--program FILE]
+       drift gate uninstall [PATH]
+       drift gate status [PATH] [--json] [--check]
+       drift gate check-unchecked [PATH]
+       drift gate init [PATH] [--choose KIND=PLACE]... [--dry-run]
+       drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
+       drift gate accept FINGERPRINT... --why REASON
 
   install            set the gate's three git hooks (pre-commit,
                      reference-transaction, pre-push), beside any there
@@ -44,8 +44,9 @@ Usage: drift-check gate install [PATH] [--if-missing block|allow] [--program FIL
                      keys count, as their owner (seal --help)
   accept             accept a break, with a reason (accept --help)
 
-git runs `drift-check gate hook NAME` from the hooks; it is not for a
-person to type. docs/gate.md says what each hook holds.
+The hooks run the program behind `drift gate`, drift-check, as
+`drift-check gate hook NAME`; that is not for a person to type.
+docs/gate.md says what each hook holds.
 ";
 
 /// What the gate made of a commit.

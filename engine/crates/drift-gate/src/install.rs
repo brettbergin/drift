@@ -324,8 +324,8 @@ fn write_program(path: &Path, text: &str) -> Result<(), String> {
 pub const USAGE: &str = "\
 drift gate install: hold every commit of a repository to its assertions.
 
-Usage: drift-check gate install [PATH] [--if-missing block|allow] [--program FILE]
-       drift-check gate uninstall [PATH]
+Usage: drift gate install [PATH] [--if-missing block|allow] [--program FILE]
+       drift gate uninstall [PATH]
 
 Writes three git hooks (pre-commit, reference-transaction, pre-push)
 where git looks for hooks: under core.hooksPath if that is set, else in

@@ -733,7 +733,7 @@ Each is usable on its own; screenshots go in the PR that lands it.
     rules checked are the folder in front's, checked again whenever a
     file of another folder comes in front (what the last folder broke is
     let go, and what this one breaks said as new), as the Mac's
-    `noteFolderInFront` does. **Check Architecture Rules** lists
+    `noteFolderInFront` does. **Check Assertions** lists
     what breaks one; choosing one goes to its sink. **Mark as a
     Check...**, **Mark as a Source** and **Mark as a Sink** write the
     folder's rules through `flow.mark`; **Mark Path Reviewed, Fine...**,
@@ -943,6 +943,30 @@ Each is usable on its own; screenshots go in the PR that lands it.
   Breaks. Two commands: Gate Status (`flow.gate_status`) and Make
   This the Sanctioned Way... (`flow.sanction`, in the editor's menu
   too).
+  - It answers at once on a large folder (B1, measured on GitLab's
+    `app/` and `lib/`, 15,031 files read, 820 ways in 9 families, a
+    release build under Xvfb at 2560x1440, scale 2). Before, each
+    action held the window for 25 to 40 s: the census was drawn to
+    its window 38 s after the click though the engine had it in 11,
+    a new assertion's check was said after 28 s, the seal after 25,
+    the gate after 21. The engine was never the wait (the census
+    reads for 6.4 s on four cores and counts for 0.4, in the app as
+    in `drift gate init`). Every drawing took the whole page down and
+    built it again, 820 rows of libadwaita's with titles that wrap
+    anywhere, which GTK needs 5 to 14 s to lay out, twice a drawing;
+    and each action drew three times or more (busy, done, the gate
+    read again, each echo of its own write from the folder's watch).
+    Now the page is drawn in parts and only what changed
+    (`Console::draw_parts`), lists are plain rows that wrap by words
+    at break opportunities the model puts in (`assertions::soft`) and
+    are given a part at a time (`assertions::paged`), changes to
+    `.drift` are read once (`Console::read_soon`), and one change is
+    checked once (`assertions::Rechecks`). After: the census is drawn
+    8.7 s after the click (`drift gate init --json`: 7.0 to 7.7 s),
+    the new assertion's row 0.3 s after Write and Accept (its check
+    done at 8.7 s, off the window's thread; `drift check`: 6.8 s),
+    the seal's row 0.6 s after Start Sealing, the gate's 0.5 s after
+    Install, and the main loop is never held longer than 0.25 s.
   - The gate is linked, not run: `drift-gtk` depends on `drift-gate`
     and `drift-flow` and calls `status::of`, `status::check_unchecked`,
     `install::install_at` and `uninstall_at`, `sealing::status_of` and
