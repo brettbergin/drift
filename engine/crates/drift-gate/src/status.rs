@@ -30,8 +30,8 @@ pub const SCHEMA: u32 = 1;
 pub const USAGE: &str = "\
 drift gate status: is the gate in place, and what went round it.
 
-Usage: drift-check gate status [PATH] [--json] [--check]
-       drift-check gate check-unchecked [PATH] [--json]
+Usage: drift gate status [PATH] [--json] [--check]
+       drift gate check-unchecked [PATH] [--json]
 
   --json     the same for programs
   --check    check the commits never checked now, each against the one

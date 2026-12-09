@@ -102,6 +102,7 @@ fn census(engine: &mut Engine, args: Value) -> (u64, Value) {
     run(engine, "flow.census_wait", json!({"census": id}));
     let polled = run(engine, "flow.census_poll", json!({"census": id}));
     assert_eq!(polled["done"], json!(true), "{polled}");
+    assert_eq!(polled["phase"], json!("done"), "{polled}");
     assert_eq!(polled["problems"], json!([]), "{polled}");
     (id, polled)
 }
@@ -164,7 +165,12 @@ fn a_census_says_each_family_and_every_way_the_most_called_first() {
     );
     assert_eq!(
         cipher["callees"],
-        json!([{"callee": "AES.new", "calls": 2}, {"callee": "Fernet", "calls": 2}])
+        // `shown` is what to show: the same, where what is called is
+        // written whole.
+        json!([
+            {"callee": "AES.new", "shown": "AES.new", "calls": 2},
+            {"callee": "Fernet", "shown": "Fernet", "calls": 2}
+        ])
     );
     // A wrapper: where it is, what it calls, and who calls it.
     let seal = &cipher["ways"][0];

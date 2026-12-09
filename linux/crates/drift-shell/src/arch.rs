@@ -113,6 +113,11 @@ pub struct Broken {
     pub calls: Option<String>,
     #[serde(default)]
     pub callee: Option<String>,
+    /// What is called with what it is sent to, to show
+    /// (`OpenSSL::Cipher.new`, whose `callee` is `new`), if the engine
+    /// says.
+    #[serde(default)]
+    pub shown: Option<String>,
     #[serde(default)]
     pub only_in: Vec<String>,
     pub path: Path,
@@ -179,9 +184,9 @@ pub fn summary(progress: &Progress) -> Option<String> {
         .collect();
     let first = broken.first()?;
     let count = if broken.len() == 1 {
-        "1 architecture rule broken".to_owned()
+        "1 assertion broken".to_owned()
     } else {
-        format!("{} architecture rules broken", broken.len())
+        format!("{} assertions broken", broken.len())
     };
     Some(format!("{count}: {}", first.name))
 }
@@ -200,15 +205,19 @@ pub fn standing(progress: &Progress) -> String {
     }
     if broken.is_empty() {
         return if all == 1 {
-            "The 1 rule holds: nothing breaks it.".to_owned()
+            "The 1 assertion holds: nothing breaks it.".to_owned()
         } else {
-            format!("All {all} rules hold: nothing breaks one.")
+            format!("All {all} assertions hold: nothing breaks one.")
         };
     }
     format!(
         "{} of {all} {} broken, in {places} {}.",
         broken.len(),
-        if all == 1 { "rule is" } else { "rules are" },
+        if all == 1 {
+            "assertion is"
+        } else {
+            "assertions are"
+        },
         if places == 1 { "place" } else { "places" }
     )
 }
@@ -262,7 +271,7 @@ pub fn news(progress: &Progress, before: Option<&Progress>) -> Option<String> {
     }
     let blocks = |progress: &Progress| progress.broken.iter().any(Broken::blocks);
     let had = before.is_some_and(blocks);
-    (had && !blocks(progress)).then(|| "No architecture rule is broken now".to_owned())
+    (had && !blocks(progress)).then(|| "No assertion is broken now".to_owned())
 }
 
 /// A row of the list of what is broken.
@@ -320,6 +329,7 @@ mod tests {
             fingerprint: Some(fingerprint.into()),
             calls: None,
             callee: None,
+            shown: None,
             only_in: Vec::new(),
             said: format!(
                 "{requirement}: Flask request data at app.py:7 reaches here by calls, passing no auth"
@@ -381,14 +391,17 @@ mod tests {
         );
         assert_eq!(
             summary(&checked).as_deref(),
-            Some("1 architecture rule broken: Logins are checked")
+            Some("1 assertion broken: Logins are checked")
         );
-        assert_eq!(standing(&checked), "1 of 2 rules are broken, in 1 place.");
+        assert_eq!(
+            standing(&checked),
+            "1 of 2 assertions are broken, in 1 place."
+        );
         assert_eq!(standing_of(&checked.requirements[1]), "holds");
         assert_eq!(summary(&progress(vec![])), None);
         assert_eq!(
             standing(&progress(vec![])),
-            "All 2 rules hold: nothing breaks one."
+            "All 2 assertions hold: nothing breaks one."
         );
     }
 
@@ -407,7 +420,7 @@ mod tests {
         assert_eq!(news(&before, Some(&before)), None);
         assert_eq!(
             news(&progress(vec![]), Some(&before)).as_deref(),
-            Some("No architecture rule is broken now")
+            Some("No assertion is broken now")
         );
     }
 

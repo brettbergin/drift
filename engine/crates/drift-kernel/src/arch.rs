@@ -218,7 +218,12 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
     let (running, from) = (shared.clone(), root.clone());
     let spawned = thread::Builder::new()
         .name("drift-arch".to_owned())
-        .spawn(move || check_folder(&from, &files, packs, &unsaved, &kept, &running));
+        .spawn(move || {
+            let shared = running.clone();
+            shared.run("check", || {
+                check_folder(&from, &files, packs, &unsaved, &kept, &running);
+            });
+        });
     if spawned.is_err() {
         shared.finish(|progress| {
             progress
@@ -334,6 +339,7 @@ fn found(
                     site,
                     calls,
                     callee,
+                    shown,
                     only_in,
                 } => {
                     // The call alone, at both ends, for what reads
@@ -350,6 +356,7 @@ fn found(
                     entry["path"] = json!(alone);
                     entry["calls"] = json!(calls);
                     entry["callee"] = json!(callee);
+                    entry["shown"] = json!(shown);
                     entry["only_in"] = json!(only_in);
                 }
             }
@@ -608,22 +615,22 @@ impl Document {
 pub(crate) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "arch.cancel",
-        title: "Stop Checking Architecture Rules",
+        title: "Stop Checking Assertions",
         run: arch_cancel,
     },
     CommandSpec {
         name: "arch.poll",
-        title: "Architecture Rules Broken So Far",
+        title: "Assertions Broken So Far",
         run: arch_poll,
     },
     CommandSpec {
         name: "arch.start",
-        title: "Check Architecture Rules",
+        title: "Check Assertions",
         run: arch_start,
     },
     CommandSpec {
         name: "arch.wait",
-        title: "Wait for Architecture Rules",
+        title: "Wait for the Check of Assertions",
         run: arch_wait,
     },
 ];

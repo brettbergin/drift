@@ -442,7 +442,31 @@ fn changed(window: &Window, path: Option<PathBuf>) {
             return;
         }
     }
-    if arch::requires(&rules_text(&root)) {
+    // Of the folder's `.drift`, a check reads the assertions and what
+    // is accepted, and a look the rules: the seal and the owners change
+    // nothing either finds. And a change the check last started has
+    // read already (this window's own write, seen here a moment later)
+    // is not checked again.
+    let own = path
+        .as_ref()
+        .filter(|path| path.parent() == Some(root.join(".drift").as_path()))
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str());
+    let recheck = match own {
+        Some(name) if !drift_shell::assertions::checked_file(name) => {
+            if matches!(name, "seal" | "owners") {
+                return;
+            }
+            false
+        }
+        Some(_) => flows
+            .state
+            .borrow()
+            .rechecks
+            .wants(&super::check_inputs(&root)),
+        None => true,
+    };
+    if recheck && arch::requires(&rules_text(&root)) {
         book_check(window, Duration::from_millis(arch::QUIET_MS));
     }
     if flows.state.borrow().progress.is_none() {

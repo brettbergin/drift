@@ -35,13 +35,44 @@ extension FlowConsoleTab {
         ]))
         if formKey == "new", let draft { views += form(draft, config: config, was: nil) }
         let checked = checked()
+        let checking = checking()
+        if checking.under {
+            let spinner = NSProgressIndicator()
+            spinner.style = .spinning
+            spinner.controlSize = .small
+            spinner.startAnimation(nil)
+            let said = small(Assertions.checkingSaid(checking.progress))
+            register(said, "checking")
+            checkingSaid = said
+            views.append(row([spinner, said]))
+        }
         if !config.requirements.isEmpty { views.append(heading("This Folder's", size: 14)) }
         for (index, requirement) in config.requirements.enumerated() {
             views += assertion(requirement, index: index, config: config, checked: checked)
         }
-        views += censusViews()
-        views += acceptedViews(checked: checked)
+        views += part("census", key: censusDrawn) { censusViews() }
+        if let census, census.done, !census.cancelled {
+            // Each family a part of its own: Show More draws only its own.
+            for (number, family) in census.families.enumerated() {
+                let key: [AnyHashable] = [censusDrawn, folded.contains(family.kind), waysAsked[family.kind] ?? 0]
+                views += part("census.\(number)", key: key) { familyViews(family, number: number) }
+            }
+        }
+        views += acceptedPart(checked: checked)
         return views
+    }
+
+    /// A check started or was called off: what is said of it is drawn.
+    func checkingChanged() {
+        if section == .requirements { rebuild(keepScroll: true) }
+    }
+
+    /// Says how far the window's check of the assertions has read, in
+    /// place.
+    func checkingMoved() {
+        let checking = checking()
+        guard checking.under, let checkingSaid else { return }
+        checkingSaid.stringValue = Assertions.checkingSaid(checking.progress)
     }
 
     private func assertion(_ requirement: FlowConfig.Requirement, index: Int, config: FlowConfig, checked: ArchRules.Progress?) -> [NSView] {
@@ -67,18 +98,19 @@ extension FlowConsoleTab {
         views.append(sentence)
         if let message = requirement.message, !message.isEmpty { views.append(small("Says: \(message)")) }
         if open, let draft { views += form(draft, config: config, was: requirement.name) }
-        for (number, broken) in Assertions.breakRows(checked, name: requirement.name).prefix(50).enumerated() {
+        let rows = Assertions.breakRows(checked, name: requirement.name)
+        for (number, broken) in rows.prefix(Assertions.breaksShown).enumerated() {
             let mark = switch broken.state {
             case .broken: "\u{26A0}\u{FE0E}"
             case .notSure: "?"
             case .accepted: "\u{2713}"
             }
-            let go = button("\(mark)  \(broken.detail)   \(broken.title)", "\(key).break.\(number)") { [weak self] in
+            let go = ClickLabel("\(mark)  \(Assertions.soft(broken.detail))   \(broken.title)", wraps: true, width: contentWidth - 100) { [weak self] in
                 self?.onGo(broken.file, Int(broken.at.line))
             }
-            go.isBordered = false
-            go.alignment = .left
-            go.contentTintColor = broken.state == .broken ? .systemRed : .secondaryLabelColor
+            go.textColor = broken.state == .broken ? .systemRed : .secondaryLabelColor
+            go.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            register(go, "\(key).break.\(number)")
             var parts: [NSView] = [go]
             if let accept = broken.accept {
                 parts.append(button("Accept...", "\(key).break.\(number).accept") { [weak self] in
@@ -86,6 +118,11 @@ extension FlowConsoleTab {
                 })
             }
             views.append(row(parts))
+        }
+        if rows.count > Assertions.breaksShown {
+            let more = small("and \(rows.count - Assertions.breaksShown) more: Flow > Check Assertions lists every one")
+            register(more, "\(key).more")
+            views.append(more)
         }
         return views
     }
@@ -256,7 +293,9 @@ extension FlowConsoleTab {
             buttons.append(button("Remove", "requirement.form.remove") { [weak self] in self?.removeAssertion(was) })
         }
         if draft.kind == .onlyHere {
-            buttons.append(button("What Would This Break?", "requirement.form.preview") { [weak self] in self?.previewDraft() })
+            let preview = button("What Would This Break?", "requirement.form.preview") { [weak self] in self?.previewDraft() }
+            preview.isEnabled = !(census?.working ?? false)
+            buttons.append(preview)
         }
         let save = button(was == nil ? "Add" : "Save", "requirement.form.save") { [weak self] in self?.saveDraft() }
         save.keyEquivalent = "\r"
@@ -354,14 +393,19 @@ extension FlowConsoleTab {
                     : "\(n) calls today, which you can accept as debt once it is saved"))
             register(said, "requirement.form.preview.said")
             var views: [NSView] = [said]
-            for (index, broken) in proposal.breaks.enumerated() {
-                let go = button("\(broken.line)   \(broken.text)", "requirement.form.preview.\(index)") { [weak self] in
+            for (index, broken) in proposal.breaks.prefix(Assertions.breaksShown).enumerated() {
+                let go = ClickLabel("\(broken.line)   \(broken.text)") { [weak self] in
                     self?.onGo(broken.file, Int(broken.at.line))
                 }
-                go.isBordered = false
-                go.alignment = .left
                 go.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+                shrinks(go)
+                register(go, "requirement.form.preview.\(index)")
                 views.append(go)
+            }
+            if n > Assertions.breaksShown {
+                let more = small("and \(n - Assertions.breaksShown) more")
+                register(more, "requirement.form.preview.more")
+                views.append(more)
             }
             return views
         }
@@ -406,9 +450,23 @@ extension FlowConsoleTab {
         afterWrite()
     }
 
-    private func acceptedViews(checked: ArchRules.Progress?) -> [NSView] {
-        let path = workspace.path(of: ".drift/accepted.toml")
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+    /// The accepted breaks, drawn again only when the file, what the last
+    /// check found of them, or how many are asked for changes.
+    private func acceptedPart(checked: ArchRules.Progress?) -> [NSView] {
+        let text = try? String(contentsOfFile: workspace.path(of: ".drift/accepted.toml"), encoding: .utf8)
+        var found = Hasher()
+        for broken in checked?.broken ?? [] where broken.accepted {
+            found.combine(broken.file)
+            found.combine(broken.at.line)
+            found.combine(broken.knownBy)
+        }
+        return part("accepted", key: [AnyHashable(text), AnyHashable(found.finalize()), AnyHashable(acceptedAsked)]) {
+            acceptedViews(text, checked: checked)
+        }
+    }
+
+    private func acceptedViews(_ text: String?, checked: ArchRules.Progress?) -> [NSView] {
+        guard let text else { return [] }
         let entries: [Assertions.AcceptedEntry]
         var views: [NSView] = [heading("Accepted Breaks", size: 14)]
         do {
@@ -424,19 +482,57 @@ extension FlowConsoleTab {
             "Breaks someone said are known, in .drift/accepted.toml: debt to pay down. An accepted break never blocks. "
                 + "Remove one and the gate holds it again."
         ))
-        for (index, row) in Assertions.acceptedRows(entries, checked: checked).enumerated() {
-            let go = button(row.title, "accepted.\(index)") { [weak self] in
+        let rows = Assertions.acceptedRows(entries, checked: checked)
+        let paged = Assertions.paged(rows.count, asked: acceptedAsked, less: nil)
+        for (index, row) in rows.prefix(paged.shown).enumerated() {
+            let go = ClickLabel(Assertions.soft(row.title), wraps: true, width: contentWidth - 120) { [weak self] in
                 if let jump = row.jump { self?.onGo(jump.file, Int(jump.line)) }
             }
-            go.isBordered = false
-            go.alignment = .left
-            let detail = small(row.detail)
+            go.toolTip = row.title
+            register(go, "accepted.\(index)")
+            let detail = smallWrapping(Assertions.soft(row.detail), width: contentWidth - 120)
             register(detail, "accepted.\(index).detail")
-            views.append(row2(go, detail, button("Remove", "accepted.\(index).remove") { [weak self] in
+            let remove = button("Remove", "accepted.\(index).remove") { [weak self] in
                 self?.unaccept(row.fingerprint)
-            }))
+            }
+            views.append(row2(go, detail, remove))
+        }
+        if let more = paged.more {
+            views.append(self.more(more, "accepted.more") { [weak self] in self?.acceptedAsked += 1 })
         }
         return views
+    }
+
+    /// What ends a list not all shown: what is left, and a button that
+    /// shows more where the list is.
+    private func more(_ more: Assertions.More, _ name: String, _ ask: @escaping () -> Void) -> NSView {
+        let said = small(more.said)
+        register(said, "\(name).said")
+        return row([said, button(more.label, name) { [weak self] in
+            ask()
+            self?.rebuild(keepScroll: true)
+        }])
+    }
+
+    /// Small text that wraps at the console's width, or at `width`.
+    private func smallWrapping(_ text: String, width: CGFloat? = nil) -> NSTextField {
+        let label = wrapping(text)
+        if let width {
+            label.preferredMaxLayoutWidth = width
+            label.isSelectable = false
+        }
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .secondaryLabelColor
+        return label
+    }
+
+    /// Lets `view` give way, its text cut short at the end, so that a
+    /// long line does not push its row past the console's edge.
+    private func shrinks(_ view: NSControl) {
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.cell?.lineBreakMode = .byTruncatingTail
+        view.cell?.truncatesLastVisibleLine = true
+        if view.toolTip == nil { view.toolTip = (view as? NSButton)?.title ?? (view as? NSTextField)?.stringValue }
     }
 
     /// A row of a title, what is said of it under, and a button.
@@ -466,12 +562,13 @@ extension FlowConsoleTab {
         if let censusID { workspace.cancelCensus(censusID) }
         do {
             censusID = try workspace.startCensus()
-            census = Assertions.Census()
+            census = Assertions.Census(phase: "reading")
         } catch {
             censusID = nil
             say("The census could not be taken: \(error)")
             return
         }
+        waysAsked = [:]
         if let then { afterCensus.append(then) }
         rebuild(keepScroll: true)
         if censusTimer == nil {
@@ -481,18 +578,24 @@ extension FlowConsoleTab {
         }
     }
 
-    /// Asks how the census is getting on; once done, runs what waited.
+    /// Asks how the census is getting on, and says it in place; once
+    /// done, draws it, once, and runs what waited.
     func pollCensus() {
         guard let censusID, let found = try? workspace.pollCensus(censusID) else {
             stopCensusTimer()
             afterCensus = []
             return
         }
-        census = found
-        guard found.done else {
+        guard found.done || found.cancelled else {
+            // Said where it is, without drawing the page again.
+            census?.files = found.files
+            census?.read = found.read
+            census?.phase = found.phase
+            censusSaid?.stringValue = found.said
             onSay(found.said)
             return
         }
+        census = found
         stopCensusTimer()
         rebuild(keepScroll: true)
         let waiting = afterCensus
@@ -529,26 +632,52 @@ extension FlowConsoleTab {
 
     private func censusViews() -> [NSView] {
         var views: [NSView] = [heading("Find the Ways", size: 14)]
-        let running = census.map { !$0.done } ?? false
-        if let census, census.done {
+        let working = census?.working ?? false
+        if let census, census.done, !census.cancelled {
             let said = note(census.said)
             register(said, "census.said")
             views.append(said)
-            let again = button("Find Them Again", "census.take") { [weak self] in self?.takeCensus() }
-            views.append(again)
+            for (index, problem) in census.problems.enumerated() {
+                let line = smallWrapping(problem)
+                line.textColor = .systemOrange
+                register(line, "census.problem.\(index)")
+                views.append(line)
+            }
+            views.append(button("Find Them Again", "census.take") { [weak self] in self?.takeCensus() })
         } else {
-            views.append(note(
-                "How does this folder do each thing today? A census lists every place it encrypts, hashes a password, "
-                    + "opens a connection, and the rest. Choose the one way, and what is there already is accepted as "
-                    + "debt, so the gate blocks only what is new."
-            ))
-            let take = button(running ? (census?.said ?? "Reading") : "Find the Ways", "census.take") { [weak self] in self?.takeCensus() }
-            take.isEnabled = !running
-            take.keyEquivalent = running ? "" : "\r"
-            views.append(take)
+            views.append(note(working
+                ? "How this folder does each thing today."
+                : "How does this folder do each thing today? A census lists every place it encrypts, hashes a password, "
+                + "opens a connection, and the rest. Choose the one way, and what is there already is accepted as "
+                + "debt, so the gate blocks only what is new."))
+            let take = button("Find the Ways", "census.take") { [weak self] in self?.takeCensus() }
+            take.isEnabled = !working
+            take.keyEquivalent = working ? "" : "\r"
+            var parts: [NSView] = [take]
+            if working {
+                let spinner = NSProgressIndicator()
+                spinner.style = .spinning
+                spinner.controlSize = .small
+                spinner.startAnimation(nil)
+                censusSpinner = spinner
+                parts.append(spinner)
+            }
+            if let census, working || census.cancelled {
+                let said = small(census.said)
+                register(said, "census.progress")
+                censusSaid = said
+                parts.append(said)
+            }
+            views.append(row(parts))
         }
-        guard let census, census.done else { return views }
-        for (number, family) in census.families.enumerated() {
+        return views
+    }
+
+    /// A family of the census, and as many of its ways as are asked for.
+    private func familyViews(_ family: Assertions.Family, number: Int) -> [NSView] {
+        var views: [NSView] = []
+        let width = contentWidth - 200
+        do {
             let key = "census.\(number)"
             let open = !folded.contains(family.kind)
             let title = button("\(open ? "\u{25BE}" : "\u{25B8}") \(family.heading)", key) { [weak self] in
@@ -558,25 +687,42 @@ extension FlowConsoleTab {
             }
             title.isBordered = false
             title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-            views.append(row([title, small("\(family.counts)\(Assertions.dot)calls \(family.called)")]))
-            guard open else { continue }
-            for (index, way) in family.ways.enumerated() {
-                let go = button(way.title, "\(key).way.\(index)") { [weak self] in
+            let counts = smallWrapping(Assertions.soft("\(family.counts)\(Assertions.dot)calls \(family.called)"), width: contentWidth - 260)
+            register(counts, "\(key).counts")
+            views.append(row([title, counts]))
+            guard open else { return views }
+            let paged = Assertions.paged(family.ways.count, asked: waysAsked[family.kind] ?? 0)
+            for (index, way) in family.ways.prefix(paged.shown).enumerated() {
+                let go = ClickLabel(Assertions.soft(way.name), wraps: true, width: width) { [weak self] in
                     if let jump = way.jump { self?.onGo(jump.file, Int(jump.at.line)) }
                 }
-                go.isBordered = false
-                go.alignment = .left
-                var tip = "Called from:\n" + way.callerSites.map(\.said).joined(separator: "\n")
+                var tip = "\(way.title)\nCalled from:\n" + way.callerSites.map(\.said).joined(separator: "\n")
                 if way.callers > way.callerSites.count { tip += "\n..." }
                 go.toolTip = tip
-                let detail = small(way.detail)
+                register(go, "\(key).way.\(index)")
+                let file = smallWrapping(Assertions.soft(way.fileSaid), width: width)
+                register(file, "\(key).way.\(index).file")
+                let detail = smallWrapping(Assertions.soft(way.detail), width: width)
                 register(detail, "\(key).way.\(index).detail")
-                views.append(row2(go, detail, button("Make This the One Way", "\(key).way.\(index).choose") { [weak self] in
+                let choose = button("Make This the One Way", "\(key).way.\(index).choose") { [weak self] in
                     self?.makeOneWay(kind: family.kind, places: [way.place])
-                }))
+                }
+                views.append(row([column([go, file, detail]), choose]))
+            }
+            if let more = paged.more {
+                views.append(self.more(more, "\(key).more") { [weak self] in self?.waysAsked[family.kind, default: 0] += 1 })
             }
         }
         return views
+    }
+
+    /// Views one under another, close.
+    private func column(_ views: [NSView]) -> NSStackView {
+        let column = NSStackView(views: views)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        return column
     }
 
     /// Make This the One Way: shows what would be written and what it
@@ -688,9 +834,7 @@ extension FlowConsoleTab {
         }
         views.append(row(buttons))
         if !strip.lines.isEmpty {
-            let lines = small(strip.lines.joined(separator: "\n"))
-            lines.maximumNumberOfLines = 0
-            lines.preferredMaxLayoutWidth = 640
+            let lines = smallWrapping(strip.lines.joined(separator: "\n"))
             register(lines, "gate.lines")
             views.append(lines)
         }
@@ -712,9 +856,7 @@ extension FlowConsoleTab {
         if sealed.start { sealButtons.append(button("Start Sealing", "seal.start") { [weak self] in self?.sealNow(starting: true) }) }
         views.append(row(sealButtons))
         for (index, line) in sealed.lines.enumerated() {
-            let said = small((line.weaker ? "\u{26A0}\u{FE0E} " : "") + line.text)
-            said.maximumNumberOfLines = 0
-            said.preferredMaxLayoutWidth = 640
+            let said = smallWrapping((line.weaker ? "\u{26A0}\u{FE0E} " : "") + line.text)
             if line.weaker { said.textColor = .systemOrange }
             register(said, "seal.line.\(index)")
             views.append(said)
@@ -908,6 +1050,12 @@ extension FlowConsoleTab {
     }
 
     static func ask(_ heading: String, _ body: String, placeholder: String, button: String) -> String? {
+        let alert = askAlert(heading, body, placeholder: placeholder, button: button)
+        let field = alert.accessoryView as? NSTextField
+        return alert.runModal() == .alertFirstButtonReturn ? field?.stringValue : nil
+    }
+
+    static func askAlert(_ heading: String, _ body: String, placeholder: String, button: String) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = heading
         alert.informativeText = body
@@ -917,7 +1065,7 @@ extension FlowConsoleTab {
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+        return alert
     }
 
     static func confirmUninstall() -> Bool {
@@ -942,40 +1090,87 @@ extension FlowConsoleTab {
 
     /// A monospace text to read and select, scrolling past `most`.
     private static func text(_ text: String, most: CGFloat) -> NSScrollView {
-        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 60))
-        view.string = text
-        view.isEditable = false
-        view.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        view.sizeToFit()
-        view.layoutManager?.ensureLayout(for: view.textContainer!)
-        let height = min(max(view.layoutManager?.usedRect(for: view.textContainer!).height ?? 40, 20) + 8, most)
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 580, height: height))
-        scroll.documentView = view
+        let font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        let lines = CGFloat(max(text.split(separator: "\n", omittingEmptySubsequences: false).count, 1))
+        let height = min(lines * ceil(font.ascender - font.descender + font.leading + 2) + 12, most)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: height))
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
+        let view = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        view.isEditable = false
+        view.font = font
+        view.string = text
+        view.isVerticallyResizable = true
+        view.autoresizingMask = [.width]
+        view.textContainerInset = NSSize(width: 4, height: 4)
+        scroll.documentView = view
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.widthAnchor.constraint(equalToConstant: 600).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return scroll
+    }
+
+    /// The calls that break a proposal, each on two lines (what is called,
+    /// then where, dimmed), five tall and scrolling past that.
+    private static func breakList(_ breaks: [Assertions.ConfirmBreak]) -> NSScrollView {
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let what: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        let place: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        let text = NSMutableAttributedString()
+        for (index, broken) in breaks.enumerated() {
+            if index > 0 { text.append(NSAttributedString(string: "\n", attributes: what)) }
+            text.append(NSAttributedString(string: broken.what + "\n", attributes: what))
+            text.append(NSAttributedString(string: broken.place, attributes: place))
+        }
+        let line = ceil(font.ascender - font.descender + font.leading) + 1
+        let height = min(CGFloat(breaks.count) * 2 * line, 5 * 2 * line) + 12
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: height))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let view = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        view.isEditable = false
+        view.textStorage?.setAttributedString(text)
+        view.isVerticallyResizable = true
+        view.autoresizingMask = [.width]
+        view.textContainerInset = NSSize(width: 4, height: 4)
+        view.textContainer?.lineBreakMode = .byTruncatingMiddle
+        view.toolTip = breaks.map(\.line).joined(separator: "\n")
+        view.setAccessibilityIdentifier("confirm.breaks")
+        scroll.documentView = view
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.widthAnchor.constraint(equalToConstant: 600).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
         return scroll
     }
 
     static func confirm(_ confirm: Assertions.Confirm) -> Bool {
+        confirmAlert(confirm).runModal() == .alertFirstButtonReturn
+    }
+
+    static func confirmAlert(_ confirm: Assertions.Confirm) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = confirm.heading
         alert.informativeText = confirm.body
         var parts: [NSView] = []
         if !confirm.written.isEmpty {
             parts.append(NSTextField(labelWithString: "This is written to .drift/flow.toml:"))
-            parts.append(text(confirm.written, most: 180))
+            parts.append(text(confirm.written, most: 190))
         }
-        parts.append(NSTextField(wrappingLabelWithString: confirm.debt))
-        if !confirm.breaks.isEmpty { parts.append(text(confirm.breaks.joined(separator: "\n"), most: 180)) }
+        let debt = NSTextField(wrappingLabelWithString: confirm.debt)
+        debt.preferredMaxLayoutWidth = 600
+        debt.widthAnchor.constraint(equalToConstant: 600).isActive = true
+        parts.append(debt)
+        if !confirm.parts.isEmpty { parts.append(breakList(confirm.parts)) }
         let stack = NSStackView(views: parts)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
+        stack.layoutSubtreeIfNeeded()
         stack.frame = NSRect(x: 0, y: 0, width: 600, height: stack.fittingSize.height)
         alert.accessoryView = stack
         alert.addButton(withTitle: confirm.button)
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert
     }
 
     static func askSanction(_ heading: String, _ body: String, _ titles: [String]) -> SanctionAnswer? {

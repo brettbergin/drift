@@ -74,7 +74,7 @@ extension EditorWindowController {
         do {
             archCheck = try workspace.checkArchitecture()
         } catch {
-            say("The architecture rules could not be checked: \(error)")
+            say("The assertions could not be checked: \(error)")
             return false
         }
         if archFolder !== workspace { archFound = nil }
@@ -92,6 +92,14 @@ extension EditorWindowController {
             return
         }
         guard progress.done else {
+            let started = !archChecking
+            archChecking = true
+            archProgress = progress
+            if started {
+                for console in flowConsoles where console.workspace === archFolder { console.checkingChanged() }
+            } else {
+                for console in flowConsoles where console.workspace === archFolder { console.checkingMoved() }
+            }
             if archTimer == nil {
                 archTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.pollArchitecture() }
@@ -101,7 +109,12 @@ extension EditorWindowController {
         }
         archTimer?.invalidate()
         archTimer = nil
-        guard !progress.cancelled else { return }
+        archChecking = false
+        archProgress = nil
+        guard !progress.cancelled else {
+            for console in flowConsoles where console.workspace === archFolder { console.checkingChanged() }
+            return
+        }
         let before = archFound
         archFound = progress
         redrawEditors()
@@ -115,7 +128,7 @@ extension EditorWindowController {
             say(first.said)
         } else if ArchRules.blocks(before), !ArchRules.blocks(progress) {
             // An accepted break, or one drift is not sure of, is not news.
-            say("No architecture rule is broken")
+            say("No assertion is broken now")
         } else if progress.problems != (before?.problems ?? []), let problem = progress.problems.first {
             say(problem)
         }
@@ -191,9 +204,9 @@ extension EditorWindowController {
 
     private func listBrokenRules(_ progress: ArchRules.Progress) {
         let empty = progress.requirements.isEmpty
-            ? (progress.problems.first ?? "This folder has no architecture rules: [[require]] in .drift/flow.toml")
-            : "No architecture rule is broken"
-        showList(brokenRuleItems(progress), placeholder: "Architecture rules broken: Return goes there", emptyMessage: empty)
+            ? (progress.problems.first ?? "This folder has no assertions: [[require]] in .drift/flow.toml")
+            : "No assertion is broken now"
+        showList(brokenRuleItems(progress), placeholder: "Assertions broken: Return goes there", emptyMessage: empty)
     }
 
     /// Checks the folder's architecture rules now, and lists what

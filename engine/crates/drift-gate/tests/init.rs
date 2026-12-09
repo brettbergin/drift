@@ -62,10 +62,12 @@ Password hashing (password-hash): 2 ways, 3 uses
     assert!(ran.out.contains("Nothing was written."), "{}", ran.out);
     assert!(
         ran.out
-            .contains("drift-check gate init --choose cipher=app/security/crypto.py::seal"),
+            .contains("drift gate init --choose cipher=app/security/crypto.py::seal"),
         "{}",
         ran.out
     );
+    // A person types `drift`: what is printed names no other program.
+    assert!(!ran.out.contains("drift-check"), "{}", ran.out);
     assert!(!repo.root().join(".drift").exists());
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
 }
@@ -327,13 +329,13 @@ fn after_writing_it_says_what_is_next_to_seal_and_to_install() {
     let ran = repo.check(&["gate", "init", "--choose", SEAL]);
     assert_eq!(ran.code, 0, "{ran:?}");
     assert!(
-        ran.out.contains("To start: drift-check gate seal --init"),
+        ran.out.contains("To start: drift gate seal --init"),
         "{}",
         ran.out
     );
     assert!(
         ran.out
-            .contains("To hold every commit to them: drift-check gate install"),
+            .contains("To hold every commit to them: drift gate install"),
         "{}",
         ran.out
     );
@@ -376,7 +378,8 @@ fn where_the_assertions_are_sealed_what_init_writes_waits_for_a_seal_and_the_hoo
         ran.out
     );
     assert!(!ran.out.contains("seal --init"), "{}", ran.out);
-    assert!(ran.out.contains("drift-check gate install"), "{}", ran.out);
+    assert!(ran.out.contains("drift gate install"), "{}", ran.out);
+    assert!(!ran.out.contains("drift-check"), "{}", ran.out);
 
     // The hooks hold what it wrote until an owner seals it, and the
     // seal's report says what init accepted, entry by entry.

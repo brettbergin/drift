@@ -607,6 +607,256 @@ end
 }
 
 #[test]
+fn a_ruby_library_named_from_the_top_is_the_library() {
+    // `::OpenSSL::Digest` is `OpenSSL::Digest` said from the top; a
+    // name that only ends as a library's does is another's.
+    holds(
+        "ruby",
+        "\
+def f(key, pw, url, cmd, blob)
+  ::OpenSSL::Cipher.new('aes-256-gcm') # cipher
+  ::Lockbox.new(key: key) # cipher
+  ::BCrypt::Password.new(pw) # password-hash
+  ::OpenSSL::Digest::SHA256.hexdigest(blob) # hash
+  ::OpenSSL::Digest.new('SHA256') # hash
+  ::OpenSSL::HMAC.hexdigest('SHA256', key, blob) # hash
+  ::Digest::MD5.file(path) # hash
+  ::SecureRandom.hex(16) # random
+  ::Kernel.rand(6) # random
+  ::ActiveRecord::Base.establish_connection(url) # sql-connect
+  ::Net::HTTP.start(host) # http-client
+  ::Faraday.new(url) # http-client
+  ::Open3.capture3(cmd) # subprocess
+  ::Process.spawn(cmd) # subprocess
+  ::Marshal.load(blob) # deserialize
+  ::YAML.load(blob) # deserialize
+  My::OpenSSL::Cipher.new('aes-256-gcm')
+  Vault::Lockbox.new(key: key)
+  Authn::TokenField::Digest.new(model)
+  App::SecureRandom.hex(16)
+  Clients::Faraday.new(url)
+  Jobs::Open3.capture3(cmd)
+  Store::Marshal.load(blob)
+  ::Process.pid
+end
+",
+        "#",
+    );
+}
+
+#[test]
+fn the_ruby_ciphers_real_code_used_are_found_and_not_lookalikes() {
+    // What GitLab encrypts with (docs/assertions-proof.md, Ruby
+    // again): the encryptor gem, Rails' own encryption, Lockbox.
+    holds(
+        "ruby",
+        "\
+def f(key, iv, value, cipher)
+  Encryptor.encrypt(value: value, key: key, iv: iv) # cipher
+  Encryptor.decrypt(value: value, key: key, iv: iv) # cipher
+  ::Encryptor.encrypt(value, key: key) # cipher
+  ActiveSupport::MessageEncryptor.new(key, cipher: cipher) # cipher
+  ActiveSupport::EncryptedFile.new(content_path: path, key_path: key) # cipher
+  ActiveRecord::Encryption.encryptor # cipher
+  ActiveRecord::Encryption::Encryptor.new # cipher
+  Lockbox.new(key: key, encode: false) # cipher
+  RbNaCl::SecretBox.new(key) # cipher
+  RbNaCl::SimpleBox.from_secret_key(key)
+  Devise::Encryptor.digest(User, value) # password-hash
+  Gitlab::Encryptor.encrypt(value)
+  My::Encryptor.decrypt(value)
+  encryptor.encrypt(value)
+  @encryptor.decrypt(value)
+  Encryptor.default_options
+  Encryptor.new(key)
+  ActiveSupport::MessageEncryptor.key_len(cipher)
+  ActiveSupport::MessageEncryptor::NullSerializer
+  ActiveRecord::Encryption.config
+  ActiveRecord::Encryption::Key.new(key)
+  OpenSSL::Cipher::CipherError.new('bad decrypt')
+  Lockbox.master_key
+  Lockbox::DecryptionError.new
+end
+",
+        "#",
+    );
+}
+
+#[test]
+fn a_ruby_model_that_declares_an_encrypted_attribute_calls_a_cipher() {
+    // `attr_encrypted :name`, `encrypts :name`, `has_encrypted :name`:
+    // only as a class says them of itself, a symbol first.
+    holds(
+        "ruby",
+        "\
+class RemoteMirror < ApplicationRecord
+  include Gitlab::EncryptedAttribute
+
+  attr_encrypted :credentials, # cipher
+    key: :db_key_base,
+    mode: :per_attribute_iv
+  attr_encrypted(:token, key: :db_key_base) # cipher
+  encrypts :api_key # cipher
+  encrypts :password, :content_key, deterministic: true # cipher
+  has_encrypted :email # cipher
+  has_secure_password # password-hash
+  has_secure_password :recovery_password, validations: false # password-hash
+  validates :url, presence: true
+  attr_accessor :encrypts
+  encrypts
+  encrypts column_name
+  attr_encrypted attribute, *options
+  self.encrypts :api_key
+  Other.attr_encrypted :token
+
+  def rotate(value)
+    encrypts(value)
+    encrypts :value
+    attr_encrypted :token, key: :other
+    has_encrypted :email
+    has_secure_password
+    helper.encrypts(:value)
+  end
+
+  def self.migrate(attribute, tmp_column_name)
+    attr_encrypted attribute, key: :db_key_base
+    encrypts tmp_column_name
+    encrypts :literal
+  end
+
+  scope :sealed, -> { encrypts :nothing }
+end
+
+module HasVariable
+  extend ActiveSupport::Concern
+
+  included do
+    attr_encrypted :value, # cipher
+      mode: :per_attribute_iv_and_salt,
+      key: :db_key_base
+    encrypts :secret_value # cipher
+    has_secure_password # password-hash
+    encrypts name
+  end
+
+  class_methods do
+    encrypts :not_in_a_class
+  end
+
+  each_setting do
+    encrypts :not_a_class_either
+  end
+
+  encrypts :in_a_module_and_no_class
+
+  def encrypts(value)
+    cipher.update(value)
+  end
+end
+
+encrypts :at_the_top_of_a_file
+attr_encrypted :at_the_top_too
+
+def encrypts(value)
+  value
+end
+",
+        "#",
+    );
+}
+
+#[test]
+fn the_ruby_libraries_two_rails_apps_used_are_found_and_not_lookalikes() {
+    // GitLab and Discourse, read for what the pack missed: Devise's
+    // password hashing, Oj where it makes objects, a YAML stream, and
+    // the clients the pack did not name.
+    holds(
+        "ruby",
+        "\
+def f(pw, kept, url, blob, key, claims, seed)
+  Devise::Encryptor.digest(User, pw) # password-hash
+  Devise::Encryptor.compare(User, kept, pw) # password-hash
+  Devise::Pbkdf2Encryptable::Encryptors::Pbkdf2Sha512.digest(pw, 20_000, salt) # password-hash
+  Devise::Pbkdf2Encryptable::Encryptors::Pbkdf2Sha512.compare(kept, pw) # password-hash
+  BCrypt::Engine.hash_secret(pw, salt) # password-hash
+  ActiveSupport::Digest.hexdigest(blob) # hash
+  JSON::JWT.decode(blob, key) # token
+  JOSE::JWT.sign(key, header, claims) # token
+  ActiveSupport::MessageVerifier.new(key) # token
+  Random.random_bytes(8) # random
+  OpenSSL::Random.random_bytes(32) # random
+  Random.new_seed # random
+  Random.new(seed) # random
+  Trilogy.new(host: url) # sql-connect
+  Typhoeus.get(url) # http-client
+  Typhoeus::Request.new(url) # http-client
+  RestClient::Request.execute(method: :get, url: url) # http-client
+  HTTPClient.new # http-client
+  OpenURI.open_uri(url) # http-client
+  Oj.load(blob) # deserialize
+  Oj.load_file(path, symbol_keys: true) # deserialize
+  Oj.object_load(blob) # deserialize
+  YAML.load_stream(blob) # deserialize
+  Oj.load(blob, mode: :strict)
+  Oj.load(blob, mode: :rails, symbol_keys: true)
+  Oj.load(blob, :mode => :compat)
+  Oj.safe_load(blob)
+  Oj.dump(blob)
+  Oj.sc_parse(handler, blob)
+  MultiJson.load(blob)
+  JSON.parse(blob)
+  YAML.safe_load_file(path)
+  Devise::Encryptor.name
+  Devise::Pbkdf2Encryptable::Encryptors::Pbkdf2Sha512.split_digest(kept)
+  Pbkdf2.hash_password(pw, salt, 600_000)
+  Devise.friendly_token
+  BCrypt::Engine.cost
+  ActiveSupport::Digest.hash_digest_class
+  Digest::UUID.uuid_v5(namespace, blob)
+  JWT::JWK.new(key)
+  JSON::JWK.new(key)
+  JSONWebToken::HMACToken.new(key)
+  ActiveSupport::MessageVerifier::InvalidSignature
+  Random.new_seed_for(seed)
+  OpenSSL::Random.status?
+  Process.fork
+  Process.pid
+  Kernel.format('%d', 1)
+  Kernel.sleep(1)
+  Typhoeus::Config.verbose
+  Gitlab::HTTP.get(url)
+  Clients::HTTP.post(url)
+  HTTP.get(url)
+  Net::IMAP.new(url)
+  Redis.new(url: url)
+  Aws::S3::Client.new
+  ApplicationRecord.connection
+  ActiveRecord::Base.connection
+end
+",
+        "#",
+    );
+}
+
+#[test]
+fn a_python_cipher_real_code_used_is_found_and_not_its_lookalike() {
+    // sqlmap's RSA-OAEP. `PKCS1_v1_5` is a cipher in one module of
+    // PyCryptodome and a signature in another, so it is not named.
+    holds(
+        "python",
+        "\
+def f(key, blob):
+    PKCS1_OAEP.new(key, hashAlgo=SHA256) # cipher
+    Crypto.Cipher.PKCS1_OAEP.new(key) # cipher
+    PKCS1_v1_5.new(key)
+    PKCS1_OAEP.name
+    oaep.new(key)
+",
+        "#",
+    );
+}
+
+#[test]
 fn a_pack_family_is_there_in_any_folder_without_a_mark_written() {
     // `calls = "cipher"` names a mark of each language's pack.
     let languages = common::languages();

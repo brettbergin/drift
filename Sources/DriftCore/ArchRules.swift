@@ -105,11 +105,13 @@ public enum ArchRules {
         /// may be.
         public var calls: String?
         public var callee: String?
+        /// The callee with what it is sent to, where the engine says.
+        public var shown: String?
         public var onlyIn: [String]
         public var path: Flow.Path
 
         private enum CodingKeys: String, CodingKey {
-            case requirement, through, by, uncertain, accepted, said, file, at, fingerprint, calls, callee, onlyIn, path
+            case requirement, through, by, uncertain, accepted, said, file, at, fingerprint, calls, callee, shown, onlyIn, path
         }
 
         public init(from decoder: any Decoder) throws {
@@ -125,6 +127,7 @@ public enum ArchRules {
             fingerprint = try container.decodeIfPresent(String.self, forKey: .fingerprint)
             calls = try container.decodeIfPresent(String.self, forKey: .calls)
             callee = try container.decodeIfPresent(String.self, forKey: .callee)
+            shown = try container.decodeIfPresent(String.self, forKey: .shown)
             onlyIn = try container.decodeIfPresent([String].self, forKey: .onlyIn) ?? []
             path = try container.decode(Flow.Path.self, forKey: .path)
         }
@@ -184,7 +187,7 @@ public enum ArchRules {
     public static func summary(of progress: Progress) -> String? {
         let broken = progress.requirements.filter { $0.broken > 0 }
         guard let first = broken.first else { return nil }
-        let count = broken.count == 1 ? "1 architecture rule broken" : "\(broken.count) architecture rules broken"
+        let count = broken.count == 1 ? "1 assertion broken" : "\(broken.count) assertions broken"
         return "\(count): \(first.name)"
     }
 
@@ -205,9 +208,9 @@ public enum ArchRules {
         let all = progress.requirements.count
         var said: String
         if broken.isEmpty {
-            said = all == 1 ? "The 1 rule holds: nothing breaks it." : "All \(all) rules hold: nothing breaks one."
+            said = all == 1 ? "The 1 assertion holds: nothing breaks it." : "All \(all) assertions hold: nothing breaks one."
         } else {
-            said = "\(broken.count) of \(all) \(all == 1 ? "rule is" : "rules are") broken, in \(places) \(places == 1 ? "place" : "places")."
+            said = "\(broken.count) of \(all) \(all == 1 ? "assertion is" : "assertions are") broken, in \(places) \(places == 1 ? "place" : "places")."
         }
         if waiting { said += " Counted before the changes that wait for Apply." }
         return said
@@ -248,7 +251,7 @@ public enum ArchRules {
             let more = new.count == 1 ? "" : " (and \(new.count - 1) more)"
             return "Breaks \(first.requirement): \(first.file):\(first.at.line + 1)\(more)"
         }
-        return blocks(before) && !blocks(progress) ? "No architecture rule is broken now" : nil
+        return blocks(before) && !blocks(progress) ? "No assertion is broken now" : nil
     }
 
     /// A row of the list of what is broken.

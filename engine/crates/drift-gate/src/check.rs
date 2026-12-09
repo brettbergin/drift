@@ -25,7 +25,7 @@ pub const ASSERTIONS: &str = ".drift/flow.toml";
 pub const USAGE: &str = "\
 drift check: hold a folder to the assertions in its .drift/flow.toml.
 
-Usage: drift-check [check] [PATH] [options]
+Usage: drift check [PATH] [options]
 
 PATH is the folder to check: by default the top of the git repository
 the current folder is in, or the current folder.
@@ -55,8 +55,10 @@ the folder, or what was asked cannot be read; 3 with --strict, the
 check stopped at a bound before it could say. What drift could not
 tell of is said as not sure, and never changes the exit status.
 
-Sealing the assertions: drift-check gate seal --help; accepting a
-break: drift-check gate accept --help.
+Sealing the assertions: drift gate seal --help; accepting a
+break: drift gate accept --help. Where drift itself is not installed
+(CI), the same program is drift-check: `drift-check check ...`,
+`drift-check gate ...` (docs/gate.md).
 ";
 
 /// What was asked.

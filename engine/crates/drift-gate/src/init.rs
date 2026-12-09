@@ -33,7 +33,7 @@ pub const USAGE: &str = "\
 drift gate init: see how a folder does each thing today, and choose the
 sanctioned way.
 
-Usage: drift-check gate init [PATH] [options]
+Usage: drift gate init [PATH] [options]
 
 For each family (cipher, password-hash, token, random, sql-connect,
 http-client, subprocess, deserialize, and the folder's own marks) it
@@ -176,6 +176,15 @@ fn listed(family: &Value, all: bool) -> &[Value] {
     }
 }
 
+/// What a call is of, to show: with what it is sent to where the
+/// engine says that (`shown`), else as it is written (`callee`).
+fn shown(call: &Value) -> &str {
+    match word(&call["shown"]) {
+        "" => word(&call["callee"]),
+        shown => shown,
+    }
+}
+
 /// What a way calls, on its line: for a wrapper each thing once, for a
 /// direct use each call with its line.
 fn calls_said(way: &Value) -> String {
@@ -184,11 +193,11 @@ fn calls_said(way: &Value) -> String {
     let mut said: Vec<String> = Vec::new();
     for call in direct {
         let one = if wrapper {
-            word(&call["callee"]).to_string()
+            shown(call).to_string()
         } else {
             format!(
                 "{} (line {})",
-                word(&call["callee"]),
+                shown(call),
                 call["at"]["line"].as_u64().unwrap_or(0) + 1
             )
         };
@@ -461,7 +470,7 @@ fn proposal_text(proposal: &Value, dry_run: bool) -> String {
             "    {}:{}  {}{within}  {}",
             word(&broken["file"]),
             broken["at"]["line"].as_u64().unwrap_or(0) + 1,
-            word(&broken["callee"]),
+            shown(broken),
             word(&broken["fingerprint"]),
         );
     }
@@ -655,7 +664,7 @@ pub fn run_init(
         match example {
             None => "Nothing was written.".to_string(),
             Some(example) => format!(
-                "Nothing was written. To make one the sanctioned way: drift-check gate init \
+                "Nothing was written. To make one the sanctioned way: drift gate init \
                  --choose {example}"
             ),
         }
@@ -686,15 +695,11 @@ pub fn run_init(
             writeln!(
                 out,
                 "The assertions here are not sealed: whoever can change {ASSERTIONS} or \
-                 {ACCEPTED} can open the gate. To start: drift-check gate seal --init"
+                 {ACCEPTED} can open the gate. To start: drift gate seal --init"
             )
             .map_err(said)?;
         }
-        writeln!(
-            out,
-            "To hold every commit to them: drift-check gate install"
-        )
-        .map_err(said)?;
+        writeln!(out, "To hold every commit to them: drift gate install").map_err(said)?;
     }
     Ok(EXIT_CLEAN)
 }

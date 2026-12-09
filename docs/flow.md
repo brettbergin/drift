@@ -696,8 +696,8 @@ the last one going. The underline stays on its text as lines are
 written above it, and goes with the first check that does not find
 the path.
 
-- **Check Architecture Rules** checks now and lists each path that
-  breaks a rule; choosing one goes to its sink.
+- **Check Assertions** (`flow.check_rules`) checks now and lists each
+  path that breaks one; choosing one goes to its sink.
 - **Mark as a Check...** marks calls of the name at the caret as
   being for something, typed in a word (`auth`), and checks again.
 
@@ -797,8 +797,16 @@ makes that name itself: a function it defines, a name a function the
 call is in is handed, a name something is put in (`const { fetch } =
 props`), or one imported from a file beside it. That errs toward not
 finding: a call missed blocks nothing, and one wrongly found stops a
-commit. A folder's own mark means what the folder says, its own
-functions too. In Go and Rust a library imported under another name is
+commit. Ruby's are found by what a call is sent to, as it is written:
+`Encryptor.encrypt` and `::OpenSSL::Digest.new` are the libraries',
+and `Gitlab::Encryptor.encrypt` is not. A model that declares an
+encrypted column (`attr_encrypted :token`, Rails' `encrypts :token`,
+Lockbox's `has_encrypted :token`) is a `cipher` call where it is
+declared, and `has_secure_password` a `password-hash`: only sent to
+nothing, in the body of a class or of a concern's `included do`, and,
+for the three that encrypt, first handed a symbol, so a method's own
+`encrypts(value)` is not one. A folder's own mark means what the
+folder says, its own functions too. In Go and Rust a library imported under another name is
 not found. `hash` is a digest or a keyed digest of anything
 (`hashlib.sha256`, `hmac.new`, `crypto.createHash`, `sha256.Sum256`,
 `Sha256::digest`, `Digest::SHA256.hexdigest`): hashing a password
@@ -848,7 +856,17 @@ four ways" is four entries to read, and one to choose.
   (`app/security/crypto.py::Vault.seal`; the file, for its top).
 - **`libraries`** are the rules found, and **`callees`** what is
   called as it is written with how often (`Fernet` 2, `AES.new` 2):
-  four ways are often four of those.
+  four ways are often four of those. Each carries **`shown`** beside
+  `callee`: the same with what it is sent to, where a language's
+  catalog takes a call's name alone as what is called (Ruby's
+  `OpenSSL::Cipher.new`, whose `callee` is `new`). `shown` is what a
+  window and a message say; a break is known by `callee`, so its
+  fingerprint is as it was.
+- **`phase`** says what a census under way is doing: `reading` the
+  files (`read` of `files`), then `counting` who calls what once
+  every file is read, then `done`, or `cancelled`. A window says
+  that, and guesses nothing from the numbers: every file read is not
+  yet the end.
 - Tests are left out unless the folder says `tests = true`, and text
   open and not saved is read as it is, as a look reads.
 
@@ -988,6 +1006,34 @@ here. From the top:
   writer), leaving the rest as written; the break is underlined
   again, and the gate holds it again.
 
+**Nothing here waits, and what is under way is said.** An action's
+own result shows as soon as the action is done: the seal's row when
+the signing returns, the gate's when the hooks are set, the new
+assertion's row when it is written. The check that follows a change
+runs after, off the window's thread, once: the folder's watch sees
+the window's own write a moment later, and a change the check under
+way already read asks for no other; sealing and installing ask for
+none. While a census runs its section says what it is doing beside a
+spinner ("Counting the ways: 15031 of 15031 files read, working out
+who calls what..."), and while the assertions are checked the list
+says "Checking the assertions: N of M files read..."; the button that
+started either waits until it is done. Several changes to `.drift`
+at once are read again once, a moment after the first.
+
+**What is drawn is what changed.** The page is in parts (the strip,
+the form, the folder's assertions, the census, what is accepted), and
+a part whose making did not change is left as it is, scrolled where
+it was. A list is given to the window a part at a time: a family's
+ways the ten most called first, with **Show 50 More**; accepted
+breaks the same; the changes since a seal the first twelve, the
+weaker first. A row is the function first, its file under it, then
+who calls it and what it calls, and a place wraps where it is joined
+(`/`, `::`, `.`), never inside a name. This is not for looks only: a
+row whose text may wrap anywhere costs a window about a hundred times
+as much to lay out, and a census of GitLab (820 ways) drawn that way,
+whole, on every change, held the window for half a minute after each
+action (docs/linux.md).
+
 **Make This the Sanctioned Way...** (`flow.sanction`, in Flow and in
 the editor's menu) starts from a function: with the caret on or in
 its definition, it asks what the function is the one way to do. A
@@ -1012,7 +1058,7 @@ new assertion through that mark for you to finish: none is guessed.
 | `flow.config_edit` | `workspace`, `edits`, `version?`              | `{path, changed, version}`: each edit an object with an `op`: `disable`, `enable`, `tests`, `look`, `put`, `remove`, `require`, `unrequire` |
 | `flow.config_try` | `workspace`, `as`, `language`, `query?`, `symbols?` | `{places, truncated, problem}`: where the rule would find its places, nothing written |
 | `flow.census_start` | `workspace`, `kinds?`                        | `{census, listing}`: a number for the census. A folder has one at a time |
-| `flow.census_poll` | `census`                                      | `{done, cancelled, files, read, tests_left_out, families, problems}`: each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
+| `flow.census_poll` | `census`                                      | `{done, cancelled, phase, files, read, tests_left_out, families, problems}`: `phase` is what it is doing (`reading`, `counting`, `done`, `cancelled`); each family as `{kind, title, calls, uses, ways, libraries, callees}`, and each way as `{kind, function, file, place, at, calls, direct, callers, unsure, caller_sites}` (The census, above) |
 | `flow.census_propose` | `census`, `kind`, `places`                 | `{kind, requirement, mark, edits, written, allowed, breaks, already, path, problem}`: what choosing would write and would break, nothing written |
 | `flow.census_cancel` | `census`                                    | Calls it off and forgets it |
 | `flow.census_wait` | `census`                                      | For tests: does not answer until the census is over |
