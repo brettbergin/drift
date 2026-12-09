@@ -28,7 +28,8 @@ engine/target/release/drift-check --staged --base HEAD
 ```
 drift check [PATH] [--staged | --commit REV] [--base REV | --no-base]
             [--files FILE...] [--format text|json|sarif] [--strict]
-            [--verbose] [--owners FILE] [--packs DIR] [--grammars DIR]
+            [--whole] [--verbose] [--owners FILE] [--packs DIR]
+            [--grammars DIR]
 drift gate install | uninstall | status | check-unchecked
 drift gate seal [PATH] [--init] [--key FILE] [--yes] ...
 drift gate accept FINGERPRINT... --why REASON
@@ -75,6 +76,30 @@ drift gate accept FINGERPRINT... --why REASON
   drift's version, so a second check against the same commit checks
   one tree, not two. What `--commit` finds is kept the same way, so
   the commit made after it has its base already.
+- **A change is checked by reading what changed.** Where every
+  requirement is about where calls are made (`calls`, `only_in`, of
+  marks no definition is tied to), what a file breaks is told by that
+  file alone. So when what the base broke is kept, what is staged, and
+  a commit, are checked by writing out and reading only the files that
+  differ from the base and the files that broke something there; the
+  rest are as they were. It says what reading everything says (a test
+  compares the two), and a commit to a repository of twelve thousand
+  files is checked in about a second instead of twenty
+  (docs/assertions-proof.md). `--whole` reads everything. A requirement
+  about paths, more than 2000 files changed, or assertions on disk
+  that are not staged: everything is read.
+- What is staged and checked is kept as a commit's is, by its tree: it
+  is the base of the commit after it.
+- **A call that was there is not new because the function around it
+  was renamed.** A call made where it may not be is known by its
+  file, the functions it is in, and what is called. Rename the
+  function, or move the call to another function of the same file,
+  and its fingerprint is another. Compared with a base, each call of
+  the base's that is gone speaks for one call now broken of the same
+  requirement, file, and callee: it is said as broken before
+  (`existing`), with a note that what was accepted of it is to be
+  accepted again. A second such call in the file is new. A call moved
+  to another file, or in a file that was renamed, is new.
 - `--files a.py b.py` reports, and blocks on, only the breaks whose
   place or any step of whose path is in one of those files, given
   whole or from the current folder: for a hook that runs after an

@@ -235,3 +235,10 @@ released after it merges.
 | A6 | `drift check` shipped: Mac app helper and launcher (built: `Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary, release assets, CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow |
 | A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac |
 | A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs |
+
+Status. A8 is done: docs/assertions-proof.md has the eight
+repositories read, what was judged and what was wrong, the false
+blocks found and fixed, the timings, and the limits that remain.
+`make gate-e2e` (Scripts/gate-e2e.sh, and `cargo test -p drift-gate
+--test e2e`) plays the agent. The `session` family named above has no
+rule in any pack yet.

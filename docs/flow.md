@@ -653,7 +653,10 @@ by = "value"          # optional: "call" (the usual) or "value"
   from, with the calls down to it.
 - **What drift cannot tell is said, not broken.** A field of `self`
   or `this`, a name from another file, a function called some way that
-  was not worked out or handed on as a callback (`rows.map(save)`):
+  was not worked out or handed on as a callback (`rows.map(save)`),
+  and a sink handed what the mark made beside something it did not
+  (`db.save(key, encrypt(row))`: which of the two the requirement is
+  about the sink's `argument` says, and without it drift cannot tell):
   the sink is said as uncertain (`uncertain: true`), as information
   and not a warning, and is not counted as broken.
 - **What breaks a requirement** is a path that does not. They are
@@ -765,8 +768,19 @@ write: `cipher`, `password-hash`, `token`, `random`, `sql-connect`,
 JavaScript (and TypeScript and TSX), Go, Rust, and Ruby. Each names a
 library's own calls as they are written (`Fernet`, `AES.new`,
 `crypto.createCipheriv`, `aes.NewCipher`, `OpenSSL::Cipher.new`), so
-that a program's own `encrypt` or `connect` is not one; a library
-imported under another name is not found. `random` is randomness for
+that a program's own `encrypt` or `connect` is not one. A name a file
+imports from a library is the library's whatever the file calls it, in
+Python and JavaScript, whose imports are read: `import JWT from
+"jsonwebtoken"` makes `JWT.decode` a token call, and `from subprocess
+import Popen` makes `Popen` a subprocess. A bare name a pack lists
+(`fetch`, `execSync`, `urlopen`) is not the library's where the file
+makes that name itself: a function it defines, a name a function the
+call is in is handed, a name something is put in (`const { fetch } =
+props`), or one imported from a file beside it. That errs toward not
+finding: a call missed blocks nothing, and one wrongly found stops a
+commit. A folder's own mark means what the folder says, its own
+functions too. In Go and Rust a library imported under another name is
+not found. `random` is randomness for
 secrets and randomness that is not, each its own rule so the name says
 which (`Python random module (not for secrets)`); Go's `rand` is both
 packages, as the file imports. Go and Rust have no `deserialize`: what
@@ -798,7 +812,11 @@ four ways" is four entries to read, and one to choose.
   function with a name.
 - **Callers are worked out as a look works out calls**: by what the
   file imports, then by name. A function of the same name that another
-  file imports from somewhere else is not a caller. A call matched by
+  file imports from somewhere else is not a caller, nor is a call
+  written as a call of another module the file imports (`json.loads`
+  is not `signing.py`'s `loads`) or of another type (`HeaderMap::new()`
+  is not `impl Client`'s `new`). The ways drift is sure are called
+  come first. A call matched by
   name alone from another file (`vault.seal(x)`), or to a name several
   functions have, is counted and said as not sure (`unsure`): the
   number is to read, and nothing blocks on it.
