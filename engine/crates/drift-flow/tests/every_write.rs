@@ -195,3 +195,17 @@ fn a_folder_says_it_with_no_from() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_sink_handed_what_the_mark_made_beside_something_else_is_not_sure() {
+    // `db.save(key, encrypt(row))`: the row was encrypted, and the key
+    // beside it was not. Which of the two the requirement is about a
+    // sink's `argument` says; without it drift cannot tell, and a write
+    // that was encrypted is not said to be broken. With nothing the
+    // mark made among them it is broken, and a name written out beside
+    // what the mark made is fine.
+    assert_eq!(
+        broken(&["keyed.py"], &every(Some("encrypt"), By::Value)),
+        ["keyed.py:2 to keyed.py:2 ?", "keyed.py:5 to keyed.py:6"]
+    );
+}

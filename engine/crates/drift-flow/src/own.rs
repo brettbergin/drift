@@ -202,10 +202,38 @@ fn put_in(name: &str, at: usize, functions: &[Function], text: &str) -> bool {
         if !(assigned(rest) || apart()) {
             continue;
         }
+        // The library's own, under its own name: `urlopen =
+        // urllib.request.urlopen`.
+        let put = rest.trim_start_matches([':', '=', ' ', '\t']);
+        let put = put
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches([';', ' ']);
+        if put.strip_suffix(name).is_some_and(|before| {
+            before.ends_with('.') && before.bytes().all(|b| word(b) || b == b'.')
+        }) {
+            continue;
+        }
         let inner = functions
             .iter()
             .filter(|function| function.bytes.start <= found && found < function.bytes.end)
             .min_by_key(|function| function.bytes.len());
+        // A field of a class (`fetch = async (path) => ...` among its
+        // methods) is not what a bare call reaches.
+        let line = &text[text[..found].rfind('\n').map_or(0, |at| at + 1)..found];
+        let lead = line.trim_start();
+        let field = inner.is_none()
+            && line.len() > lead.len()
+            && lead.split_whitespace().all(|word| {
+                matches!(
+                    word,
+                    "public" | "private" | "protected" | "readonly" | "static"
+                )
+            });
+        if field {
+            continue;
+        }
         if inner.is_none_or(|function| function.bytes.start <= at && at < function.bytes.end) {
             return true;
         }

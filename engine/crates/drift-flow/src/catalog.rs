@@ -33,6 +33,10 @@ pub struct Rule {
     /// calls that follow (`Command::new("ping").arg(host)`), so that
     /// one handed only what is written out is a sink all the same.
     pub builds: bool,
+    /// Whether the folder wrote it, in its own `.drift/flow.toml`: a
+    /// name it lists is the folder's to mean, its own functions too.
+    /// A pack's names a library's (`crate::own`).
+    pub folder: bool,
 }
 
 /// Where a function is defined: the file, by its path from the folder,
@@ -341,6 +345,7 @@ impl From<RuleFile> for Rule {
             defined: None,
             argument: file.argument,
             builds: file.builds,
+            folder: false,
         }
     }
 }
@@ -531,6 +536,7 @@ impl Project {
                     defined: rule.defined,
                     argument: rule.argument,
                     builds: rule.builds,
+                    folder: true,
                 };
                 read.push((language, checked(what, rule)?));
             }

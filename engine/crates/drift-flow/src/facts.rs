@@ -432,13 +432,14 @@ impl Reader {
                     // imports is what it is imported as.
                     let found = if marks {
                         (named
-                            && !own::made_here(
-                                &call.callee,
-                                call.bytes.start,
-                                &functions,
-                                &imports,
-                                &written,
-                            ))
+                            && !(!finder.rule.folder
+                                && own::made_here(
+                                    &call.callee,
+                                    call.bytes.start,
+                                    &functions,
+                                    &imports,
+                                    &written,
+                                )))
                             || own::imported_as(&call.callee, &imports).is_some_and(|full| {
                                 symbols.iter().any(|symbol| names(symbol, &full))
                             })

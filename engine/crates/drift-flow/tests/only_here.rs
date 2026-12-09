@@ -612,6 +612,11 @@ class Store {
     return fetch('/api/' + id); // http-client
   }
 }
+class Client {
+  fetch = async (path) => {
+    return fetch(path); // http-client
+  };
+}
 ";
     holds("javascript", source, "//");
     holds("typescript", source, "//");
@@ -644,6 +649,19 @@ def f(url, key):
     urlopen(url)
     create_engine(url)
     Fernet(key) # cipher
+",
+        "#",
+    );
+    // The library's own, put under its own name, is still the library's.
+    holds(
+        "python",
+        "try:
+    urlopen = urllib.request.urlopen
+except ImportError:
+    urlopen = urllib2.urlopen
+
+def f(url):
+    urlopen(url) # http-client
 ",
         "#",
     );
@@ -724,4 +742,41 @@ end
 ",
         "#",
     );
+}
+
+#[test]
+fn a_folders_own_mark_names_the_folders_own_function_where_it_is_defined() {
+    // What a file makes itself is not a library's; a mark the folder
+    // wrote means the folder's own `encrypt`, in the file that defines
+    // it too.
+    let project = Project::parse(
+        "[[mark]]\nname = \"Field encryption\"\nkind = \"encrypt\"\nsymbols = [\"encrypt\"]\n",
+    )
+    .expect("it reads");
+    let languages = common::languages();
+    let (catalogs, problems) = Catalogs::load(languages.packs());
+    assert!(problems.is_empty(), "{problems:?}");
+    let catalog = project.over(
+        catalogs.get("typescript").expect("a catalog").clone(),
+        "typescript",
+    );
+    let mut languages = common::languages();
+    let loaded = languages.get("typescript").expect("the pack loads");
+    let (reader, problems) = Reader::new(&loaded, &catalog);
+    assert!(problems.is_empty(), "{problems:?}");
+    let source = "\
+function encrypt(text: string) {
+  return text;
+}
+export function set(model: Model, key: string, value: string) {
+  model.setDataValue(key, encrypt(value));
+}
+";
+    let found: Vec<(String, u32)> = read_with(&reader, "typescript", source)
+        .marks
+        .iter()
+        .filter(|site| site.kind == "encrypt")
+        .map(|site| (site.rule.clone(), site.at.line + 1))
+        .collect();
+    assert_eq!(found, [("Field encryption".to_string(), 5)]);
 }
