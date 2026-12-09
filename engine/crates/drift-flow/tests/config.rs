@@ -328,3 +328,51 @@ fn text_that_is_not_toml_is_not_written_over() {
         edit("[[sink\n", &edits(json!([{"op": "tests", "value": true}]))).expect_err("refused");
     assert!(why.contains("line 1"), "{why}");
 }
+
+#[test]
+fn a_sink_says_which_argument_is_judged_and_whether_it_builds() {
+    let text = edited(
+        WRITTEN,
+        json!([{"op": "put", "as": "sink", "rule": {
+            "name": "Our own shell", "kind": "command",
+            "symbols": ["run_shell", "*.run_shell"], "argument": 1, "builds": true,
+        }}]),
+    );
+    assert!(text.contains("kind = \"command\" # what it is\n"), "{text}");
+    assert!(text.contains("argument = 1\nbuilds = true\n"), "{text}");
+    let rule = Project::parse(&text)
+        .expect("it reads")
+        .rules()
+        .find(|(_, _, rule)| rule.name == "Our own shell")
+        .map(|(_, _, rule)| rule.clone())
+        .expect("the rule");
+    assert_eq!((rule.argument, rule.builds), (Some(1), true));
+    // Taken back, the lines go.
+    let back = edited(
+        &text,
+        json!([{"op": "put", "as": "sink", "rule": {
+            "name": "Our own shell", "kind": "command", "symbols": ["run_shell", "*.run_shell"],
+        }}]),
+    );
+    assert_eq!(back, WRITTEN);
+    // Only a sink is handed anything to judge.
+    let source = edit(
+        WRITTEN,
+        &edits(json!([{"op": "put", "as": "source", "rule": {
+            "name": "Ours", "kind": "request", "symbols": ["ours"], "argument": 0,
+        }}])),
+    );
+    assert!(source.is_err(), "{source:?}");
+}
+
+#[test]
+fn servers_are_switched_on_in_the_look_table_and_off_again() {
+    let on = edited(WRITTEN, json!([{"op": "servers", "on": true}]));
+    assert!(on.contains("\n[look]\nservers = true\n"), "{on}");
+    assert_eq!(
+        Project::parse(&on).expect("it reads").look().servers,
+        Some(true)
+    );
+    let off = edited(&on, json!([{"op": "servers", "on": false}]));
+    assert_eq!(off, WRITTEN);
+}

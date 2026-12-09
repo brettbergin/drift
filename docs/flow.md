@@ -421,6 +421,21 @@ limit = 900
 A bound out of its range (depth and returns 0 to 32, each 1 to 20,
 limit 1 to 5000) is refused, as a word the file does not know is.
 
+`servers = true` in `[look]` (or `flow.start`'s `servers`) puts a
+look's calls to the language servers. Once the look is done by names,
+each call on its paths that was followed by name or by import is put
+to the server of its file (`textDocument/definition`), and the look is
+made again with what they said, as `calls` (above): a call then goes
+where its server says and nowhere else, and one the server says goes
+out of the folder (a library's) is not followed. A call its server
+could not answer, or did not answer within 30 seconds, is followed by
+name as before. Until then `flow.poll` says the look is not done, and
+`servers` says how many calls were asked about and how many answered.
+A file that is not open is opened for the asking and closed after; it
+starts the language's server if one is installed and none runs, even
+with a window's language servers switched off. It takes longer, and
+finds fewer paths that are not there.
+
 A look that stops at a bound says so (`truncated`). A file over 2 MB
 is not read. A script with no ending to its name is read by what its
 first line says runs it (`#!/usr/bin/env python3`).
@@ -688,7 +703,7 @@ every other entry, so that the file can be kept by hand and from a
 window both. A rule or a requirement is known by its name, and a new
 one goes under the last of its kind; `disable` is made above the first
 table if there is none, and goes with the last name taken out of it;
-`[look]` is made over the rules, and goes with its last bound. The
+`[look]` is made over the rules, and goes with its last line. The
 edits are made together: if one cannot be (a rule to change that is
 not there, a `disable` that is not a list of names) or what they make
 is a file a look would refuse (a rule with nothing to find, a query

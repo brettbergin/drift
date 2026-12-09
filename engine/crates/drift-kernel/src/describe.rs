@@ -1389,7 +1389,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The open folder, by the number `workspace.open` gave it.",
         )],
-        result: "`{path, exists, version, problem, disable, tests, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`\"\"` for none), and what is wrong with it; the names it switches off; whether tests are read; the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, from, on, overridden}`, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.",
+        result: "`{path, exists, version, problem, disable, tests, servers, look, look_set, usual, most, rules, requirements, reviews, reviews_path, problems}`: the folder's `.drift/flow.toml`, whether it is there, its `version` for `flow.config_edit` (`\"\"` for none), and what is wrong with it; the names it switches off; whether tests are read; whether a look's calls are put to the language servers (`[look] servers`); the bounds a look goes by (`{depth, returns, each, limit}`), those `[look]` sets, the usual ones, and the most each may be; each rule as `{as, name, kind, framework, language, symbols, query, defined, argument, builds, from, on, overridden}`, `argument` and `builds` saying, for a sink, which argument is judged and whether its calls build what they hand on, `from` being `pack` or `folder` and `overridden` a pack's rule one of the folder's takes the place of; each requirement with what it names that nothing is (`unknown`); `{fine, fix, paths, problem}` of the reviews, each path said of as `{fingerprint, title, verdict, note}`; and every problem with the rules.",
     },
     Described {
         name: "flow.config_edit",
@@ -1405,7 +1405,7 @@ const ALL: &[Described] = &[
             req(
                 "edits",
                 ARRAY,
-                "The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?}`), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from, to, through?, message?}`) and `was`; `unrequire` with a `name`.",
+                "The changes, in order, each an object with an `op`: `disable` or `enable` with a `name`; `tests` with a boolean `value`; `look` with a `bound` (`depth`, `returns`, `each`, `limit`) and a `value`, null for the usual; `servers` with a boolean `on`; `put` with `as` (`source`, `sink`, `mark`), a `rule` (`{name, kind, framework?, language?, query?, symbols?, defined?, argument?, builds?}`, the last two a sink's only), and `was`, the name of the one it changes if another; `remove` with `as` and `name`; `require` with a `requirement` (`{name, from, to, through?, message?}`) and `was`; `unrequire` with a `name`.",
             )
             .items(OBJECT),
             opt(
@@ -1544,7 +1544,7 @@ const ALL: &[Described] = &[
             NUMBER,
             "The look, by the number `flow.start` gave it.",
         )],
-        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), the one function it was asked about (`asked`, `{what, file, function, at}` or null), whether they were `truncated`, and `problems`.",
+        result: "Whether it is `done` or `cancelled`, how many `files` there are, how many are `read` and how many of those were `parsed` this time (the rest being as they were the look before), how many test files were left out (`tests_left_out`), the `paths` found, each with its `fingerprint` and what has been said of it (`review`, `{verdict, note}` or null, as `.drift/flow-reviews.toml` has it now) and how it stands against a change (`changed`, `{touched, new}`, or null for a look that was not compared), what the look was compared with (`since`, `{name, commit}` or null), the one function it was asked about (`asked`, `{what, file, function, at}` or null), whether they were `truncated`, what was put to the language servers (`servers`, `{asking, asked, answered}`, or null for a look that did not), and `problems`.",
     },
     Described {
         name: "flow.review",
@@ -1601,6 +1601,11 @@ const ALL: &[Described] = &[
             ),
             opt("limit", NUMBER, "The most paths kept in all."),
             opt("calls", ARRAY, "What a language server said calls reach, to follow besides what drift reads for itself.").of(CALL),
+            opt(
+                "servers",
+                BOOLEAN,
+                "Whether, once the look is done, the calls on its paths that were followed by name are put to the language servers (`lsp.definition`), and the look made again with what they said: it is not done until then, or until the servers have had 30 seconds. Left out, as the folder's `[look] servers` says, and if it says nothing, not.",
+            ),
             opt(
                 "tests",
                 BOOLEAN,
