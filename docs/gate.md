@@ -798,7 +798,7 @@ drift gate check-unchecked [PATH] [--json]
 - `uninstall` removes drift's three hooks and moves each
   `.drift-chained` back, exactly as it was. A hook that is not
   drift's is left alone. The ledger stays.
-- When and where it was installed is `.git/drift/gate.toml`: the time,
+- When and where it was installed is `.git/drift/gate.json`: the time,
   drift's version, the commit checked out, the hooks folder, and what
   every branch was at. Commits that were there before the gate are not
   asked about.
@@ -976,7 +976,7 @@ not make it impossible on a machine the committer controls:
   by a break already under it. The break stays listed by `gate
   status`, and `pre-push` checks it against what the remote has.
 - `git push --no-verify` skips `pre-push`.
-- The ledger and `.git/drift/gate.toml` are files anyone can write.
+- The ledger and `.git/drift/gate.json` are files anyone can write.
 - Commits on a detached `HEAD` are checked only when a branch is put
   on them, and a pushed tag only by `pre-push`.
 

@@ -79,6 +79,17 @@ impl Keys {
             read: RefCell::new(None),
             monitor: RefCell::new(None),
         });
+        // The keys the commands come with, kept beside the person's.
+        crate::config::seed(
+            "key",
+            keys.catalog
+                .iter()
+                .map(|command| {
+                    let key = drift_shell::keys::default_key(command).unwrap_or_default();
+                    (command.id.clone(), serde_json::Value::from(key))
+                })
+                .collect(),
+        );
         keys.reload(app);
         SHARED.with(|shared| shared.replace(Some(Rc::clone(&keys))));
         if let Some(path) = keys.file.as_ref().filter(|_| !crate::config::kept()) {
