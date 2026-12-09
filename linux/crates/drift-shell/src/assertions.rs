@@ -335,7 +335,12 @@ pub fn break_rows(checked: Option<&arch::Progress>, name: &str) -> Vec<BreakRow>
                     // An Only Here break names what is called there, where
                     // the assertion's own message stands in its title.
                     let title = said_of(broken);
-                    let shown = match broken.callee.as_deref() {
+                    let called = broken
+                        .shown
+                        .as_deref()
+                        .filter(|shown| !shown.is_empty())
+                        .or(broken.callee.as_deref());
+                    let shown = match called {
                         Some(callee) if !callee.is_empty() && !title.contains(callee) => {
                             format!("{place}{DOT}calls {callee}")
                         }
@@ -654,20 +659,263 @@ impl Draft {
     }
 }
 
+// MARK: Text that wraps where it is joined
+
+/// A place a line may be broken at and nothing is shown: a zero-width
+/// space.
+pub const BREAK: char = '\u{200b}';
+
+/// The longest a file's ending is taken to be: `keys.rb` stays whole.
+const MOST_ENDING: usize = 4;
+
+/// `text` with a [`BREAK`] after each `/`, each `::`, and each `.`
+/// between the parts of a dotted name, so that a long place
+/// (`lib/a/b.rb::Module.Class.method`) wraps where it is joined and is
+/// never cut, or hyphenated, inside a name. A file's ending stays with
+/// its name, a number with its decimals, and a line with its column.
+/// Taking the breaks out gives `text` back; breaks already there are
+/// not doubled.
+#[must_use]
+pub fn soft(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let name = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len() + 16);
+    for (at, &c) in chars.iter().enumerate() {
+        out.push(c);
+        let Some(&next) = chars.get(at + 1) else {
+            break;
+        };
+        if next == BREAK {
+            continue;
+        }
+        let before = at.checked_sub(1).map(|before| chars[before]);
+        let breaks = match c {
+            '/' => name(next) || next == '.',
+            ':' => before == Some(':') && name(next),
+            '.' => {
+                let digits = before.is_some_and(|b| b.is_ascii_digit()) && next.is_ascii_digit();
+                name(next) && !digits && !ending(&chars, at)
+            }
+            _ => false,
+        };
+        if breaks {
+            out.push(BREAK);
+        }
+    }
+    out
+}
+
+/// Whether the `.` at `at` starts a file's ending: a few letters, then
+/// a line or a function (`a.py:7`, `a.rb::Vault`), or the end of a word
+/// that is a path (`lib/a.rb`).
+fn ending(chars: &[char], at: usize) -> bool {
+    let tail = chars[at + 1..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .count();
+    if tail == 0 || tail > MOST_ENDING {
+        return false;
+    }
+    match chars.get(at + 1 + tail) {
+        Some(':') => true,
+        Some(c) if !c.is_whitespace() => false,
+        _ => chars[..at]
+            .iter()
+            .rev()
+            .take_while(|c| !c.is_whitespace())
+            .any(|c| *c == '/'),
+    }
+}
+
+// MARK: Long lists
+
+/// How many ways of a family, or entries of a list, are shown at
+/// first: the most called, which are what is chosen from.
+pub const WAYS_AT_FIRST: usize = 10;
+
+/// How many more each asking shows.
+pub const WAYS_MORE: usize = 50;
+
+/// What ends a list that is not all shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct More {
+    /// What its button says: "Show 50 More".
+    pub label: String,
+    /// What is left: "416 more, less called".
+    pub said: String,
+}
+
+/// How much of a list is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paged {
+    /// How many, from its start.
+    pub shown: usize,
+    /// What to end it with, if there is more.
+    pub more: Option<More>,
+}
+
+/// How much of a list of `all` is shown once more was asked for
+/// `asked` times. A window lays out every row it is given, so a list
+/// of hundreds is given a part at a time.
+#[must_use]
+pub fn paged(all: usize, asked: usize) -> Paged {
+    let shown = WAYS_AT_FIRST
+        .saturating_add(asked.saturating_mul(WAYS_MORE))
+        .min(all);
+    let left = all - shown;
+    Paged {
+        shown,
+        more: (left > 0).then(|| More {
+            label: format!("Show {} More", left.min(WAYS_MORE)),
+            said: format!("{left} more, less called"),
+        }),
+    }
+}
+
+/// How many of the changes since a seal are listed, the ones that
+/// make the gate hold less first: adopting a way with debt accepts
+/// hundreds of breaks at once.
+pub const CHANGES_SHOWN: usize = 12;
+
+/// What ends the list of changes since a seal when there are `all`
+/// and not all are listed.
+#[must_use]
+pub fn more_changes(all: usize) -> Option<String> {
+    let left = all.checked_sub(CHANGES_SHOWN).filter(|left| *left > 0)?;
+    Some(format!(
+        "and {left} more {}: drift gate seal in a terminal lists every one",
+        if left == 1 { "change" } else { "changes" }
+    ))
+}
+
+// MARK: What is read again, and checked again, after a change
+
+/// What a check of the assertions reads of the folder's `.drift`: the
+/// assertions and what is accepted, as they were when it started.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inputs {
+    flow: String,
+    accepted: String,
+}
+
+impl Inputs {
+    /// The two files' text: `.drift/flow.toml` and
+    /// `.drift/accepted.toml`, empty where there is none.
+    #[must_use]
+    pub fn of(flow: &str, accepted: &str) -> Self {
+        Self {
+            flow: flow.to_owned(),
+            accepted: accepted.to_owned(),
+        }
+    }
+}
+
+/// Which checks a window has started, so that one change is checked
+/// once: the write that asks for a check is seen again by the folder's
+/// watch, and what the check under way already read asks for no other.
+#[derive(Clone, Debug, Default)]
+pub struct Rechecks {
+    read: Option<Inputs>,
+    count: u64,
+}
+
+impl Rechecks {
+    /// Whether a change to `.drift` that leaves it reading as `now`
+    /// needs a check: not if the last check started read just that.
+    #[must_use]
+    pub fn wants(&self, now: &Inputs) -> bool {
+        self.read.as_ref() != Some(now)
+    }
+
+    /// A check has started, having read `read`.
+    pub fn started(&mut self, read: &Inputs) {
+        self.read = Some(read.clone());
+        self.count += 1;
+    }
+
+    /// The last check came to nothing (called off, another folder):
+    /// whatever changes next is checked.
+    pub fn forget(&mut self) {
+        self.read = None;
+    }
+
+    /// How many checks have started: for tests, and for measuring.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+}
+
+/// Whether a check reads the file of `.drift` called `name`. The seal,
+/// the owners and the reviews change nothing a check finds.
+#[must_use]
+pub fn checked_file(name: &str) -> bool {
+    matches!(name, "flow.toml" | "accepted.toml")
+}
+
+/// What the console reads again when a file of the folder's changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reread {
+    /// Nothing: the file is not one it shows.
+    Nothing,
+    /// How the gate, the seal and what is accepted stand.
+    Stands,
+    /// The configuration (`flow.config`), and how things stand.
+    Config,
+}
+
+/// What a change to the file called `name`, in `.drift` or the folder,
+/// has the console read again. Several changes at once are read once,
+/// as the most any of them asks (`max`).
+#[must_use]
+pub fn reread(name: &str) -> Reread {
+    match name {
+        "flow.toml" | "flow-reviews.toml" | ".drift" => Reread::Config,
+        "accepted.toml" | "owners" | "seal" => Reread::Stands,
+        _ => Reread::Nothing,
+    }
+}
+
+/// What is said on Assertions while a check is under way.
+#[must_use]
+pub fn checking_said(progress: Option<&arch::Progress>) -> String {
+    match progress {
+        Some(progress) if progress.files > 0 && !progress.done => format!(
+            "Checking the assertions: {} of {} files read...",
+            progress.read, progress.files
+        ),
+        _ => "Checking the assertions...".to_owned(),
+    }
+}
+
 // MARK: The census
 
 /// What a family calls, as it is written, and how often.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Callee {
     pub callee: String,
+    /// What is called with what it is sent to (`OpenSSL::Cipher.new`,
+    /// whose `callee` is `new`): what to show. Empty from an engine
+    /// that does not say it.
+    #[serde(default)]
+    pub shown: String,
     #[serde(default)]
     pub calls: u64,
+}
+
+/// What to show of a call: `shown` where the engine says it, else
+/// `callee`.
+fn shown_or<'a>(shown: &'a str, callee: &'a str) -> &'a str {
+    if shown.is_empty() { callee } else { shown }
 }
 
 /// One call of a family, made by a way itself.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Direct {
     pub callee: String,
+    /// What to show in its place, if the engine says ([`Callee::shown`]).
+    #[serde(default)]
+    pub shown: String,
     #[serde(default)]
     pub rule: String,
     pub at: Place,
@@ -739,14 +987,34 @@ impl Way {
         }
     }
 
+    /// Its row's first line: the function, which is what a person
+    /// chooses; the top of a file by the file's own name.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match &self.function {
+            Some(function) => function.clone(),
+            None => format!(
+                "{}, at the top of the file",
+                self.file.rsplit('/').next().unwrap_or(&self.file)
+            ),
+        }
+    }
+
+    /// Its row's second line: the file it is in, from the folder.
+    #[must_use]
+    pub fn file_said(&self) -> &str {
+        &self.file
+    }
+
     /// What it calls, as written, each once: "Fernet", "AES.new x2".
     #[must_use]
     pub fn callees(&self) -> String {
         let mut seen: Vec<(String, u64)> = Vec::new();
         for direct in &self.direct {
-            match seen.iter_mut().find(|(callee, _)| *callee == direct.callee) {
+            let shown = shown_or(&direct.shown, &direct.callee);
+            match seen.iter_mut().find(|(callee, _)| callee == shown) {
                 Some((_, times)) => *times += 1,
-                None => seen.push((direct.callee.clone(), 1)),
+                None => seen.push((shown.to_owned(), 1)),
             }
         }
         seen.into_iter()
@@ -841,7 +1109,13 @@ impl Family {
     pub fn called(&self) -> String {
         self.callees
             .iter()
-            .map(|callee| format!("{} {}", callee.callee, callee.calls))
+            .map(|callee| {
+                format!(
+                    "{} {}",
+                    shown_or(&callee.shown, &callee.callee),
+                    callee.calls
+                )
+            })
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -858,6 +1132,10 @@ pub struct Census {
     pub files: u64,
     #[serde(default)]
     pub read: u64,
+    /// What it is doing, as the engine says: `reading`, `counting`,
+    /// `done`, `cancelled`. Empty from an engine that does not say.
+    #[serde(default)]
+    pub phase: String,
     #[serde(default)]
     pub tests_left_out: u64,
     #[serde(default)]
@@ -867,12 +1145,35 @@ pub struct Census {
 }
 
 impl Census {
+    /// Whether it is under way: its button waits, and a spinner turns.
+    #[must_use]
+    pub fn working(&self) -> bool {
+        !self.done && !self.cancelled
+    }
+
     /// What is said over the families: how it is getting on, or what it
     /// found.
     #[must_use]
     pub fn said(&self) -> String {
+        if self.cancelled {
+            return "The census was called off.".to_owned();
+        }
         if !self.done {
-            return format!("Reading: {} of {} files", self.read, self.files);
+            // What it is doing is the engine's to say (`phase`): every
+            // file read is not yet the end of it.
+            return if self.phase == "counting" {
+                format!(
+                    "Counting the ways: {} of {} files read, working out who calls what...",
+                    self.read, self.files
+                )
+            } else if self.files == 0 {
+                "Counting the ways: listing the folder's files...".to_owned()
+            } else {
+                format!(
+                    "Counting the ways: {} of {} files read...",
+                    self.read, self.files
+                )
+            };
         }
         if self.families.is_empty() {
             return "No family the packs know, and no mark of this folder's, is called here."
@@ -920,6 +1221,9 @@ pub struct ProposedBreak {
     pub at: Place,
     #[serde(default)]
     pub callee: String,
+    /// What to show in its place, if the engine says ([`Callee::shown`]).
+    #[serde(default)]
+    pub shown: String,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -927,13 +1231,34 @@ pub struct ProposedBreak {
 }
 
 impl ProposedBreak {
+    /// What is called and in which function: "Fernet  in export_rows".
+    /// With [`ProposedBreak::place`] under it, it is [`ProposedBreak::line`]
+    /// on two lines, for a list too narrow for one.
+    #[must_use]
+    pub fn what(&self) -> String {
+        format!(
+            "{}  {}",
+            shown_or(&self.shown, &self.callee),
+            match &self.function {
+                Some(function) => format!("in {function}"),
+                None => "at the top of the file".to_owned(),
+            }
+        )
+    }
+
+    /// Where it is: "billing/export.py:6".
+    #[must_use]
+    pub fn place(&self) -> String {
+        where_of(&self.file, self.at)
+    }
+
     /// "billing/export.py:6  Fernet  in export_rows".
     #[must_use]
     pub fn line(&self) -> String {
         format!(
             "{}  {}  {}",
             where_of(&self.file, self.at),
-            self.callee,
+            shown_or(&self.shown, &self.callee),
             match &self.function {
                 Some(function) => format!("in {function}"),
                 None => "at the top of the file".to_owned(),

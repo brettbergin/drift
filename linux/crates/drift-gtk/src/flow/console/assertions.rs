@@ -16,7 +16,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use super::{Console, button, esc};
+use super::{Console, Page, button, esc, sign_of};
 use crate::flow::adopt;
 use drift_shell::arch;
 use drift_shell::assertions::{self, AcceptedEntry, BreakState, Draft, Gate, Kind, Proposal, Seal};
@@ -388,13 +388,110 @@ impl Console {
 
     // MARK: Drawing
 
-    pub(super) fn assertions(
+    /// The parts of Assertions, from the top, each with what it is
+    /// drawn from in short: the census and what is accepted can be
+    /// long, and are drawn again only when they change.
+    pub(super) fn assertion_parts(
         self: &Rc<Self>,
-        page: &adw::PreferencesPage,
+        checked: Option<&arch::Progress>,
+    ) -> Vec<(&'static str, Option<u64>)> {
+        let window = self.window.upgrade();
+        let checking = window
+            .as_ref()
+            .and_then(crate::flow::checking)
+            .map(|progress| assertions::checking_said(progress.as_ref()));
+        let census = {
+            let found = window.as_ref().and_then(adopt::census);
+            let mut open: Vec<String> = self
+                .open
+                .borrow()
+                .iter()
+                .filter(|key| key.starts_with("family|"))
+                .cloned()
+                .collect();
+            open.sort();
+            let mut more: Vec<(String, usize)> = self
+                .more
+                .borrow()
+                .iter()
+                .filter(|(key, _)| key.starts_with("family|"))
+                .map(|(key, asked)| (key.clone(), *asked))
+                .collect();
+            more.sort();
+            // A census that is done does not change: its number says
+            // which it is, and how far it has read says the rest.
+            sign_of(&(
+                window.as_ref().and_then(adopt::census_number),
+                found.as_ref().map(|census| {
+                    (
+                        census.done,
+                        census.cancelled,
+                        census.said(),
+                        census.families.len(),
+                    )
+                }),
+                open,
+                more,
+            ))
+        };
+        let accepted = {
+            let stands = self.stands.borrow();
+            sign_of(&(
+                format!("{:?}", assertions::accepted_rows(&stands.accepted, checked)),
+                stands.problem.clone(),
+                self.more.borrow().get("accepted").copied(),
+            ))
+        };
+        // The forms are always drawn again, as they were: they are
+        // few. That a check is under way is said over the folder's
+        // assertions, in a part of its own, since how far it has read
+        // changes ten times a second and a form may be being typed in.
+        vec![
+            ("strip", None),
+            ("adding", None),
+            ("checking", Some(sign_of(&checking))),
+            ("theirs", None),
+            ("census", Some(census)),
+            ("accepted", Some(accepted)),
+        ]
+    }
+
+    /// Draws the part `key` of Assertions.
+    pub(super) fn assertion_part(
+        self: &Rc<Self>,
+        key: &str,
+        page: &Page,
         config: &Config,
         checked: Option<&arch::Progress>,
     ) {
-        self.strip(page);
+        match key {
+            "strip" => self.strip(page),
+            "checking" => self.checking(page),
+            "adding" => self.adding(page, config, checked),
+            "theirs" => self.theirs(page, config, checked),
+            "census" => self.census(page),
+            "accepted" => self.accepted(page, checked),
+            _ => {}
+        }
+    }
+
+    /// While the assertions are being checked: that they are, and how
+    /// far the check has read. A change waits on nothing, and what it
+    /// broke or mended is said when the check is done.
+    fn checking(self: &Rc<Self>, page: &Page) {
+        let Some(progress) = self
+            .window
+            .upgrade()
+            .as_ref()
+            .and_then(crate::flow::checking)
+        else {
+            return;
+        };
+        page.add(&working(&assertions::checking_said(progress.as_ref())));
+    }
+
+    /// The head of the assertions, and the form that adds one.
+    fn adding(self: &Rc<Self>, page: &Page, config: &Config, checked: Option<&arch::Progress>) {
         let top = adw::PreferencesGroup::new();
         top.set_title("Assertions");
         top.set_description(Some(
@@ -403,6 +500,10 @@ impl Console {
         let draft = self.asserting.borrow().clone();
         top.add(&self.assertion_form("new", &draft, config, None, checked));
         page.add(&top);
+    }
+
+    /// The folder's assertions, each a sentence with how it stands.
+    fn theirs(self: &Rc<Self>, page: &Page, config: &Config, checked: Option<&arch::Progress>) {
         if !config.requirements.is_empty() {
             let group = adw::PreferencesGroup::new();
             group.set_title("This Folder's");
@@ -418,12 +519,10 @@ impl Console {
             }
             page.add(&group);
         }
-        self.census(page);
-        self.accepted(page, checked);
     }
 
     /// The strip over Assertions: the gate, and the seal.
-    fn strip(self: &Rc<Self>, page: &adw::PreferencesPage) {
+    fn strip(self: &Rc<Self>, page: &Page) {
         let stands = self.stands.borrow().clone();
         let busy = self.busy.get();
         let group = adw::PreferencesGroup::new();
@@ -514,17 +613,25 @@ impl Console {
         if seal.approve {
             // What changed, a row each: what makes the gate hold less
             // first, and marked.
-            for line in seal.lines.iter().skip(plain.len()) {
-                let change = adw::ActionRow::new();
-                change.set_title(&esc(&line.text));
-                change.set_title_lines(0);
-                if line.weaker {
+            // Plain rows, and the first of them: accepting a family's
+            // debt is hundreds of changes, and each row is laid out.
+            let changes: Vec<_> = seal.lines.iter().skip(plain.len()).collect();
+            for line in changes.iter().take(assertions::CHANGES_SHOWN) {
+                let image = line.weaker.then(|| {
                     let image = gtk::Image::from_icon_name("dialog-warning-symbolic");
                     image.add_css_class("warning");
-                    change.add_prefix(&image);
+                    image.upcast::<gtk::Widget>()
+                });
+                let change = lines_row(&line.text, &[], image.as_ref(), None);
+                if line.weaker {
                     change.add_css_class("drift-weaker");
                 }
                 group.add(&change);
+            }
+            if let Some(more) = assertions::more_changes(changes.len()) {
+                let rest = lines_row(&more, &[], None, None);
+                rest.add_css_class("dim-label");
+                group.add(&rest);
             }
         }
         if let Some(doing) = busy {
@@ -607,11 +714,12 @@ impl Console {
             Some(requirement) => {
                 row.set_title(&esc(&requirement.name));
                 let stands = assertions::standing(requirement, checked);
-                row.set_subtitle(&esc(&format!(
+                // Its places wrap where they are joined.
+                row.set_subtitle(&esc(&assertions::soft(&format!(
                     "{}. {}",
                     requirement.sentence(),
                     stands.said()
-                )));
+                ))));
                 row.set_subtitle_lines(0);
                 if checked.is_some() {
                     let mark = gtk::Image::from_icon_name(if stands.holds() {
@@ -861,9 +969,19 @@ impl Console {
         }
         if draft.kind == Kind::OnlyHere {
             let preview = button("What Would This Break?", false);
+            // It takes a census: not while one is under way.
+            preview.set_sensitive(
+                !self
+                    .window
+                    .upgrade()
+                    .as_ref()
+                    .and_then(adopt::census)
+                    .is_some_and(|census| census.working()),
+            );
             let weak = Rc::downgrade(self);
             let asked = key.to_owned();
-            preview.connect_clicked(move |_| {
+            preview.connect_clicked(move |button| {
+                button.set_sensitive(false);
                 if let Some(console) = weak.upgrade() {
                     console.preview(&asked);
                 }
@@ -1044,15 +1162,8 @@ impl Console {
         );
     }
 
-    fn preview_rows(self: &Rc<Self>, preview: &Preview) -> Vec<adw::ActionRow> {
-        let plain = |title: &str, subtitle: &str| {
-            let row = adw::ActionRow::new();
-            row.set_title(&esc(title));
-            row.set_subtitle(&esc(subtitle));
-            row.set_subtitle_lines(0);
-            row.add_css_class("property");
-            row
-        };
+    fn preview_rows(self: &Rc<Self>, preview: &Preview) -> Vec<adw::PreferencesRow> {
+        let plain = |title: &str, subtitle: &str| lines_row(title, &[subtitle], None, None);
         let proposal = match preview {
             Err(why) => return vec![plain("What it would break", why)],
             Ok(proposal) => proposal,
@@ -1070,20 +1181,25 @@ impl Console {
             },
         )];
         let root = self.root();
-        for broken in proposal.breaks.iter().take(50) {
-            let row = adw::ActionRow::new();
-            row.set_title(&esc(&broken.line()));
-            row.set_subtitle(&esc(broken.text.trim()));
-            row.set_activatable(true);
+        for broken in proposal.breaks.iter().take(MOST_BREAKS) {
+            let row = lines_row(&broken.line(), &[broken.text.trim()], None, None);
             let weak = self.window.clone();
             let path = root.as_ref().map(|root| root.join(&broken.file));
             let (line, column) = (broken.at.line, broken.at.column);
-            row.connect_activated(move |_| {
+            goes(&row, move || {
                 if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
                     window.go_to(path, line, column, true);
                 }
             });
             rows.push(row);
+        }
+        if n > MOST_BREAKS {
+            rows.push(lines_row(
+                &format!("and {} more", n - MOST_BREAKS),
+                &[],
+                None,
+                None,
+            ));
         }
         rows
     }
@@ -1092,17 +1208,14 @@ impl Console {
         self: &Rc<Self>,
         checked: Option<&arch::Progress>,
         name: &str,
-    ) -> Vec<adw::ActionRow> {
+    ) -> Vec<adw::PreferencesRow> {
         let root = self.root();
-        assertions::break_rows(checked, name)
+        let all = assertions::break_rows(checked, name);
+        let left = all.len().saturating_sub(MOST_BREAKS);
+        let mut rows: Vec<adw::PreferencesRow> = all
             .into_iter()
-            .take(50)
+            .take(MOST_BREAKS)
             .map(|broken| {
-                let line = adw::ActionRow::new();
-                line.set_title(&esc(&broken.title));
-                line.set_title_lines(0);
-                line.set_subtitle(&esc(&broken.detail));
-                line.set_activatable(true);
                 let icon = match broken.state {
                     BreakState::Broken => "dialog-warning-symbolic",
                     BreakState::NotSure => "dialog-question-symbolic",
@@ -1114,16 +1227,7 @@ impl Console {
                 } else {
                     image.add_css_class("dim-label");
                 }
-                line.add_prefix(&image);
-                let weak = self.window.clone();
-                let path = root.as_ref().map(|root| root.join(&broken.file));
-                let (at_line, at_column) = (broken.at.line, broken.at.column);
-                line.connect_activated(move |_| {
-                    if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
-                        window.go_to(path, at_line, at_column, true);
-                    }
-                });
-                if let Some(accept) = broken.accept {
+                let take = broken.accept.clone().map(|accept| {
                     let take = button("Accept...", false);
                     let weak = self.window.clone();
                     let what = format!("{}: {}", broken.detail, broken.title);
@@ -1132,24 +1236,52 @@ impl Console {
                             adopt::accept_asking(&window, vec![accept.clone()], &what);
                         }
                     });
-                    line.add_suffix(&take);
-                }
+                    take
+                });
+                let line = lines_row(
+                    &broken.title,
+                    &[&broken.detail],
+                    Some(image.upcast_ref()),
+                    take.as_ref().map(|take| take.upcast_ref()),
+                );
+                let weak = self.window.clone();
+                let path = root.as_ref().map(|root| root.join(&broken.file));
+                let (at_line, at_column) = (broken.at.line, broken.at.column);
+                goes(&line, move || {
+                    if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
+                        window.go_to(path, at_line, at_column, true);
+                    }
+                });
                 line
             })
-            .collect()
+            .collect();
+        if left > 0 {
+            rows.push(lines_row(
+                &format!("and {left} more: Flow > Check Assertions lists every one"),
+                &[],
+                None,
+                None,
+            ));
+        }
+        rows
     }
 
     // MARK: The census
 
     /// Find the Ways: how the folder does each thing today, a family at
-    /// a time, and "Make This the One Way" on each way.
-    fn census(self: &Rc<Self>, page: &adw::PreferencesPage) {
+    /// a time, and "Make This the One Way" on each way. A family's
+    /// ways are shown the most called first and a part at a time: a
+    /// window lays out every row it is given.
+    fn census(self: &Rc<Self>, page: &Page) {
         let window = self.window.upgrade();
         let census = window.as_ref().and_then(adopt::census);
+        let working = census.as_ref().is_some_and(assertions::Census::working);
         let group = adw::PreferencesGroup::new();
         group.set_title("Find the Ways");
         group.set_description(Some(&esc(&match &census {
             None => "How does this folder do each thing today? A census lists every place it encrypts, hashes a password, opens a connection, and the rest. Choose the one way, and what is there already is accepted as debt, so the gate blocks only what is new.".to_owned(),
+            // What it is doing is said beside a spinner, below.
+            Some(census) if census.working() => "How this folder does each thing today.".to_owned(),
             Some(census) => census.said(),
         })));
         let take = button(
@@ -1160,24 +1292,31 @@ impl Console {
             },
             census.is_none(),
         );
-        take.set_sensitive(census.as_ref().is_none_or(|census| census.done));
+        // Not while one is under way: a second click starts nothing.
+        take.set_sensitive(!working);
         let weak = self.window.clone();
-        take.connect_clicked(move |_| {
+        take.connect_clicked(move |button| {
+            button.set_sensitive(false);
             if let Some(window) = weak.upgrade() {
                 adopt::take_census(&window, None);
             }
         });
         group.set_header_suffix(Some(&take));
+        page.add(&group);
+        if let Some(census) = census.as_ref().filter(|_| working) {
+            page.add(&self::working(&census.said()));
+        }
         let root = self.root();
         for family in census.iter().flat_map(|census| &census.families) {
             let key = format!("family|{}", family.kind);
             let row = adw::ExpanderRow::new();
             row.set_title(&esc(&family.heading()));
-            row.set_subtitle(&esc(&format!(
+            row.set_subtitle(&esc(&assertions::soft(&format!(
                 "{}  \u{b7}  calls {}",
                 family.counts(),
                 family.called()
-            )));
+            ))));
+            row.set_subtitle_lines(3);
             // A family done more than one way is what to read: open.
             let open = if self.open.borrow().contains(&format!("{key}|shut")) {
                 false
@@ -1204,11 +1343,27 @@ impl Console {
                     }
                 }
             });
-            for way in &family.ways {
-                let line = adw::ActionRow::new();
-                line.set_title(&esc(&way.title()));
-                line.set_subtitle(&esc(&way.detail()));
-                line.set_subtitle_lines(0);
+            let paged = assertions::paged(
+                family.ways.len(),
+                self.more.borrow().get(&key).copied().unwrap_or(0),
+            );
+            for way in family.ways.iter().take(paged.shown) {
+                let choose = button("Make This the One Way", false);
+                let weak = self.window.clone();
+                let (kind, place) = (family.kind.clone(), way.place.clone());
+                choose.connect_clicked(move |_| {
+                    if let Some(window) = weak.upgrade() {
+                        adopt::propose_and_confirm(&window, &kind, std::slice::from_ref(&place));
+                    }
+                });
+                // The function first, which is what is chosen; its
+                // file under it; then who calls it and what it calls.
+                let line = lines_row(
+                    &way.name(),
+                    &[way.file_said(), &way.detail()],
+                    None,
+                    Some(choose.upcast_ref()),
+                );
                 if !way.caller_sites.is_empty() {
                     let callers: Vec<String> = way
                         .caller_sites
@@ -1226,34 +1381,52 @@ impl Console {
                     )));
                 }
                 if let Some((file, at)) = way.jump() {
-                    line.set_activatable(true);
                     let weak = self.window.clone();
                     let path = root.as_ref().map(|root| root.join(&file));
-                    line.connect_activated(move |_| {
+                    goes(&line, move || {
                         if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
                             window.go_to(path, at.line, at.column, true);
                         }
                     });
                 }
-                let choose = button("Make This the One Way", false);
-                let weak = self.window.clone();
-                let (kind, place) = (family.kind.clone(), way.place.clone());
-                choose.connect_clicked(move |_| {
-                    if let Some(window) = weak.upgrade() {
-                        adopt::propose_and_confirm(&window, &kind, std::slice::from_ref(&place));
-                    }
-                });
-                line.add_suffix(&choose);
                 row.add_row(&line);
+            }
+            if let Some(more) = &paged.more {
+                row.add_row(&self.more_row(&key, more, "census"));
             }
             group.add(&row);
         }
-        page.add(&group);
+    }
+
+    /// The row that ends a list not all shown: what is left, and the
+    /// button that shows the next part of it.
+    fn more_row(
+        self: &Rc<Self>,
+        key: &str,
+        more: &assertions::More,
+        part: &'static str,
+    ) -> adw::ActionRow {
+        let row = adw::ActionRow::new();
+        row.set_title(&esc(&more.said));
+        row.add_css_class("dim-label");
+        let show = button(&more.label, false);
+        let weak = Rc::downgrade(self);
+        let key = key.to_owned();
+        show.connect_clicked(move |_| {
+            if let Some(console) = weak.upgrade() {
+                *console.more.borrow_mut().entry(key.clone()).or_default() += 1;
+                // Not while the button is in the middle of its click.
+                let console = console.clone();
+                glib::idle_add_local_once(move || console.draw_part(part));
+            }
+        });
+        row.add_suffix(&show);
+        row
     }
 
     // MARK: Accepted breaks
 
-    fn accepted(self: &Rc<Self>, page: &adw::PreferencesPage, checked: Option<&arch::Progress>) {
+    fn accepted(self: &Rc<Self>, page: &Page, checked: Option<&arch::Progress>) {
         let stands = self.stands.borrow();
         if stands.accepted.is_empty() && stands.problem.is_none() {
             return;
@@ -1267,35 +1440,143 @@ impl Console {
             None => "Breaks someone said are known, in .drift/accepted.toml: debt to pay down. An accepted break never blocks. Remove one and the gate holds it again.".to_owned(),
         })));
         let root = self.root();
-        for accepted in assertions::accepted_rows(&stands.accepted, checked) {
-            let row = adw::ActionRow::new();
-            row.set_title(&esc(&accepted.title));
-            row.set_subtitle(&esc(&accepted.detail));
-            row.set_subtitle_lines(0);
+        let rows = assertions::accepted_rows(&stands.accepted, checked);
+        let paged = assertions::paged(
+            rows.len(),
+            self.more.borrow().get("accepted").copied().unwrap_or(0),
+        );
+        // Plain rows, a part at a time: a folder adopted with debt
+        // has hundreds, and each is laid out.
+        for accepted in rows.iter().take(paged.shown) {
+            let remove = button("Remove", false);
+            let weak = Rc::downgrade(self);
+            let fingerprint = accepted.fingerprint.clone();
+            remove.connect_clicked(move |button| {
+                button.set_sensitive(false);
+                if let Some(console) = weak.upgrade() {
+                    console.remove_accepted(&fingerprint);
+                }
+            });
+            let row = lines_row(
+                &accepted.title,
+                &[&accepted.detail],
+                None,
+                Some(remove.upcast_ref()),
+            );
             if accepted.current == Some(false) {
                 row.add_css_class("dim-label");
             }
             if let Some((file, line, column)) = accepted.jump.clone() {
-                row.set_activatable(true);
                 let weak = self.window.clone();
                 let path = root.as_ref().map(|root| root.join(&file));
-                row.connect_activated(move |_| {
+                goes(&row, move || {
                     if let (Some(window), Some(path)) = (weak.upgrade(), path.as_ref()) {
                         window.go_to(path, line, column, true);
                     }
                 });
             }
-            let remove = button("Remove", false);
-            let weak = Rc::downgrade(self);
-            let fingerprint = accepted.fingerprint.clone();
-            remove.connect_clicked(move |_| {
-                if let Some(console) = weak.upgrade() {
-                    console.remove_accepted(&fingerprint);
-                }
-            });
-            row.add_suffix(&remove);
             group.add(&row);
+        }
+        if let Some(more) = &paged.more {
+            let more = assertions::More {
+                label: more.label.clone(),
+                said: more.said.replace(", less called", ""),
+            };
+            group.add(&self.more_row("accepted", &more, "accepted"));
         }
         page.add(&group);
     }
+}
+
+/// A line that says what is being done, beside a spinner that turns
+/// while it is.
+fn working(said: &str) -> gtk::Box {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    line.add_css_class("drift-working");
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    line.append(&spinner);
+    let label = gtk::Label::new(Some(said));
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.add_css_class("dim-label");
+    line.append(&label);
+    line
+}
+
+/// The most breaks listed under one assertion.
+const MOST_BREAKS: usize = 50;
+
+/// The most lines one line of a row wraps to before it is cut short.
+const MOST_LINES: i32 = 4;
+
+/// A row of lines of text: `first`, and `under` it each of the rest,
+/// dimmed. A place in them (`lib/a/b.rb::Module.name`) wraps where it
+/// is joined, at `/`, `::` and `.`, and never inside a name
+/// (`assertions::soft`); a line that still does not fit is cut short at
+/// its end. These are plain labels that wrap by words: a row of
+/// libadwaita's whose title wraps anywhere costs a hundred times as
+/// much to lay out, which a list of hundreds makes into a window that
+/// does not answer.
+fn lines_row(
+    first: &str,
+    under: &[&str],
+    prefix: Option<&gtk::Widget>,
+    suffix: Option<&gtk::Widget>,
+) -> adw::PreferencesRow {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    column.set_hexpand(true);
+    column.set_valign(gtk::Align::Center);
+    let line = |text: &str, dim: bool| {
+        let label = gtk::Label::new(Some(&assertions::soft(text)));
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::Word);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_lines(MOST_LINES);
+        if dim {
+            label.add_css_class("dim-label");
+            label.add_css_class("caption");
+        }
+        label
+    };
+    column.append(&line(first, false));
+    for text in under.iter().filter(|text| !text.is_empty()) {
+        column.append(&line(text, true));
+    }
+    let across = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    across.set_margin_top(9);
+    across.set_margin_bottom(9);
+    across.set_margin_start(12);
+    across.set_margin_end(12);
+    if let Some(prefix) = prefix {
+        prefix.set_valign(gtk::Align::Center);
+        across.append(prefix);
+    }
+    across.append(&column);
+    if let Some(suffix) = suffix {
+        suffix.set_valign(gtk::Align::Center);
+        across.append(suffix);
+    }
+    // A row of libadwaita's kind with nothing of its own in it: a
+    // group takes it into its list, drawn as its other rows are.
+    let row = adw::PreferencesRow::new();
+    row.set_activatable(false);
+    row.set_child(Some(&across));
+    row
+}
+
+/// Makes choosing `row` (a click on it, or Return) run `go`.
+fn goes(row: &adw::PreferencesRow, go: impl Fn() + 'static) {
+    let go = Rc::new(go);
+    row.set_activatable(true);
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    let clicked = go.clone();
+    click.connect_released(move |gesture, _, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        clicked();
+    });
+    row.add_controller(click);
+    row.connect_activate(move |_| go());
 }

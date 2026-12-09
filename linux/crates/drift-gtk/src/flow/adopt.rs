@@ -51,6 +51,19 @@ pub(crate) fn census(window: &Window) -> Option<Census> {
     window.flows().state.borrow().adopt.found.clone()
 }
 
+/// The number of the census under way or last taken: which one it is.
+pub(crate) fn census_number(window: &Window) -> Option<u64> {
+    window.flows().state.borrow().adopt.census
+}
+
+/// Draws the console's census again, and no other part of it: how far
+/// it has read changes ten times a second.
+fn census_follows(window: &Window) {
+    if let Some(console) = window.console() {
+        console.draw_part("census");
+    }
+}
+
 /// The number of the census that is done, for `flow.census_propose`.
 fn done(window: &Window) -> Option<u64> {
     let flows = window.flows();
@@ -126,20 +139,22 @@ fn poll(window: &Window) -> bool {
         }
     };
     let over = found.done || found.cancelled;
-    let read = found.read;
+    // What is said of it, which is what is drawn: how far it has read,
+    // and what it is doing (`phase`).
+    let said = found.said();
     let changed = {
         let mut state = flows.state.borrow_mut();
         let changed = state
             .adopt
             .found
             .as_ref()
-            .is_none_or(|had| had.read != read || over);
+            .is_none_or(|had| had.said() != said || over);
         state.adopt.found = Some(found.clone());
         changed
     };
     if !over {
         if changed {
-            super::console_follows(window);
+            census_follows(window);
         }
         return true;
     }
@@ -220,6 +235,16 @@ pub(crate) fn written(text: &str) -> gtk::Widget {
     frame.upcast()
 }
 
+/// How tall one break is taken to be in the list a proposal is
+/// confirmed with (its two lines and the space under them), and how
+/// many are shown before the list scrolls.
+const BREAK_HEIGHT: i32 = 44;
+const BREAKS_SHOWN: i32 = 5;
+
+/// The tallest what would be written is shown before it scrolls: the
+/// breaks under it are then on the screen too.
+const WRITTEN_MOST: i32 = 190;
+
 /// Shows what `proposal` would write and the breaks it would accept as
 /// debt; its button writes them.
 pub(crate) fn confirm(window: &Window, proposal: Proposal) {
@@ -228,7 +253,7 @@ pub(crate) fn confirm(window: &Window, proposal: Proposal) {
     // The width is asked of what is in it: libadwaita 1.5 crashes
     // measuring an alert whose content width is set.
     let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    column.set_size_request(600, -1);
+    column.set_size_request(680, -1);
     let line = |text: &str| {
         let label = gtk::Label::new(Some(text));
         label.set_wrap(true);
@@ -238,24 +263,54 @@ pub(crate) fn confirm(window: &Window, proposal: Proposal) {
     column.append(&line(&confirm.body));
     if !confirm.written.trim().is_empty() {
         column.append(&line("This is written to .drift/flow.toml:"));
-        column.append(&written(&confirm.written));
+        // Long text scrolls, so the breaks under it stay in sight.
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_max_content_height(WRITTEN_MOST);
+        scroller.set_child(Some(&written(&confirm.written)));
+        column.append(&scroller);
     }
     column.append(&line(&confirm.debt));
-    if !confirm.breaks.is_empty() {
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        for broken in &confirm.breaks {
-            let label = gtk::Label::new(Some(broken));
-            label.add_css_class("monospace");
-            label.set_xalign(0.0);
-            label.set_selectable(true);
-            list.append(&label);
+    if !proposal.breaks.is_empty() {
+        // Each on two lines: what is called and in which function,
+        // then where, which is cut in its middle if it is too long
+        // (its start says the folder, its end the file and the line)
+        // and said whole when the pointer is on it. The list is as
+        // tall as five of them and scrolls past that.
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        list.set_margin_top(8);
+        list.set_margin_bottom(8);
+        list.set_margin_start(10);
+        list.set_margin_end(10);
+        for broken in &proposal.breaks {
+            let what = gtk::Label::new(Some(&broken.what()));
+            what.add_css_class("monospace");
+            what.set_xalign(0.0);
+            what.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let place = gtk::Label::new(Some(&broken.place()));
+            place.add_css_class("monospace");
+            place.add_css_class("caption");
+            place.add_css_class("dim-label");
+            place.set_xalign(0.0);
+            place.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            let one = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            one.set_tooltip_text(Some(&broken.line()));
+            one.append(&what);
+            one.append(&place);
+            list.append(&one);
         }
         let scroller = gtk::ScrolledWindow::new();
-        scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
-        scroller.set_max_content_height(180);
+        let shown = i32::try_from(proposal.breaks.len()).unwrap_or(i32::MAX);
+        scroller.set_min_content_height(BREAK_HEIGHT * shown.min(BREAKS_SHOWN));
+        scroller.set_max_content_height(BREAK_HEIGHT * BREAKS_SHOWN);
         scroller.set_child(Some(&list));
-        column.append(&scroller);
+        let frame = gtk::Frame::new(None);
+        frame.add_css_class("drift-written");
+        frame.set_child(Some(&scroller));
+        column.append(&frame);
     }
     alert.set_extra_child(Some(&column));
     alert.add_responses(&[("cancel", "Cancel"), ("write", &confirm.button)]);

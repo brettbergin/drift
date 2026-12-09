@@ -22,7 +22,9 @@ use crate::window::{WeakWindow, Window};
 
 mod assertions;
 use drift_shell::arch;
+use drift_shell::assertions as assertions_model;
 use drift_shell::assertions::Draft as Assertion;
+use drift_shell::assertions::Reread;
 use drift_shell::flow_console::{self, Config, Rule, Section};
 
 /// A rule being written in the console's form, kept as it is typed so
@@ -73,11 +75,60 @@ struct Tried {
     problem: Option<String>,
 }
 
+/// The widest a section's column is drawn: it takes the width there
+/// is up to this, and past it the lines are too long to read.
+const WIDEST: i32 = 1040;
+
+/// How long after a file of the folder's changes it is read again: the
+/// changes one action makes come together, and are read once.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// A section's page: its groups down one column.
+pub(super) struct Page {
+    column: gtk::Box,
+}
+
+impl Page {
+    /// Adds a group under the ones there.
+    pub(super) fn add(&self, group: &impl IsA<gtk::Widget>) {
+        self.column.append(group);
+    }
+}
+
+/// One part of a section, drawn again by itself: a part whose `sign`
+/// is as it was when it was drawn is left as it is, with its rows and
+/// where it is scrolled to. Laying out a long list again is what makes
+/// a window wait, so what did not change is not drawn again.
+struct Slot {
+    key: &'static str,
+    /// What it was drawn from, in short; None for a part that is always
+    /// drawn again.
+    sign: Option<u64>,
+    holder: gtk::Box,
+}
+
+/// A section as it is drawn in one pane.
+struct Built {
+    section: Section,
+    scroller: gtk::ScrolledWindow,
+    slots: Vec<Slot>,
+}
+
 /// One pane's view of the console.
+#[derive(Clone)]
 struct Parts {
     root: gtk::Box,
     side: gtk::ListBox,
     holder: gtk::Box,
+    built: Rc<RefCell<Option<Built>>>,
+}
+
+/// What a part is drawn from, in short.
+pub(super) fn sign_of(of: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    of.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The window's Flow Console.
@@ -110,6 +161,12 @@ pub struct Console {
     tried: RefCell<std::collections::HashMap<String, Tried>>,
     /// Drawing: what the controls do while they are set is not a change.
     drawing: Cell<bool>,
+    /// How many times more of a long list was asked for, by its key.
+    more: RefCell<std::collections::HashMap<String, usize>>,
+    /// What changes to the folder's files ask to be read again, once
+    /// they have settled, and the timer that waits for that.
+    reread: Cell<Reread>,
+    settling: RefCell<Option<glib::SourceId>>,
 }
 
 /// Escapes `text` for a row's title, which libadwaita reads as markup.
@@ -176,6 +233,9 @@ impl Console {
             busy: Cell::new(None),
             tried: RefCell::new(std::collections::HashMap::new()),
             drawing: Cell::new(false),
+            more: RefCell::new(std::collections::HashMap::new()),
+            reread: Cell::new(Reread::Nothing),
+            settling: RefCell::new(None),
         })
     }
 
@@ -189,6 +249,9 @@ impl Console {
     pub fn close(&self) {
         if let Some((_, monitor)) = self.monitor.borrow_mut().take() {
             monitor.cancel();
+        }
+        if let Some(source) = self.settling.borrow_mut().take() {
+            source.remove();
         }
         self.views.borrow_mut().clear();
     }
@@ -236,8 +299,9 @@ impl Console {
             root: root.clone(),
             side,
             holder,
+            built: Rc::new(RefCell::new(None)),
         };
-        self.draw_parts(&parts);
+        self.draw_parts(&parts, None);
         self.views.borrow_mut().push(parts);
         root.upcast()
     }
@@ -256,6 +320,11 @@ impl Console {
         let Some(window) = self.window.upgrade() else {
             return;
         };
+        // This reading answers for whatever waited to be read.
+        self.reread.set(Reread::Nothing);
+        if let Some(source) = self.settling.borrow_mut().take() {
+            source.remove();
+        }
         let Some((workspace, root)) = window.workspace() else {
             self.failure.replace(Some(
                 "The Flow Console is a folder's: open a folder, or a file in one".to_owned(),
@@ -327,27 +396,44 @@ impl Console {
         };
         let weak = Rc::downgrade(self);
         monitor.connect_changed(move |_, file, _, _| {
-            let ours = file
+            let asks = file
                 .basename()
-                .and_then(|name| name.to_str().map(str::to_owned))
-                .is_some_and(|name| {
-                    matches!(
-                        name.as_str(),
-                        "flow.toml"
-                            | "flow-reviews.toml"
-                            | "accepted.toml"
-                            | "owners"
-                            | "seal"
-                            | ".drift"
-                    )
-                });
-            if ours && let Some(console) = weak.upgrade() {
-                console.refresh();
+                .and_then(|name| name.to_str().map(assertions_model::reread))
+                .unwrap_or(Reread::Nothing);
+            if let Some(console) = weak.upgrade() {
+                console.read_soon(asks);
             }
         });
         if let Some((_, old)) = self.monitor.replace(Some((folder, monitor))) {
             old.cancel();
         }
+    }
+
+    /// A file of the folder's changed and asks for `asks` to be read
+    /// again. One action writes several files, and each write is seen
+    /// more than once: what they ask is read once, a moment after the
+    /// first, and no more than the most any of them asks.
+    fn read_soon(self: &Rc<Self>, asks: Reread) {
+        if asks == Reread::Nothing {
+            return;
+        }
+        self.reread.set(self.reread.get().max(asks));
+        if self.settling.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local_once(SETTLE, move || {
+            let Some(console) = weak.upgrade() else {
+                return;
+            };
+            console.settling.replace(None);
+            match console.reread.replace(Reread::Nothing) {
+                Reread::Nothing => {}
+                Reread::Stands => console.read_stands(),
+                Reread::Config => console.refresh(),
+            }
+        });
+        self.settling.replace(Some(source));
     }
 
     /// Makes `edits` to the folder's rules, says `said` once they are, and
@@ -462,94 +548,256 @@ impl Console {
 
     // MARK: Drawing
 
-    /// Draws every view again.
+    /// Draws every view again: each part of the section whose making
+    /// changed, and no other.
     pub fn draw(self: &Rc<Self>) {
-        let views: Vec<(gtk::Box, gtk::ListBox, gtk::Box)> = self
-            .views
-            .borrow()
-            .iter()
-            .map(|parts| (parts.root.clone(), parts.side.clone(), parts.holder.clone()))
-            .collect();
-        for (root, side, holder) in views {
-            self.draw_parts(&Parts { root, side, holder });
+        let views: Vec<Parts> = self.views.borrow().clone();
+        for parts in views {
+            self.draw_parts(&parts, None);
         }
     }
 
-    fn draw_parts(self: &Rc<Self>, parts: &Parts) {
+    /// Draws one part of the section again in every view, if the
+    /// section has it: what changes often (how far a census or a check
+    /// has read) is drawn by itself.
+    pub(super) fn draw_part(self: &Rc<Self>, key: &'static str) {
+        let views: Vec<Parts> = self.views.borrow().clone();
+        for parts in views {
+            self.draw_parts(&parts, Some(key));
+        }
+    }
+
+    /// The parts of the section as it stands, each with what it is
+    /// drawn from in short, or None for one always drawn again.
+    fn plan(self: &Rc<Self>, checked: Option<&arch::Progress>) -> Vec<(&'static str, Option<u64>)> {
+        let config = self.config.borrow();
+        match (&*config, &*self.failure.borrow()) {
+            (_, Some(_)) => vec![("failure", None)],
+            (None, None) => vec![("reading", None)],
+            (Some(config), None) => {
+                let mut plan: Vec<(&'static str, Option<u64>)> = Vec::new();
+                if config.problem.is_some() {
+                    plan.push(("problem", None));
+                }
+                if self.section.get() == Section::Requirements {
+                    plan.extend(self.assertion_parts(checked));
+                } else {
+                    plan.push(("all", None));
+                }
+                plan
+            }
+        }
+    }
+
+    /// Draws the part `key` into `page`.
+    fn draw_slot(
+        self: &Rc<Self>,
+        key: &str,
+        page: &Page,
+        config: Option<&Config>,
+        checked: Option<&arch::Progress>,
+    ) {
+        let said = |title: &str, description: Option<&str>| {
+            let group = adw::PreferencesGroup::new();
+            group.set_title(&esc(title));
+            if let Some(description) = description {
+                group.set_description(Some(&esc(description)));
+            }
+            page.add(&group);
+        };
+        match (key, config) {
+            ("failure", _) => said(&self.failure.borrow().clone().unwrap_or_default(), None),
+            ("reading", _) => said("Reading what Flow looks for", None),
+            ("problem", Some(config)) => said(
+                "This folder's rules cannot be read",
+                Some(&format!(
+                    "{}. Until it is fixed by hand, none of the folder's rules are in force and nothing here can be written.",
+                    config.problem.clone().unwrap_or_default()
+                )),
+            ),
+            ("all", Some(config)) => match self.section.get() {
+                Section::Overview => self.overview(page, config, checked),
+                Section::Rules => self.rules(page, config),
+                Section::Reviews => self.reviews(page, config),
+                Section::Look => self.look(page, config),
+                Section::Requirements => {}
+            },
+            (key, Some(config)) => self.assertion_part(key, page, config, checked),
+            _ => {}
+        }
+    }
+
+    fn draw_parts(self: &Rc<Self>, parts: &Parts, only: Option<&'static str>) {
         self.drawing.set(true);
         let window = self.window.upgrade();
         let checked = window.as_ref().and_then(super::checked);
-        // The side: each section, with its count.
-        while let Some(row) = parts.side.first_child() {
-            parts.side.remove(&row);
-        }
         let config = self.config.borrow().clone();
-        for section in Section::ALL {
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            let title = gtk::Label::new(Some(section.title()));
-            title.set_xalign(0.0);
-            title.set_hexpand(true);
-            line.append(&title);
-            if let Some(config) = &config {
-                let count = gtk::Label::new(Some(&flow_console::count(
-                    config,
-                    section,
-                    checked.as_ref(),
-                )));
-                count.add_css_class("dim-label");
-                line.append(&count);
+        if only.is_none() {
+            // The side: each section, with its count.
+            while let Some(row) = parts.side.first_child() {
+                parts.side.remove(&row);
             }
-            let row = gtk::ListBoxRow::new();
-            row.set_child(Some(&line));
-            parts.side.append(&row);
-            if section == self.section.get() {
-                parts.side.select_row(Some(&row));
-            }
-        }
-        while let Some(child) = parts.holder.first_child() {
-            parts.holder.remove(&child);
-        }
-        let page = adw::PreferencesPage::new();
-        page.set_vexpand(true);
-        match (&config, self.failure.borrow().clone()) {
-            (_, Some(failure)) => {
-                let group = adw::PreferencesGroup::new();
-                group.set_title(&esc(&failure));
-                page.add(&group);
-            }
-            (None, None) => {
-                let group = adw::PreferencesGroup::new();
-                group.set_title("Reading what Flow looks for");
-                page.add(&group);
-            }
-            (Some(config), None) => {
-                if let Some(problem) = &config.problem {
-                    let group = adw::PreferencesGroup::new();
-                    group.set_title("This folder's rules cannot be read");
-                    group.set_description(Some(&esc(&format!(
-                        "{problem}. Until it is fixed by hand, none of the folder's rules are in force and nothing here can be written."
-                    ))));
-                    page.add(&group);
+            for section in Section::ALL {
+                let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let title = gtk::Label::new(Some(section.title()));
+                title.set_xalign(0.0);
+                title.set_hexpand(true);
+                line.append(&title);
+                if let Some(config) = &config {
+                    let count = gtk::Label::new(Some(&flow_console::count(
+                        config,
+                        section,
+                        checked.as_ref(),
+                    )));
+                    count.add_css_class("dim-label");
+                    line.append(&count);
                 }
-                match self.section.get() {
-                    Section::Overview => self.overview(&page, config, checked.as_ref()),
-                    Section::Rules => self.rules(&page, config),
-                    Section::Requirements => self.assertions(&page, config, checked.as_ref()),
-                    Section::Reviews => self.reviews(&page, config),
-                    Section::Look => self.look(&page, config),
+                let row = gtk::ListBoxRow::new();
+                row.set_child(Some(&line));
+                parts.side.append(&row);
+                if section == self.section.get() {
+                    parts.side.select_row(Some(&row));
                 }
             }
         }
-        parts.holder.append(&page);
+        let plan = self.plan(checked.as_ref());
+        let section = self.section.get();
+        // The page as it is, if it is this section's with these parts:
+        // then only what changed is drawn, and it stays scrolled where
+        // it was.
+        let same = parts.built.borrow().as_ref().is_some_and(|built| {
+            built.section == section
+                && built.slots.len() == plan.len()
+                && built
+                    .slots
+                    .iter()
+                    .zip(&plan)
+                    .all(|(slot, (key, _))| slot.key == *key)
+        });
+        if !same {
+            if only.is_some() {
+                // Not this section's part: the whole of it is drawn
+                // when it is next asked for.
+                self.drawing.set(false);
+                return;
+            }
+            while let Some(child) = parts.holder.first_child() {
+                parts.holder.remove(&child);
+            }
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 24);
+            column.set_margin_top(24);
+            column.set_margin_bottom(24);
+            column.set_margin_start(12);
+            column.set_margin_end(12);
+            let slots: Vec<Slot> = plan
+                .iter()
+                .map(|(key, _)| {
+                    let holder = gtk::Box::new(gtk::Orientation::Vertical, 24);
+                    column.append(&holder);
+                    Slot {
+                        key,
+                        // Not drawn yet: any sign differs from this.
+                        sign: None,
+                        holder,
+                    }
+                })
+                .collect();
+            // The column takes the width there is, up to what reads.
+            let clamp = adw::Clamp::new();
+            clamp.set_maximum_size(WIDEST);
+            clamp.set_tightening_threshold(WIDEST - 240);
+            clamp.set_child(Some(&column));
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroller.set_vexpand(true);
+            scroller.set_hexpand(true);
+            scroller.set_child(Some(&clamp));
+            parts.holder.append(&scroller);
+            parts.built.replace(Some(Built {
+                section,
+                scroller,
+                slots,
+            }));
+        }
+        // Each part to draw: its holder, taken first, since drawing one
+        // may ask for another drawing.
+        let todo: Vec<(usize, &'static str, gtk::Box)> = parts
+            .built
+            .borrow()
+            .as_ref()
+            .map(|built| {
+                built
+                    .slots
+                    .iter()
+                    .zip(&plan)
+                    .enumerate()
+                    .filter(|(_, (slot, (key, sign)))| match only {
+                        Some(only) => only == *key && (sign.is_none() || slot.sign != *sign),
+                        // A page just made has nothing in it yet.
+                        None => !same || sign.is_none() || slot.sign != *sign,
+                    })
+                    .map(|(at, (slot, (key, _)))| (at, *key, slot.holder.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Where the page is scrolled to, to put it back if a part is
+        // drawn again from a control of its own (Show More): the page
+        // must not move under the pointer.
+        let mut moved = false;
+        let scrolled = parts
+            .built
+            .borrow()
+            .as_ref()
+            .filter(|_| same && !todo.is_empty())
+            .map(|built| (built.scroller.clone(), built.scroller.vadjustment().value()));
+        for (at, key, holder) in todo {
+            // The focus is not left in what is about to go: it would
+            // be handed to the first control of the part, and the page
+            // scrolled to that.
+            if holder.focus_child().is_some() {
+                parts.root.grab_focus();
+                moved = true;
+            }
+            while let Some(child) = holder.first_child() {
+                holder.remove(&child);
+            }
+            self.draw_slot(
+                key,
+                &Page {
+                    column: holder.clone(),
+                },
+                config.as_ref(),
+                checked.as_ref(),
+            );
+            // A part with nothing in it takes no room between the others.
+            holder.set_visible(holder.first_child().is_some());
+            if let Some(built) = parts.built.borrow_mut().as_mut()
+                && let Some(slot) = built.slots.get_mut(at)
+            {
+                slot.sign = plan[at].1;
+            }
+        }
+        if let Some((scroller, at)) = scrolled.filter(|_| moved) {
+            // Once the new rows are laid out, over the next frames.
+            let frames = Cell::new(0);
+            scroller.add_tick_callback(move |scroller, _| {
+                let adjustment = scroller.vadjustment();
+                let most = (adjustment.upper() - adjustment.page_size()).max(0.0);
+                if (adjustment.value() - at).abs() > 0.5 {
+                    adjustment.set_value(at.min(most));
+                }
+                frames.set(frames.get() + 1);
+                if frames.get() < 3 {
+                    glib::ControlFlow::Continue
+                } else {
+                    glib::ControlFlow::Break
+                }
+            });
+        }
         self.drawing.set(false);
     }
 
-    fn overview(
-        self: &Rc<Self>,
-        page: &adw::PreferencesPage,
-        config: &Config,
-        checked: Option<&arch::Progress>,
-    ) {
+    fn overview(self: &Rc<Self>, page: &Page, config: &Config, checked: Option<&arch::Progress>) {
         let window = self.window.upgrade();
         let group = adw::PreferencesGroup::new();
         group.set_title("What Flow looks for here");
@@ -673,7 +921,7 @@ impl Console {
 
     // MARK: Sources & Sinks
 
-    fn rules(self: &Rc<Self>, page: &adw::PreferencesPage, config: &Config) {
+    fn rules(self: &Rc<Self>, page: &Page, config: &Config) {
         let hits = self
             .window
             .upgrade()
@@ -1164,7 +1412,7 @@ impl Console {
 
     // MARK: Reviews
 
-    fn reviews(self: &Rc<Self>, page: &adw::PreferencesPage, config: &Config) {
+    fn reviews(self: &Rc<Self>, page: &Page, config: &Config) {
         let group = adw::PreferencesGroup::new();
         group.set_title("Reviews");
         group.set_description(Some(
@@ -1242,11 +1490,11 @@ impl Console {
 
     // MARK: Look
 
-    fn look(self: &Rc<Self>, page: &adw::PreferencesPage, config: &Config) {
+    fn look(self: &Rc<Self>, page: &Page, config: &Config) {
         let group = adw::PreferencesGroup::new();
         group.set_title("How Far a Look Goes");
         group.set_description(Some(
-            "This folder's bounds, in [look] of .drift/flow.toml: Find Flows and the architecture rules go by them. Usual is drift's own.",
+            "This folder's bounds, in [look] of .drift/flow.toml: Find Flows and the check of the assertions go by them. Usual is drift's own.",
         ));
         for (name, title, about) in flow_console::BOUNDS {
             let least = flow_console::Bounds::least(name) as f64;

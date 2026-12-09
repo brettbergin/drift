@@ -261,7 +261,7 @@ impl Panel {
         let broken = super::hex(theme.palette[3]);
         let holds = super::hex(theme.palette[2]);
         let mut markup = format!(
-            "<b>Architecture rules</b>  <small>{}</small>",
+            "<b>Assertions</b>  <small>{}</small>",
             glib::markup_escape_text(&arch::standing(progress))
         );
         for requirement in &progress.requirements {

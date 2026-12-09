@@ -258,7 +258,7 @@ fn what_is_accepted_or_not_sure_is_not_news_and_does_not_count() {
     );
     assert_eq!(
         arch::standing(&checked),
-        "1 of 3 rules are broken, in 2 places."
+        "1 of 3 assertions are broken, in 2 places."
     );
     assert_eq!(
         arch::standing_of(&checked.requirements[0]),
@@ -266,7 +266,7 @@ fn what_is_accepted_or_not_sure_is_not_news_and_does_not_count() {
     );
     assert_eq!(
         arch::summary(&checked).as_deref(),
-        Some("1 architecture rule broken: One way to encrypt")
+        Some("1 assertion broken: One way to encrypt")
     );
     // The list leaves out what is accepted, and says what it is not sure of.
     let rows = arch::rows(&checked);
@@ -290,7 +290,7 @@ fn what_is_accepted_or_not_sure_is_not_news_and_does_not_count() {
     after.broken.retain(|broken| !broken.blocks());
     assert_eq!(
         arch::news(&after, Some(&checked)).as_deref(),
-        Some("No architecture rule is broken now")
+        Some("No assertion is broken now")
     );
 }
 
@@ -557,7 +557,7 @@ fn the_census_lists_each_family_and_each_way() {
         read: 12,
         ..Census::default()
     };
-    assert_eq!(reading.said(), "Reading: 12 of 40 files");
+    assert_eq!(reading.said(), "Counting the ways: 12 of 40 files read...");
     let none = Census {
         done: true,
         ..Census::default()
@@ -1113,5 +1113,285 @@ fn taking_a_break_back_says_whether_it_waits_for_a_seal() {
     assert_eq!(
         unaccepted_said(&json!({"removed": [], "waits_for_seal": true})),
         "It was not accepted: nothing was removed"
+    );
+}
+
+// MARK: Places that wrap where they are joined, and long lists
+
+#[test]
+fn a_place_breaks_at_its_separators_and_nowhere_inside_a_name() {
+    let place = "lib/gitlab/encryption/db_key_base_lockbox_keys.rb::Gitlab.Encryption.DbKeyBaseLockboxKeys.db_key_base_lockbox";
+    let soft = soft(place);
+    // Nothing is lost or changed: without the breaks it is the place.
+    assert_eq!(soft.replace(BREAK, ""), place);
+    let parts: Vec<&str> = soft.split(BREAK).collect();
+    // A file's ending stays with its name.
+    assert_eq!(
+        parts,
+        [
+            "lib/",
+            "gitlab/",
+            "encryption/",
+            "db_key_base_lockbox_keys.rb::",
+            "Gitlab.",
+            "Encryption.",
+            "DbKeyBaseLockboxKeys.",
+            "db_key_base_lockbox"
+        ]
+    );
+    // A line may end only after a separator: never inside a name,
+    // where it would be hyphenated ("Encryp-tion").
+    assert!(
+        parts[..parts.len() - 1]
+            .iter()
+            .all(|part| part.ends_with(['/', '.', ':']))
+    );
+    // A line and a column, a version, a sentence and its end are left alone.
+    assert_eq!(soft_plain("app/a.py:7"), "app/|a.py:7");
+    assert_eq!(soft_plain("drift 0.1.51 is here."), "drift 0.1.51 is here.");
+    assert_eq!(soft_plain("OpenSSL::Cipher.new"), "OpenSSL::|Cipher.|new");
+    assert_eq!(
+        soft_plain("Vault.seal in lib/a.rb"),
+        "Vault.|seal in lib/|a.rb"
+    );
+    assert_eq!(soft_plain("a/"), "a/");
+    assert_eq!(soft_plain("x ... y"), "x ... y");
+    assert_eq!(soft_plain(""), "");
+    // Breaks are not put in twice.
+    assert_eq!(super::soft(&soft), soft);
+}
+
+/// `soft` with each break shown as a bar.
+fn soft_plain(text: &str) -> String {
+    soft(text).replace(BREAK, "|")
+}
+
+#[test]
+fn a_way_is_its_function_first_and_its_file_under_it() {
+    let census = census();
+    let ways = &census.families[0].ways;
+    assert_eq!(ways[0].name(), "seal");
+    assert_eq!(ways[0].file_said(), "app/security/crypto.py");
+    // The top of a file is said as that, by the file's own name.
+    assert_eq!(ways[3].name(), "sync.py, at the top of the file");
+    assert_eq!(ways[3].file_said(), "legacy/sync.py");
+}
+
+#[test]
+fn what_is_called_is_shown_with_what_it_is_sent_to() {
+    let family: Family = serde_json::from_value(json!({
+        "kind": "cipher", "title": "Encryption", "calls": 3, "uses": 3,
+        "ways": [{"kind": "direct", "function": "Vault.seal", "file": "lib/vault.rb",
+                  "place": "lib/vault.rb::Vault.seal", "at": place(1, 6), "calls": 3,
+                  "direct": [
+                    {"callee": "new", "shown": "OpenSSL::Cipher.new", "rule": "Ruby cipher", "at": place(2, 4), "text": ""},
+                    {"callee": "new", "shown": "OpenSSL::Cipher.new", "rule": "Ruby cipher", "at": place(3, 4), "text": ""},
+                    {"callee": "new", "shown": "Lockbox.new", "rule": "Ruby cipher", "at": place(4, 4), "text": ""}],
+                  "callers": 0, "unsure": 0, "caller_sites": []}],
+        "libraries": ["Ruby cipher"],
+        "callees": [{"callee": "new", "shown": "OpenSSL::Cipher.new", "calls": 2},
+                    {"callee": "new", "shown": "Lockbox.new", "calls": 1}],
+    }))
+    .unwrap();
+    assert_eq!(family.called(), "OpenSSL::Cipher.new 2, Lockbox.new 1");
+    assert_eq!(
+        family.ways[0].detail(),
+        "direct: nothing calls it  \u{b7}  calls OpenSSL::Cipher.new x2, Lockbox.new"
+    );
+    // An engine that says no `shown` is read as before.
+    assert_eq!(census().families[0].called(), "AES.new 2, Fernet 2");
+    let broken: ProposedBreak = serde_json::from_value(json!({
+        "fingerprint": "aa", "file": "lib/x.rb", "function": "run", "at": place(5, 2),
+        "callee": "new", "shown": "OpenSSL::Cipher.new",
+    }))
+    .unwrap();
+    assert_eq!(broken.line(), "lib/x.rb:6  OpenSSL::Cipher.new  in run");
+    // On two lines, where one is too long to read: what, then where.
+    assert_eq!(broken.what(), "OpenSSL::Cipher.new  in run");
+    assert_eq!(broken.place(), "lib/x.rb:6");
+}
+
+#[test]
+fn a_census_says_what_it_is_doing_by_the_engines_phase() {
+    let mut census = Census {
+        files: 0,
+        read: 0,
+        phase: "reading".to_owned(),
+        ..Census::default()
+    };
+    assert!(census.working());
+    assert_eq!(
+        census.said(),
+        "Counting the ways: listing the folder's files..."
+    );
+    census.files = 15_031;
+    census.read = 120;
+    assert_eq!(
+        census.said(),
+        "Counting the ways: 120 of 15031 files read..."
+    );
+    census.read = 15_031;
+    // Every file read is still reading until the engine says otherwise.
+    assert_eq!(
+        census.said(),
+        "Counting the ways: 15031 of 15031 files read..."
+    );
+    census.phase = "counting".to_owned();
+    assert_eq!(
+        census.said(),
+        "Counting the ways: 15031 of 15031 files read, working out who calls what..."
+    );
+    census.done = true;
+    census.phase = "done".to_owned();
+    assert!(!census.working());
+    assert!(census.said().starts_with("No family"));
+    // Called off: not working, and said.
+    let off = Census {
+        cancelled: true,
+        done: true,
+        phase: "cancelled".to_owned(),
+        ..Census::default()
+    };
+    assert!(!off.working());
+    assert_eq!(off.said(), "The census was called off.");
+    // An engine with no phase is read by its counts, as before.
+    let old = Census {
+        files: 40,
+        read: 12,
+        ..Census::default()
+    };
+    assert_eq!(old.said(), "Counting the ways: 12 of 40 files read...");
+}
+
+#[test]
+fn a_long_list_is_shown_a_part_at_a_time() {
+    // A short list is all there.
+    assert_eq!(
+        paged(7, 0),
+        Paged {
+            shown: 7,
+            more: None
+        }
+    );
+    assert_eq!(
+        paged(WAYS_AT_FIRST, 0),
+        Paged {
+            shown: WAYS_AT_FIRST,
+            more: None
+        }
+    );
+    // A long one starts with its first few, and says what is left.
+    let first = paged(426, 0);
+    assert_eq!(first.shown, WAYS_AT_FIRST);
+    assert_eq!(
+        first.more,
+        Some(More {
+            label: format!("Show {WAYS_MORE} More"),
+            said: format!("{} more, less called", 426 - WAYS_AT_FIRST),
+        })
+    );
+    // Each asking shows the next part, and the last shows the rest.
+    assert_eq!(paged(426, 1).shown, WAYS_AT_FIRST + WAYS_MORE);
+    let last = paged(WAYS_AT_FIRST + WAYS_MORE + 3, 1);
+    assert_eq!(
+        last.more.as_ref().map(|more| more.label.as_str()),
+        Some("Show 3 More")
+    );
+    assert_eq!(paged(WAYS_AT_FIRST + WAYS_MORE + 3, 2).more, None);
+    assert_eq!(
+        paged(30, 99),
+        Paged {
+            shown: 30,
+            more: None
+        }
+    );
+}
+
+#[test]
+fn a_seal_with_many_changes_lists_the_first_and_counts_the_rest() {
+    assert_eq!(more_changes(3), None);
+    assert_eq!(more_changes(CHANGES_SHOWN), None);
+    assert_eq!(
+        more_changes(CHANGES_SHOWN + 428).as_deref(),
+        Some("and 428 more changes: drift gate seal in a terminal lists every one")
+    );
+    assert_eq!(
+        more_changes(CHANGES_SHOWN + 1).as_deref(),
+        Some("and 1 more change: drift gate seal in a terminal lists every one")
+    );
+}
+
+// MARK: One check after a change, and no more
+
+#[test]
+fn a_change_the_check_under_way_already_read_asks_for_no_other() {
+    let read = |flow: &str, accepted: &str| Inputs::of(flow, accepted);
+    let mut checks = Rechecks::default();
+    // Nothing checked yet: a change to the assertions asks for a check.
+    let written = read("[[require]]\nname = \"One way\"\n", "");
+    assert!(checks.wants(&written));
+    checks.started(&written);
+    assert_eq!(checks.count(), 1);
+    // The write that asked for it is then seen by the folder's watch,
+    // several times over: the check under way read that already.
+    assert!(!checks.wants(&written));
+    assert!(!checks.wants(&written));
+    // Accepting changes what is let through: one more check, and the
+    // watch's echo of it none.
+    let accepted = read("[[require]]\nname = \"One way\"\n", "[[accepted]]\n");
+    assert!(checks.wants(&accepted));
+    checks.started(&accepted);
+    assert!(!checks.wants(&accepted));
+    assert_eq!(checks.count(), 2);
+    // A change made by hand is a change.
+    let by_hand = read("[[require]]\nname = \"Another\"\n", "[[accepted]]\n");
+    assert!(checks.wants(&by_hand));
+    // A check that was called off read nothing anyone has.
+    checks.forget();
+    assert!(checks.wants(&accepted));
+}
+
+#[test]
+fn sealing_and_installing_ask_for_no_check() {
+    // What a check reads of `.drift`: the assertions and what is
+    // accepted. The seal, the owners and the hooks are not among them.
+    assert!(checked_file("flow.toml"));
+    assert!(checked_file("accepted.toml"));
+    assert!(!checked_file("seal"));
+    assert!(!checked_file("owners"));
+    assert!(!checked_file("flow-reviews.toml"));
+    // What the console reads again for each of its files, and no more.
+    assert_eq!(reread("seal"), Reread::Stands);
+    assert_eq!(reread("owners"), Reread::Stands);
+    assert_eq!(reread("accepted.toml"), Reread::Stands);
+    assert_eq!(reread("flow.toml"), Reread::Config);
+    assert_eq!(reread("flow-reviews.toml"), Reread::Config);
+    assert_eq!(reread(".drift"), Reread::Config);
+    assert_eq!(reread("notes.txt"), Reread::Nothing);
+    // Several changes at once are read once, as the most any asks.
+    assert_eq!(
+        [Reread::Stands, Reread::Nothing, Reread::Stands]
+            .into_iter()
+            .max(),
+        Some(Reread::Stands)
+    );
+    assert_eq!(
+        [Reread::Stands, Reread::Config].into_iter().max(),
+        Some(Reread::Config)
+    );
+}
+
+#[test]
+fn what_is_under_way_is_said_and_its_button_waits() {
+    // A check under way is said on the section, with how far it has read.
+    assert_eq!(checking_said(None), "Checking the assertions...");
+    let progress = arch::Progress {
+        files: 15_031,
+        read: 9_000,
+        ..arch::Progress::default()
+    };
+    assert_eq!(
+        checking_said(Some(&progress)),
+        "Checking the assertions: 9000 of 15031 files read..."
     );
 }
