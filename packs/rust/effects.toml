@@ -1,0 +1,446 @@
+# Rust's boundary table: the doors of Rust's own runtime (std), by the
+# effect a call of each has. docs/capabilities.md says what an effect
+# is and how this table is read.
+#
+# What it is: the places where std itself reaches the world outside
+# the program (a socket, a file, the environment, another program, the
+# clock, standard output), `libc` (the boundary under std, which
+# crates that go round std call), and the few compiled crates that are
+# themselves the door for crypto and for a database (`native = true`).
+#
+# What it is not: a list of libraries. reqwest, hyper, tokio, serde,
+# rustls, sqlx, diesel, clap are not here and must never be: drift
+# reads a crate where cargo put it and finds which of these doors it
+# reaches. A crate is here only when its work is done in C or
+# assembly that drift cannot read, and only for crypto.* and db.
+#
+# What std does not have, so that nothing is looked for here: no
+# stable randomness (std::random is not stable), no cipher, digest,
+# signature or key derivation, no HTTP, SMTP or any protocol above a
+# socket, and no database. Every one of those in a Rust program is a
+# crate. Crypto written in Rust itself (sha2, aes-gcm, rustls) reaches
+# no door at all and is not in this table: see the plan.
+#
+# A door is a path that is called: `module` and one of `names`, joined
+# by `::` (`std::fs` and `File::open` is `std::fs::File::open`), as
+# the path is written or as `use` brings it in. A method of a value
+# (`stream.write_all(..)`, `command.output()`) is not a door: the
+# door is where the value was made (`TcpStream::connect`,
+# `Command::new`). A macro's name is written with its `!`.
+#
+# Left out on purpose: `std::env::args` (the command line is not the
+# environment), `std::process::exit` and `abort` (no other program is
+# started), `std::io::stdin` (read, not written), `env!` and
+# `option_env!` (read when the program is built, not when it runs),
+# `write!` and `writeln!` (to whatever they are handed), and
+# `std::env::current_dir`, `temp_dir`, `current_exe`.
+
+# --- net ---------------------------------------------------------------
+
+# A socket of std's own. `connect` and `bind` handed a host name look
+# it up as well; the door is still the socket.
+[[door]]
+effect = "net.raw"
+module = "std::net"
+names = [
+  "TcpStream::connect", "TcpStream::connect_timeout", "TcpListener::bind",
+  "UdpSocket::bind",
+]
+
+# The only door std has that is a lookup and nothing else. It is a
+# trait's method, most often written on a value
+# (`"host:80".to_socket_addrs()`), where it is known by its name alone.
+[[door]]
+effect = "net.dns"
+module = "std::net"
+names = ["ToSocketAddrs::to_socket_addrs"]
+
+[[door]]
+effect = "net.raw"
+module = "std::os::unix::net"
+names = [
+  "UnixStream::connect", "UnixStream::connect_addr", "UnixStream::pair",
+  "UnixListener::bind", "UnixListener::bind_addr", "UnixDatagram::bind",
+  "UnixDatagram::bind_addr", "UnixDatagram::unbound", "UnixDatagram::pair",
+]
+
+# --- fs ----------------------------------------------------------------
+
+# What only reads: a file's contents, a folder's entries, what is known
+# of a path.
+[[door]]
+effect = "fs.read"
+module = "std::fs"
+names = [
+  "File::open", "read", "read_to_string", "read_dir", "read_link",
+  "metadata", "symlink_metadata", "canonicalize", "exists",
+]
+
+# What changes what is on disk. `OpenOptions::new` and `File::options`
+# are here and not above because what they open for is said by the
+# methods called on what they make (`.write(true)`, `.append(true)`,
+# `.create(true)`), which this table does not see: they are taken to
+# be for what they are written for, since a plain read is
+# `File::open`. `copy` reads one file and writes another: it is the
+# write.
+[[door]]
+effect = "fs.write"
+module = "std::fs"
+names = [
+  "File::create", "File::create_new", "File::options", "OpenOptions::new",
+  "write", "remove_file", "remove_dir", "remove_dir_all", "rename", "copy",
+  "create_dir", "create_dir_all", "hard_link", "set_permissions",
+  "DirBuilder::new",
+]
+
+[[door]]
+effect = "fs.write"
+module = "std::os::unix::fs"
+names = ["symlink", "chown", "lchown"]
+
+[[door]]
+effect = "fs.write"
+module = "std::os::windows::fs"
+names = ["symlink_file", "symlink_dir"]
+
+# --- env ---------------------------------------------------------------
+
+[[door]]
+effect = "env"
+module = "std::env"
+names = ["var", "var_os", "vars", "vars_os"]
+
+[[door]]
+effect = "env.write"
+module = "std::env"
+names = ["set_var", "remove_var"]
+
+# --- proc --------------------------------------------------------------
+
+# A `Command` is made to be run: where it is made is the door, since
+# `.spawn()`, `.output()` and `.status()` are methods of the value.
+[[door]]
+effect = "proc"
+module = "std::process"
+names = ["Command::new"]
+
+# Replacing this program with another. A trait's method, written on a
+# `Command` (`command.exec()`); here for where it is written as a path.
+[[door]]
+effect = "proc"
+module = "std::os::unix::process"
+names = ["CommandExt::exec"]
+
+# --- clock -------------------------------------------------------------
+
+[[door]]
+effect = "clock"
+module = "std::time"
+names = ["SystemTime::now", "Instant::now"]
+
+[[door]]
+effect = "clock.sleep"
+module = "std::thread"
+names = ["sleep", "sleep_ms"]
+
+# --- stream ------------------------------------------------------------
+
+# Standard output and standard error, as a handle and as the macros
+# that write to them. `dbg!` writes to standard error.
+[[door]]
+effect = "stream"
+module = "std::io"
+names = ["stdout", "stderr"]
+
+[[door]]
+effect = "stream"
+module = ""
+names = ["println!", "print!", "eprintln!", "eprint!", "dbg!"]
+
+# The same macros by their path: `std::println!(..)`.
+[[door]]
+effect = "stream"
+module = "std"
+names = ["println!", "print!", "eprintln!", "eprint!", "dbg!"]
+
+# --- libc --------------------------------------------------------------
+
+# The `libc` crate is the boundary itself: declarations of the C
+# library's functions, which std calls and which crates that go round
+# std (mio, socket2, nix, rustix's libc backend) call for themselves.
+# Only what plainly has one effect is here.
+
+[[door]]
+effect = "net.raw"
+module = "libc"
+names = [
+  "socket", "socketpair", "connect", "bind", "listen", "accept", "sendto",
+  "recvfrom",
+]
+
+[[door]]
+effect = "net.dns"
+module = "libc"
+names = ["getaddrinfo"]
+
+[[door]]
+effect = "fs.read"
+module = "libc"
+names = ["stat", "lstat", "opendir", "readlink", "access"]
+
+# `open` is for whatever its flags say, which this table does not see:
+# it is taken as the write, as `OpenOptions` is.
+[[door]]
+effect = "fs.write"
+module = "libc"
+names = [
+  "open", "openat", "creat", "unlink", "rename", "mkdir", "rmdir", "chmod",
+  "chown", "symlink", "link", "truncate",
+]
+
+[[door]]
+effect = "env"
+module = "libc"
+names = ["getenv"]
+
+[[door]]
+effect = "env.write"
+module = "libc"
+names = ["setenv", "unsetenv", "putenv"]
+
+[[door]]
+effect = "proc"
+module = "libc"
+names = [
+  "fork", "execv", "execve", "execvp", "posix_spawn", "posix_spawnp",
+  "system",
+]
+
+[[door]]
+effect = "clock"
+module = "libc"
+names = ["time", "gettimeofday", "clock_gettime"]
+
+[[door]]
+effect = "clock.sleep"
+module = "libc"
+names = ["sleep", "usleep", "nanosleep"]
+
+[[door]]
+effect = "random"
+module = "libc"
+names = ["rand", "srand"]
+
+[[door]]
+effect = "random.secure"
+module = "libc"
+names = ["getrandom", "getentropy", "arc4random_buf"]
+
+# --- crypto: compiled crates that are the door -------------------------
+
+# Each of these does its work in C or assembly, so drift cannot read
+# down to anything: the crate's own module is the door. A module is
+# given whole (`*`) where everything in it is for one thing.
+
+# ring: Rust over BoringSSL's C and assembly.
+[[door]]
+effect = "crypto.cipher"
+module = "ring::aead"
+names = ["*"]
+native = true
+
+# A keyed digest (HMAC) is a digest here, as a plain one is.
+[[door]]
+effect = "crypto.digest"
+module = "ring::digest"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "ring::hmac"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "ring::signature"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "ring::pbkdf2"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "ring::hkdf"
+names = ["*"]
+native = true
+
+# aws-lc-rs: ring's interface over AWS-LC. Written `aws_lc_rs` in code.
+[[door]]
+effect = "crypto.cipher"
+module = "aws_lc_rs::aead"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "aws_lc_rs::cipher"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "aws_lc_rs::digest"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "aws_lc_rs::hmac"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "aws_lc_rs::signature"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "aws_lc_rs::pbkdf2"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "aws_lc_rs::hkdf"
+names = ["*"]
+native = true
+
+# openssl: the system's OpenSSL, through openssl-sys.
+[[door]]
+effect = "crypto.cipher"
+module = "openssl::symm"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "openssl::aes"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "openssl::cipher_ctx"
+names = ["*"]
+native = true
+
+# Encrypting to a public key, and sealing to one.
+[[door]]
+effect = "crypto.cipher"
+module = "openssl::encrypt"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.cipher"
+module = "openssl::envelope"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "openssl::hash"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "openssl::sha"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "openssl::sign"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "openssl::ecdsa"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "openssl::pkcs5"
+names = ["*"]
+native = true
+
+# openssl-sys: the C functions themselves, for the few crates that
+# call them without the `openssl` crate between.
+[[door]]
+effect = "crypto.cipher"
+module = "openssl_sys"
+names = ["EVP_EncryptInit_ex", "EVP_DecryptInit_ex", "EVP_CipherInit_ex"]
+native = true
+
+[[door]]
+effect = "crypto.digest"
+module = "openssl_sys"
+names = ["EVP_DigestInit_ex"]
+native = true
+
+[[door]]
+effect = "crypto.sign"
+module = "openssl_sys"
+names = ["EVP_DigestSignInit", "EVP_DigestVerifyInit"]
+native = true
+
+[[door]]
+effect = "crypto.kdf"
+module = "openssl_sys"
+names = ["PKCS5_PBKDF2_HMAC"]
+native = true
+
+# --- db: compiled crates that are the door -----------------------------
+
+# SQLite is C, built into the program by libsqlite3-sys; rusqlite is
+# the crate programs write against. A statement is a method of the
+# connection (`conn.execute(..)`): the door is where it is opened.
+[[door]]
+effect = "db"
+module = "rusqlite"
+names = [
+  "Connection::open", "Connection::open_in_memory",
+  "Connection::open_with_flags", "Connection::open_in_memory_with_flags",
+]
+native = true
+
+[[door]]
+effect = "db"
+module = "libsqlite3_sys"
+names = ["*"]
+native = true
+
+# The C client libraries of PostgreSQL and MySQL, which diesel reaches
+# (diesel itself is Rust, is read, and is not here).
+[[door]]
+effect = "db"
+module = "pq_sys"
+names = ["*"]
+native = true
+
+[[door]]
+effect = "db"
+module = "mysqlclient_sys"
+names = ["*"]
+native = true
