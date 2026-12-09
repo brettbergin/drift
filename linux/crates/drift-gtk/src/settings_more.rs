@@ -127,7 +127,7 @@ pub(crate) fn keys_page(ui: &Rc<Ui>) -> gtk::Widget {
     buttons.append(&message);
     column.append(&buttons);
     column.append(&note(
-        "Kept in keys.toml in the settings folder, with Ctrl written as cmd so that the file reads the same on a Mac. A key held by another command is taken from it.",
+        "Kept with your settings, with Ctrl written as cmd so that they read the same on a Mac. A key held by another command is taken from it.",
     ));
 
     // The command waiting for a key, if one is; the rows shown.

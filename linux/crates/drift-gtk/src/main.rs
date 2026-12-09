@@ -670,7 +670,6 @@ fn main() -> glib::ExitCode {
                 &resources.servers,
             ));
         }
-        config::start();
         // Installed, the icon is in the icon theme; run from a checkout, it
         // is beside the desktop file.
         let checkout_icons = source_root().join("linux/data/icons");
@@ -681,9 +680,11 @@ fn main() -> glib::ExitCode {
         }
         gtk::Window::set_default_icon_name(APP_ID);
         sidebar::set_icon_folder(&resources.icons);
+        let engine = Shared::new(&resources);
+        config::start(Some(&engine));
         let shared = Rc::new(App {
             app: app.clone(),
-            engine: Shared::new(&resources),
+            engine,
             icons: resources.icons.clone(),
             notices: resources.notices.clone(),
             windows: RefCell::new(Vec::new()),

@@ -64,7 +64,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "drift-buffer"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "drift-rope",
  "memchr",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "drift-ffi"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "drift-kernel",
  "serde_json",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "drift-flow"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "drift-rope",
  "drift-syntax",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "drift-gate"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "drift-flow",
  "drift-git",
@@ -107,14 +107,14 @@ dependencies = [
 
 [[package]]
 name = "drift-git"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "drift-kernel"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "drift-buffer",
  "drift-flow",
@@ -131,7 +131,7 @@ dependencies = [
 
 [[package]]
 name = "drift-lsp"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "drift-rope",
  "serde",
@@ -140,14 +140,14 @@ dependencies = [
 
 [[package]]
 name = "drift-rope"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "memchr",
 ]
 
 [[package]]
 name = "drift-syntax"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "drift-buffer",
  "drift-rope",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "drift-workspace"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "ignore",
  "memchr",
@@ -224,9 +224,9 @@ dependencies = [
 
 [[package]]
 name = "hashlink"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
 dependencies = [
  "hashbrown",
 ]

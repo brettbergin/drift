@@ -434,6 +434,180 @@ const ALL: &[Described] = &[
         result: "A list of `{name, title}`, in order of name.",
     },
     Described {
+        name: "config.changed",
+        about: "Says which kinds of entry in the settings database have changed since a revision, whoever changed them: this window, another, `drift ctl`, or another drift using the same database. A shell asks as often as it looks for anything else, and reads again (`config.list`) the kinds named.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            opt(
+                "since",
+                NUMBER,
+                "The revision the caller last saw. Left out, 0: every kind that has ever changed.",
+            ),
+        ],
+        result: "`{revision, kinds}`: the revision now, and the kinds changed after `since`, by name. Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.export",
+        about: "Writes out everything the person has set, and nothing drift comes with: what `config.load` takes in, on this machine or another.",
+        access: "read",
+        changes: "nothing",
+        params: &[],
+        result: "`{kinds}`: each kind's entries the person set, as `{name: value}`. Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.get",
+        about: "Reads one entry of the settings database: what the person set, or without that, what drift comes with.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "kind",
+                STRING,
+                "What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores.",
+            ),
+            req(
+                "name",
+                STRING,
+                "The entry's name: a setting's dotted name (`editor.soft_wrap`), a command's (`pane.zoom`), a theme's (`Nord`).",
+            ),
+        ],
+        result: "`{name, value, origin, seed}`: the value that counts (null when there is no such entry), whether it is the person's (`user`) or drift's (`seed`), and what drift comes with (null when it comes with none). Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.import",
+        about: "Takes in, as the person's entries, the files drift read before it had a database: `config.toml` (a language server's table as one `server` entry, a feature's settings as `feature` entries named `<feature>.<name>`, every other value a `setting` by its dotted name), `keys.toml` (`key`), `theme.toml` (`syntax_color` and `italic`, by role), and each `themes/<Name>.toml` (`theme`). A file that is taken in is renamed `<name>.imported` (`.imported.2` and so on when that is there already), so it is taken in once and nothing is lost; one that cannot be read as TOML is left as it is and said in `problems`. An entry that is what drift comes with is not kept as the person's.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            opt(
+                "folder",
+                STRING,
+                "The folder the files are in. Left out, where drift read them: `$DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`, or `~/.config/drift`.",
+            ),
+            opt(
+                "keep",
+                BOOLEAN,
+                "Leave the files named as they are.",
+            ),
+        ],
+        result: "`{files, entries, problems, revision}`: the files taken in, how many entries they held, each file that could not be read or renamed as `{file, message}`, and the revision now. Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.list",
+        about: "Lists every entry of one kind in the settings database, by name: what drift comes with, and over it what the person set.",
+        access: "read",
+        changes: "nothing",
+        params: &[
+            req(
+                "kind",
+                STRING,
+                "What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores.",
+            ),
+        ],
+        result: "`{entries, revision}`: each entry as `{name, value, origin, seed}`, as `config.get` gives it, and the revision now. Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.load",
+        about: "Takes in entries as the person's, as `config.export` wrote them out. All are taken in, or none.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "kinds",
+                OBJECT,
+                "Each kind's entries, as `{kind: {name: value}}`. A null value is passed over.",
+            ),
+            opt(
+                "replace",
+                BOOLEAN,
+                "Take away everything the person had set first, so that what is loaded is all there is.",
+            ),
+        ],
+        result: "`{loaded, revision}`: how many entries were taken in, and the revision now. Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.open",
+        about: "Says where the settings database is: one SQLite file for everything a person sets in drift (settings, keys, themes, the colors of syntax roles, language servers' and features' settings), made if it is not there. As it is opened it is seeded: what this drift comes with replaces what an earlier one came with, and nothing the person set is touched. Until this is said there is no database and every other `config.*` command is refused as `no_config`. A folder's own `.drift` files are not in it: they are the repository's.",
+        access: "files",
+        changes: "nothing",
+        params: &[
+            opt(
+                "path",
+                STRING,
+                "Where the database is. Left out, the usual place: on macOS `~/Library/Application Support/drift/drift.sqlite`, elsewhere `$XDG_DATA_HOME/drift/drift.sqlite` or `~/.local/share/drift/drift.sqlite`.",
+            ),
+            opt(
+                "off",
+                BOOLEAN,
+                "Let go of the database. It is left as it is.",
+            ),
+        ],
+        result: "`{path, revision, seeded}`: where the database is (null when off), its revision, and whether seeding changed anything. Refused as `no_config` when it cannot be made or opened, or there is no place for it.",
+    },
+    Described {
+        name: "config.reset",
+        about: "Takes away what the person set, so that what drift comes with counts again: one entry, or every entry of a kind (Restore Defaults).",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "kind",
+                STRING,
+                "What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores.",
+            ),
+            opt(
+                "name",
+                STRING,
+                "The entry. Left out, every entry of the kind.",
+            ),
+        ],
+        result: "`{removed, revision}`: how many of the person's entries were taken away, and the revision now. Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.seed",
+        about: "Says what a shell comes with for a kind the engine does not know, a command's key for one: these replace what was seeded for the kind before, whole, and nothing the person set is touched, except that an entry the person had set to exactly what is now seeded follows the seed from here on. Seeding the same again changes nothing. `setting` and `theme` are the engine's own to seed (`bad_request`).",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "kind",
+                STRING,
+                "What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores.",
+            ),
+            req(
+                "entries",
+                OBJECT,
+                "What the shell comes with, as `{name: value}`.",
+            ),
+        ],
+        result: "`{changed, revision}`: whether anything changed, and the revision now. Refused as `no_config` until `config.open`.",
+    },
+    Described {
+        name: "config.set",
+        about: "Makes an entry the person's. Set to exactly what drift comes with, the person's entry is taken away instead, so that it follows drift's from then on. What a value may be is its reader's to say: the database keeps any JSON but null.",
+        access: "files",
+        changes: "everything",
+        params: &[
+            req(
+                "kind",
+                STRING,
+                "What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores.",
+            ),
+            req(
+                "name",
+                STRING,
+                "The entry's name.",
+            ),
+            req(
+                "value",
+                ANY,
+                "What it is to be: any JSON but null (`config.reset` takes an entry away).",
+            ),
+        ],
+        result: "`{revision}`: the revision now. Refused as `no_config` until `config.open`.",
+    },
+    Described {
         name: "cursor.add",
         about: "Adds a cursor at a place, beside the ones the view has.",
         access: "edit",
@@ -3191,6 +3365,11 @@ const ALL: &[Described] = &[
                 "settings",
                 STRING,
                 "Where your settings file is, for what it says of servers (`[servers.<name>]`). Read each time it is given: a server whose settings changed is told, and one to be started another way is started again.",
+            ),
+            opt(
+                "database",
+                BOOLEAN,
+                "Your settings for servers are in the settings database (`config.open`), each server an entry of kind `server` holding its `command` and `settings`. Read each time it is given, as a file is. Refused as `no_config` when no database is open.",
             ),
         ],
         result: "Nothing: `null`.",

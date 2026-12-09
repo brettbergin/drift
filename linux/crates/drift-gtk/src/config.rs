@@ -1,17 +1,27 @@
-//! The settings folder, read live (docs/config.md, docs/theme.md):
-//! `config.toml`, `theme.toml` and `themes/` are read when drift starts and
-//! again the moment one is saved, and the theme follows the system's dark
-//! and light mode. Reading is `drift_shell::settings::Loaded`; this is what
+//! What a person has set, read live (docs/config.md, docs/theme.md): it
+//! is kept in drift's settings database (`config.open`), read when drift
+//! starts and again the moment anything changes it, this drift or
+//! another, and the theme follows the system's dark and light mode. The
+//! files drift read before (`config.toml`, `theme.toml`, `keys.toml`,
+//! `themes/`) are taken into the database when drift starts, and again
+//! whenever one appears in the settings folder. Without a database
+//! (a benchmark, or one that cannot be opened) the files are read as
+//! they were. Reading is `drift_shell::settings::Loaded`; this is what
 //! takes it in: the editors' colors and look, and the chrome's.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
+
+use serde_json::{Value, json};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::editor::{EditorView, metrics};
+use crate::engine::Shared;
+use drift_shell::kept::Kept;
 use drift_shell::settings::{Loaded, Settings, Store};
 use drift_shell::theme::{self, Accent, ThemeColors};
 use drift_shell::{places, toml::Diagnostic};
@@ -29,6 +39,93 @@ struct Live {
     /// Kept alive: a monitor dropped stops watching. With the folders
     /// they watch.
     monitors: Vec<(PathBuf, gio::FileMonitor)>,
+    /// The engine whose database the settings are kept in, and the
+    /// database's revision when it was last read.
+    kept: Option<(Shared, i64)>,
+}
+
+/// The settings database, through the engine's `config.*` commands.
+struct EngineKept(Shared);
+
+impl Kept for EngineKept {
+    fn entries(&self, kind: &str) -> Vec<(String, Value)> {
+        let Ok(listed) = self.0.run("config.list", json!({ "kind": kind })) else {
+            return Vec::new();
+        };
+        listed["entries"]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter(|entry| entry["origin"] == "user")
+                    .filter_map(|entry| {
+                        Some((entry["name"].as_str()?.to_owned(), entry["value"].clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn set(&self, kind: &str, name: &str, value: &Value) -> Result<(), String> {
+        self.0
+            .run(
+                "config.set",
+                json!({ "kind": kind, "name": name, "value": value }),
+            )
+            .map(|_| ())
+            .map_err(|failure| failure.message)
+    }
+
+    fn reset(&self, kind: &str, name: &str) -> Result<(), String> {
+        self.0
+            .run("config.reset", json!({ "kind": kind, "name": name }))
+            .map(|_| ())
+            .map_err(|failure| failure.message)
+    }
+}
+
+/// Opens the settings database for `engine`: in the settings folder
+/// when `DRIFT_CONFIG_DIR` names one outright, so that a drift given a
+/// folder of its own keeps everything there, and otherwise with the
+/// user's data. Says the revision it is at.
+fn open_database(engine: &Shared, folder: &Path) -> Result<i64, String> {
+    let mut args = json!({});
+    if std::env::var_os("DRIFT_CONFIG_DIR").is_some_and(|named| !named.is_empty()) {
+        args["path"] = json!(folder.join("drift.sqlite").to_string_lossy());
+    }
+    let opened = engine
+        .run("config.open", args)
+        .map_err(|failure| failure.message)?;
+    Ok(opened["revision"].as_i64().unwrap_or(0))
+}
+
+/// Takes the files drift read before into the database, if any are in
+/// `folder`. Says whether any was.
+fn take_in_files(engine: &Shared, folder: &Path) -> bool {
+    match engine.run(
+        "config.import",
+        json!({ "folder": folder.to_string_lossy() }),
+    ) {
+        Ok(taken) => {
+            for problem in taken["problems"].as_array().into_iter().flatten() {
+                crate::log::problem(
+                    "a settings file was not taken into the database",
+                    &format!(
+                        "{}: {}",
+                        problem["file"].as_str().unwrap_or_default(),
+                        problem["message"].as_str().unwrap_or_default()
+                    ),
+                );
+            }
+            taken["files"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty())
+        }
+        Err(failure) => {
+            crate::log::problem("the settings files could not be taken in", &failure.message);
+            false
+        }
+    }
 }
 
 thread_local! {
@@ -37,9 +134,32 @@ thread_local! {
 }
 
 /// Reads the settings, takes them in, and watches for changes and for the
-/// system's dark and light mode. Called once, at startup.
-pub fn start() {
-    let store = places::config_dir(|name| std::env::var(name).ok()).map(|dir| Store::new(&dir));
+/// system's dark and light mode. Called once, at startup. With an
+/// engine the settings are kept in its database; without one they are
+/// the files of the settings folder.
+pub fn start(engine: Option<&Shared>) {
+    let folder = places::config_dir(|name| std::env::var(name).ok());
+    let mut kept = None;
+    let store = folder.map(|dir| {
+        let Some(engine) = engine else {
+            return Store::new(&dir);
+        };
+        match open_database(engine, &dir) {
+            Ok(_) => {
+                take_in_files(engine, &dir);
+                kept = Some((engine.clone(), 0));
+                Store::kept(&dir, Rc::new(EngineKept(engine.clone())))
+            }
+            Err(why) => {
+                crate::log::problem(
+                    "the settings database could not be opened: the settings files are read instead",
+                    &why,
+                );
+                Store::new(&dir)
+            }
+        }
+    });
+    let polled = kept.is_some();
     let css = gtk::CssProvider::new();
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -57,10 +177,47 @@ pub fn start() {
             reported: Vec::new(),
             css,
             monitors: Vec::new(),
+            kept,
         }));
     });
     adw::StyleManager::default().connect_dark_notify(|_| apply());
     reload();
+    if polled {
+        // What another window's drift, or `drift ctl`, changed.
+        glib::timeout_add_seconds_local(1, || {
+            if changed_elsewhere() {
+                reload();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+}
+
+/// Whether the database has changed since it was last read, and notes
+/// the revision it is at now.
+fn changed_elsewhere() -> bool {
+    LIVE.with(|live| {
+        let mut live = live.borrow_mut();
+        let Some((engine, seen)) = live.as_mut().and_then(|live| live.kept.as_mut()) else {
+            return false;
+        };
+        let Ok(now) = engine.run("config.changed", json!({ "since": *seen })) else {
+            return false;
+        };
+        let revision = now["revision"].as_i64().unwrap_or(*seen);
+        let changed = revision != *seen;
+        *seen = revision;
+        changed
+    })
+}
+
+/// Whether the settings are kept in the database.
+pub fn kept() -> bool {
+    LIVE.with(|live| {
+        live.borrow()
+            .as_ref()
+            .is_some_and(|live| live.kept.is_some())
+    })
 }
 
 /// How opaque a pane without the keyboard is drawn, from 0.15 to 1
@@ -105,7 +262,22 @@ fn book_reload() {
     }
     glib::timeout_add_local_once(Duration::from_millis(120), || {
         BOOKED.with(|booked| booked.set(false));
-        reload();
+        // With a database, a change in the folder matters only when it
+        // is a settings file to take in.
+        let kept = LIVE.with(|live| {
+            let live = live.borrow();
+            let live = live.as_ref()?;
+            let (engine, _) = live.kept.as_ref()?;
+            Some((engine.clone(), live.store.as_ref()?.folder.clone()))
+        });
+        match kept {
+            Some((engine, folder)) => {
+                if take_in_files(&engine, &folder) {
+                    reload();
+                }
+            }
+            None => reload(),
+        }
     });
 }
 
@@ -158,8 +330,10 @@ fn watch(live: &mut Live) {
     }
 }
 
-/// Reads the folder again and takes in what it says.
+/// Reads the settings again and takes in what they say.
 pub fn reload() {
+    // What is read now is this revision: only a later one is news.
+    changed_elsewhere();
     let store = store();
     let loaded = Loaded::read(store.as_ref());
     LIVE.with(|live| {
@@ -171,10 +345,12 @@ pub fn reload() {
                 .cloned()
                 .collect();
             for (file, problem) in &new {
-                crate::log::problem(
-                    &format!("{file}, line {}: {}", problem.line, problem.message),
-                    "",
-                );
+                let place = if live.kept.is_some() {
+                    file.trim_end_matches(".toml").to_owned()
+                } else {
+                    format!("{file}, line {}", problem.line)
+                };
+                crate::log::problem(&format!("{place}: {}", problem.message), "");
             }
             live.reported.clone_from(&loaded.problems);
             live.loaded = loaded;
@@ -189,6 +365,7 @@ pub fn reload() {
             window.git_turned();
         }
     }
+    crate::keys::settings_changed();
     crate::lsp::settings_changed();
     crate::control::settings_changed();
 }

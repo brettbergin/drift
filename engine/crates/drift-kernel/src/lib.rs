@@ -19,6 +19,7 @@
 
 mod arch;
 mod commands;
+mod config_store;
 mod describe;
 mod document;
 mod estimate;
@@ -201,6 +202,9 @@ pub struct Engine {
     /// Where what Flow finds in files is kept beyond this run, if it
     /// is (`flow.store`).
     flow_store: Option<Arc<flow_store::Store>>,
+    /// The database of what the person has set, once a shell has said
+    /// where it is (`config.open`).
+    config: Option<config_store::Store>,
 }
 
 impl Default for Engine {
@@ -237,6 +241,7 @@ impl Engine {
             flow_origins: BTreeMap::new(),
             censuses: BTreeMap::new(),
             flow_store: None,
+            config: None,
         };
         for command in commands::BUILT_IN
             .iter()
@@ -247,6 +252,7 @@ impl Engine {
             .chain(flow_accept::COMMANDS)
             .chain(flow_census::COMMANDS)
             .chain(flow_store::COMMANDS)
+            .chain(config_store::COMMANDS)
             .chain(arch::COMMANDS)
             .chain(flow_origin::COMMANDS)
             .chain(fold::COMMANDS)

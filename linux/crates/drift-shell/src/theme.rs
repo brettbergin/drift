@@ -552,6 +552,7 @@ pub fn all(themes: Option<&Path>) -> (Vec<Theme>, Vec<(String, Diagnostic)>) {
         })
         .unwrap_or_default();
     files.sort();
+    let mut texts = Vec::new();
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
@@ -562,6 +563,30 @@ pub fn all(themes: Option<&Path>) -> (Vec<Theme>, Vec<(String, Diagnostic)>) {
         else {
             continue;
         };
+        texts.push((name, text));
+    }
+    lay_over(&mut found, &mut problems, texts);
+    (found, problems)
+}
+
+/// Every theme there is: drift's, then each of `yours`, a name and what
+/// a theme's file would say, as `all` has them from a folder.
+#[must_use]
+pub fn all_of(yours: Vec<(String, String)>) -> (Vec<Theme>, Vec<(String, Diagnostic)>) {
+    let mut found = built_in();
+    let mut problems = Vec::new();
+    lay_over(&mut found, &mut problems, yours);
+    (found, problems)
+}
+
+/// Reads each of `texts`, a theme's name and its file's text, into
+/// `found`: one of yours in the place of one of drift's of its name.
+fn lay_over(
+    found: &mut Vec<Theme>,
+    problems: &mut Vec<(String, Diagnostic)>,
+    texts: Vec<(String, String)>,
+) {
+    for (name, text) in texts {
         let (colors, diagnostics) = read_theme_file(&Document::parse(&text));
         problems.extend(
             diagnostics
@@ -578,7 +603,6 @@ pub fn all(themes: Option<&Path>) -> (Vec<Theme>, Vec<(String, Diagnostic)>) {
             None => found.push(theme),
         }
     }
-    (found, problems)
 }
 
 /// Every role this shell knows, in the engine's order (`syntax.roles`).

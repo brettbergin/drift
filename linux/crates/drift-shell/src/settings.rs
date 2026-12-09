@@ -10,7 +10,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use crate::kept::{self, Kept};
 use crate::theme::{self, RoleOverrides, Theme, ThemeColors};
 use crate::toml::{Diagnostic, Document, Value};
 use crate::toml_edit;
@@ -484,20 +486,70 @@ impl Draft {
     }
 }
 
-/// Reads and writes the settings folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Reads and writes what a person has set: in drift's settings
+/// database when there is one (`kept`), and otherwise in the files of
+/// the settings folder. A folder's own files are files either way.
+#[derive(Clone)]
 pub struct Store {
-    /// The folder: `places::config_dir`.
+    /// The folder: `places::config_dir`. Where the files were before
+    /// there was a database.
     pub folder: PathBuf,
+    /// The settings database, if this drift keeps its settings in one.
+    kept: Option<Rc<dyn Kept>>,
 }
 
+impl std::fmt::Debug for Store {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Store")
+            .field("folder", &self.folder)
+            .field("kept", &self.kept.is_some())
+            .finish()
+    }
+}
+
+impl PartialEq for Store {
+    fn eq(&self, other: &Self) -> bool {
+        self.folder == other.folder
+            && match (&self.kept, &other.kept) {
+                (Some(one), Some(another)) => Rc::ptr_eq(one, another),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for Store {}
+
 impl Store {
-    /// The settings in `folder`.
+    /// The settings in the files of `folder`.
     #[must_use]
     pub fn new(folder: &Path) -> Self {
         Self {
             folder: folder.to_owned(),
+            kept: None,
         }
+    }
+
+    /// The settings in the database `kept`; `folder` is where the files
+    /// were.
+    #[must_use]
+    pub fn kept(folder: &Path, kept: Rc<dyn Kept>) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            kept: Some(kept),
+        }
+    }
+
+    /// The database, if `file` is kept in it.
+    fn kept_for(&self, file: &SettingsFile) -> Option<&dyn Kept> {
+        self.kept.as_deref().filter(|_| kept::holds(file))
+    }
+
+    /// Whether the settings are kept in a database.
+    #[must_use]
+    pub fn is_kept(&self) -> bool {
+        self.kept.is_some()
     }
 
     /// Where `file` is.
@@ -517,10 +569,14 @@ impl Store {
         self.folder.join("themes")
     }
 
-    /// The text of `file`; nothing if there is no such file.
+    /// The text of `file`: nothing if there is no such file. One kept
+    /// in the database is written out as the file would be.
     #[must_use]
     pub fn read(&self, file: &SettingsFile) -> String {
-        std::fs::read_to_string(self.path(file)).unwrap_or_default()
+        match self.kept_for(file) {
+            Some(kept) => kept::text(kept, file),
+            None => std::fs::read_to_string(self.path(file)).unwrap_or_default(),
+        }
     }
 
     /// The file as it would be with `draft` applied, read.
@@ -529,18 +585,43 @@ impl Store {
         Document::parse(&draft.text_of(file, &self.read(file)))
     }
 
-    /// Makes every change of `draft` to its file, each written whole and
-    /// at once (a file beside it, then renamed over it). A file that would
-    /// be the same is not written. Returns the files written.
+    /// Every theme there is: drift's, then yours by name, from the
+    /// database or from the themes folder.
+    #[must_use]
+    pub fn all_themes(&self) -> (Vec<Theme>, Vec<(String, Diagnostic)>) {
+        match &self.kept {
+            Some(kept) => theme::all_of(
+                kept.entries("theme")
+                    .into_iter()
+                    .map(|(name, colors)| (name, kept::theme_text(&colors)))
+                    .collect(),
+            ),
+            None => theme::all(Some(&self.themes())),
+        }
+    }
+
+    /// Makes every change of `draft`: to the database, a value at a
+    /// time, or to its file, written whole and at once (a file beside
+    /// it, then renamed over it). A file that would be the same is not
+    /// written. Returns the files changed.
     ///
     /// # Errors
-    /// When the folder cannot be made or a file cannot be written.
+    /// When the database cannot be written, the folder cannot be made,
+    /// or a file cannot be written.
     pub fn apply(&self, draft: &Draft) -> std::io::Result<Vec<SettingsFile>> {
         let mut written = Vec::new();
         for file in draft.files() {
             let disk = self.read(&file);
             let text = draft.text_of(&file, &disk);
             if text == disk {
+                continue;
+            }
+            if let Some(kept) = self.kept_for(&file) {
+                for change in draft.changes.iter().filter(|change| change.file == file) {
+                    kept::change(kept, &file, &change.path, change.value.as_ref())
+                        .map_err(std::io::Error::other)?;
+                }
+                written.push(file);
                 continue;
             }
             let path = self.path(&file);
@@ -574,7 +655,9 @@ impl Loaded {
     #[must_use]
     pub fn read(store: Option<&Store>) -> Self {
         let text = |file: SettingsFile| {
-            store.and_then(|store| std::fs::read_to_string(store.path(&file)).ok())
+            store
+                .map(|store| store.read(&file))
+                .filter(|text| !text.is_empty())
         };
         let settings = Settings::read(
             text(SettingsFile::Config)
@@ -584,8 +667,7 @@ impl Loaded {
         let (roles, theme_problems) = text(SettingsFile::Theme)
             .map(|text| RoleOverrides::read(&Document::parse(&text)))
             .unwrap_or_default();
-        let themes_folder = store.map(Store::themes);
-        let (themes, mut problems) = theme::all(themes_folder.as_deref());
+        let (themes, mut problems) = store.map_or_else(|| theme::all(None), Store::all_themes);
         let mut all: Vec<(String, Diagnostic)> = settings
             .diagnostics
             .iter()
@@ -1072,5 +1154,112 @@ mod tests {
         );
         assert!(store.apply(&draft).expect("nothing to do").is_empty());
         std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[test]
+    fn with_a_database_what_is_applied_is_kept_there_and_no_file_is_written() {
+        let folder =
+            std::env::temp_dir().join(format!("drift-settings-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let kept = Rc::new(crate::kept::InMemory::default());
+        let store = Store::kept(&folder, kept.clone());
+        let mut draft = Draft::default();
+        draft.set(
+            SettingsFile::Config,
+            "appearance.font_size",
+            Some(Value::Integer(17)),
+        );
+        draft.set(
+            SettingsFile::Config,
+            "appearance.theme_dark",
+            Some(Value::String("Mine".to_owned())),
+        );
+        draft.set(
+            SettingsFile::Theme,
+            "syntax.keyword",
+            Some(Value::String("#ff79c6".to_owned())),
+        );
+        // Shown as it would be before anything is kept.
+        assert_eq!(
+            store
+                .document(&SettingsFile::Config, &draft)
+                .get("appearance.font_size"),
+            Some(&Value::Integer(17))
+        );
+        assert!(kept.entries("setting").is_empty());
+        assert_eq!(
+            store.apply(&draft).expect("kept"),
+            vec![SettingsFile::Config, SettingsFile::Theme]
+        );
+        assert!(!folder.exists(), "nothing is written beside the database");
+        assert_eq!(
+            kept.entries("setting"),
+            vec![
+                ("appearance.font_size".to_owned(), serde_json::json!(17)),
+                (
+                    "appearance.theme_dark".to_owned(),
+                    serde_json::json!("Mine")
+                ),
+            ]
+        );
+
+        // A theme of the person's is an entry too.
+        kept.set(
+            "theme",
+            "Mine",
+            &serde_json::json!({"background": "#101418", "foreground": "#d0d6de"}),
+        )
+        .expect("kept");
+        let loaded = Loaded::read(Some(&store));
+        assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+        assert_eq!(loaded.settings.font_size, 17.0);
+        let mine = loaded
+            .themes
+            .iter()
+            .find(|theme| theme.name == "Mine")
+            .expect("Mine");
+        assert!(!mine.built_in);
+        assert_eq!(mine.colors.background, theme::Rgb::hex(0x10_14_18));
+        let (colors, note) = loaded.colors(true);
+        assert_eq!(note, None);
+        assert_eq!(colors.background, theme::Rgb::hex(0x10_14_18));
+
+        // Taken out again, it is drift's own.
+        let mut draft = Draft::default();
+        draft.set(SettingsFile::Config, "appearance.font_size", None);
+        store.apply(&draft).expect("kept");
+        assert_eq!(Loaded::read(Some(&store)).settings.font_size, 14.0);
+        assert!(store.apply(&draft).expect("nothing to do").is_empty());
+    }
+
+    #[test]
+    fn what_the_engine_seeds_is_what_the_shell_comes_with() {
+        let seed: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../engine/crates/drift-kernel/seed/defaults.json"
+        ))
+        .expect("the seed");
+        let settings = seed["setting"].as_object().expect("settings");
+        assert_eq!(settings.len(), ALL.len());
+        for setting in ALL {
+            let seeded = settings
+                .get(setting.name)
+                .and_then(crate::kept::value_of)
+                .unwrap_or_else(|| panic!("{} is not seeded", setting.name));
+            let ours = setting.standard_value();
+            assert!(
+                seeded == ours || seeded.number().is_some() && seeded.number() == ours.number(),
+                "{}: seeded {seeded:?}, the shell has {ours:?}",
+                setting.name
+            );
+        }
+        let themes = seed["theme"].as_object().expect("themes");
+        let ours = theme::built_in();
+        assert_eq!(themes.len(), ours.len());
+        for theme in ours {
+            let text = crate::kept::theme_text(&themes[&theme.name]);
+            let (colors, problems) = theme::read_theme_file(&Document::parse(&text));
+            assert!(problems.is_empty(), "{}: {problems:?}", theme.name);
+            assert_eq!(colors, theme.colors, "{}", theme.name);
+        }
     }
 }

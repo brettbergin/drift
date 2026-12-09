@@ -79,7 +79,7 @@ pub fn preview(options: PreviewOptions) -> glib::ExitCode {
         }
     }
     app.connect_activate(move |app| {
-        crate::config::start();
+        crate::config::start(None);
         let engine = engine();
         let run = Rc::new(PreviewRun {
             app: app.clone(),

@@ -92,6 +92,133 @@ List Commands: Every command the engine has, by name, with its title.
 - Gives: A list of `{name, title}`, in order of name.
 - Takes: nothing
 
+## config
+
+### `config.changed`
+
+What Settings Changed: Says which kinds of entry in the settings database have changed since a revision, whoever changed them: this window, another, `drift ctl`, or another drift using the same database. A shell asks as often as it looks for anything else, and reads again (`config.list`) the kinds named.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{revision, kinds}`: the revision now, and the kinds changed after `since`, by name. Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `since` | number |  | The revision the caller last saw. Left out, 0: every kind that has ever changed. |
+
+### `config.export`
+
+Export Settings: Writes out everything the person has set, and nothing drift comes with: what `config.load` takes in, on this machine or another.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{kinds}`: each kind's entries the person set, as `{name: value}`. Refused as `no_config` until `config.open`.
+- Takes: nothing
+
+### `config.get`
+
+Read a Setting: Reads one entry of the settings database: what the person set, or without that, what drift comes with.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{name, value, origin, seed}`: the value that counts (null when there is no such entry), whether it is the person's (`user`) or drift's (`seed`), and what drift comes with (null when it comes with none). Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `kind` | string | yes | What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores. |
+| `name` | string | yes | The entry's name: a setting's dotted name (`editor.soft_wrap`), a command's (`pane.zoom`), a theme's (`Nord`). |
+
+### `config.import`
+
+Import Settings Files: Takes in, as the person's entries, the files drift read before it had a database: `config.toml` (a language server's table as one `server` entry, a feature's settings as `feature` entries named `<feature>.<name>`, every other value a `setting` by its dotted name), `keys.toml` (`key`), `theme.toml` (`syntax_color` and `italic`, by role), and each `themes/<Name>.toml` (`theme`). A file that is taken in is renamed `<name>.imported` (`.imported.2` and so on when that is there already), so it is taken in once and nothing is lost; one that cannot be read as TOML is left as it is and said in `problems`. An entry that is what drift comes with is not kept as the person's.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{files, entries, problems, revision}`: the files taken in, how many entries they held, each file that could not be read or renamed as `{file, message}`, and the revision now. Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `folder` | string |  | The folder the files are in. Left out, where drift read them: `$DRIFT_CONFIG_DIR`, `$XDG_CONFIG_HOME/drift`, or `~/.config/drift`. |
+| `keep` | boolean |  | Leave the files named as they are. |
+
+### `config.list`
+
+List Settings: Lists every entry of one kind in the settings database, by name: what drift comes with, and over it what the person set.
+
+- Access: `read`
+- Changes: nothing
+- Gives: `{entries, revision}`: each entry as `{name, value, origin, seed}`, as `config.get` gives it, and the revision now. Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `kind` | string | yes | What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores. |
+
+### `config.load`
+
+Load Exported Settings: Takes in entries as the person's, as `config.export` wrote them out. All are taken in, or none.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{loaded, revision}`: how many entries were taken in, and the revision now. Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `kinds` | object | yes | Each kind's entries, as `{kind: {name: value}}`. A null value is passed over. |
+| `replace` | boolean |  | Take away everything the person had set first, so that what is loaded is all there is. |
+
+### `config.open`
+
+Open the Settings Database: Says where the settings database is: one SQLite file for everything a person sets in drift (settings, keys, themes, the colors of syntax roles, language servers' and features' settings), made if it is not there. As it is opened it is seeded: what this drift comes with replaces what an earlier one came with, and nothing the person set is touched. Until this is said there is no database and every other `config.*` command is refused as `no_config`. A folder's own `.drift` files are not in it: they are the repository's.
+
+- Access: `files`
+- Changes: nothing
+- Gives: `{path, revision, seeded}`: where the database is (null when off), its revision, and whether seeding changed anything. Refused as `no_config` when it cannot be made or opened, or there is no place for it.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `path` | string |  | Where the database is. Left out, the usual place: on macOS `~/Library/Application Support/drift/drift.sqlite`, elsewhere `$XDG_DATA_HOME/drift/drift.sqlite` or `~/.local/share/drift/drift.sqlite`. |
+| `off` | boolean |  | Let go of the database. It is left as it is. |
+
+### `config.reset`
+
+Restore a Setting: Takes away what the person set, so that what drift comes with counts again: one entry, or every entry of a kind (Restore Defaults).
+
+- Access: `files`
+- Changes: everything
+- Gives: `{removed, revision}`: how many of the person's entries were taken away, and the revision now. Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `kind` | string | yes | What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores. |
+| `name` | string |  | The entry. Left out, every entry of the kind. |
+
+### `config.seed`
+
+Seed Settings: Says what a shell comes with for a kind the engine does not know, a command's key for one: these replace what was seeded for the kind before, whole, and nothing the person set is touched, except that an entry the person had set to exactly what is now seeded follows the seed from here on. Seeding the same again changes nothing. `setting` and `theme` are the engine's own to seed (`bad_request`).
+
+- Access: `files`
+- Changes: everything
+- Gives: `{changed, revision}`: whether anything changed, and the revision now. Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `kind` | string | yes | What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores. |
+| `entries` | object | yes | What the shell comes with, as `{name: value}`. |
+
+### `config.set`
+
+Change a Setting: Makes an entry the person's. Set to exactly what drift comes with, the person's entry is taken away instead, so that it follows drift's from then on. What a value may be is its reader's to say: the database keeps any JSON but null.
+
+- Access: `files`
+- Changes: everything
+- Gives: `{revision}`: the revision now. Refused as `no_config` until `config.open`.
+
+| Takes | Kind | Needed | What it is |
+|---|---|---|---|
+| `kind` | string | yes | What kind of entry: `setting`, `key`, `theme`, `syntax_color`, `italic`, `server`, `feature`, or a kind of a shell's own, in lower-case letters and underscores. |
+| `name` | string | yes | The entry's name. |
+| `value` | any | yes | What it is to be: any JSON but null (`config.reset` takes an entry away). |
+
 ## cursor
 
 ### `cursor.add`
@@ -1999,6 +2126,7 @@ Configure Language Servers: Says where language servers are looked for, how long
 | `path` | array of string |  | The folders to look for servers' programs in, after a project's own. |
 | `timeout_ms` | number |  | How long a server is given to answer. |
 | `settings` | string |  | Where your settings file is, for what it says of servers (`[servers.<name>]`). Read each time it is given: a server whose settings changed is told, and one to be started another way is started again. |
+| `database` | boolean |  | Your settings for servers are in the settings database (`config.open`), each server an entry of kind `server` holding its `command` and `settings`. Read each time it is given, as a file is. Refused as `no_config` when no database is open. |
 
 ### `lsp.definition`
 
