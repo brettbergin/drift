@@ -203,8 +203,8 @@ mark is of kind `sanctioned`, tied to the definition.
 
 ## In the editor
 
-On the Mac and Linux both (Linux has it; the Mac follows; what each
-part does is in docs/flow.md, "Assertions"):
+On the Mac and Linux both (what each part does is in docs/flow.md,
+"Assertions"):
 
 - The Flow Console's Requirements section becomes **Assertions**: each
   kind written in a sentence, the census, accepted breaks with who and
@@ -269,16 +269,17 @@ released after it merges.
 | A4 | The gate: `drift gate install/uninstall/status`, the three hooks, the ledger, `--commit` | drift-gate | done |
 | A4b | The seal: `.drift/seal`, `.drift/owners`, `drift gate seal/accept`, refusing what is not sealed | drift-gate | done |
 | A5 | Census and `drift gate init`; engine `flow.census` | engine, drift-gate | done |
-| A6 | `drift check` shipped: Mac app helper and launcher (`Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary beside `drift`, release assets for Linux, the CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow | done; left for the Mac: the launcher in the bundle (and the cask's `drift` command), `drift-check` alone for macOS |
-| A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac | Linux done; the Mac is next |
+| A6 | `drift check` shipped: Mac app helper and launcher (`Contents/Helpers/drift-check`, `drift check`, `drift gate`), Linux binary beside `drift`, release assets for Linux, the CI step; drift itself from Homebrew (a cask of the notarized DMG, kept in step by each release) | Makefile, Scripts, linux, release workflow | done, with the launcher in the app's bundle and the cask's `drift` command (0.1.51); left: `drift-check` alone for macOS CI |
+| A7 | Assertions in the Flow Console, Make This the Sanctioned Way | Linux, Mac | done, on both |
 | A8 | End to end: an agent in a scratch repo is stopped from adding a second way to encrypt; corpora show zero false blocks | tests, docs | done: docs/assertions-proof.md |
 
 Status, as of 0.1.51. A1 to A6 are done, on Linux as on the Mac: the
 engine, `drift check`, the gate, the seal, the census, and both
-shipped, with the CI step. A7 is done on Linux; the Mac's console is
-next, over the same engine commands (`flow.accept`, `flow.unaccept`,
-`flow.census_*`) and the app's own `drift-check` for the gate and the
-seal. A8 is done: docs/assertions-proof.md has the eight repositories
+shipped, with the CI step. A7 is done on both: the Flow Console's
+Assertions, over the same engine commands (`flow.accept`,
+`flow.unaccept`, `flow.census_*`), with the gate and the seal read
+through the app's own `drift-check` on the Mac and as a library on
+Linux. A8 is done: docs/assertions-proof.md has the eight repositories
 read, what was judged and what was wrong, the false blocks found and
 fixed, the timings, and the limits that remain. `make gate-e2e`
 (Scripts/gate-e2e.sh, and `cargo test -p drift-gate --test e2e`) plays

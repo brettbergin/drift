@@ -17,8 +17,10 @@ gate ...` is `drift-check gate ...`.
 
 - **On a Mac** it is in the app's bundle at
   `Contents/Helpers/drift-check`, where it finds the packs and
-  grammars the app carries. The launcher `make install` puts in
-  `~/.local/bin` runs it.
+  grammars the app carries. The `drift` command runs it: the launcher
+  `make install` puts in `~/.local/bin`, or the one the app carries at
+  `Contents/Resources/drift`, which Homebrew links onto the search
+  path.
 - **On Linux** it is installed beside `drift` (On Linux, below).
 - **In CI** each release has it alone for Linux, and a GitHub action
   runs it on a pull request (In CI, below).
@@ -763,6 +765,15 @@ drift gate check-unchecked [PATH] [--json]
   the launcher (`~/.local/bin/drift`), which stays put when drift
   updates itself or is installed again and runs the `drift-check` of
   the app that is there then.
+- **Install in the Flow Console on the Mac** (Assertions, docs/flow.md)
+  names, so that the hooks outlive an update, in this order: the
+  launcher at `~/.local/bin/drift` if it is there; else a `drift` on
+  the search path (or in `/opt/homebrew/bin`, `/usr/local/bin`) that
+  is the launcher an app carries, as Homebrew links it; else the
+  app's own `Contents/Helpers/drift-check`, and it says so: those hooks
+  keep working as drift updates itself, which replaces the app where
+  it is, and stop if the app is moved or deleted. Install the drift
+  command and install the gate again to have them run that.
 - A hook already there that is not drift's is kept: it is moved to
   `<name>.drift-chained`, and drift's script runs it first, with the
   arguments and the input git gave. If it refuses, so does the hook.
@@ -1143,9 +1154,6 @@ gpgv --keyring ./drift.gpg "$name.sig" "$name"
 
 ## What it does not do yet
 
-- Say so in a window on the Mac: the Flow Console on Linux shows how
-  the gate and the seal stand, with Install, Check Them Now, and
-  Approve (docs/flow.md, Assertions); the Mac's follows.
 - Run alone on a macOS CI runner: each release has `drift-check` by
   itself for Linux; on a Mac it is in the app.
 - Block only on paths at full trust: every break blocks for now

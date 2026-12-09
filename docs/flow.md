@@ -87,8 +87,7 @@ The Flow menu (docs/keys.md has every command):
   language with a switch, how many paths of the last look it starts
   or ends, a pack's rule copied into the folder to be changed, and the
   folder's own changed, taken out, added, and tried on the folder
-  before it is written; Assertions (Requirements on the Mac until it
-  follows), each as a sentence with how it stands and what breaks it,
+  before it is written; Assertions, each as a sentence with how it stands and what breaks it,
   under how the gate and the seal stand; Reviews; and Look, the folder's
   bounds and whether test files are read. Every change is written to
   `.drift/flow.toml` as text (see "The configuration as one thing"),
@@ -888,8 +887,8 @@ wrong) says why.
 ### The Flow Console
 
 Flow > Flow Console (Cmd+Opt+Shift+F) opens this as a tab of the
-folder's, one per folder: Overview, Sources & Sinks, Assertions
-(Requirements on the Mac until it follows), Reviews, and Look, each
+folder's, one per folder: Overview, Sources & Sinks, Assertions,
+Reviews, and Look, each
 with a count at the side. What it shows comes
 only from `flow.config`, read again when the folder's files change and
 when a look or a check ends; every change goes through
@@ -917,8 +916,13 @@ here. From the top:
   commit that went round them, with **Check Them Now**, which checks
   each and says what it found. **Install** sets the hooks, and
   **Uninstall** takes them out after asking. It is what `drift gate
-  status`, `install` and `uninstall` do, called as a library and not
-  read from their text.
+  status`, `install` and `uninstall` do: on Linux called as a library,
+  on the Mac run as the app's own `Contents/Helpers/drift-check` off
+  the window's thread, its JSON read (`--json`), never its text.
+  Install names the program the hooks run as `drift gate install`
+  from the launcher would: the `drift` command where it is installed,
+  else the app's own `drift-check`, and says which (docs/gate.md,
+  install).
 - **The seal.** Not sealed, with **Start Sealing** (`drift gate seal
   --init`, your `user.email` the first owner); sealed, by whom and
   when; or CHANGED SINCE SEAL, with each change in words, those that

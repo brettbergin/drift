@@ -131,11 +131,6 @@ assertions, as a required check that nothing local can skip
 
 Tracked in [docs/assertions.md](docs/assertions.md):
 
-- **Assertions in the Flow Console on the Mac**, and "Make This the
-  Sanctioned Way" on a function. Linux has both.
-- **The `drift` command from the DMG and Homebrew.** Today the Mac's
-  launcher, which `drift check` and `drift gate` are typed through,
-  comes from `make install`.
 - **`drift-check` alone for macOS CI runners.** Each release has it
   for Linux.
 
