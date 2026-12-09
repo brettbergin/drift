@@ -105,6 +105,8 @@ struct Asked {
     bounds: Bounds,
     /// The path's shape.
     shape: String,
+    /// Where what is found in files is kept beyond this run, if it is.
+    lasting: Option<Arc<dyn drift_flow::Lasting>>,
 }
 
 /// What the folder is read with, kept from one commit to the next.
@@ -163,7 +165,7 @@ fn trace(asked: &Asked, shared: &Shared) -> Result<(), String> {
     let mut reading = Reading {
         languages,
         readers: Readers::new(catalogs),
-        kept: Kept::default(),
+        kept: Kept::lasting(asked.lasting.clone()),
     };
     let mut there = |commit: &str| there_at(asked, &repo, &prefix, commit, &mut reading, shared);
     let (mut newest, mut oldest) = (0, commits.len() - 1);
@@ -232,6 +234,7 @@ fn origin_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError>
         tests,
         bounds,
         shape: shape(&path),
+        lasting: engine.lasting(),
     };
     let shared = Arc::new(Shared {
         cancelled: AtomicBool::new(false),

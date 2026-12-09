@@ -1725,6 +1725,33 @@ const ALL: &[Described] = &[
         result: "`{flow, listing}`: the look's number, and whether the folder was still being listed.",
     },
     Described {
+        name: "flow.store",
+        about: "Says where what Flow finds in files is kept beyond this run: a SQLite database, one for every folder and every drift this person runs, so that a look, a census, a check, or a look at a commit does not read through a file whose text drift has read before, even after it is started again. What is kept is what each file's tree says, known by the file's text, its language's grammar, the queries that find functions, calls and imports, and this drift: never by where the file is. The rules are judged over it as files are read, so that a rule changed by its names, or switched off or on, reads no file through. Until this is said nothing is kept beyond the run. Entries not asked for in thirty days are let go of as the store is opened, and the oldest past a gigabyte.",
+        access: "files",
+        changes: "nothing",
+        params: &[
+            opt(
+                "path",
+                STRING,
+                "Where the store is. Left out, the usual place: on macOS `~/Library/Caches/drift/flow.sqlite`, elsewhere `$XDG_CACHE_HOME/drift/flow.sqlite` or `~/.cache/drift/flow.sqlite`.",
+            ),
+            opt(
+                "off",
+                BOOLEAN,
+                "Keep nothing beyond this run, from now on. The store is left as it is.",
+            ),
+        ],
+        result: "`{path, files, bytes}`: where the store is (null when off), how many files it holds, and how large it is. Refused as `no_store` when it cannot be made or opened, or there is no place for it.",
+    },
+    Described {
+        name: "flow.store_clear",
+        about: "Empties the store `flow.store` said: every file is read through again the next time it is read. What is kept for this run is kept.",
+        access: "files",
+        changes: "nothing",
+        params: &[],
+        result: "`{path, files, bytes}`, as `flow.store` gives them.",
+    },
+    Described {
         name: "flow.unaccept",
         about: "Takes accepted breaks back: removes the `[[accepted]]` entry of each fingerprint from the folder's `.drift/accepted.toml`, by the writer `flow.accept` and `drift gate accept` write through. Every other entry stays as it is written, its comments too; a comment straight over an entry taken out goes with it. A break taken back is marked again in what is open and said as a problem, `arch.poll` no longer says it as accepted, and the gate holds it again. Where the folder's assertions are sealed (it has `.drift/owners`), the file as it now is counts for the gate only once an owner has sealed it (`drift gate seal`).",
         access: "files",

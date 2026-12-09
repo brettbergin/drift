@@ -212,6 +212,7 @@ Rules that hold the design together:
 | Flow's rules as a window changes them (`flow.config_edit`) | `toml_edit`, the TOML family's own reader that writes a file back as it was written: a folder's `.drift/flow.toml` is a person's too, and its comments, order, and spacing must survive an edit from the Flow Console |  |
 | The Linux updater's checks                       | On Linux only: an HTTPS client (`ureq`, blocking, rustls with the system's certificates), SHA-256 (`sha2`), and the system's `gpgv` for signatures: what URLSession and CryptoKit are on the Mac, which Linux has no one platform library for |  |
 | The seal over a folder's assertions (`drift gate seal`, docs/gate.md) | The installed `ssh-keygen` (`-Y sign`, `-Y verify`), run as a program as git is: no key and no crypto of drift's own. `toml_edit`, already here, reads `.drift/accepted.toml` before `drift gate accept` adds to it. SHA-256, which only says which file changed, is a few lines in drift-gate held to the standard's examples: no crate |  |
+| What Flow finds in files, kept between runs (`flow.store`) | SQLite (`rusqlite`, built in with `bundled`, so the Mac and Linux builds carry the same SQLite): a cache many processes (the app, the gate's hooks) read and write at once, which a file per entry or a format of our own would have to reinvent locking for | |
 | Which picture a name gets in the folder tree     | The pictures themselves and their table of names (Material Icon Theme, MIT; `docs/icons.md`): a mark is recognized because it is the one everybody uses, so drawing our own would defeat it | Another editor's own icons    |
 
 AppKit, CoreText, and Metal are the platform, not a framework choice.
@@ -671,7 +672,13 @@ it):
   trust from 0 to 1; a path's is its hops' multiplied.
 - **What a look finds in a file is kept** for the look after it, by
   the file's text, and files are read several at a time: a look with
-  nothing changed parses nothing. A script with no ending to its name
+  nothing changed parses nothing. What a file's tree says is kept
+  apart from the rules (`drift_flow::Scanned`), so a rule changed by
+  its names is judged over it with nothing parsed. It is kept beyond
+  the run as well, in a SQLite store under the user's caches
+  (`flow.store`, `drift_flow::Lasting`, kernel `flow_store.rs`), known
+  by text and never by place, shared by the apps, every folder, a look
+  at a commit, and `drift check`. A script with no ending to its name
   is read by its first line.
 - **The search is bounded**: eight hops, the three shortest paths from
   one source to one sink, five hundred paths, two hundred thousand

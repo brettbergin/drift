@@ -441,8 +441,26 @@ is not read. A script with no ending to its name is read by what its
 first line says runs it (`#!/usr/bin/env python3`).
 
 What a look finds in each file is kept for the look after it: a file
-whose text is as it was is not parsed again, and everything is read
-again when the rules change. Files are read on up to eight threads.
+whose text is as it was is not parsed again. What a file's tree says
+(its functions, calls, imports, and what each rule's query found) is
+kept apart from the rules, which are judged over it: a rule added,
+changed, or switched off by its names parses no file again, and only a
+rule with a new query parses the files of its language, once.
+Files are read on up to eight threads.
+
+What is found is kept beyond the run too, in one SQLite database for
+every folder (`~/Library/Caches/drift/flow.sqlite` on macOS,
+`~/.cache/drift/flow.sqlite` on Linux): the apps and `drift check` use
+it, so a file drift has read before, in any folder, at any commit, is
+not parsed again after the app is started again, by a census, or by the
+gate. An entry is known by the file's text, its grammar, the queries
+that find functions, calls and imports, and the drift that read it,
+never by where the file is, so it is never stale. Entries not used in
+thirty days go, and the oldest past a gigabyte. `flow.store` says where
+it is (`DRIFT_FLOW_STORE=off`, or a path, for `drift check`);
+`flow.store_clear` empties it. Deleting the file is safe. On a GitLab
+checkout of 28,000 files, a look after a restart takes 4 s in place of
+14 s, and one after a mark is added 3.4 s in place of 14 s.
 `make bench` holds a look to limits over twelve thousand made-up
 files: 4 s for the first, 1.2 s for one after it.
 

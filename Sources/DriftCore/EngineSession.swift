@@ -254,6 +254,8 @@ public enum EngineCommand: String, CaseIterable, Sendable {
     case flowReview = "flow.review"
     case flowPoll = "flow.poll"
     case flowStart = "flow.start"
+    case flowStore = "flow.store"
+    case flowStoreClear = "flow.store_clear"
     case flowUnaccept = "flow.unaccept"
     case flowWait = "flow.wait"
     case foldAll = "fold.all"

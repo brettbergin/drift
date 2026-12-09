@@ -46,7 +46,10 @@ fn engine() -> Shared {
         std::env::current_exe().ok().as_deref(),
         &crate::source_root(),
     );
-    Shared::new(&resources)
+    let shared = Shared::new(&resources);
+    // A first look is timed as one with nothing kept from another run.
+    let _ = shared.run("flow.store", json!({ "off": true }));
+    shared
 }
 
 fn millis(since: Instant) -> f64 {

@@ -213,7 +213,7 @@ fn arch_start(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
         folder.is_indexing(),
     );
     let packs = engine.languages.borrow().packs().clone();
-    let kept = engine.flow_kept.entry(workspace).or_default().clone();
+    let kept = engine.kept_for(workspace);
     let shared = Arc::new(Shared::new());
     let (running, from) = (shared.clone(), root.clone());
     let spawned = thread::Builder::new()

@@ -16,6 +16,9 @@ drift-syntax = { path = "../drift-syntax" }
 drift-workspace = { path = "../drift-workspace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# What Flow finds in files, kept beyond one run (src/flow_store.rs):
+# SQLite, built in, so that the Mac and Linux builds use the same one.
+rusqlite = { version = "0.43", features = ["bundled"] }
 # Settings for language servers are TOML, as drift's other settings are.
 # Listed in docs/PLAN.md section 5 (serde).
 toml = "1"
