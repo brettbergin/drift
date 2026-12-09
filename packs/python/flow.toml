@@ -205,6 +205,7 @@ symbols = [
   "ChaCha20.new", "*.ChaCha20.new", "ChaCha20_Poly1305.new",
   "*.ChaCha20_Poly1305.new", "Salsa20.new", "*.Salsa20.new",
   "Blowfish.new", "*.Blowfish.new", "ARC4.new", "*.ARC4.new",
+  "PKCS1_OAEP.new", "*.PKCS1_OAEP.new",
   "SecretBox", "secret.SecretBox", "nacl.secret.SecretBox",
   "public.Box", "nacl.public.Box",
 ]

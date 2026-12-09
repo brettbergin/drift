@@ -779,8 +779,16 @@ makes that name itself: a function it defines, a name a function the
 call is in is handed, a name something is put in (`const { fetch } =
 props`), or one imported from a file beside it. That errs toward not
 finding: a call missed blocks nothing, and one wrongly found stops a
-commit. A folder's own mark means what the folder says, its own
-functions too. In Go and Rust a library imported under another name is
+commit. Ruby's are found by what a call is sent to, as it is written:
+`Encryptor.encrypt` and `::OpenSSL::Digest.new` are the libraries',
+and `Gitlab::Encryptor.encrypt` is not. A model that declares an
+encrypted column (`attr_encrypted :token`, Rails' `encrypts :token`,
+Lockbox's `has_encrypted :token`) is a `cipher` call where it is
+declared, and `has_secure_password` a `password-hash`: only sent to
+nothing, in the body of a class or of a concern's `included do`, and,
+for the three that encrypt, first handed a symbol, so a method's own
+`encrypts(value)` is not one. A folder's own mark means what the
+folder says, its own functions too. In Go and Rust a library imported under another name is
 not found. `hash` is a digest or a keyed digest of anything
 (`hashlib.sha256`, `hmac.new`, `crypto.createHash`, `sha256.Sum256`,
 `Sha256::digest`, `Digest::SHA256.hexdigest`): hashing a password

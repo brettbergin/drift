@@ -327,6 +327,113 @@ any goes otherwise.
   accepted breaks; an agent that deletes the hooks and pushes with
   `--no-verify` (said by `gate status`, stopped only in CI).
 
+## Ruby again: what GitLab showed
+
+After 0.1.51 the census was run on GitLab's `app/` and `lib/` (15031
+files read), and for `cipher` it said 6 ways and 9 uses. GitLab
+encrypts in far more places than that. It was right about each call it
+had and it lacked most: the Ruby pack named `OpenSSL::Cipher`,
+Lockbox, RbNaCl and `ActiveSupport::MessageEncryptor`, and GitLab's
+own ways go through the encryptor gem and through what its models
+declare. The pack now has them (`packs/ruby/flow.toml`), each with a
+line that is one and a line that only looks like one in
+`drift-flow/tests/only_here.rs`. December 2026, on the commit after
+0.1.51.
+
+| GitLab, `cipher` | Ways | Uses | Calls |
+|---|---|---|---|
+| before | 6 | 9 | 6 |
+| after | 50 | 110 | 104 |
+
+`lib/gitlab/crypto_helper.rb` is now two ways, both wrappers:
+`Gitlab.CryptoHelper.aes256_gcm_decrypt` with 4 callers and
+`aes256_gcm_encrypt_with_key` with 2, each a call of `Encryptor`.
+Callers of GitLab's own `aes256_gcm_encrypt` are one step further
+out, and a way counts the calls of itself.
+
+Added, each only as it is written exactly:
+
+- **cipher**: `Encryptor.encrypt` and `Encryptor.decrypt` (4 calls in
+  GitLab), a rule of its own since the name is a plain word;
+  `attr_encrypted :name` (79), Rails' `encrypts :name` (15) and
+  Lockbox's `has_encrypted :name` as a class declares them (docs/flow.md,
+  Only here); `ActiveRecord::Encryption.encryptor`,
+  `ActiveRecord::Encryption::Encryptor.new`,
+  `ActiveSupport::EncryptedFile.new`.
+- **password-hash**: `Devise::Encryptor.digest` and `compare`, the
+  PBKDF2 of devise-pbkdf2-encryptable, `BCrypt::Engine.hash_secret`,
+  `has_secure_password`. GitLab has 5 of these, where the census had
+  3 calls in all.
+- **hash**: `ActiveSupport::Digest`, `OpenSSL::Digest::SHA224`.
+- **token**: `JSON::JWT`, `JOSE::JWT` and `JOSE::JWS`,
+  `ActiveSupport::MessageVerifier.new`. Neither repository calls them.
+- **random**: `OpenSSL::Random.random_bytes` (2 in discourse),
+  `Random.random_bytes`, `random_number`, `new_seed`.
+- **sql-connect**: `Trilogy.new`, `TinyTds::Client.new` (2 in
+  discourse).
+- **http-client**: Typhoeus, `HTTPClient.new`, `Curl::Easy`,
+  `RestClient::Request.execute`, `Faraday::Connection.new`,
+  `OpenURI.open_uri`, `Net::HTTP.put`. Neither repository calls them.
+- **deserialize**: `YAML.load_stream`; `Oj.load` and `Oj.load_file`
+  where no mode is handed, and `Oj.object_load` (2 in GitLab, 1 in
+  discourse).
+- **Every family**: a library named from the top (`::OpenSSL::Digest`,
+  `::BCrypt::Password`: 5 hashes and a password hash in GitLab that
+  were missed).
+- Python: `PKCS1_OAEP.new` (1 in sqlmap). A search of sqlmap, django,
+  flask, outline and juice-shop for the ciphers' names found nothing
+  else the census lacked.
+
+Precision, read the same way as above: for each family up to 30 of
+the Ruby calls the census found in GitLab after the change, and every
+call that is new.
+
+| Family | Right of judged | Of which new, all judged |
+|---|---|---|
+| cipher | 104 of 104 | 98 of 98 |
+| password-hash | 9 of 9 | 6 of 6 |
+| hash | 30 of 30 | 5 of 5 |
+| token | 22 of 22 | none |
+| random | 30 of 30 | 1 of 1 |
+| sql-connect | 8 of 8 | none |
+| http-client | 11 of 11 | none |
+| subprocess | 30 of 30 | none |
+| deserialize | 23 of 23 | 3 of 3 |
+
+267 judged, 267 right. The new calls the samples did not take (4
+hashes, 1 random) are right, and so are the 5 new in discourse (2
+random, 2 database connections, 1 `Oj.load`). Every one of the 94
+declarations is in the body of a class (84) or of an `included do`
+(10). The two GitLab writes that are not, `attr_encrypted attribute,
+*options` and `encrypts tmp_column_name` in a method of its own
+`migrate_to_encrypts`, are not found, which is the rule: no symbol,
+no class body. No call the census had before is gone.
+
+Looked at and left out, as not exact:
+
+- `key.public_encrypt` and `private_decrypt` (2 in discourse): what
+  they are sent to is a name, and nothing says it is an OpenSSL key.
+- `HTTP.get` (http.rb): `HTTP` is what GitLab calls its own client
+  from inside `Integrations::Clients`.
+- `JSON.load`: whether it makes objects depends on the json gem's
+  version. `MultiJson.load` and `MessagePack.load` make none.
+- Lockbox's `encrypt(key: :key)` in a CarrierWave uploader (3 in
+  GitLab): a bare `encrypt` is too common a name to take.
+- `establish_connection` sent to a model other than
+  `ActiveRecord::Base`.
+
+Limits this adds:
+
+- A folder with an `Encryptor` of its own at the top, or its own
+  class method `encrypts`, is found as the library's. Each is a rule
+  of its own to switch off by name.
+- A declaration counts where it stands: GitLab's 94 are 41 ways, a
+  file each, and a repository that chooses one way to encrypt accepts
+  them as it accepts any call there today.
+- `Oj.load(text, options)` with the mode inside `options` is found;
+  one in a codebase that sets Oj's default mode is as safe as
+  `YAML.load_file`, and is in `deserialize` all the same.
+
 ## Doing it again
 
 ```sh
