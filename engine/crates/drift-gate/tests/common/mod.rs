@@ -166,6 +166,14 @@ impl Repo {
         fs::write(whole, text).unwrap();
     }
 
+    /// A folder beside the repository, for what a test keeps out of
+    /// it: keys, a pinned owners file.
+    pub fn beside(&self, name: &str) -> PathBuf {
+        let folder = self.top.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
     pub fn read(&self, path: &str) -> String {
         fs::read_to_string(self.root().join(path)).unwrap()
     }
@@ -195,6 +203,8 @@ impl Repo {
             .env("DRIFT_PACKS", checkout().join("packs"))
             .env("DRIFT_GRAMMARS", checkout().join("build/grammars"))
             .envs(env.iter().copied())
+            // Nothing waits for a person, whoever runs the tests.
+            .stdin(std::process::Stdio::null())
             .output()
             .expect("drift-check runs");
         Ran {

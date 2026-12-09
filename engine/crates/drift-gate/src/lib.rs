@@ -12,6 +12,11 @@
 //! - [`gate`] is `drift gate`: the three git hooks that hold every
 //!   commit ([`install`], [`hooks`]), the ledger of what they let
 //!   through ([`ledger`]), and what went round them ([`status`]).
+//! - [`seal`] is the seal: a person's signature over the assertions,
+//!   what is accepted, and whose keys count ([`owners`]), verified by
+//!   the owners the commit before listed; [`describe_change`] says in
+//!   words what changed since it; [`sealing`] is `drift gate seal` and
+//!   `drift gate accept`.
 //! - [`output`] says it as text (the same for whoever runs it: the gate
 //!   does not look at who that is), as JSON, and as SARIF.
 
@@ -19,6 +24,7 @@ pub mod accepted;
 pub mod breaks;
 pub mod cache;
 pub mod check;
+pub mod describe_change;
 pub mod drive;
 pub mod gate;
 pub mod git;
@@ -26,7 +32,11 @@ pub mod hooks;
 pub mod install;
 pub mod ledger;
 pub mod output;
+pub mod owners;
 pub mod resources;
+pub mod seal;
+pub mod sealing;
+pub mod sha256;
 pub mod status;
 
 /// Nothing new is broken.

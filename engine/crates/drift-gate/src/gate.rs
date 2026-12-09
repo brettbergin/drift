@@ -23,6 +23,8 @@ Usage: drift-check gate install [PATH] [--if-missing block|allow] [--program FIL
        drift-check gate uninstall [PATH]
        drift-check gate status [PATH] [--json] [--check]
        drift-check gate check-unchecked [PATH]
+       drift-check gate seal [PATH] [--init] [--key FILE] [--yes] ...
+       drift-check gate accept FINGERPRINT... --why REASON
 
   install            set the gate's three git hooks (pre-commit,
                      reference-transaction, pre-push), beside any there
@@ -33,6 +35,9 @@ Usage: drift-check gate install [PATH] [--if-missing block|allow] [--program FIL
                      in place and nothing is unchecked, else 1
   status --check     check those commits now, and enter what passes
   check-unchecked    the same as status --check
+  seal               sign the assertions, what is accepted, and whose
+                     keys count, as their owner (seal --help)
+  accept             accept a break, with a reason (accept --help)
 
 git runs `drift-check gate hook NAME` from the hooks; it is not for a
 person to type. docs/gate.md says what each hook holds.
@@ -129,6 +134,7 @@ pub fn main(args: &[String]) -> i32 {
         Some("status") => status::main(rest, false),
         Some("check-unchecked") => status::main(rest, true),
         Some("hook") => hooks::main(rest),
+        Some("seal" | "accept") => crate::sealing::main(args),
         Some("-h" | "--help" | "help") => {
             print!("{USAGE}");
             EXIT_CLEAN

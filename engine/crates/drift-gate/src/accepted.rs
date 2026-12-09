@@ -108,6 +108,11 @@ impl AcceptedFile {
         self.by.get(fingerprint)
     }
 
+    /// Every accepted break, in the order of their fingerprints.
+    pub fn all(&self) -> impl Iterator<Item = &Accepted> {
+        self.by.values()
+    }
+
     /// How many are accepted.
     #[must_use]
     pub fn len(&self) -> usize {

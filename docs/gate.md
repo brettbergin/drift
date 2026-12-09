@@ -24,8 +24,10 @@ engine/target/release/drift-check --staged --base HEAD
 ```
 drift-check [check] [PATH] [--staged | --commit REV] [--base REV | --no-base]
             [--files FILE...] [--format text|json|sarif] [--strict]
-            [--verbose] [--packs DIR] [--grammars DIR]
+            [--verbose] [--owners FILE] [--packs DIR] [--grammars DIR]
 drift-check gate install | uninstall | status | check-unchecked
+drift-check gate seal [PATH] [--init] [--key FILE] [--yes] ...
+drift-check gate accept FINGERPRINT... --why REASON
 ```
 
 - `PATH` is the folder: by default the top of the repository the
@@ -77,6 +79,9 @@ drift-check gate install | uninstall | status | check-unchecked
   (`--json`) and `sarif` (`--sarif`) for programs. What is wrong is
   said on standard error; the report alone on standard output.
 - `--verbose` says on standard error how long each part took.
+- `--owners FILE` (or `DRIFT_OWNERS`) pins the owners whose seal
+  counts (The seal, below). `gate seal` and `gate accept` are there
+  too.
 
 The gate does not look at who runs it. A person at a terminal, a git
 hook, a coding agent of any maker, and CI are all told the same, in
@@ -112,8 +117,8 @@ is surely broken now is new.
 | Status | Means |
 |---|---|
 | 0 | Nothing new is broken: every break is accepted, was broken at the base, or is one drift is not sure of. A folder that asserts nothing is 0 and says so. |
-| 1 | Something new is broken and not accepted. |
-| 2 | The assertions (`.drift/flow.toml`), `.drift/accepted.toml`, or the folder cannot be read; the packs or grammars are not found; git is needed and is not there; the base or the commit is not a commit; or what was asked is not an option. |
+| 1 | Something new is broken and not accepted; or the assertions are not sealed by an owner (The seal), for what is staged and for a commit, and with `--strict` for the working tree. |
+| 2 | The assertions (`.drift/flow.toml`), `.drift/accepted.toml`, or the folder cannot be read; the packs or grammars are not found; git is needed and is not there; the base or the commit is not a commit; or what was asked is not an option. Also: the folder's assertions are sealed and `ssh-keygen` is not installed, or the pinned owners file cannot be read. |
 | 3 | With `--strict`, the check (or the base's) stopped at a bound (`[look]`) before it could say, and nothing new was found. Without `--strict` that is a warning, and the status is as found. |
 
 ## Accepted breaks: .drift/accepted.toml
@@ -133,7 +138,270 @@ where = "db.py:2"                    # for a person reading it
 
 A break's fingerprint is in every report. Words the gate does not know
 are let be; a file that is not TOML, or an entry with no fingerprint
-in quotes, is exit 2. `drift gate accept` is to write entries (A4b).
+in quotes, is exit 2. `drift gate accept` writes entries (The seal,
+below), and where the folder's assertions are sealed an entry counts
+only once sealed.
+
+## The seal
+
+A change to what the gate holds counts only once a person who owns the
+assertions has signed it. `.drift/flow.toml` and `.drift/accepted.toml`
+decide what blocks, so whoever can change them can open the gate; with
+a seal, changing them is not enough. The signature is made with an SSH
+key the repository does not hold, by the installed `ssh-keygen`: drift
+has no key and no crypto of its own, and looks at nothing about who or
+what runs it.
+
+Three files, kept with the code:
+
+- `.drift/owners`: whose keys count, a line each in git's
+  allowed-signers form. A folder that has this file has its assertions
+  sealed; one without it is as before, and every check says on
+  standard error that they are not sealed and how to start.
+
+  ```
+  ada@example.com namespaces="drift-seal" ssh-ed25519 AAAAC3Nza...
+  ```
+
+  A line without `namespaces=` counts too. `ssh-keygen` reads the
+  file, so its other options (`valid-before=`, `cert-authority`) mean
+  what they mean to git.
+- `.drift/seal`: the signature, and what it is over. TOML:
+
+  ```toml
+  version = 1
+  serial = 3
+  flow = "sha256:c4a7..."       # .drift/flow.toml
+  accepted = "sha256:e3b0..."   # .drift/accepted.toml
+  owners = "sha256:b878..."     # .drift/owners
+  signer = "ada@example.com"
+  at = "2026-12-09T10:00:00Z"
+  signature = """
+  -----BEGIN SSH SIGNATURE-----
+  ...
+  -----END SSH SIGNATURE-----
+  """
+  ```
+
+  Each hash is the SHA-256 of the file with CRLF line ends read as LF.
+  A file that is not there is said as the hash of nothing
+  (`sha256:e3b0c442...b855`), the same as an empty one: neither says
+  anything. `serial` counts the folder's seals. What is signed is
+  these seven lines, each ended by a newline, in the namespace
+  `drift-seal`:
+
+  ```
+  drift-seal 1
+  serial 3
+  flow sha256:c4a7...
+  accepted sha256:e3b0...
+  owners sha256:b878...
+  signer ada@example.com
+  at 2026-12-09T10:00:00Z
+  ```
+
+  So a seal can be made and checked by hand:
+  `ssh-keygen -Y sign -n drift-seal -f KEY < message`, and
+  `ssh-keygen -Y verify -f OWNERS -I ada@example.com -n drift-seal -s SIG < message`.
+  A test makes one with `ssh-keygen` and `sha256sum` alone and holds
+  drift to it.
+- `.drift/accepted.toml` and `.drift/flow.toml`, as they were.
+
+### Whose keys count
+
+Not the ones the checked tree lists: the ones the commit before
+listed. A tree's own `.drift/owners` is covered by its seal and is not
+what the seal is verified by, so replacing it with a key of one's own
+and sealing with that is refused.
+
+| What is checked | The owners that count are those of |
+|---|---|
+| the working tree, `--staged` | `HEAD` |
+| `--base REV` | `REV` itself (not where the branch left it) |
+| a commit (`gate seal --status --commit`, the hooks) | its first parent |
+| any, with `--owners FILE` or `DRIFT_OWNERS` | `FILE`, a file outside the repository: it wins |
+
+- **A change to `.drift/owners`** (an owner added or taken out) is
+  sealed like any change, by a key the commit before listed. A new
+  owner's seal counts from the next commit on.
+- **First use.** Where there is no commit before, or it has no
+  `.drift/owners`, the tree's own list is trusted, and the report says
+  "the owners were first set here". That is the one point where
+  whoever writes the file is believed. Pin the owners to close it.
+- **The pin.** `--owners FILE` (or `DRIFT_OWNERS=FILE`) names the
+  owners from outside the repository: a CI secret, a file on the
+  runner. It wins over the commit before, holds a tree that has no
+  `.drift/owners` at all, and a pin that cannot be read is exit 2, not
+  a fall back to the tree.
+- **An earlier seal put back** with the files it was over verifies,
+  for an owner did once sign it. It is refused by its number: a seal
+  that differs from the one the commit before had (for `--base REV`,
+  the one where the branch left `REV`) must have a higher `serial`.
+
+### What a check does with it
+
+When the folder has `.drift/owners` (or the commit before did, or
+owners are pinned), `drift check` reads the four files as the checked
+tree has them (what is staged, not what is on disk, for `--staged`)
+and says one of:
+
+| `seal.state` | Means |
+|---|---|
+| `sealed` | The seal is over the three files as they are, and a key that counts made it. |
+| `stale` | A file changed since the seal, or the seal is an earlier one put back. |
+| `unsealed` | There is no `.drift/seal`, or it cannot be read. |
+| `not_owner` | The seal is over the files as they are and no key that counts made it, or its signature does not verify. |
+| `none` | The folder has no owners: nothing is sealed, and nothing about the seal blocks. |
+
+Anything but `sealed` and `none` is exit 1 for `--staged` (and for a
+commit), whatever else the change does and whoever runs the check. It
+is said before the breaks: which file changed, what changed in words,
+and how to seal.
+
+```
+drift check: the assertions are not sealed by an owner: .drift/flow.toml changed since the seal (by ada@example.com, 2026-12-09T10:00:00Z).
+What changed since the last seal by an owner (ada@example.com, 2026-12-09T10:00:00Z):
+  - .drift/flow.toml: requirement "Logins are checked" (every path from "request" to "sql" passes "auth") taken out (weaker)
+1 of these make the gate hold less (weaker).
+A change to .drift/flow.toml, .drift/accepted.toml, or .drift/owners counts only once an owner has sealed it. To seal it, an owner reads the change and runs: drift gate seal
+```
+
+A check of the working tree, where a person may be half way through
+an edit, says the same as a warning and does not block; `--strict`
+makes it block. A folder with owners needs `ssh-keygen` (OpenSSH 8.2
+or later) wherever it is checked: without it the check is exit 2.
+
+**What changed, in words.** The files are compared with the last tree
+in the history whose seal is over its own files and was made by a key
+that counts now (none: everything is new), by the engine's own readers
+of them, and each line is marked:
+
+- `weaker`, the gate holds less: a requirement taken out; an `only_in`
+  widened; `by` from value to call; a `through` added where no path
+  was allowed; a rule added to `disable`; a `[look]` bound lowered;
+  `tests` switched off; a mark added that a `through` names, or taken
+  out that a `calls` names; a source or sink a requirement names taken
+  out; a break accepted (with its requirement, place, who, and why);
+  an owner added; `.drift/owners` taken out.
+- `stronger`, it holds more: the reverse of each.
+- `other`: a message, a comment, layout, a rule no requirement names.
+
+A change whose direction the text does not show (a `through`, `from`,
+`to`, or `calls` that names something else; a mark a requirement
+names, changed) is marked `weaker`. The mark says what to read first.
+It is not a proof of anything.
+
+### drift gate seal
+
+```
+drift-check gate seal [PATH] [--key FILE] [--identity NAME] [--init] [--yes]
+                      [--add-owner FILE.pub --identity NAME] [--remove-owner NAME]
+                      [--owners FILE] [--status [--json] [--commit REV [--before REV]]]
+```
+
+It shows what changed since the last seal by an owner, in the words
+above, asks, signs, and writes `.drift/seal` in the working tree.
+Commit it with the change it seals.
+
+- `--init` starts sealing: it writes `.drift/owners` with the key
+  chosen, under `--identity` (else git's `user.email`), and the first
+  seal.
+- `--add-owner FILE.pub --identity NAME` and `--remove-owner NAME`
+  change `.drift/owners` and seal. The signer must already be an
+  owner; the last owner cannot be taken out. To stop sealing, delete
+  `.drift/owners` and seal that: taking the seal off is an owner's to
+  do too.
+- **The key** is, the first there is: `--key` (a private key, or a
+  `.pub` whose private key an ssh-agent holds); git's `drift.sealkey`
+  (`git config drift.sealkey ~/.ssh/id_ed25519`); git's
+  `user.signingkey` when `gpg.format` is `ssh`; the first key
+  `ssh-add -L` offers. With none it says how to make one. A key that
+  is not an owner's (by the owners that count, above) is refused
+  before anything is signed, and a seal that would not verify is not
+  written.
+- `--status` signs nothing: it says how the working tree's seal
+  stands and what changed, as text or (`--json`) as the `seal` object
+  below. Exit 0 sealed or not sealing here, 1 otherwise. With
+  `--commit REV` it is the seal of that commit as git has it, held to
+  the owners of its first parent (`--before REV` for another
+  commit's): what a hook asks of a commit, without running the
+  engine.
+- Without `--yes` it asks at the terminal, and where there is none it
+  signs nothing (exit 2). `--yes` signs without asking; an editor's
+  Approve button, having shown the same lines, gives it.
+- Exit status: 0 sealed; 1 the person said no; 2 it could not be done.
+
+**The question is not the control. The key is.** Any program can give
+`--yes`, or answer a prompt. What makes a seal a person's act is that
+signing needs something only the person can give: a key in an
+ssh-agent that confirms each use (`ssh-add -c`), a security key that
+is touched (`ssh-keygen -t ed25519-sk`), a key in the Secure Enclave,
+or a passphrase typed each time. A private key in a file with no
+passphrase is none of these: whatever runs as the person can read it
+and seal. `drift gate seal` warns when it is handed one (it knows by
+`ssh-keygen -y -P ""` giving the public key), and signs all the same.
+So does an agent that holds a key without confirming.
+
+### drift gate accept
+
+```
+drift-check gate accept FINGERPRINT... --why REASON [--by NAME] [--force]
+drift-check gate accept --all-current --why REASON [--by NAME]
+                        [--folder DIR] [--packs DIR] [--grammars DIR]
+```
+
+It writes an `[[accepted]]` entry for each fingerprint (they are in
+every report) at the end of `.drift/accepted.toml`: the fingerprint,
+the requirement, who (`--by`, else who git says the author is), when,
+why, and where. What is in the file already, comments too, stays byte
+for byte. A fingerprint that is not a break of the working tree now
+is refused unless `--force`; one already accepted is said and not
+written twice. `--all-current` accepts every break that blocks now,
+for adopting the gate on a codebase that exists.
+
+An entry opens the gate for one break, so it waits for a seal like
+any change: the command says so, and until `drift gate seal` the
+staged check blocks, saying "break ... accepted by Ada: search is
+public (weaker)".
+
+### In CI
+
+```sh
+drift-check --base origin/main --strict --owners "$RUNNER_TEMP/owners"
+```
+
+On the pull request's head, this holds the seal to the pinned owners
+(without `--owners`, to those `origin/main` lists), and `--strict`
+makes an unsealed tree block though it is a working tree that is
+checked. The pinned file is a secret or a file of the runner's, not
+one from the checkout.
+
+### What it does not keep out
+
+- **A key that does not ask.** A passphrase-less key file, or an agent
+  that signs without confirming, lets any program running as an owner
+  seal. drift warns of the first and cannot see the second.
+- **A commit made round the gate, locally.** The owners that count are
+  the commit before's. Whoever commits a change of owners with the
+  hooks off (or deleted) has, one commit later, a commit before that
+  lists them. Locally that is said, not stopped (the ledger, `drift
+  gate status`). It is stopped where the owners are pinned, or where
+  the check is against a branch the attacker cannot move
+  (`--base origin/main` in CI: every commit of the pull request is
+  held to the target's owners).
+- **First use.** The first `.drift/owners` in a history is believed.
+  Review that commit, or pin the owners.
+- **An owner.** A seal says an owner's key signed these files. It does
+  not say the owner read them, and one owner is enough.
+- **The clock.** `at` is the signer's own, signed with the rest and
+  not checked against anything.
+- **What the three files do not say.** The packs' own rules, drift's
+  version, and the code are not under the seal: a requirement can be
+  left as it is and the mark it names emptied in the code. That is
+  what the check itself, and review, are for.
+- **Old seals of other folders.** A seal names no repository. Two
+  folders with the same three files and the same owner would take
+  each other's seal, which opens nothing: it is over the same files.
 
 ## Where the packs are
 
@@ -195,6 +463,10 @@ from 1; columns are UTF-16 units, as the engine's are.
   ],
   "not_sure": [],
   "truncated": false,
+  "seal": {"state": "sealed", "signer": "ada@example.com",
+           "at": "2026-12-09T10:00:00Z", "serial": 3, "blocks": false,
+           "why": null, "files": [], "changes": [], "since": null,
+           "first_use": false, "pinned": false, "how": "drift gate seal"},
   "problems": [],
   "notes": [],
   "exit": 1
@@ -238,6 +510,17 @@ from 1; columns are UTF-16 units, as the engine's are.
 - `sanctioned` is the way the requirement names, when its `through`
   names one mark (by name or kind) that is tied to one definition
   (`defined`); otherwise null.
+- `seal` is how the seal over the assertions stands (The seal):
+  `state` is `sealed`, `unsealed`, `stale`, `not_owner`, or `none` (the
+  folder has no owners); `signer` and `at` are the seal's, null where
+  there is none; `blocks` whether it makes the exit 1; `why` a line
+  for a person; `files` the files that changed since the seal;
+  `changes` what changed since the last seal by an owner, each
+  `{file, effect, said}` with `effect` `weaker`, `stronger`, or
+  `other`; `since` that seal's `{signer, at}`, or null when nothing
+  before was sealed; `first_use` whether the owners were first set
+  here; `pinned` whether they were pinned from outside; `how` the
+  command to run. It was added to `schema` 1.
 - `problems` are what the engine said was wrong that did not stop the
   check (a requirement naming what nothing is); `notes` what else is
   worth saying (truncated, assertions not staged).
@@ -256,6 +539,11 @@ A result's `properties` have its `status`, `uncertain`, and `by`, and
 for a call made where it may not be `calls`, `callee`, and `only_in`;
 its message says where the call may be made, and its code flow is the
 one place.
+A seal that does not stand is a result of its own, of the rule
+`drift/seal`, at the file that changed (or `.drift/seal`), level
+`error` where it blocks and `warning` where it does not, its message
+saying what changed, and its `properties` the `status`, `blocks`, and
+`changes`.
 Paths are from the folder, given as `SRCROOT`. A test holds it to the
 schema drift-flow's SARIF is held to.
 
@@ -508,10 +796,6 @@ required check (A6).
 
 ## What it does not do yet
 
-- Seal the assertions: `.drift/seal`, `.drift/owners`, `drift gate
-  seal` and `accept` are A4b. Until then a commit may change
-  `.drift/flow.toml` or `.drift/accepted.toml` and be held to what it
-  changed them to.
 - Say so in a window: the Flow Console shows the gate's status in A7.
 - Ship: the Mac helper, the Linux binary, and the CI step are A6.
 - Block only on paths at full trust: every break blocks for now

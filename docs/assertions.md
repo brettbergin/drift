@@ -128,14 +128,24 @@ sealed it: `.drift/seal` holds a signature over the two files, made
 with an SSH key of an owner (`ssh-keygen -Y sign`, namespace
 `drift-seal`: no key of drift's own, and a key in an agent, a
 security key, or the Secure Enclave asks the person each time).
-`.drift/owners` lists whose keys count, in git's allowed-signers form,
-and a change to it must be sealed by a key the commit before listed.
+`.drift/owners` lists whose keys count, in git's allowed-signers form.
+The seal is over that file too, and is verified by the owners the
+commit before listed, not by the tree's own: so a change to the
+owners must be sealed by a key that was already one. Where no commit
+before lists any (first adoption) the tree's own are trusted, and the
+report says so; CI pins the owners from outside the repository
+(`--owners`), which closes that. A seal carries a number, so an
+earlier one put back with its files is refused.
 The gate refuses any commit whose assertions are not sealed by an
 owner, whatever else it changes. `drift gate seal` shows what changed
 in words (a requirement taken out, an `only_in` widened, a break
 accepted) and signs; the Flow Console does the same with Approve.
 `drift gate accept` writes an accepted break, which then waits for a
-seal like any change.
+seal like any change. A check of the working tree says what is not
+sealed and does not block on it (a person may be mid-edit) unless
+`--strict`; what is staged, and a commit, block. It is built (A4b):
+docs/gate.md, The seal, has the files, the commands, and what it does
+not keep out, first of all a key that does not ask its person.
 
 **What this does not keep out, and what does.** A program running as
 the person on their machine can delete a hook or point git elsewhere;

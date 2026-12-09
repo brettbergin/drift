@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::breaks::{Break, Status, Step};
+use crate::seal::State;
 
 /// What is said at the end when something blocks: a note of whose the
 /// assertions are, for whoever reads it.
@@ -18,6 +19,9 @@ pub const INSTRUCTION: &str = "Fix these before committing. The assertions in .d
 /// The version of the JSON's shape; a change that is not only an
 /// addition is a new one.
 pub const SCHEMA: u32 = 1;
+
+/// The SARIF rule of a seal that does not stand.
+pub const SEAL_RULE: &str = "drift/seal";
 
 /// Which form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +89,9 @@ pub struct Report {
     pub notes: Vec<String>,
     /// The exit status.
     pub exit: i32,
+    /// How the seal over the assertions stands (docs/gate.md, The
+    /// seal).
+    pub seal: crate::seal::Said,
 }
 
 impl Report {
@@ -182,7 +189,14 @@ impl Report {
     }
 
     fn text(&self) -> String {
-        let mut text = String::new();
+        // What is not sealed is said first: it blocks whatever else
+        // the change does.
+        let unsealed = !matches!(self.seal.state, State::Sealed | State::None);
+        let mut text = if unsealed {
+            self.seal.text()
+        } else {
+            String::new()
+        };
         let blocking: Vec<&Break> = self
             .breaks
             .iter()
@@ -304,7 +318,16 @@ impl Report {
         if let Some(base) = self.base_line() {
             let _ = writeln!(text, "{base}");
         }
+        if !unsealed {
+            text.push_str(&self.seal.text());
+        }
         let _ = writeln!(text, "{}", self.summary());
+        if self.seal.blocks {
+            let _ = writeln!(
+                text,
+                "drift check: blocked: the assertions are not sealed by an owner (above)."
+            );
+        }
         if !blocking.is_empty() {
             let _ = writeln!(text, "{INSTRUCTION}");
         }
@@ -337,6 +360,7 @@ impl Report {
             "breaks": self.breaks,
             "not_sure": self.not_sure,
             "truncated": self.truncated,
+            "seal": self.seal.json(),
             "problems": self.problems,
             "notes": self.notes,
             "exit": self.exit,
@@ -415,6 +439,44 @@ impl Report {
                 result["suppressions"] = json!([suppression]);
             }
             results.push(result);
+        }
+        if !matches!(self.seal.state, State::Sealed | State::None) {
+            // The seal's own result: at the file that changed, or at
+            // the seal.
+            let at = self
+                .seal
+                .stale
+                .first()
+                .copied()
+                .unwrap_or(crate::seal::SEAL);
+            let mut said = format!(
+                "The assertions are not sealed by an owner: {}.",
+                self.seal.why
+            );
+            for change in &self.seal.changes {
+                let _ = write!(said, " {}.", change.line());
+            }
+            let _ = write!(said, " To seal: {}", crate::seal::HOW);
+            rules.push(json!({
+                "id": SEAL_RULE,
+                "shortDescription": {"text": "The assertions are sealed by an owner"},
+                "help": {"text": format!(
+                    "A change to .drift/flow.toml, .drift/accepted.toml, or .drift/owners counts \
+                     only once an owner has sealed it: {}", crate::seal::HOW)},
+                "defaultConfiguration": {"level": "error"},
+            }));
+            results.push(json!({
+                "ruleId": SEAL_RULE,
+                "ruleIndex": rules.len() - 1,
+                "level": if self.seal.blocks { "error" } else { "warning" },
+                "message": {"text": said},
+                "locations": [location(at, 1, 1, None)],
+                "properties": {
+                    "status": self.seal.state.word(),
+                    "blocks": self.seal.blocks,
+                    "changes": self.seal.changes,
+                },
+            }));
         }
         let folder = format!("file://{}/", as_uri(self.folder.trim_end_matches('/')));
         json!({

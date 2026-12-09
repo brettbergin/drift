@@ -37,17 +37,24 @@ the current folder is in, or the current folder.
                       branch, from where HEAD left it)
   --files FILE...     report only breaks whose path touches these files
   --format FORMAT     text (the default), json, or sarif (--json, --sarif)
-  --strict            exit 3 when the check stopped at a bound
+  --strict            exit 3 when the check stopped at a bound, and block
+                      on an unsealed working tree
+  --owners FILE       the owners whose seal counts, pinned from outside
+                      the repository (or DRIFT_OWNERS)
   --packs DIR         the language packs (or DRIFT_PACKS)
   --grammars DIR      their built grammars (or DRIFT_GRAMMARS)
   --verbose           say how long each part took, on standard error
   -h, --help          this
   --version           drift's version
 
-Exit status: 0 nothing new is broken; 1 something is; 2 the assertions,
+Exit status: 0 nothing new is broken; 1 something is, or the assertions
+are not sealed by an owner (drift gate seal); 2 the assertions,
 the folder, or what was asked cannot be read; 3 with --strict, the
 check stopped at a bound before it could say. What drift could not
 tell of is said as not sure, and never changes the exit status.
+
+Sealing the assertions: drift-check gate seal --help; accepting a
+break: drift-check gate accept --help.
 ";
 
 /// What was asked.
@@ -73,6 +80,8 @@ pub struct Options {
     pub verbose: bool,
     /// `--packs` and `--grammars`.
     pub resources: Asked,
+    /// `--owners`: the owners whose seal counts, pinned from outside.
+    pub owners: Option<PathBuf>,
     /// `--help`.
     pub help: bool,
     /// `--version`.
@@ -110,6 +119,7 @@ impl Options {
                 "--base" => options.base = Some(value("--base")?),
                 "--commit" => options.commit = Some(value("--commit")?),
                 "--no-base" => options.no_base = true,
+                "--owners" => options.owners = Some(value("--owners")?.into()),
                 "--packs" => options.resources.packs = Some(value("--packs")?.into()),
                 "--grammars" => options.resources.grammars = Some(value("--grammars")?.into()),
                 "--format" => {
@@ -415,6 +425,38 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         (None, true) => "staged",
         (None, false) => "worktree",
     };
+    // The seal: whether an owner sealed the assertions as they are in
+    // the tree checked. What is staged, and a commit, are held to it; a
+    // working tree a person is editing is told, and held only when
+    // strict.
+    let seal = match &commit {
+        // A commit's seal is judged by the owners the commit before it
+        // listed.
+        Some(commit) => {
+            let anchor = format!("{commit}^");
+            crate::seal::held(&crate::seal::Ask {
+                folder: &folder,
+                sub: &sub,
+                tree: crate::seal::Tree::Commit(commit),
+                anchor: Some(&anchor),
+                tip: Some(commit),
+                pin: options.owners.as_deref(),
+                hold: true,
+            })?
+        }
+        None => crate::seal::held(&crate::seal::Ask {
+            folder: &folder,
+            sub: &sub,
+            tree: crate::seal::Tree::Folder(&root),
+            anchor: options.base.as_deref(),
+            tip: None,
+            pin: options.owners.as_deref(),
+            hold: options.staged || options.strict,
+        })?,
+    };
+    if !seal.adopted() && (root.join(ASSERTIONS).is_file() || root.join(ACCEPTED).is_file()) {
+        notes.push(crate::seal::Said::NOT_ADOPTED.to_string());
+    }
     let folder_said = folder.to_string_lossy().into_owned();
     if project.requirements().is_empty() {
         let report = Report {
@@ -430,7 +472,12 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
             truncated: false,
             problems: Vec::new(),
             notes,
-            exit: EXIT_CLEAN,
+            exit: if seal.blocks {
+                EXIT_BLOCKED
+            } else {
+                EXIT_CLEAN
+            },
+            seal,
         };
         return Ok((report, format));
     }
@@ -586,7 +633,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         .iter()
         .filter(|broken| broken.status == Status::Blocking)
         .count();
-    let exit = if blocking > 0 {
+    let exit = if blocking > 0 || seal.blocks {
         EXIT_BLOCKED
     } else if truncated && options.strict {
         EXIT_TRUNCATED
@@ -617,6 +664,7 @@ pub fn run(options: &Options) -> Result<(Report, Format), Unreadable> {
         problems: found.problems,
         notes,
         exit,
+        seal,
     };
     Ok((report, format))
 }
