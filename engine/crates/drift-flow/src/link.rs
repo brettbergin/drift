@@ -215,6 +215,16 @@ impl Statements {
         Self { all }
     }
 
+    /// The statements that end after `range` starts and start before
+    /// it ends, in order.
+    pub(crate) fn within(&self, range: &Range<usize>) -> &[Range<usize>] {
+        let from = self
+            .all
+            .partition_point(|statement| statement.end <= range.start);
+        let to = from + self.all[from..].partition_point(|statement| statement.start < range.end);
+        &self.all[from..to]
+    }
+
     /// The statement `at` is in, if it is in one.
     fn around(&self, at: usize) -> Option<usize> {
         let index = self.all.partition_point(|statement| statement.end <= at);
@@ -297,7 +307,7 @@ fn names(text: &str) -> impl Iterator<Item = &str> {
 
 /// A statement taken apart: where what is put somewhere is, and the
 /// names it is put in. None if it puts nothing anywhere.
-fn assignment(text: &str) -> Option<(Range<usize>, Vec<&str>)> {
+pub(crate) fn assignment(text: &str) -> Option<(Range<usize>, Vec<&str>)> {
     let trimmed = text.trim_start();
     let lead = text.len() - trimmed.len();
     // `for x in y`, `for (const x of y)`, `for _, x := range y`.
@@ -413,6 +423,12 @@ pub(crate) fn held_within(
 /// `(req, res) => {`). `function` is all of it, as bytes of `text`.
 pub(crate) fn header(text: &str, function: &Range<usize>) -> Vec<String> {
     let written = &text[function.clone()];
+    named(&written[..header_end(written)])
+}
+
+/// Where the header of a function, all of it `written`, ends: at its
+/// body's brace, or the end of its first line, outside brackets.
+fn header_end(written: &str) -> usize {
     let bytes = written.as_bytes();
     let mut depth = 0_i32;
     let mut index = 0;
@@ -436,7 +452,216 @@ pub(crate) fn header(text: &str, function: &Range<usize>) -> Vec<String> {
         }
         index += 1;
     }
-    named(&written[..index.min(written.len())])
+    index.min(written.len())
+}
+
+/// The names a function called `name`, all of it `function` (bytes of
+/// `text`), is handed things as, in order: the first name written in
+/// each of its parameters (`self`, `row` of `row: Row = None`). None
+/// for one that is taken apart where it is handed (`{ a, b }`). None
+/// in all if they cannot be told.
+pub(crate) fn parameters(
+    text: &str,
+    function: &Range<usize>,
+    name: &str,
+) -> Option<Vec<Option<String>>> {
+    let written = &text[function.clone()];
+    let head = &written[..header_end(written)];
+    let first = |piece: &str| -> Option<String> {
+        let piece = piece
+            .trim_start()
+            .trim_start_matches(['*', '&', '.'])
+            .trim_start();
+        if piece.starts_with(['{', '[', '(']) {
+            return None;
+        }
+        names(piece).next().map(str::to_string)
+    };
+    if let Some(rest) = head.trim_start().strip_prefix("lambda") {
+        let end = rest.find(':').unwrap_or(rest.len());
+        return Some(rest[..end].split(',').map(first).collect());
+    }
+    // The brackets after its name, if its name is written in it; else
+    // the first.
+    let after = if name.is_empty() {
+        0
+    } else {
+        head.match_indices(name)
+            .find(|(at, _)| {
+                let before = head[..*at].chars().next_back();
+                let next = head[at + name.len()..].chars().next();
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    && !next.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+            .map_or(0, |(at, _)| at + name.len())
+    };
+    let Some(open) = head[after..].find('(').map(|at| after + at) else {
+        // `row => ...`
+        let arrow = head.find("=>")?;
+        let one: Vec<&str> = names(&head[..arrow]).collect();
+        return (one.len() == 1).then(|| vec![Some(one[0].to_string())]);
+    };
+    let bytes = head.as_bytes();
+    let mut depth = 0_i32;
+    let mut close = None;
+    let mut index = open;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' | b'\'' | b'`' => {
+                index = string(bytes, index).0;
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    let group = &head[open..=close?];
+    let (pieces, _) = pieces(group);
+    Some(
+        pieces
+            .into_iter()
+            .map(|piece| first(&group[piece]))
+            .collect(),
+    )
+}
+
+/// Words that are a language's own, beside [`WORDS`], that are never
+/// what a value is made from.
+const OWN: &[&str] = &[
+    "is",
+    "lambda",
+    "typeof",
+    "instanceof",
+    "void",
+    "delete",
+    "in",
+    "await",
+];
+
+/// A name a value is made from, as it is written in an expression.
+pub(crate) struct Root {
+    /// The name.
+    pub(crate) name: String,
+    /// Where it is written, as bytes of the file.
+    pub(crate) bytes: Range<usize>,
+}
+
+/// The names the value written at `within` (bytes of `text`) is made
+/// from, leaving out what `skip` says: a field's name after a dot, a
+/// name a call is handed something by (`key=value`), a key of an
+/// object written out, what is called, and what a string written out
+/// holds. What is put in a string (`f"{row}"`, `"$row"`) is.
+pub(crate) fn roots(text: &str, within: &Range<usize>, skip: &[Range<usize>]) -> Vec<Root> {
+    let bytes = text.as_bytes();
+    let end = within.end.min(bytes.len());
+    let mut found = Vec::new();
+    let mut index = within.start;
+    let ident =
+        |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80;
+    let before = |at: usize| {
+        bytes[within.start..at]
+            .iter()
+            .rev()
+            .find(|b| !b.is_ascii_whitespace())
+            .copied()
+    };
+    let after = |at: usize| {
+        bytes[at..end]
+            .iter()
+            .find(|b| !b.is_ascii_whitespace())
+            .copied()
+    };
+    let put_in = |found: &mut Vec<Root>, inside: Range<usize>, format: bool| {
+        if filled(&text[inside.clone()], format) {
+            for name in names(&text[inside.clone()]) {
+                if !VALUES.contains(&name) && !OWN.contains(&name) {
+                    found.push(Root {
+                        name: name.to_string(),
+                        bytes: inside.clone(),
+                    });
+                }
+            }
+        }
+    };
+    while index < end {
+        if let Some(over) = skip
+            .iter()
+            .find(|over| over.start <= index && index < over.end)
+        {
+            index = over.end;
+            continue;
+        }
+        let byte = bytes[index];
+        match byte {
+            b'"' | b'\'' | b'`' => {
+                let (next, inside) = string(bytes, index);
+                put_in(&mut found, inside, false);
+                index = next;
+            }
+            b'#' if index == within.start || bytes[index - 1].is_ascii_whitespace() => {
+                while index < end && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                while index < end && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            _ if byte.is_ascii_digit() => {
+                while index < end && (ident(bytes[index]) || bytes[index] == b'.') {
+                    index += 1;
+                }
+            }
+            _ if ident(byte) => {
+                let start = index;
+                while index < end && ident(bytes[index]) {
+                    index += 1;
+                }
+                let word = &text[start..index];
+                if matches!(bytes.get(index), Some(b'"' | b'\''))
+                    && PREFIXES.contains(&word.to_ascii_lowercase().as_str())
+                {
+                    let (next, inside) = string(bytes, index);
+                    put_in(&mut found, inside, word.to_ascii_lowercase().contains('f'));
+                    index = next;
+                    continue;
+                }
+                if WORDS.contains(&word) || VALUES.contains(&word) || OWN.contains(&word) {
+                    continue;
+                }
+                let spread = start >= 3 && &text[start - 3..start] == "...";
+                let (was, next) = (before(start), after(index));
+                let field_name = was == Some(b'.') && !spread;
+                let path = start >= 2 && &text[start - 2..start] == "::";
+                let called = next == Some(b'(');
+                let rest = &text[index..end];
+                let rest = rest.trim_start();
+                let keyed =
+                    (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"))
+                        || (rest.starts_with(':')
+                            && !rest.starts_with("::")
+                            && matches!(was, Some(b'{' | b',')));
+                if field_name || path || called || keyed {
+                    continue;
+                }
+                found.push(Root {
+                    name: word.to_string(),
+                    bytes: start..index,
+                });
+            }
+            _ => index += 1,
+        }
+    }
+    found
 }
 
 /// Whether the function `within` hands back something of what `held`

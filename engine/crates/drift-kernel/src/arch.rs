@@ -29,7 +29,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::thread;
 
-use drift_flow::{Bounds, Breaks, Path as FlowPath, Project, Readers, Requirement, check, shown};
+use drift_flow::{
+    Bounds, Breaks, By, Path as FlowPath, Project, Readers, Requirement, check, shown,
+};
 use drift_lsp::read::{Diagnostic, Severity, Span};
 use drift_syntax::{Languages, Packs};
 use serde::Deserialize;
@@ -138,15 +140,32 @@ fn check_folder(
     let summary: Vec<Value> = requirements
         .iter()
         .map(|requirement| {
-            json!({
+            let of_it = |uncertain: bool| {
+                checked
+                    .broken
+                    .iter()
+                    .filter(|broken| {
+                        broken.requirement == requirement.name && broken.uncertain == uncertain
+                    })
+                    .count()
+            };
+            let mut said = json!({
                 "name": requirement.name,
                 "from": requirement.from,
                 "to": requirement.to,
                 "through": requirement.through,
                 "calls": requirement.calls,
                 "only_in": requirement.only_in,
-                "broken": checked.broken.iter().filter(|broken| broken.requirement == requirement.name).count(),
-            })
+                "broken": of_it(false),
+            });
+            // Said only where they are not the usual.
+            if requirement.by == By::Value {
+                said["by"] = json!(requirement.by);
+            }
+            if of_it(true) > 0 {
+                said["uncertain"] = json!(of_it(true));
+            }
+            said
         })
         .collect();
     problems.extend(readers.take_problems());
@@ -259,7 +278,12 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                             end_line: u64::from(place.at.end_line),
                             end_column: u64::from(place.at.end_column),
                         },
-                        severity: Severity::Warning,
+                        // What drift could not tell is said, not warned of.
+                        severity: if broken.uncertain {
+                            Severity::Info
+                        } else {
+                            Severity::Warning
+                        },
                         message: said.clone(),
                         source: Some(SAID_BY.to_string()),
                         code: Some(broken.requirement.clone()),
@@ -267,6 +291,8 @@ fn arch_poll(engine: &mut Engine, args: Value) -> Result<Value, CommandError> {
                 let mut entry = json!({
                     "requirement": broken.requirement,
                     "through": broken.through,
+                    "by": broken.by,
+                    "uncertain": broken.uncertain,
                     "said": said,
                     "file": place.file,
                     "at": place.at,

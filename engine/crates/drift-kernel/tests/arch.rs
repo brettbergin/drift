@@ -473,3 +473,115 @@ def export(key, rows):
     assert_eq!(again["broken"][0]["at"]["line"], json!(3));
     assert_eq!(again["broken"][0]["fingerprint"], json!(fingerprint));
 }
+
+const SEALED: &str = "\
+from flask import request
+
+from app import crypto
+
+
+def create():
+    row = request.form
+    db.save(crypto.encrypt(row))
+
+
+def update():
+    row = request.form
+    crypto.encrypt(other)
+    db.save(row)
+
+
+def store(record):
+    db.save(record)
+
+
+class Cache:
+    def flush(self):
+        db.save(self.pending)
+";
+const SEALED_RULES: &str = r#"
+[[sink]]
+name = "Datastore"
+kind = "datastore"
+symbols = ["*.save"]
+
+[[mark]]
+name = "Encryption"
+kind = "encrypt"
+symbols = ["*.encrypt"]
+
+[[require]]
+name = "Encrypted"
+to = "datastore"
+through = "encrypt"
+by = "value"
+
+[[require]]
+name = "Sealed"
+from = "request"
+to = "datastore"
+through = "encrypt"
+by = "value"
+"#;
+
+#[test]
+fn every_write_and_by_value_are_checked_and_what_cannot_be_told_is_uncertain() {
+    let tree = Tree::new(&[("app.py", SEALED), (".drift/flow.toml", SEALED_RULES)]);
+    let (mut engine, workspace) = tree.open();
+    let found = checked(&mut engine, workspace);
+    assert_eq!(found["done"], json!(true));
+    assert_eq!(found["problems"], json!([]));
+    assert_eq!(
+        broken(&found),
+        [
+            "Encrypted at app.py:13:4: Encrypted: handed here from app.py:12, not as what encrypt made",
+            "Encrypted at app.py:17:4: Encrypted: handed here from app.py:17, not as what encrypt made",
+            "Encrypted at app.py:22:8: Encrypted: drift cannot tell whether what is handed here passed encrypt",
+            "Sealed at app.py:13:4: Sealed: Flask request data at app.py:12 reaches here by calls, not as what encrypt made"
+        ]
+    );
+    let uncertain: Vec<bool> = found["broken"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|broken| broken["uncertain"].as_bool().unwrap())
+        .collect();
+    assert_eq!(uncertain, [false, false, true, false]);
+    // Each is known by a fingerprint, as any break is, and no two alike.
+    let mut fingerprints: Vec<&str> = found["broken"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|broken| broken["fingerprint"].as_str().expect("a fingerprint"))
+        .collect();
+    assert!(fingerprints.iter().all(|one| one.len() == 16));
+    fingerprints.sort_unstable();
+    fingerprints.dedup();
+    assert_eq!(fingerprints.len(), 4);
+    assert_eq!(found["broken"][3]["by"], json!("value"));
+    assert_eq!(
+        found["requirements"],
+        json!([
+            {"name": "Encrypted", "from": "", "to": "datastore", "through": "encrypt",
+             "calls": null, "only_in": [], "by": "value", "broken": 2, "uncertain": 1},
+            {"name": "Sealed", "from": "request", "to": "datastore", "through": "encrypt",
+             "calls": null, "only_in": [], "by": "value", "broken": 1}
+        ])
+    );
+    // flow.config shows them as the file says, `from` empty for none.
+    let config = run(&mut engine, "flow.config", json!({"workspace": workspace}));
+    let said: Vec<(Value, Value)> = config["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|requirement| (requirement["from"].clone(), requirement["by"].clone()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (json!(""), json!("value")),
+            (json!("request"), json!("value"))
+        ]
+    );
+    assert_eq!(config["requirements"][0]["unknown"], json!([]));
+}

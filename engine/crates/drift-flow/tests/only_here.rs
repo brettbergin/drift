@@ -297,8 +297,14 @@ fn what_cannot_mean_anything_is_refused() {
     assert!(said.contains("names no place"), "{said}");
     let said = wrong("from = \"request\"\nto = \"sql\"\nonly_in = [\"a.py\"]");
     assert!(said.contains("only_in and no calls"), "{said}");
-    let said = wrong("to = \"sql\"");
+    let said = wrong("calls = \"cipher\"\nonly_in = [\"a.py\"]\nby = \"value\"");
+    assert!(said.contains("goes alone"), "{said}");
+    // No `from` at all is every call of the sink; one written empty is
+    // a slip, and so is no sink.
+    let said = wrong("from = \"\"\nto = \"sql\"");
     assert!(said.contains("no source"), "{said}");
+    let said = wrong("from = \"request\"");
+    assert!(said.contains("no sink"), "{said}");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! order, and spacing left as they were; and the `[look]` table that
 //! says how far a look goes.
 
-use drift_flow::{Bounds, Edit, Look, Project, edit};
+use drift_flow::{Bounds, By, Edit, Look, Project, edit};
 use serde_json::json;
 
 /// The edits `value` says, as a command is handed them.
@@ -378,4 +378,65 @@ fn a_requirement_about_where_calls_are_is_written_and_changed() {
         }}])),
     );
     assert!(refused.expect_err("refused").contains("only_in"));
+}
+
+#[test]
+fn a_requirement_of_every_write_by_value_is_written_and_taken_back() {
+    let added = edited(
+        WRITTEN,
+        json!([{"op": "require", "requirement": {
+            "name": "Encrypted", "to": "datastore", "through": "encrypt", "by": "value"
+        }}]),
+    );
+    assert!(
+        added.contains(
+            "[[require]]\nname = \"Encrypted\"\nto = \"datastore\"\nthrough = \"encrypt\"\nby = \"value\"\n"
+        ),
+        "{added}"
+    );
+    let project = Project::parse(&added).expect("it reads");
+    let written = &project.requirements()[1];
+    assert_eq!(written.from, "");
+    assert_eq!(written.by, By::Value);
+    // By call is the usual, and is not written; a `from` given is.
+    let changed = edited(
+        &added,
+        json!([{"op": "require", "requirement": {
+            "name": "Encrypted", "from": "request", "to": "datastore", "through": "encrypt"
+        }}]),
+    );
+    let read = Project::parse(&changed).expect("it reads");
+    assert_eq!(read.requirements()[1].from, "request");
+    // An edit that does not say `by` leaves it as it is written: a
+    // window that does not know of it does not take it away.
+    assert_eq!(read.requirements()[1].by, By::Value);
+    let by_call = edited(
+        &changed,
+        json!([{"op": "require", "requirement": {
+            "name": "Encrypted", "from": "request", "to": "datastore", "through": "encrypt",
+            "by": "call"
+        }}]),
+    );
+    assert_eq!(
+        Project::parse(&by_call).expect("it reads").requirements()[1].by,
+        By::Call
+    );
+    assert!(!by_call.contains("by ="), "{by_call}");
+    // And taken out again, leaving every write.
+    let back = edited(
+        &changed,
+        json!([{"op": "require", "requirement": {
+            "name": "Encrypted", "from": "", "to": "datastore", "through": "encrypt"
+        }}]),
+    );
+    assert!(
+        back.ends_with(
+            "name = \"Encrypted\"\nto = \"datastore\"\nthrough = \"encrypt\"\nby = \"value\"\n"
+        ),
+        "{back}"
+    );
+    assert_eq!(
+        Project::parse(&back).expect("it reads").requirements()[1].from,
+        ""
+    );
 }
