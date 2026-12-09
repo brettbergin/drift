@@ -102,18 +102,22 @@ sudo apt update && sudo apt install drift
 `git config --global core.editor "drift --wait"`. On the Mac,
 `make install` puts the launcher in `~/.local/bin`.
 
+**The commit gate (Mac).** `drift gate install` in a repository sets
+git hooks so that a commit breaking an assertion in
+`.drift/flow.toml` cannot be made, by a person or any agent, with
+`--no-verify` or without. `drift check` runs the same check by hand;
+`drift gate seal` signs the assertions so agents cannot weaken them;
+`drift gate init` adopts an existing codebase
+([docs/gate.md](docs/gate.md)).
+
 ## Coming
 
 Tracked in [docs/assertions.md](docs/assertions.md):
 
-- **`drift check` and the commit gate.** A commit that breaks an
-  assertion cannot be made, by a person or any agent, checked again in
-  CI. It is drift's own and works with every agent, not tied to one.
-- **Sealed assertions.** Agents cannot edit or weaken the rules.
-- **More kinds of assertion.** "Every write goes through it", "through
-  it by value", and "only here" (only `crypto.py` may call a cipher),
-  with built-in families for ciphers, password hashing, tokens, SQL
-  connections and more.
+- **The gate on Linux and in CI**, as a required check on every pull
+  request.
+- **Assertions in the Flow Console**, and "Make This the Sanctioned
+  Way" on a function.
 - **Homebrew** install.
 
 ## Build from source
@@ -132,6 +136,7 @@ before contributing.
 | | |
 |---|---|
 | [docs/assertions.md](docs/assertions.md) | Assertions and the commit gate: the design |
+| [docs/gate.md](docs/gate.md) | `drift check` and `drift gate`: the commit gate |
 | [docs/flow.md](docs/flow.md) | Flow: paths, catalogs, a folder's rules, the console |
 | [docs/config.md](docs/config.md), [docs/keys.md](docs/keys.md), [docs/theme.md](docs/theme.md) | Settings, keys, colors |
 | [docs/linux.md](docs/linux.md) | drift for Linux |

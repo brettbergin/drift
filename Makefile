@@ -39,6 +39,8 @@ TEST_FLAGS := $(if $(findstring CommandLineTools,$(shell xcode-select -p 2>/dev/
 # makes everything that imports CDrift rebuild and relink.
 engine:
 	$(CARGO) build $(CARGO_FLAGS) -p drift-ffi $(if $(filter release,$(CONFIG)),--release)
+	@# drift check and drift gate (docs/gate.md): a helper of the app.
+	$(CARGO) build $(CARGO_FLAGS) -p drift-gate --bin drift-check $(if $(filter release,$(CONFIG)),--release)
 	@# The scripted language server the shell's tests start. Not part
 	@# of the app, so not built for a release.
 	$(if $(filter release,$(CONFIG)),,$(CARGO) build $(CARGO_FLAGS) -p drift-kernel --bin drift-fake-lsp)
@@ -97,6 +99,7 @@ run: debug
 # and exits. Needs a logged-in GUI session.
 smoke:
 	build/drift.app/Contents/MacOS/Drift --smoke
+	Scripts/check-smoke.sh build/drift.app
 
 # Measures the built app's editor (scrolling, jumping, typing) and fails if
 # it misses a limit. A window scrolls by itself for a few seconds. Then
