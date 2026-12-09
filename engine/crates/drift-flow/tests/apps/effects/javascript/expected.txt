@@ -1,0 +1,92 @@
+# The effect sites drift must find in this folder, and the places that
+# look like one and are not. The files are read, never run.
+#
+# A site is one line:
+#
+#   <file>:<line>:<effect>:<module>:<name>
+#
+# <line> counts from 1. <module> is the module as the file's import
+# writes it ("http" or "node:http", whichever the file wrote), and is
+# empty for a global. <name> is the door's name in
+# packs/javascript/effects.toml. A module can have a colon in it:
+# <file>, <line> and <effect> are the first three parts, <name> is the
+# last, and <module> is what is between.
+#
+# Every site here is sure. Sites are sorted by file, then line; two on
+# one line are in the order they are written. A line that is not here
+# has no site: an import or require is never one itself.
+#
+# `# not: <file>:<line> <reason>` is a place that must not be a site.
+#
+# Each source line that is a site ends in `// => <effect>:<module>:<name>`
+# and each that must not be one in `// not: <reason>`; this file is
+# those, gathered.
+#
+# Two rules here are the table's and not yet the format's (see the
+# comments in packs/javascript/effects.toml): `Date` is the clock only
+# when it is constructed with nothing (`new Date()`), and "default" is
+# the module itself constructed (`new Database()` of better-sqlite3).
+
+globals.js:5:net.http::fetch
+globals.js:10:net.http::XMLHttpRequest
+# not: globals.js:11 open is a method of the request made above
+globals.js:13:net.http::navigator.sendBeacon
+globals.js:17:net.raw::WebSocket
+globals.js:21:clock::Date.now
+globals.js:22:clock::Date
+# not: globals.js:23 a Date made from a number reads no clock
+# not: globals.js:24 Date.parse reads no clock
+globals.js:25:clock::performance.now
+globals.js:30:random::Math.random
+globals.js:31:random.secure::crypto.randomUUID
+globals.js:36:env::process.env
+globals.js:37:env::process.env
+globals.js:38:env::process.env
+globals.js:43:stream::console.log
+globals.js:44:stream::process.stderr.write
+globals.js:45:stream::console.error
+globals.js:45:clock::Date.now
+# not: globals.js:49 a browser's own storage is no effect yet
+# not: globals.js:50 a timer set is not the clock read
+http.js:4:net.http::fetch
+# not: http.js:8 get is this file's own function
+imports.mjs:15:fs.read:fs:existsSync
+imports.mjs:16:fs.read:node:fs/promises:readFile
+imports.mjs:17:fs.write:node:fs/promises:writeFile
+imports.mjs:22:net.dns:node:dns/promises:lookup
+imports.mjs:27:net.http:https:request
+# not: imports.mjs:29 fetch here is the package node-fetch, not the global
+# not: imports.mjs:30 got is a package, and no door: it is read
+imports.mjs:34:crypto.cipher:node:crypto:createCipheriv
+imports.mjs:35:random.secure:node:crypto:randomUUID
+imports.mjs:40:crypto.digest:node:crypto:webcrypto.subtle.digest
+imports.mjs:44:env:node:process:env
+imports.mjs:45:proc:node:child_process:execFile
+imports.mjs:46:stream:node:process:stdout.write
+imports.mjs:47:db:node:sqlite:DatabaseSync
+requires.js:14:net.http:http:get
+requires.js:15:net.http:node:https:request
+# not: requires.js:16 axios is a package, and no door: it is read
+# not: requires.js:17 get is from the file ./http, not from the module http
+requires.js:21:fs.read:node:fs:readFileSync
+requires.js:22:fs.write:node:fs:writeFileSync
+requires.js:23:fs.read:fs:promises.readFile
+# not: requires.js:24 named and not called, and the door is not one by a mention
+requires.js:29:proc:child_process:spawn
+requires.js:35:crypto.digest:crypto:createHash
+# not: requires.js:37 digest is a method of what createHash handed back
+requires.js:41:env:node:process:env
+requires.js:42:random.secure:crypto:randomBytes
+# not: scope.js:6 fetch is what the function is handed
+# not: scope.js:10 Date is what the function is handed
+# not: scope.js:14 https is what the function is handed, not the module
+scope.js:18:net.http:https:get
+# not: scope.js:23 console is a value this function made
+# not: shadow.js:6 get is a method of the file's own Map
+# not: shadow.js:17 fetch is this file's own function
+# not: shadow.js:19 exec is this file's own function, and child_process is not imported
+# not: shadow.js:20 readFileSync is this file's own, and fs is not imported
+# not: shadow.js:25 a method of the file's own class
+# not: shadow.js:34 request is a method of something handed in, not of the module http
+# not: shadow.js:35 a method of the file's own class
+shadow.js:39:random::Math.random

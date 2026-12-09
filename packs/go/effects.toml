@@ -1,0 +1,479 @@
+# Go's doors: where a program leaves the language and touches the
+# world outside it. docs/capabilities.md says what an effect is and
+# how this table is used.
+#
+# What this table is: the standard library's own doors, and nothing
+# else, but for the few cgo packages that are themselves the door for
+# crypto and for a database (`native = true`), since drift cannot read
+# compiled C.
+#
+# What it is not: a list of libraries. resty, gin, echo, gorm, sqlx,
+# pgx, lib/pq, go-redis, zap, logrus, viper and their like are in no
+# table, and nor is golang.org/x/crypto or golang.org/x/net: they are
+# Go, so drift reads them where they are installed (the module cache
+# or vendor/) and finds that they reach the doors here. Adding a
+# library here is the wrong fix for a call drift did not classify.
+#
+# How it is read:
+#
+# - `module` is the import path, whatever the file calls the package
+#   (`import mrand "math/rand"`, `import . "os"`). "" is the builtins.
+# - `names` are the package's names. A dotted name is a member:
+#   "Client.Do" in "net/http" is the method `Do` of an `http.Client`,
+#   whatever the value is called; "DefaultClient.Do" is that method
+#   on the package's own variable, as it is written.
+# - A name is the effect where it is called. With `uses = true` any
+#   mention of it is (`os.Stdout`, `rand.Reader`).
+# - A blank import (`import _ "..."`) calls nothing and is no site.
+#
+# What is left out on purpose: the methods of an `*os.File` (the file
+# was opened somewhere, and that is the door; and os.Stdout is one
+# too); `http.NewRequest` (it makes a request and sends nothing);
+# `os.Exit`; `embed` and `io/fs` (a file system handed in may be the
+# program's own embedded files); `unsafe` (it is read like any Go).
+
+# ----------------------------------------------------------------------
+# net: sockets
+# ----------------------------------------------------------------------
+
+# An HTTP request sent: the package's own, an `http.Client`'s, the
+# default client's, and a transport's.
+[[door]]
+effect = "net.http"
+module = "net/http"
+names = [
+    "Get", "Head", "Post", "PostForm", "Client.Do", "Client.Get",
+    "Client.Head", "Client.Post", "Client.PostForm", "DefaultClient.Do",
+    "DefaultClient.Get", "DefaultClient.Head", "DefaultClient.Post",
+    "DefaultClient.PostForm", "Transport.RoundTrip",
+    "DefaultTransport.RoundTrip",
+]
+
+# Listening is `net`, whatever is spoken: a server is a socket opened
+# for others, and says nothing of what this program asks of the world.
+[[door]]
+effect = "net"
+module = "net/http"
+names = [
+    "ListenAndServe", "ListenAndServeTLS", "Serve", "ServeTLS",
+    "Server.ListenAndServe", "Server.ListenAndServeTLS", "Server.Serve",
+    "Server.ServeTLS",
+]
+
+[[door]]
+effect = "net"
+module = "net"
+names = [
+    "Listen", "ListenTCP", "ListenUDP", "ListenIP", "ListenUnix",
+    "ListenUnixgram", "ListenPacket", "ListenMulticastUDP",
+    "ListenConfig.Listen", "ListenConfig.ListenPacket",
+]
+
+[[door]]
+effect = "net"
+module = "crypto/tls"
+names = ["Listen"]
+
+[[door]]
+effect = "net"
+module = "net/rpc"
+names = ["Accept", "Server.Accept"]
+
+# A socket dialed that is not plainly HTTP by its door.
+[[door]]
+effect = "net.raw"
+module = "net"
+names = [
+    "Dial", "DialTimeout", "DialTCP", "DialUDP", "DialIP", "DialUnix",
+    "Dialer.Dial", "Dialer.DialContext",
+]
+
+[[door]]
+effect = "net.raw"
+module = "crypto/tls"
+names = ["Dial", "DialWithDialer", "Dialer.Dial", "Dialer.DialContext"]
+
+[[door]]
+effect = "net.raw"
+module = "net/rpc"
+names = ["Dial", "DialHTTP", "DialHTTPPath"]
+
+[[door]]
+effect = "net.raw"
+module = "net/rpc/jsonrpc"
+names = ["Dial"]
+
+[[door]]
+effect = "net.raw"
+module = "net/textproto"
+names = ["Dial"]
+
+[[door]]
+effect = "net.smtp"
+module = "net/smtp"
+names = ["SendMail", "Dial"]
+
+# A name looked up.
+[[door]]
+effect = "net.dns"
+module = "net"
+names = [
+    "LookupHost", "LookupIP", "LookupAddr", "LookupCNAME", "LookupMX",
+    "LookupNS", "LookupSRV", "LookupTXT", "Resolver.LookupHost",
+    "Resolver.LookupIP", "Resolver.LookupIPAddr", "Resolver.LookupNetIP",
+    "Resolver.LookupAddr", "Resolver.LookupCNAME", "Resolver.LookupMX",
+    "Resolver.LookupNS", "Resolver.LookupSRV", "Resolver.LookupTXT",
+]
+
+# ----------------------------------------------------------------------
+# fs: files
+# ----------------------------------------------------------------------
+
+[[door]]
+effect = "fs.read"
+module = "os"
+names = ["Open", "ReadFile", "ReadDir", "Stat", "Lstat", "Readlink"]
+
+# Written, made, removed, renamed, or its mode, owner or times
+# changed. `OpenFile` is here because `Open` is how a file is opened
+# to be read: what is left for `OpenFile` is to make, append and
+# write. Its flags are not read.
+[[door]]
+effect = "fs.write"
+module = "os"
+names = [
+    "Create", "CreateTemp", "OpenFile", "WriteFile", "Mkdir", "MkdirAll",
+    "MkdirTemp", "Remove", "RemoveAll", "Rename", "Truncate", "Chmod",
+    "Chown", "Lchown", "Chtimes", "Link", "Symlink", "CopyFS",
+]
+
+# The package Go kept for old code: each is one of os's now.
+[[door]]
+effect = "fs.read"
+module = "io/ioutil"
+names = ["ReadFile", "ReadDir"]
+
+[[door]]
+effect = "fs.write"
+module = "io/ioutil"
+names = ["WriteFile", "TempFile", "TempDir"]
+
+# These read the folders they walk.
+[[door]]
+effect = "fs.read"
+module = "path/filepath"
+names = ["Walk", "WalkDir", "Glob"]
+
+# ----------------------------------------------------------------------
+# env: environment variables
+# ----------------------------------------------------------------------
+
+[[door]]
+effect = "env"
+module = "os"
+names = ["Getenv", "LookupEnv", "Environ", "ExpandEnv"]
+
+[[door]]
+effect = "env.write"
+module = "os"
+names = ["Setenv", "Unsetenv", "Clearenv"]
+
+[[door]]
+effect = "env"
+module = "syscall"
+names = ["Getenv", "Environ"]
+
+[[door]]
+effect = "env.write"
+module = "syscall"
+names = ["Setenv", "Unsetenv", "Clearenv"]
+
+# ----------------------------------------------------------------------
+# proc: other programs
+# ----------------------------------------------------------------------
+
+# `Command` is where the program to start is named; the methods are
+# where it starts.
+[[door]]
+effect = "proc"
+module = "os/exec"
+names = [
+    "Command", "CommandContext", "Cmd.Run", "Cmd.Start", "Cmd.Output",
+    "Cmd.CombinedOutput",
+]
+
+[[door]]
+effect = "proc"
+module = "os"
+names = ["StartProcess"]
+
+# `Exec` replaces this program with another.
+[[door]]
+effect = "proc"
+module = "syscall"
+names = ["Exec", "ForkExec", "StartProcess"]
+
+# ----------------------------------------------------------------------
+# clock: the time read
+# ----------------------------------------------------------------------
+
+# The time of day, and the timers.
+[[door]]
+effect = "clock"
+module = "time"
+names = [
+    "Now", "Since", "Until", "After", "AfterFunc", "Tick", "NewTimer",
+    "NewTicker",
+]
+
+[[door]]
+effect = "clock.sleep"
+module = "time"
+names = ["Sleep"]
+
+# ----------------------------------------------------------------------
+# random
+# ----------------------------------------------------------------------
+
+# The package's own generator. `New`, `NewSource` and `Seed` are not
+# doors: a generator made from a seed the program chose gives the
+# same numbers every time.
+[[door]]
+effect = "random"
+module = "math/rand"
+names = [
+    "Int", "Intn", "Int31", "Int31n", "Int63", "Int63n", "Uint32",
+    "Uint64", "Float32", "Float64", "NormFloat64", "ExpFloat64", "Perm",
+    "Shuffle", "Read",
+]
+
+[[door]]
+effect = "random"
+module = "math/rand/v2"
+names = [
+    "Int", "IntN", "Int32", "Int32N", "Int64", "Int64N", "Uint32",
+    "Uint32N", "Uint64", "Uint64N", "UintN", "N", "Float32", "Float64",
+    "NormFloat64", "ExpFloat64", "Perm", "Shuffle",
+]
+
+# What the runtime says is fit for secrets.
+[[door]]
+effect = "random.secure"
+module = "crypto/rand"
+names = ["Read", "Int", "Prime", "Text"]
+
+# `rand.Reader` is handed to whatever needs randomness
+# (`rsa.GenerateKey(rand.Reader, 2048)`, `io.ReadFull(rand.Reader, b)`):
+# naming it is the effect.
+[[door]]
+effect = "random.secure"
+module = "crypto/rand"
+names = ["Reader"]
+uses = true
+
+# ----------------------------------------------------------------------
+# crypto: the primitives
+# ----------------------------------------------------------------------
+
+[[door]]
+effect = "crypto.cipher"
+module = "crypto/aes"
+names = ["NewCipher"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "crypto/des"
+names = ["NewCipher", "NewTripleDESCipher"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "crypto/rc4"
+names = ["NewCipher"]
+
+[[door]]
+effect = "crypto.cipher"
+module = "crypto/cipher"
+names = [
+    "NewGCM", "NewGCMWithNonceSize", "NewGCMWithTagSize", "NewCBCEncrypter",
+    "NewCBCDecrypter", "NewCTR", "NewCFBEncrypter", "NewCFBDecrypter",
+    "NewOFB",
+]
+
+# RSA encrypts as well as signs.
+[[door]]
+effect = "crypto.cipher"
+module = "crypto/rsa"
+names = [
+    "EncryptOAEP", "DecryptOAEP", "EncryptPKCS1v15", "DecryptPKCS1v15",
+]
+
+# A digest, or a keyed one.
+[[door]]
+effect = "crypto.digest"
+module = "crypto/md5"
+names = ["New", "Sum"]
+
+[[door]]
+effect = "crypto.digest"
+module = "crypto/sha1"
+names = ["New", "Sum"]
+
+[[door]]
+effect = "crypto.digest"
+module = "crypto/sha256"
+names = ["New", "New224", "Sum256", "Sum224"]
+
+[[door]]
+effect = "crypto.digest"
+module = "crypto/sha512"
+names = [
+    "New", "New384", "New512_224", "New512_256", "Sum512", "Sum384",
+    "Sum512_224", "Sum512_256",
+]
+
+# In the standard library since Go 1.24.
+[[door]]
+effect = "crypto.digest"
+module = "crypto/sha3"
+names = [
+    "New224", "New256", "New384", "New512", "Sum224", "Sum256", "Sum384",
+    "Sum512",
+]
+
+[[door]]
+effect = "crypto.digest"
+module = "crypto/hmac"
+names = ["New"]
+
+# A signature made or checked.
+[[door]]
+effect = "crypto.sign"
+module = "crypto/rsa"
+names = ["SignPKCS1v15", "VerifyPKCS1v15", "SignPSS", "VerifyPSS"]
+
+[[door]]
+effect = "crypto.sign"
+module = "crypto/ecdsa"
+names = ["Sign", "SignASN1", "Verify", "VerifyASN1"]
+
+[[door]]
+effect = "crypto.sign"
+module = "crypto/ed25519"
+names = ["Sign", "Verify", "VerifyWithOptions"]
+
+[[door]]
+effect = "crypto.sign"
+module = "crypto/dsa"
+names = ["Sign", "Verify"]
+
+# A key made from a password or from another key. In the standard
+# library since Go 1.24; before that, and for bcrypt, scrypt and
+# argon2 still, it is golang.org/x/crypto, which is read.
+[[door]]
+effect = "crypto.kdf"
+module = "crypto/pbkdf2"
+names = ["Key"]
+
+[[door]]
+effect = "crypto.kdf"
+module = "crypto/hkdf"
+names = ["Key", "Extract", "Expand"]
+
+# ----------------------------------------------------------------------
+# db
+# ----------------------------------------------------------------------
+
+# database/sql is the door whatever driver is under it: a connection
+# opened, a statement sent, a transaction begun.
+[[door]]
+effect = "db"
+module = "database/sql"
+names = [
+    "Open", "OpenDB", "DB.Query", "DB.QueryContext", "DB.QueryRow",
+    "DB.QueryRowContext", "DB.Exec", "DB.ExecContext", "DB.Prepare",
+    "DB.PrepareContext", "DB.Begin", "DB.BeginTx", "DB.Ping",
+    "DB.PingContext", "Tx.Query", "Tx.QueryContext", "Tx.QueryRow",
+    "Tx.QueryRowContext", "Tx.Exec", "Tx.ExecContext", "Tx.Prepare",
+    "Tx.PrepareContext", "Stmt.Query", "Stmt.QueryContext", "Stmt.QueryRow",
+    "Stmt.QueryRowContext", "Stmt.Exec", "Stmt.ExecContext",
+    "Conn.QueryContext", "Conn.QueryRowContext", "Conn.ExecContext",
+    "Conn.PrepareContext", "Conn.BeginTx", "Conn.PingContext",
+]
+
+# ----------------------------------------------------------------------
+# stream: standard output and error
+# ----------------------------------------------------------------------
+
+# `os.Stdout` and `os.Stderr` are handed to whatever writes
+# (`fmt.Fprintln(os.Stderr, ..)`, `log.New(os.Stderr, ..)`): naming
+# one is the effect. That is why `fmt.Fprint` and its like are not
+# doors: what they write to is.
+[[door]]
+effect = "stream"
+module = "os"
+names = ["Stdout", "Stderr"]
+uses = true
+
+[[door]]
+effect = "stream"
+module = "fmt"
+names = ["Print", "Println", "Printf"]
+
+# The package's own logger writes to standard error until it is told
+# otherwise. A `*log.Logger` or `*slog.Logger` a program made is not
+# here: it writes where it was made to.
+[[door]]
+effect = "stream"
+module = "log"
+names = [
+    "Print", "Printf", "Println", "Fatal", "Fatalf", "Fatalln", "Panic",
+    "Panicf", "Panicln",
+]
+
+[[door]]
+effect = "stream"
+module = "log/slog"
+names = [
+    "Debug", "DebugContext", "Info", "InfoContext", "Warn", "WarnContext",
+    "Error", "ErrorContext", "Log", "LogAttrs",
+]
+
+# The builtins write to standard error.
+[[door]]
+effect = "stream"
+module = ""
+names = ["print", "println"]
+
+# ----------------------------------------------------------------------
+# native: code drift cannot read
+# ----------------------------------------------------------------------
+
+# cgo: every `C.name` is C. What it does is not known.
+[[door]]
+effect = "native"
+module = "C"
+names = ["*"]
+
+# A system call made by number, and a compiled plugin loaded.
+[[door]]
+effect = "native"
+module = "syscall"
+names = ["Syscall", "Syscall6", "RawSyscall", "RawSyscall6"]
+
+[[door]]
+effect = "native"
+module = "plugin"
+names = ["Open"]
+
+# ----------------------------------------------------------------------
+# Compiled packages that are themselves the door (crypto and db only)
+# ----------------------------------------------------------------------
+
+# Not the standard library's, and here all the same: it is SQLite's C
+# under cgo, so there is nothing in it for drift to read, and what it
+# does is known. A driver written in Go is never listed: it is read.
+[[door]]
+effect = "db"
+module = "github.com/mattn/go-sqlite3"
+names = ["*"]
+native = true
